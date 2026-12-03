@@ -1,7 +1,13 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { z } from 'zod';
-import { GridPosSchema, GridSizeSchema, ModifierSpecSchema, StatGradeSchema } from './common.ts';
+import {
+  GridPosSchema,
+  GridSizeSchema,
+  LocalizedTextSchema,
+  ModifierSpecSchema,
+  StatGradeSchema,
+} from './common.ts';
 
 export const EnemyExposeEventSchema = z.object({
   clock: z.enum(['stage_f', 'enemy_active_f', 'hp_pct']),
@@ -9,7 +15,7 @@ export const EnemyExposeEventSchema = z.object({
   pct: z.number().min(0).max(100).optional(),
   fallback_f: z.number().int().min(0).optional(),
   count: z.number().int().min(1),
-  note: z.string().optional(),
+  note: LocalizedTextSchema.optional(),
 });
 
 // コア所持属性 (has_core) と動的初期状態 (initial_state) の整合性をスキーマ段階でも保証する
@@ -55,7 +61,7 @@ export const EnemyCoreSpecSchema = z
 
 export const EnemyInstanceSchema = z.object({
   instance_id: z.string().min(1),
-  name: z.string().min(1),
+  name: LocalizedTextSchema,
   classification: z.enum(['normal', 'elite', 'boss', 'summon']),
   size: GridSizeSchema,
   stat_grades: z
@@ -100,7 +106,8 @@ export const StageGridSchema = z.object({
 
 export const StageSchema = z.object({
   id: z.string().min(1),
-  name: z.string().min(1),
+  name: LocalizedTextSchema,
+  description: LocalizedTextSchema.optional(),
   grid: StageGridSchema,
   time_limit_f: z.number().int().min(1).default(2250), // 既定 150s = 2250F
   chief_enabled: z.boolean().default(true),

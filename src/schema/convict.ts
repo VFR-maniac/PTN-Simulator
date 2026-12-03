@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   ActionSpecSchema,
   ListenerSpecSchema,
+  LocalizedTextSchema,
   ModifierSpecSchema,
   RaritySchema,
   ReconstructionPatchSchema,
@@ -35,7 +36,7 @@ export const ConvictBaseStatsSchema = z
 
 export const ConvictEcbSchema = z
   .object({
-    name: z.string().min(1),
+    name: LocalizedTextSchema,
     uses_per_battle: z.number().int().min(0).default(1),
     action_id: z.string().min(1).optional(),
     effects_by_level: z.record(z.string(), z.record(z.string(), z.number())).optional(),
@@ -44,7 +45,7 @@ export const ConvictEcbSchema = z
 
 export const ConvictSchema = z.object({
   id: z.string().min(1),
-  name: z.string().min(1),
+  name: LocalizedTextSchema,
   code: z.object({
     raw: z.string().min(1),
     prefix: z.string().min(1), // MBCC / DIM / コラボ番号体系など

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { z } from 'zod';
-import { GridPosSchema } from './common.ts';
+import { GridPosSchema, LocalizedTextSchema } from './common.ts';
 
 export const RosterEntrySchema = z.object({
   convict_id: z.string().min(1),
@@ -29,7 +29,8 @@ export const RosterEntrySchema = z.object({
 
 export const RosterFileSchema = z.object({
   id: z.string().min(1),
-  name: z.string().min(1),
+  name: LocalizedTextSchema,
+  description: LocalizedTextSchema.optional(),
   entries: z.array(RosterEntrySchema).min(1),
 });
 
@@ -45,10 +46,10 @@ export const ChartCommandSchema = z.object({
   max_seq: z.number().int().min(1).optional(),
   override_hit_f: z.number().int().min(0).optional(),
   // タイムライン構造化・ガイド表示用メタデータ
-  phase: z.string().optional(),
+  phase: LocalizedTextSchema.optional(),
   depends_on: z.array(z.string().min(1)).default([]),
   tier: z.enum(['core', 'optimize', 'frame_perfect']).default('core'),
-  memo: z.string().optional(),
+  memo: LocalizedTextSchema.optional(),
 });
 
 export const ChartLintConfigSchema = z.object({
@@ -58,7 +59,8 @@ export const ChartLintConfigSchema = z.object({
 
 export const ChartFileSchema = z.object({
   id: z.string().min(1),
-  name: z.string().min(1),
+  name: LocalizedTextSchema,
+  description: LocalizedTextSchema.optional(),
   stage_id: z.string().min(1),
   roster_id: z.string().min(1),
   selected_buffs: z.array(z.string().min(1)).default([]),

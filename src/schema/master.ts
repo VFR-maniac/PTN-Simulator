@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   ActionSpecSchema,
   ListenerSpecSchema,
+  LocalizedTextSchema,
   ModifierSpecSchema,
   RaritySchema,
 } from './common.ts';
@@ -22,14 +23,15 @@ export const CrimebrandTriggerSchema = z.enum([
 
 export const CrimebrandSchema = z.object({
   id: z.string().min(1),
-  name: z.string().min(1),
+  name: LocalizedTextSchema,
+  description: LocalizedTextSchema.optional(),
   rarity: RaritySchema.default('S'),
   set_size: z.number().int().min(1).max(3).default(3),
   slots: z.array(z.number().int().min(1).max(3)).default([1, 2, 3]),
   triggers: z.array(CrimebrandTriggerSchema).default(['always']),
   modifiers: z.array(ModifierSpecSchema).default([]),
   listeners: z.array(ListenerSpecSchema).default([]),
-  notes: z.string().optional(),
+  notes: LocalizedTextSchema.optional(),
 });
 
 export const CrimebrandsFileSchema = z.object({
@@ -39,12 +41,13 @@ export const CrimebrandsFileSchema = z.object({
 // 局長権能マスタ（data/master/chief_potestas.yaml）
 export const ChiefPotestasSchema = z.object({
   id: z.string().min(1),
-  name: z.string().min(1),
+  name: LocalizedTextSchema,
+  description: LocalizedTextSchema.optional(),
   max_charges: z.number().int().min(1).default(3),
   cooldown_f: z.number().int().min(0).default(0),
   energy_cost: z.number().min(0).default(1),
   action: ActionSpecSchema,
-  notes: z.string().optional(),
+  notes: LocalizedTextSchema.optional(),
 });
 
 export const ChiefPotestasFileSchema = z.object({
@@ -54,11 +57,12 @@ export const ChiefPotestasFileSchema = z.object({
 // モジュールマスタ（data/master/modules.yaml）
 export const ModuleSpecSchema = z.object({
   id: z.string().min(1),
-  name: z.string().min(1),
+  name: LocalizedTextSchema,
+  description: LocalizedTextSchema.optional(),
   category: z.string().default('stage_buff'),
   modifiers: z.array(ModifierSpecSchema).default([]),
   listeners: z.array(ListenerSpecSchema).default([]),
-  notes: z.string().optional(),
+  notes: LocalizedTextSchema.optional(),
 });
 
 export const ModulesFileSchema = z.object({

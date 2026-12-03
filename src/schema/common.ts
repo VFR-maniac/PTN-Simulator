@@ -2,6 +2,56 @@
 
 import { z } from 'zod';
 
+// 方式A 多言語テキストスキーマ:
+// 1. 単一非空文字列（既存YAMLとの100%後方互換）
+// 2. BCP 47 簡易言語コード（ja / en / zh / ko / zh-CN 等）をキーに持つ1件以上の非空文字列マップ
+const LOCALE_KEY_PATTERN = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
+
+export const LocalizedTextMapSchema = z
+  .record(z.string(), z.string())
+  .superRefine((obj, ctx) => {
+    const entries = Object.entries(obj);
+    if (entries.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'LocalizedText map must contain at least one non-empty language entry.',
+      });
+      return;
+    }
+    let hasNonEmpty = false;
+    for (const [langKey, text] of entries) {
+      if (!LOCALE_KEY_PATTERN.test(langKey)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [langKey],
+          message: `Invalid locale key '${langKey}' in LocalizedText map.`,
+        });
+      }
+      if (text.trim().length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [langKey],
+          message: `LocalizedText value for '${langKey}' must not be empty.`,
+        });
+      } else {
+        hasNonEmpty = true;
+      }
+    }
+    if (!hasNonEmpty) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'LocalizedText map must contain at least one non-empty string.',
+      });
+    }
+  });
+
+export const LocalizedTextSchema = z.union([
+  z.string().refine((s) => s.trim().length > 0, {
+    message: 'Text must not be empty.',
+  }),
+  LocalizedTextMapSchema,
+]);
+
 // 盤面座標とサイズ（整数グリッド座標、左上原点 0 始まり）
 export const GridPosSchema = z.object({
   x: z.number().int().min(0),
@@ -105,7 +155,9 @@ export const StackSpecSchema = z.object({
 
 export const ModifierSpecSchema = z.object({
   id: z.string().min(1),
-  label: z.string().min(1),
+  name: LocalizedTextSchema.optional(),
+  label: LocalizedTextSchema,
+  description: LocalizedTextSchema.optional(),
   source_type: ModifierSourceTypeSchema.optional(),
   scope: ModifierScopeSchema.default('self'),
   bucket: z.string().min(1),
@@ -134,13 +186,13 @@ export const EffectAtomSchema = z.discriminatedUnion('type', [
     damage_tags: z.array(z.string()).default([]),
     crit_mode: CritModeSchema.default('requires_enable'),
     single_target_bonus: z.number().optional(),
-    note: z.string().optional(),
+    note: LocalizedTextSchema.optional(),
   }),
   z.object({
     type: z.literal('core'),
     pri: z.number().int().default(30),
     value: z.number().int().min(1),
-    note: z.string().optional(),
+    note: LocalizedTextSchema.optional(),
   }),
   z.object({
     type: z.literal('mark'),
@@ -148,7 +200,7 @@ export const EffectAtomSchema = z.discriminatedUnion('type', [
     tag: z.string().min(1),
     duration_f: z.number().int().default(9999),
     max_stacks: z.number().int().min(1).default(1),
-    note: z.string().optional(),
+    note: LocalizedTextSchema.optional(),
   }),
   z.object({
     type: z.literal('buff'),
@@ -159,7 +211,7 @@ export const EffectAtomSchema = z.discriminatedUnion('type', [
     type: z.literal('field'),
     pri: z.number().int().default(40),
     field_id: z.string().min(1),
-    label: z.string().min(1),
+    label: LocalizedTextSchema,
     area: FieldAreaSchema.default('grid_3x3'),
     duration_f: z.number().int().default(9999),
     max_instances: z.number().int().min(1).default(1),
@@ -170,7 +222,7 @@ export const EffectAtomSchema = z.discriminatedUnion('type', [
     type: z.literal('summon'),
     pri: z.number().int().default(50),
     summon_id: z.string().min(1),
-    label: z.string().min(1),
+    label: LocalizedTextSchema,
     faction: z.enum(['ally', 'enemy_targetable']),
     duration_f: z.number().int().default(9999),
     max_instances: z.number().int().min(1).default(1),
@@ -211,7 +263,8 @@ export const ActionEventStepSchema = z.object({
 
 export const ActionSpecSchema = z.object({
   id: z.string().min(1),
-  name: z.string().min(1),
+  name: LocalizedTextSchema,
+  description: LocalizedTextSchema.optional(),
   category: z.enum(['normal', 'ult', 'ecb', 'passive', 'opening', 'switch', 'move']),
   input_lock_f: z.number().int().min(0).default(0),
   cancel_guard_f: z.number().int().min(0).default(0),
@@ -227,7 +280,7 @@ export const ActionSpecSchema = z.object({
   uses_per_battle: z.number().int().min(1).optional(),
   events: z.array(ActionEventStepSchema).default([]),
   requires: RequiresSchema,
-  notes: z.string().optional(),
+  notes: LocalizedTextSchema.optional(),
 });
 
 // Event Bus 派生発火リスナー
@@ -262,7 +315,7 @@ export const ListenerSpecSchema = z.object({
 // 再構築差分パッチ（同一 slot 内で排他選択）
 export const ReconstructionPatchSchema = z.object({
   node_id: z.string().min(1),
-  name: z.string().min(1),
+  name: LocalizedTextSchema,
   slot: z.string().min(1),
   patches: z.array(
     z.object({
@@ -274,6 +327,7 @@ export const ReconstructionPatchSchema = z.object({
   ),
 });
 
+export type LocalizedText = z.infer<typeof LocalizedTextSchema>;
 export type GridPos = z.infer<typeof GridPosSchema>;
 export type GridSize = z.infer<typeof GridSizeSchema>;
 export type Tendency = z.infer<typeof TendencySchema>;

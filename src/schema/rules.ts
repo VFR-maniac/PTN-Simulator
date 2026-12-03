@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { z } from 'zod';
-import { CombineRuleSchema, DefenseKindSchema } from './common.ts';
+import { CombineRuleSchema, DefenseKindSchema, LocalizedTextSchema } from './common.ts';
 
 export const BucketRuleSchema = z.object({
   id: z.string().min(1),
-  label: z.string().min(1),
+  label: LocalizedTextSchema,
   combine: CombineRuleSchema,
-  description: z.string().optional(),
+  description: LocalizedTextSchema.optional(),
 });
 
 export const TagImplicationSchema = z.object({
@@ -20,6 +20,8 @@ export const RulesFileSchema = z.object({
   fps: z.number().int().min(1).default(15),
   buckets: z.array(BucketRuleSchema).min(1),
   tag_implications: z.array(TagImplicationSchema).default([]),
+  // 任意マーク表示名辞書（YAML だけで新規マークの多言語表示名を追加可能にする受け皿）
+  mark_labels: z.record(z.string().min(1), LocalizedTextSchema).optional(),
 });
 
 export type BucketRule = z.infer<typeof BucketRuleSchema>;

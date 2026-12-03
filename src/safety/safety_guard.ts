@@ -1,0 +1,773 @@
+// Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
+
+import yaml from 'js-yaml';
+import type { z } from 'zod';
+import type {
+  ChartCommand,
+  Convict,
+  EnemyCoreSpec,
+  GameDataset,
+  GridPos,
+  GridSize,
+  ModifierSpec,
+  Stage,
+} from '../schema/index.ts';
+
+// 外部YAML入力の既定サイズ上限（512 KiB）: 異常巨大ペイロードによるフリーズを防止する
+export const DEFAULT_MAX_YAML_BYTES = 512 * 1024;
+
+export type SafetyIssueCode =
+  | 'YAML_SIZE_EXCEEDED'
+  | 'YAML_SYNTAX_ERROR'
+  | 'SCHEMA_VALIDATION_ERROR'
+  | 'INVALID_CORE_SPEC'
+  | 'DUPLICATE_ID'
+  | 'MISSING_REFERENCE'
+  | 'OUT_OF_BOUNDS'
+  | 'CIRCULAR_DEPENDENCY'
+  | 'CHIEF_DISABLED';
+
+export interface SafetyValidationIssue {
+  code: SafetyIssueCode;
+  source: string;
+  path: string;
+  message: string;
+}
+
+export type SafetyResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; issues: SafetyValidationIssue[] };
+
+export interface ParseYamlOptions {
+  source: string;
+  maxBytes?: number;
+}
+
+export interface DatasetSourceMap {
+  rules?: string;
+  convicts?: Record<string, string>;
+  crimebrands?: string;
+  chiefPotestas?: string;
+  modules?: string;
+  stages?: Record<string, string>;
+  rosters?: Record<string, string>;
+  charts?: Record<string, string>;
+}
+
+const utf8Encoder = new TextEncoder();
+
+export function formatZodPath(path: readonly (string | number)[]): string {
+  if (path.length === 0) {
+    return '(root)';
+  }
+  let out = '';
+  for (const segment of path) {
+    if (typeof segment === 'number') {
+      out += `[${segment}]`;
+    } else if (out.length === 0) {
+      out = segment;
+    } else {
+      out += `.${segment}`;
+    }
+  }
+  return out;
+}
+
+export function formatSafetyIssues(issues: readonly SafetyValidationIssue[]): string {
+  return issues
+    .map(
+      (issue, idx) =>
+        `${idx + 1}. [${issue.code}] ${issue.source} :: ${issue.path} — ${issue.message}`
+    )
+    .join('\n');
+}
+
+export function parseAndValidateYaml<T extends z.ZodTypeAny>(
+  rawYaml: string,
+  schema: T,
+  options: ParseYamlOptions
+): SafetyResult<z.infer<T>> {
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_YAML_BYTES;
+  const byteLength = utf8Encoder.encode(rawYaml).byteLength;
+
+  if (byteLength > maxBytes) {
+    return {
+      ok: false,
+      issues: [
+        {
+          code: 'YAML_SIZE_EXCEEDED',
+          source: options.source,
+          path: '(file)',
+          message: `YAML payload size (${byteLength} bytes) exceeds limit (${maxBytes} bytes).`,
+        },
+      ],
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    // CORE_SCHEMA を明示し、意図しない Date 変換や任意オブジェクト生成を遮断する
+    parsed = yaml.load(rawYaml, { schema: yaml.CORE_SCHEMA });
+  } catch (err: unknown) {
+    const detail = formatYamlError(err);
+    return {
+      ok: false,
+      issues: [
+        {
+          code: 'YAML_SYNTAX_ERROR',
+          source: options.source,
+          path: detail.path,
+          message: detail.message,
+        },
+      ],
+    };
+  }
+
+  const result = schema.safeParse(parsed);
+  if (!result.success) {
+    const issues: SafetyValidationIssue[] = result.error.issues.map((zodIssue) => {
+      const formattedPath = formatZodPath(zodIssue.path);
+      const isCoreSpecLogicError =
+        zodIssue.code === 'custom' && formattedPath.includes('core_spec');
+      return {
+        code: isCoreSpecLogicError ? 'INVALID_CORE_SPEC' : 'SCHEMA_VALIDATION_ERROR',
+        source: options.source,
+        path: formattedPath,
+        message: zodIssue.message,
+      };
+    });
+    return { ok: false, issues };
+  }
+
+  return { ok: true, data: result.data };
+}
+
+function formatYamlError(err: unknown): { path: string; message: string } {
+  if (err instanceof yaml.YAMLException) {
+    const line = err.mark ? err.mark.line + 1 : undefined;
+    const col = err.mark ? err.mark.column + 1 : undefined;
+    const loc = line !== undefined && col !== undefined ? `line ${line}, col ${col}` : '(syntax)';
+    return {
+      path: loc,
+      message: err.reason || err.message,
+    };
+  }
+  if (err instanceof Error) {
+    return { path: '(syntax)', message: err.message };
+  }
+  return { path: '(syntax)', message: String(err) };
+}
+
+export function getFootprintTiles(pos: GridPos, size: GridSize): GridPos[] {
+  const [wStr, hStr] = size.split('x');
+  const width = Number(wStr);
+  const height = Number(hStr);
+  const tiles: GridPos[] = [];
+  for (let dx = 0; dx < width; dx += 1) {
+    for (let dy = 0; dy < height; dy += 1) {
+      tiles.push({ x: pos.x + dx, y: pos.y + dy });
+    }
+  }
+  return tiles;
+}
+
+function isTileInBounds(pos: GridPos, cols: number, rows: number): boolean {
+  return pos.x >= 0 && pos.x < cols && pos.y >= 0 && pos.y < rows;
+}
+
+function checkFootprintInBounds(
+  pos: GridPos,
+  size: GridSize,
+  stage: Stage,
+  source: string,
+  path: string,
+  issues: SafetyValidationIssue[]
+): void {
+  const { cols, rows } = stage.grid;
+  const tiles = getFootprintTiles(pos, size);
+  for (const tile of tiles) {
+    if (!isTileInBounds(tile, cols, rows)) {
+      issues.push({
+        code: 'OUT_OF_BOUNDS',
+        source,
+        path,
+        message: `Position (${pos.x}, ${pos.y}) with size ${size} occupies out-of-bounds tile (${tile.x}, ${tile.y}) on ${cols}x${rows} grid.`,
+      });
+      return;
+    }
+  }
+}
+
+export function validateCoreSpecConsistency(
+  coreSpec: EnemyCoreSpec,
+  source: string,
+  basePath: string
+): SafetyValidationIssue[] {
+  const issues: SafetyValidationIssue[] = [];
+  if (!coreSpec.has_core) {
+    if (coreSpec.initial_state !== 'none') {
+      issues.push({
+        code: 'INVALID_CORE_SPEC',
+        source,
+        path: `${basePath}.initial_state`,
+        message: `has_core is false, so initial_state must be 'none' (received '${coreSpec.initial_state}').`,
+      });
+    }
+    if (coreSpec.initial_cores > 0) {
+      issues.push({
+        code: 'INVALID_CORE_SPEC',
+        source,
+        path: `${basePath}.initial_cores`,
+        message: `has_core is false, so initial_cores must be 0 (received ${coreSpec.initial_cores}).`,
+      });
+    }
+    if (coreSpec.expose_events.length > 0) {
+      issues.push({
+        code: 'INVALID_CORE_SPEC',
+        source,
+        path: `${basePath}.expose_events`,
+        message: 'has_core is false, so expose_events must be empty.',
+      });
+    }
+  } else if (coreSpec.initial_state === 'none') {
+    issues.push({
+      code: 'INVALID_CORE_SPEC',
+      source,
+      path: `${basePath}.initial_state`,
+      message: "has_core is true, so initial_state cannot be 'none'.",
+    });
+  }
+  return issues;
+}
+
+function collectConvictModifiers(convict: Convict): Array<{ path: string; mod: ModifierSpec }> {
+  const collected: Array<{ path: string; mod: ModifierSpec }> = [];
+  convict.passives.forEach((mod, idx) => {
+    collected.push({ path: `passives[${idx}]`, mod });
+  });
+  convict.actions.forEach((action, aIdx) => {
+    action.events.forEach((step, sIdx) => {
+      step.effects.forEach((eff, eIdx) => {
+        if (eff.type === 'buff') {
+          collected.push({
+            path: `actions[${aIdx}].events[${sIdx}].effects[${eIdx}].modifier`,
+            mod: eff.modifier,
+          });
+        } else if (eff.type === 'field') {
+          eff.modifiers.forEach((mod, mIdx) => {
+            collected.push({
+              path: `actions[${aIdx}].events[${sIdx}].effects[${eIdx}].modifiers[${mIdx}]`,
+              mod,
+            });
+          });
+        }
+      });
+    });
+  });
+  convict.listeners.forEach((listener, lIdx) => {
+    if (listener.emit.modifier) {
+      collected.push({ path: `listeners[${lIdx}].emit.modifier`, mod: listener.emit.modifier });
+    }
+  });
+  convict.reconstructions.forEach((rec, rIdx) => {
+    rec.patches.forEach((patch, pIdx) => {
+      if (patch.add_modifier) {
+        collected.push({
+          path: `reconstructions[${rIdx}].patches[${pIdx}].add_modifier`,
+          mod: patch.add_modifier,
+        });
+      }
+      if (patch.add_listener?.emit.modifier) {
+        collected.push({
+          path: `reconstructions[${rIdx}].patches[${pIdx}].add_listener.emit.modifier`,
+          mod: patch.add_listener.emit.modifier,
+        });
+      }
+    });
+  });
+  return collected;
+}
+
+// 3色 DFS で depends_on グラフの循環参照を検出する（自己参照・多段ループの両方に対応）
+export function detectDependencyCycles(
+  commands: readonly ChartCommand[],
+  source: string
+): SafetyValidationIssue[] {
+  const issues: SafetyValidationIssue[] = [];
+  const cmdMap = new Map<string, ChartCommand>();
+  for (const cmd of commands) {
+    cmdMap.set(cmd.id, cmd);
+  }
+
+  // 0 = 未訪問, 1 = 探索中（現在スタック上）, 2 = 完了
+  const state = new Map<string, 0 | 1 | 2>();
+  const stack: string[] = [];
+  const reportedCycles = new Set<string>();
+
+  const visit = (cmdId: string): void => {
+    state.set(cmdId, 1);
+    stack.push(cmdId);
+
+    const cmd = cmdMap.get(cmdId);
+    if (cmd) {
+      for (const depId of cmd.depends_on) {
+        if (!cmdMap.has(depId)) {
+          continue;
+        }
+        const depState = state.get(depId) ?? 0;
+        if (depState === 1) {
+          const cycleStart = stack.indexOf(depId);
+          const cyclePath = [...stack.slice(cycleStart), depId].join(' -> ');
+          if (!reportedCycles.has(cyclePath)) {
+            reportedCycles.add(cyclePath);
+            issues.push({
+              code: 'CIRCULAR_DEPENDENCY',
+              source,
+              path: `commands[${cmdId}].depends_on`,
+              message: `Circular dependency detected in chart commands: ${cyclePath}`,
+            });
+          }
+        } else if (depState === 0) {
+          visit(depId);
+        }
+      }
+    }
+
+    stack.pop();
+    state.set(cmdId, 2);
+  };
+
+  for (const cmd of commands) {
+    if ((state.get(cmd.id) ?? 0) === 0) {
+      visit(cmd.id);
+    }
+  }
+
+  return issues;
+}
+
+export function validateDatasetIntegrity(
+  dataset: GameDataset,
+  sources: DatasetSourceMap = {}
+): SafetyValidationIssue[] {
+  const issues: SafetyValidationIssue[] = [];
+  const bucketIds = new Set<string>();
+
+  // 1. Rules バケットID重複チェック
+  const rulesSource = sources.rules ?? 'data/rules/rules.yaml';
+  dataset.rules.buckets.forEach((bucket, idx) => {
+    if (bucketIds.has(bucket.id)) {
+      issues.push({
+        code: 'DUPLICATE_ID',
+        source: rulesSource,
+        path: `buckets[${idx}].id`,
+        message: `Duplicate bucket id '${bucket.id}'.`,
+      });
+    } else {
+      bucketIds.add(bucket.id);
+    }
+  });
+
+  const validateModifierBucket = (mod: ModifierSpec, source: string, path: string): void => {
+    if (!bucketIds.has(mod.bucket)) {
+      issues.push({
+        code: 'MISSING_REFERENCE',
+        source,
+        path: `${path}.bucket`,
+        message: `Undefined damage bucket '${mod.bucket}' referenced by modifier '${mod.id}'.`,
+      });
+    }
+  };
+
+  // 2. Convicts 整合性チェック
+  for (const [convictId, convict] of Object.entries(dataset.convicts)) {
+    const source = sources.convicts?.[convictId] ?? `convict:${convictId}`;
+    const actionIds = new Set<string>();
+
+    convict.actions.forEach((action, idx) => {
+      if (actionIds.has(action.id)) {
+        issues.push({
+          code: 'DUPLICATE_ID',
+          source,
+          path: `actions[${idx}].id`,
+          message: `Duplicate action id '${action.id}' in convict '${convict.id}'.`,
+        });
+      } else {
+        actionIds.add(action.id);
+      }
+    });
+
+    if (convict.ecb?.action_id && !actionIds.has(convict.ecb.action_id)) {
+      issues.push({
+        code: 'MISSING_REFERENCE',
+        source,
+        path: 'ecb.action_id',
+        message: `ECB action_id '${convict.ecb.action_id}' is not defined in convict '${convict.id}' actions.`,
+      });
+    }
+
+    convict.listeners.forEach((listener, idx) => {
+      if (listener.emit.action_id && !actionIds.has(listener.emit.action_id)) {
+        issues.push({
+          code: 'MISSING_REFERENCE',
+          source,
+          path: `listeners[${idx}].emit.action_id`,
+          message: `Listener '${listener.id}' references undefined action_id '${listener.emit.action_id}'.`,
+        });
+      }
+    });
+
+    for (const item of collectConvictModifiers(convict)) {
+      validateModifierBucket(item.mod, source, item.path);
+    }
+  }
+
+  // 3. Crimebrands / Chief Potestas / Modules のバケット参照チェック
+  const crimebrandsSource = sources.crimebrands ?? 'data/master/crimebrands.yaml';
+  for (const cb of Object.values(dataset.crimebrands)) {
+    cb.modifiers.forEach((mod, idx) => {
+      validateModifierBucket(mod, crimebrandsSource, `crimebrands[${cb.id}].modifiers[${idx}]`);
+    });
+    cb.listeners.forEach((listener, idx) => {
+      if (listener.emit.modifier) {
+        validateModifierBucket(
+          listener.emit.modifier,
+          crimebrandsSource,
+          `crimebrands[${cb.id}].listeners[${idx}].emit.modifier`
+        );
+      }
+    });
+  }
+
+  const potestasSource = sources.chiefPotestas ?? 'data/master/chief_potestas.yaml';
+  for (const pot of Object.values(dataset.chiefPotestas)) {
+    pot.action.events.forEach((step, sIdx) => {
+      step.effects.forEach((eff, eIdx) => {
+        if (eff.type === 'buff') {
+          validateModifierBucket(
+            eff.modifier,
+            potestasSource,
+            `potestas[${pot.id}].action.events[${sIdx}].effects[${eIdx}].modifier`
+          );
+        } else if (eff.type === 'field') {
+          eff.modifiers.forEach((mod, mIdx) => {
+            validateModifierBucket(
+              mod,
+              potestasSource,
+              `potestas[${pot.id}].action.events[${sIdx}].effects[${eIdx}].modifiers[${mIdx}]`
+            );
+          });
+        }
+      });
+    });
+  }
+
+  const modulesSource = sources.modules ?? 'data/master/modules.yaml';
+  for (const modSpec of Object.values(dataset.modules)) {
+    modSpec.modifiers.forEach((mod, idx) => {
+      validateModifierBucket(mod, modulesSource, `modules[${modSpec.id}].modifiers[${idx}]`);
+    });
+  }
+
+  // 4. Stages 盤面範囲・コア仕様・重複IDチェック
+  for (const [stageId, stage] of Object.entries(dataset.stages)) {
+    const source = sources.stages?.[stageId] ?? `stage:${stageId}`;
+    const { cols, rows } = stage.grid;
+
+    stage.grid.blocked_tiles.forEach((pos, idx) => {
+      if (!isTileInBounds(pos, cols, rows)) {
+        issues.push({
+          code: 'OUT_OF_BOUNDS',
+          source,
+          path: `grid.blocked_tiles[${idx}]`,
+          message: `Tile (${pos.x}, ${pos.y}) is outside ${cols}x${rows} grid.`,
+        });
+      }
+    });
+
+    stage.grid.spawn_tiles.forEach((pos, idx) => {
+      if (!isTileInBounds(pos, cols, rows)) {
+        issues.push({
+          code: 'OUT_OF_BOUNDS',
+          source,
+          path: `grid.spawn_tiles[${idx}]`,
+          message: `Spawn tile (${pos.x}, ${pos.y}) is outside ${cols}x${rows} grid.`,
+        });
+      }
+    });
+
+    if (stage.grid.chief_pos && !isTileInBounds(stage.grid.chief_pos, cols, rows)) {
+      issues.push({
+        code: 'OUT_OF_BOUNDS',
+        source,
+        path: 'grid.chief_pos',
+        message: `Chief position (${stage.grid.chief_pos.x}, ${stage.grid.chief_pos.y}) is outside ${cols}x${rows} grid.`,
+      });
+    }
+
+    stage.stage_modifiers.forEach((mod, idx) => {
+      validateModifierBucket(mod, source, `stage_modifiers[${idx}]`);
+    });
+
+    const enemyIds = new Set<string>();
+    stage.enemies.forEach((enemy, eIdx) => {
+      if (enemyIds.has(enemy.instance_id)) {
+        issues.push({
+          code: 'DUPLICATE_ID',
+          source,
+          path: `enemies[${eIdx}].instance_id`,
+          message: `Duplicate enemy instance_id '${enemy.instance_id}' in stage '${stage.id}'.`,
+        });
+      } else {
+        enemyIds.add(enemy.instance_id);
+      }
+
+      issues.push(
+        ...validateCoreSpecConsistency(enemy.core_spec, source, `enemies[${eIdx}].core_spec`)
+      );
+
+      checkFootprintInBounds(
+        enemy.spawn.pos,
+        enemy.size,
+        stage,
+        source,
+        `enemies[${eIdx}].spawn.pos`,
+        issues
+      );
+
+      enemy.path.forEach((kf, pIdx) => {
+        checkFootprintInBounds(
+          kf.pos,
+          enemy.size,
+          stage,
+          source,
+          `enemies[${eIdx}].path[${pIdx}].pos`,
+          issues
+        );
+      });
+    });
+  }
+
+  // 5. Rosters クロスリファレンスチェック
+  for (const [rosterId, roster] of Object.entries(dataset.rosters)) {
+    const source = sources.rosters?.[rosterId] ?? `roster:${rosterId}`;
+    const seenConvicts = new Set<string>();
+
+    roster.entries.forEach((entry, idx) => {
+      if (seenConvicts.has(entry.convict_id)) {
+        issues.push({
+          code: 'DUPLICATE_ID',
+          source,
+          path: `entries[${idx}].convict_id`,
+          message: `Duplicate convict_id '${entry.convict_id}' in roster '${roster.id}'.`,
+        });
+      } else {
+        seenConvicts.add(entry.convict_id);
+      }
+
+      const convict = dataset.convicts[entry.convict_id];
+      if (!convict) {
+        issues.push({
+          code: 'MISSING_REFERENCE',
+          source,
+          path: `entries[${idx}].convict_id`,
+          message: `Undefined convict_id '${entry.convict_id}' in roster '${roster.id}'.`,
+        });
+        return;
+      }
+
+      const recIds = new Set(convict.reconstructions.map((r) => r.node_id));
+      entry.reconstructions.forEach((nodeId, rIdx) => {
+        if (!recIds.has(nodeId)) {
+          issues.push({
+            code: 'MISSING_REFERENCE',
+            source,
+            path: `entries[${idx}].reconstructions[${rIdx}]`,
+            message: `Undefined reconstruction node '${nodeId}' for convict '${entry.convict_id}'.`,
+          });
+        }
+      });
+
+      entry.crimebrands.forEach((cbId, cIdx) => {
+        if (!dataset.crimebrands[cbId]) {
+          issues.push({
+            code: 'MISSING_REFERENCE',
+            source,
+            path: `entries[${idx}].crimebrands[${cIdx}]`,
+            message: `Undefined crimebrand '${cbId}' equipped on convict '${entry.convict_id}'.`,
+          });
+        }
+      });
+    });
+  }
+
+  // 6. Charts クロスリファレンス・座標境界・循環参照チェック
+  for (const [chartId, chart] of Object.entries(dataset.charts)) {
+    const source = sources.charts?.[chartId] ?? `chart:${chartId}`;
+    const stage = dataset.stages[chart.stage_id];
+    const roster = dataset.rosters[chart.roster_id];
+
+    if (!stage) {
+      issues.push({
+        code: 'MISSING_REFERENCE',
+        source,
+        path: 'stage_id',
+        message: `Undefined stage_id '${chart.stage_id}' referenced by chart '${chart.id}'.`,
+      });
+    }
+
+    if (!roster) {
+      issues.push({
+        code: 'MISSING_REFERENCE',
+        source,
+        path: 'roster_id',
+        message: `Undefined roster_id '${chart.roster_id}' referenced by chart '${chart.id}'.`,
+      });
+    }
+
+    chart.selected_modules.forEach((modId, mIdx) => {
+      if (!dataset.modules[modId]) {
+        issues.push({
+          code: 'MISSING_REFERENCE',
+          source,
+          path: `selected_modules[${mIdx}]`,
+          message: `Undefined module '${modId}' referenced by chart '${chart.id}'.`,
+        });
+      }
+    });
+
+    const rosterUnitIds = new Set(roster ? roster.entries.map((e) => e.convict_id) : []);
+    const stageEnemyIds = new Set(stage ? stage.enemies.map((e) => e.instance_id) : []);
+
+    for (const [unitId, pos] of Object.entries(chart.initial_positions)) {
+      if (!dataset.convicts[unitId]) {
+        issues.push({
+          code: 'MISSING_REFERENCE',
+          source,
+          path: `initial_positions.${unitId}`,
+          message: `Undefined convict_id '${unitId}' in initial_positions.`,
+        });
+      } else if (roster && !rosterUnitIds.has(unitId)) {
+        issues.push({
+          code: 'MISSING_REFERENCE',
+          source,
+          path: `initial_positions.${unitId}`,
+          message: `Convict '${unitId}' in initial_positions is not included in roster '${roster.id}'.`,
+        });
+      }
+
+      if (stage && !isTileInBounds(pos, stage.grid.cols, stage.grid.rows)) {
+        issues.push({
+          code: 'OUT_OF_BOUNDS',
+          source,
+          path: `initial_positions.${unitId}`,
+          message: `Initial position (${pos.x}, ${pos.y}) is outside ${stage.grid.cols}x${stage.grid.rows} grid of stage '${stage.id}'.`,
+        });
+      }
+    }
+
+    const commandIds = new Set<string>();
+    chart.commands.forEach((cmd, idx) => {
+      if (commandIds.has(cmd.id)) {
+        issues.push({
+          code: 'DUPLICATE_ID',
+          source,
+          path: `commands[${idx}].id`,
+          message: `Duplicate command id '${cmd.id}' in chart '${chart.id}'.`,
+        });
+      } else {
+        commandIds.add(cmd.id);
+      }
+
+      if (cmd.actor === 'chief') {
+        if (stage && !stage.chief_enabled) {
+          issues.push({
+            code: 'CHIEF_DISABLED',
+            source,
+            path: `commands[${idx}].actor`,
+            message: `Chief commands are disabled on stage '${stage.id}'.`,
+          });
+        }
+        if (!dataset.chiefPotestas[cmd.action_id]) {
+          issues.push({
+            code: 'MISSING_REFERENCE',
+            source,
+            path: `commands[${idx}].action_id`,
+            message: `Undefined chief potestas action_id '${cmd.action_id}'.`,
+          });
+        }
+      } else {
+        const convict = dataset.convicts[cmd.actor];
+        if (!convict) {
+          issues.push({
+            code: 'MISSING_REFERENCE',
+            source,
+            path: `commands[${idx}].actor`,
+            message: `Undefined convict_id '${cmd.actor}' in command '${cmd.id}'.`,
+          });
+        } else {
+          if (roster && !rosterUnitIds.has(cmd.actor)) {
+            issues.push({
+              code: 'MISSING_REFERENCE',
+              source,
+              path: `commands[${idx}].actor`,
+              message: `Actor '${cmd.actor}' is not present in roster '${roster.id}'.`,
+            });
+          }
+          if (cmd.action_id !== 'move') {
+            const hasAction = convict.actions.some((a) => a.id === cmd.action_id);
+            if (!hasAction) {
+              issues.push({
+                code: 'MISSING_REFERENCE',
+                source,
+                path: `commands[${idx}].action_id`,
+                message: `Undefined action_id '${cmd.action_id}' for convict '${cmd.actor}'.`,
+              });
+            }
+          }
+        }
+      }
+
+      if (cmd.target_pos && stage) {
+        if (!isTileInBounds(cmd.target_pos, stage.grid.cols, stage.grid.rows)) {
+          issues.push({
+            code: 'OUT_OF_BOUNDS',
+            source,
+            path: `commands[${idx}].target_pos`,
+            message: `Target position (${cmd.target_pos.x}, ${cmd.target_pos.y}) is outside ${stage.grid.cols}x${stage.grid.rows} grid.`,
+          });
+        }
+      }
+
+      if (cmd.target_unit && stage) {
+        const isKnownEnemy = stageEnemyIds.has(cmd.target_unit);
+        const isKnownAlly = rosterUnitIds.has(cmd.target_unit);
+        if (!isKnownEnemy && !isKnownAlly) {
+          issues.push({
+            code: 'MISSING_REFERENCE',
+            source,
+            path: `commands[${idx}].target_unit`,
+            message: `Undefined target_unit '${cmd.target_unit}' in command '${cmd.id}'.`,
+          });
+        }
+      }
+    });
+
+    chart.commands.forEach((cmd, idx) => {
+      cmd.depends_on.forEach((depId, dIdx) => {
+        if (!commandIds.has(depId)) {
+          issues.push({
+            code: 'MISSING_REFERENCE',
+            source,
+            path: `commands[${idx}].depends_on[${dIdx}]`,
+            message: `Command '${cmd.id}' depends on undefined command id '${depId}'.`,
+          });
+        }
+      });
+    });
+
+    issues.push(...detectDependencyCycles(chart.commands, source));
+  }
+
+  return issues;
+}

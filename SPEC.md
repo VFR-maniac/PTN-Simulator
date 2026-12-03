@@ -66,19 +66,20 @@
 | `src/schema/rules.ts` | `data/rules/rules.yaml` 用スキーマ（FPS・乗区ルール・任意 `mark_labels` 多言語マーク辞書・ダメージタグ暗黙継承） |
 | `src/schema/convict.ts` | `data/master/convicts/*.yaml` 用スキーマ（基本情報・図鑑プロフィール・基礎ステ・専属・パッシブ・アクション・リスナー・再構築） |
 | `src/schema/master.ts` | 汎用刻印（`crimebrands.yaml`）・局長権能（`chief_potestas.yaml`）・モジュール（`modules.yaml`）用スキーマ |
-| `src/schema/stage.ts` | `data/stages/*.yaml` 用スキーマ（盤面・敵インスタンス・コア露出イベント・移動キーフレーム） |
-| `src/schema/roster_chart.ts` | `data/rosters/*.yaml` および `data/charts/*.yaml` 用スキーマ（育成スナップショット・戦術譜面コマンド） |
+| `src/schema/stage.ts` | `data/stages/*.yaml` 用スキーマ（盤面・任意 `waves` 定義・`wave_id` 付き敵インスタンス・コア露出イベント・移動キーフレーム） |
+| `src/schema/roster_chart.ts` | `data/rosters/*.yaml` および `data/charts/*.yaml` 用スキーマ（育成スナップショット・戦術譜面コマンド・任意 `enemy_defeats` / `wave_clears` 撃破宣言） |
 | `src/schema/breakdown.ts` | 計算エンジン出力契約（`DependencyTrace`, `BucketEntryTrace`, `BucketTrace`, `DamageBreakdown`） |
 | `src/schema/index.ts` | 全スキーマおよび推論 TypeScript 型の統合エクスポート（バレル） |
-| `src/safety/safety_guard.ts` | サイズ上限・YAML パース・Zod 検証フォーマット・クロスリファレンス検証（`selected_buffs` / `selected_modules` 含む）・盤面境界検証・DAG 循環検出・論理矛盾検証（`locale` 対応エラー） |
+| `src/safety/safety_guard.ts` | サイズ上限・YAML パース・Zod 検証フォーマット・クロスリファレンス検証（`waves` ID/order 重複、`wave_id` / `enemy_defeats` / `wave_clears` / `selected_buffs` / `selected_modules` 含む）・盤面境界検証・DAG 循環検出・論理矛盾検証（`locale` 対応エラー） |
 | `src/data/loader.ts` | `import.meta.glob` によるバンドル YAML 原文取得・一括読込および `safety_guard` 経由の統合データセット構築 |
 | `src/engine/time.ts` | 15fps 整数フレーム基準の `mm:ss.mm` 残り時間／経過時間フォーマット（整数センチ秒分解）および `(abs_f, sub_f, priority, seqOrder)` 厳密比較 |
 | `src/engine/expr.ts` | `eval` / `new Function` 不使用のホワイトリスト型式評価器（トークナイザ・再帰下降パーサ・安全評価器・プロトタイプ汚染遮断・AST 依存参照抽出） |
-| `src/engine/timeline.ts` | 5層データからの 15fps 離散イベント展開（`fixed` / `axis_scan` / `distance` / `override_hit_f`、`max_seq`、`requires`、ブレイク・失効スケジュール、発生元メタデータ刻印） |
-| `src/engine/state.ts` | 任意の `(abs_f, sub_f)`・優先度上限・`locale` に対する決定的スナップショット `getStateAt` 算出（マーク／ブレイク／力場／バフ／直前必殺の由来メタデータ保持） |
-| `src/engine/lint.ts` | 操作ロック・効果保証（空切替キャンセル許可）・全体入力間隔・索敵・コア未露出・前提マーク未付与の 6 種リント診断（`locale` 対応メッセージ） |
-| `src/engine/breakdown.ts` | 乗区合成・タグ暗黙継承・MAX 参照破棄・加算希釈伸び率・未発動理由・未解析防御フォールバック・依存トレース紐付けを含む `DamageBreakdown` 算出（`locale` 対応ラベル・理由文） |
-| `src/engine/damage_ledger.ts` | 全ダメージ着弾イベントの事前評価台帳（`buildDamageLedger`）および任意時点の敵別累積ダメージ・味方寄与・当 F ヒット集計（`summarizeEnemyDamageAt`） |
+| `src/engine/waves.ts` | 動的 Wave 開始・全滅湧き早め／タイマー満了移行・理論最速湧きロス算出・敵の Wave 相対フレーム解決（`resolveStageWaves`, `resolveEnemyAbsoluteTimings`, `getCurrentWaveAt`） |
+| `src/engine/timeline.ts` | 5層データからの 15fps 離散イベント展開（`wave_start` / `enemy_defeat` 含む、`fixed` / `axis_scan` / `distance` / `override_hit_f`、`max_seq`、`requires`、ブレイク・失効スケジュール、発生元メタデータ刻印） |
+| `src/engine/state.ts` | 任意の `(abs_f, sub_f)`・優先度上限・`locale` に対する決定的スナップショット `getStateAt` 算出（敵の `waveId`・`defeated`・`defeatedAtF` およびマーク／ブレイク／力場／バフ／直前必殺の由来メタデータ保持） |
+| `src/engine/lint.ts` | 操作ロック・効果保証（空切替キャンセル許可）・全体入力間隔・索敵・コア未露出・前提マーク未付与・撃破済み敵への着弾・出現前撃破矛盾の全 8 種リント診断（`locale` 対応メッセージ） |
+| `src/engine/breakdown.ts` | 乗区合成・タグ暗黙継承・MAX 参照破棄・加算希釈伸び率・未発動理由・未解析防御フォールバック・依存トレース紐付けを含む `DamageBreakdown` 算出（撃破退場済み敵を単体対象判定から除外、`locale` 対応） |
+| `src/engine/damage_ledger.ts` | 全ダメージ着弾イベントの事前評価台帳（`buildDamageLedger`：未出現／未索敵／撃破退場済み敵を除外）および任意時点の敵別累積ダメージ・味方寄与・当 F ヒット集計（`summarizeEnemyDamageAt`） |
 | `src/engine/causal_graph.ts` | 選択中／試算中ヒットの依存因果グラフ＆ニアミス検出（`same_frame_after_hit` / `upcoming_after_hit` / `never_triggered`）純粋ビルダー（`buildBreakdownCausalTimeline`、`locale` 対応） |
 | `src/engine/index.ts` | 計算エンジン公開 API の統合エクスポート |
 | `src/ui/playback.ts` / `shortcuts.ts` / `yaml_upload.ts` / `view_helpers.ts` | 15fps・`sub_f` 再生制御、イベント／ダメージ発生 F スナップ、左手完結ショートカット解決、ローカル YAML 差分読込・エラー整形、ログフィルタ・手順カード、スキル発動⇔着弾の因果リンク索引（`buildCommandCausalIndex`）および盤面状態分離（`getBoardActorActivitiesAt`）、UI 表示倍率（`100% / 115% / 130%`）管理、盤面ポップアップ衝突回避（`layoutBoardPopups`）、`y = 0` 上端クリップ防止の味方 3 段バッジ配置（`computeAllyBadgeStackLayout`）、カスタムツールチップ 4 辺クランプ座標算出（`computeTooltipPosition`）、UI 倍率連動の 2 段ピン＆目盛り配置、因果ミニタイムライン 3 カラム＋上段着弾ピル縦分離レイアウト（`computeCausalMiniTimelineLayout`） |

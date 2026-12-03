@@ -83,9 +83,12 @@
 
 ### 3.4. Stages（`src/schema/stage.ts`）
 - `grid`：`cols`, `rows`, `blocked_tiles`, `spawn_tiles`, `chief_pos`。
-- `name: LocalizedText`, `description?: LocalizedText`, `time_limit_f`（既定 `2250`＝150 秒）、`chief_enabled`（既定 `true`）、`stage_modifiers`、`enemies`。
+- `name: LocalizedText`, `description?: LocalizedText`, `time_limit_f`（既定 `2250`＝150 秒）、`chief_enabled`（既定 `true`）、`waves?: StageWave[]`、`stage_modifiers`、`enemies`。
+- `StageWave`（任意・マルチ Wave ステージ用）：
+  - `id`（非空一意 ID）、`name?: LocalizedText`、`order`（1 以上の整数、進行順）、`initial_delay_f?`（先頭 Wave の開始オフセット F、既定 `0`）、`timeout_f?: number | null`（当該 Wave 開始から強制的に次 Wave を起動するタイマー上限 F。`null` または未指定は全滅のみ／最終 Wave 扱い）、`next_wave_delay_f?`（全滅またはタイムアウト確定から次 Wave タイマー開始までの遷移遅延 F、既定 `0`）。
 - `EnemyInstance`：
-  - `instance_id`, `name: LocalizedText`, `classification`（`normal | elite | boss | summon`）, `size`（`1x1 | 2x2 | 3x3 | 1x2 | 2x1`）。
+  - `instance_id`, `name: LocalizedText`, `classification`（`normal | elite | boss | summon`）, `size`（`1x1 | 2x2 | 3x3 | 1x2 | 2x1`）, `wave_id?: string`。
+  - **時刻解釈規約（後方互換 100%）**：`wave_id` 未指定時は `appear_f` / `targetable_f` / `path[*].f` / `expose_events[*]` を戦闘開始 `0F` 基準の絶対フレームとして扱う。`wave_id` 指定時は所属 Wave の実開始フレーム（`waveStartF`）からの相対フレームとして解釈し、展開時に `waveStartF` を一律加算する（ただし `clock: 'enemy_active_f'` の露出イベントは解決済み `appearF` 基準とし二重加算を防止）。
   - `stat_grades`（`S+`〜`E` の図鑑評価ランク：刻印条件判定用）。
   - `stats`（`hp / def / mdf` は未解析 `null` 許容）。
   - `spawn`（`pos`, `appear_f`, `targetable_f`）。
@@ -94,7 +97,7 @@
 
 ### 3.5. Rosters & Charts（`src/schema/roster_chart.ts`）
 - `RosterFile`：`id`, `name: LocalizedText`, `description?: LocalizedText`, `entries`（`convict_id`, `level`, `shackle`, `compliance`, `ecb_level`, `skills` 4 要素タプル, `reconstructions`, `crimebrands`, `stat_override`）。
-- `ChartFile`：`id`, `name: LocalizedText`, `description?: LocalizedText`, `stage_id`, `roster_id`, `selected_buffs`, `selected_modules`, `initial_positions`, `lint_config`（`min_global_input_gap_f` 既定 `2`）, `commands`（`id`, `input_f`, `sub_f`, `actor`, `action_id`, `purpose: 'action' | 'reposition' | 'cancel'`, `target_pos`, `target_unit`, `max_seq`, `override_hit_f`, `phase?: LocalizedText`, `depends_on`, `tier: 'core' | 'optimize' | 'frame_perfect'`, `memo?: LocalizedText`）。
+- `ChartFile`：`id`, `name: LocalizedText`, `description?: LocalizedText`, `stage_id`, `roster_id`, `selected_buffs`, `selected_modules`, `initial_positions`, `lint_config`（`min_global_input_gap_f` 既定 `2`）, `enemy_defeats?: Record<string, number>`（敵インスタンス ID → 撃破／退場絶対フレーム）, `wave_clears?: Record<string, number>`（Wave ID → Wave 全滅確定絶対フレームの簡易指定）, `commands`（`id`, `input_f`, `sub_f`, `actor`, `action_id`, `purpose: 'action' | 'reposition' | 'cancel'`, `target_pos`, `target_unit`, `max_seq`, `override_hit_f`, `phase?: LocalizedText`, `depends_on`, `tier: 'core' | 'optimize' | 'frame_perfect'`, `memo?: LocalizedText`）。
 
 ### 3.6. エンジン出力契約（`src/schema/breakdown.ts`）
 - `BucketEntryTrace`：`sourceUnitId`, `sourceType`, `label`, `rawValue`, `status`（`'active' | 'discarded_by_max' | 'inactive_condition'`）, `reason?`, `effectiveGainPct?`, `dependencies?`。
@@ -115,12 +118,14 @@
    - `EnemyInstance.core_spec`：`has_core === true` かつ `initial_state === 'none'` の論理矛盾も即時棄却。
    - `Convict.ecb.action_id`：指定されているにもかかわらず `convict.actions` 内に該当 `id` が存在しない場合は棄却。
    - ステージ盤面境界：`blocked_tiles`, `spawn_tiles`, `chief_pos`, 各敵の `spawn.pos` および `path[*].pos` が `0 <= x < cols`、`0 <= y < rows`（さらに `2x2` / `3x3` / `1x2` / `2x1` 占有フットプリント全体が盤面内）を満たすこと。
+   - `Stage.waves`：`id` および `order` に重複がないこと。また `Stage.enemies[*].wave_id` 指定時は同ステージの `waves[*].id` に実在すること。
 5. **クロスリファレンス整合性チェック**：
    - `Chart.stage_id` がロード済みステージに存在すること。
    - `Chart.roster_id` がロード済み編成に存在すること。
    - `Roster.entries[*].convict_id` および装備 `crimebrands` / `reconstructions` がマスタに存在すること。
    - `Chart.selected_buffs` の各 ID が参照先 `Stage.stage_modifiers[*].id` に実在すること（未定義 ID は即時棄却）。
    - `Chart.selected_modules` の各 ID がマスタ `modules.yaml` に実在すること（未定義 ID は即時棄却）。
+   - `Chart.enemy_defeats` の各キーが参照先 `Stage.enemies[*].instance_id` に、`Chart.wave_clears` の各キーが参照先 `Stage.waves[*].id` に実在すること（未定義キーは即時棄却）。
    - `Chart.initial_positions` の各ユニット ID が編成に含まれ、かつ座標が対象ステージの盤面範囲内であること。
    - `Chart.commands`：
      - コマンド `id` の重複がないこと。

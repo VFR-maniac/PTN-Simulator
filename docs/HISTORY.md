@@ -4,6 +4,27 @@
 
 ---
 
+## v0.9.0 — Wave システム（動的 Wave 開始・全滅湧き早め／タイマー満了移行・理論最速ロス算出・敵撃破退場・3 ペイン Wave 可視化）
+
+- **5 層 Zod スキーマ拡張と安全弁検証（`src/schema/stage.ts`, `src/schema/roster_chart.ts`, `src/safety/safety_guard.ts`）**：
+  - `StageSchema` へオプショナル `waves?: StageWave[]`（`id`, `name?`, `order`, `initial_delay_f?`, `timeout_f?`, `next_wave_delay_f?`）および `EnemyInstanceSchema` へオプショナル `wave_id?: string` を追加。`wave_id` 未指定時は従来の戦闘開始 `0F` 基準絶対フレームとして 100% 後方互換を維持し、`wave_id` 指定時は所属 Wave 実開始フレーム（`waveStartF`）基準の相対フレームとして解釈する規約を確立。
+  - `ChartFileSchema` へ HP 未解析（`stats.hp: null`）でも実戦の撃破退場・湧き早めを検証できるオプショナル `enemy_defeats?: Record<string, number>` および `wave_clears?: Record<string, number>` を追加。
+  - `safety_guard.ts` に `stage.waves` の `id`/`order` 重複、未定義 `wave_id`、未定義 `enemy_defeats` / `wave_clears` キーの日英ローカライズ対応クロスリファレンス検査を追加（無指定時 `'en'` 既定互換維持）。
+- **純粋エンジン Wave 進行解決・敵撃破退場・リント統合（`src/engine/waves.ts`, `timeline.ts`, `state.ts`, `damage_ledger.ts`, `breakdown.ts`, `lint.ts`, `index.ts`）**：
+  - React/DOM 非依存の純粋 TypeScript モジュール `src/engine/waves.ts` を新設し、`resolveStageWaves`・`resolveEnemyAbsoluteTimings`・`getCurrentWaveAt` を実装。全滅による湧き早め（`cleared`）・タイマー満了移行（`timeout`、同値時は `cleared` 優先）・最終／未到達判定・理論最速クリア点に対する単体ロス（`lossF`）および累積ロス（`cumulativeLossF`）・物理的出現前クリア時の安全クランプを決定論的に算出。
+  - タイムライン展開へ `wave_start`（`priority: 4`）および `enemy_defeat`（`priority: 8`）イベントを統合し、未到達 Wave 敵の非出現、`getStateAt` スナップショットへの `waveId` / `defeated` / `defeatedAtF` 追加、撃破退場後のコア／マーク／バフ更新停止、`buildDamageLedger` の撃破済み敵除外、および `evaluateDamageBreakdown` 単体対象ボーナス判定からの撃破済み敵除外を実装。
+  - `lint.ts` へ `TARGET_ALREADY_DEFEATED`（撃破済み敵への着弾警告）および `DEFEAT_BEFORE_APPEAR`（出現前撃破・最終出現前 Wave クリア矛盾警告）を日英 i18n 対応で追加。
+- **3-Wave 実戦検証サンプルデータ追加（`data/stages/black_abyss_waves_sample.yaml`, `data/charts/waves_sample.yaml`）**：
+  - 既存の `black_abyss_yakuzo.yaml` / `yakuzo_sample.yaml` を一切改変せず、`8×5` 盤面・3 Wave 構成（Wave 1 `+5F` 全滅湧き早め → Wave 2 中ボス撃破＆護衛残存タイムアウト移行 → Wave 3 最終ボス 4 コア破壊バースト＆撃破退場）の方式A 日英サンプルを自動バンドル追加。
+- **3 ペイン UI での Wave 可視化＆日英 i18n 完全対応（`src/i18n/locales/{ja,en}.ts`, `src/ui/types.ts`, `view_helpers.ts`, `TimelinePane.tsx`, `TacticalBoard.tsx`, `InspectorPane.tsx`, `styles.css`）**：
+  - 下ペイン 15fps タイムライン最上段へ「Wave 帯レーン」（色分け帯・移行理由アイコン・単体ロス・理論最速クリア点マーカー `◆`・ロス区間斜線ハッチ・クリックジャンプ・カスタムツールチップ）と全トラック貫通の控えめな Wave 境界縦破線、および敵トラックの生存期間バー＆撃破ピン（`✕`）を追加。
+  - 左ペイン 2D 盤面ヘッダへ現在 Wave バッジ（例：`Wave 2 / 3`・累積ロス）を追加し、`defeated === true` の敵を盤面から退場させ、出現中敵のカスタムツールチップへ所属 Wave 名・撃破予定時刻を併記。
+  - 右ペイン `[ログ]` タブ上部へ折りたたみ可能な「Wave 進行＆理論値ロス サマリ」を追加し、`[ログ]` およびかんたんフローに `Wave 開始`・`敵撃破` の専用バッジ付きジャンプ項目を表示。
+- **単体テスト追加・同期（`tests/engine/waves.test.ts`, `tests/safety/safety_guard.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - 既存 71 テストの完全後方互換、3-Wave 理論最速 0 ロス・湧き早め・タイムアウト・撃破遅延連動スライド・敵撃破退場・`DamageLedger` 除外・単体対象ボーナス・新リント 2 種（日英両ロケール）・安全弁 Wave 異常系・バンドル `waves_sample.yaml` 通過・`APP_VERSION` (`0.9.0`) を Vitest でロック（全 15 ファイル・76 テスト合格）。
+
+---
+
 ## v0.8.0 — 多言語対応（i18n）基盤構築（方式A インライン辞書＋UI辞書集約＋`JA / EN` 切替）＆ 依存因果ミニタイムライン視認性改善
 
 - **方式A `LocalizedText` 互換スキーマと純粋 i18n コア（`src/i18n/`, `src/schema/`）**：

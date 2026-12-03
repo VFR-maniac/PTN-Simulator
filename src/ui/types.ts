@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
+import type { WaveAdvanceReason } from '../engine/index.ts';
 import type { ActionSpec, ChartCommand, Tendency } from '../schema/index.ts';
 
 export type TimeDisplayMode = 'remaining' | 'elapsed' | 'frame';
@@ -112,7 +113,14 @@ export interface LogRow {
   abs_f: number;
   sub_f: number;
   priority: number;
-  kind: 'command' | 'hit' | 'core_expose' | 'core_break_start' | 'core_break_end';
+  kind:
+    | 'wave_start'
+    | 'enemy_defeat'
+    | 'command'
+    | 'hit'
+    | 'core_expose'
+    | 'core_break_start'
+    | 'core_break_end';
   actorId: string;
   actorName: string;
   actionId: string;
@@ -218,19 +226,45 @@ export interface PhaseFlowCard {
   isCancel: boolean;
 }
 
+export interface PhaseFlowMilestone {
+  id: string;
+  kind: 'wave_start' | 'enemy_defeat';
+  abs_f: number;
+  sub_f: number;
+  label: string;
+  badge: string;
+  detail?: string;
+}
+
 export interface PhaseFlowGroup {
   phase: string;
   cards: PhaseFlowCard[];
+  milestones?: PhaseFlowMilestone[];
 }
 
 export interface TimelineBand {
   id: string;
-  kind: 'core_expose' | 'core_break' | 'input_lock' | 'cancel_guard' | 'field' | 'buff';
+  kind:
+    | 'wave'
+    | 'enemy_alive'
+    | 'core_expose'
+    | 'core_break'
+    | 'input_lock'
+    | 'cancel_guard'
+    | 'field'
+    | 'buff';
   startF: number;
   endF: number;
   label: string;
   tooltip: string;
   sourceUnitId?: string;
+  waveId?: string;
+  waveOrder?: number;
+  waveAdvanceReason?: WaveAdvanceReason;
+  waveTheoreticalClearF?: number | null;
+  waveEffectiveEndF?: number | null;
+  waveLossF?: number | null;
+  waveCumulativeLossF?: number | null;
 }
 
 export interface TimelinePin {
@@ -249,6 +283,7 @@ export interface TimelinePin {
     | 'move'
     | 'appear'
     | 'targetable'
+    | 'enemy_defeat'
     | 'chief';
   label: string;
   shortLabel?: string;
@@ -277,7 +312,7 @@ export interface PositionedTimelinePin {
 export interface TimelineLane {
   id: string;
   unitId: string;
-  kind: 'damage_summary' | 'enemy' | 'chief' | 'ally';
+  kind: 'wave' | 'damage_summary' | 'enemy' | 'chief' | 'ally';
   label: string;
   sublabel?: string;
   accentColor: string;

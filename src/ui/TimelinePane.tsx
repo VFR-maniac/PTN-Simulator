@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { LintDiagnostic, SimulationTimeline } from '../engine/index.ts';
+import {
+  formatRemainingTime,
+  resolveWaveDisplayName,
+  type LintDiagnostic,
+  type SimulationTimeline,
+} from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
 import {
   clampFrame,
@@ -51,8 +56,10 @@ const MAX_PX_PER_FRAME = 34;
 
 function getBandTooltipAccent(kind: TimelineBand['kind']): TooltipAccent {
   switch (kind) {
+    case 'wave':
     case 'core_break':
       return 'cyan';
+    case 'enemy_alive':
     case 'core_expose':
     case 'cancel_guard':
       return 'amber';
@@ -69,6 +76,7 @@ function getPinTooltipAccent(kind: TimelinePin['kind']): TooltipAccent {
   switch (kind) {
     case 'damage_summary':
     case 'hit_dmg':
+    case 'enemy_defeat':
       return 'dmg';
     case 'hit_core':
     case 'chief':
@@ -307,6 +315,22 @@ export function TimelinePane({
             style={{ left: `${playheadLeftPx}px` }}
           />
 
+          {/* 全トラック貫通 Wave 境界縦破線（startF > 0 の到達済み Wave 開始点） */}
+          {sim.waveResolution.hasExplicitWaves &&
+            sim.waveResolution.waves.map((wave) => {
+              if (wave.startF === null || wave.startF <= 0) {
+                return null;
+              }
+              return (
+                <div
+                  key={`wave-boundary-${wave.id}`}
+                  className="tl-wave-boundary"
+                  style={{ left: `${laneHeaderW + wave.startF * pxPerFrame}px` }}
+                  aria-hidden="true"
+                />
+              );
+            })}
+
           {/* 上部ルーラー（ドラッグスクラブ対応） */}
           <div className="timeline-ruler-row">
             <div className="timeline-lane-header-sticky">
@@ -398,11 +422,16 @@ export function TimelinePane({
             </div>
           </div>
 
-          {/* 縦軸レーン（ダメージ発生サマリ・敵・局長・各味方） */}
+          {/* 縦軸レーン（Wave帯・ダメージ発生サマリ・敵・局長・各味方） */}
           {lanes.map((lane) => {
+            const isWaveLane = lane.kind === 'wave';
             const isDamageSummaryLane = lane.kind === 'damage_summary';
-            const isHighlighted = !isDamageSummaryLane && hoveredSourceUnitId === lane.unitId;
+            const isHighlighted =
+              !isWaveLane && !isDamageSummaryLane && hoveredSourceUnitId === lane.unitId;
             const visibleBands = lane.bands.filter((b) => {
+              if (b.kind === 'wave' || b.kind === 'enemy_alive') {
+                return true;
+              }
               if (resolutionMode === 1) {
                 return b.kind === 'core_expose' || b.kind === 'core_break' || b.kind === 'field';
               }
@@ -413,7 +442,7 @@ export function TimelinePane({
             });
 
             const visiblePins = lane.pins.filter((p) => {
-              if (isDamageSummaryLane) {
+              if (isDamageSummaryLane || p.kind === 'enemy_defeat') {
                 return true;
               }
               if (resolutionMode === 1) {
@@ -558,10 +587,12 @@ export function TimelinePane({
               <div
                 key={lane.id}
                 className={`timeline-lane-row${isHighlighted ? ' is-highlighted' : ''}${
-                  isDamageSummaryLane ? ' lane-damage-summary' : ''
-                }${resolutionMode === 2 ? ' mode-buff' : ''}`}
+                  isWaveLane ? ' lane-wave' : ''
+                }${isDamageSummaryLane ? ' lane-damage-summary' : ''}${
+                  resolutionMode === 2 ? ' mode-buff' : ''
+                }`}
                 onMouseEnter={() => {
-                  if (!isDamageSummaryLane) {
+                  if (!isWaveLane && !isDamageSummaryLane) {
                     onHoverSource(lane.unitId);
                   }
                 }}
@@ -576,7 +607,11 @@ export function TimelinePane({
                     <span
                       className="tl-lane-name"
                       style={{
-                        color: isDamageSummaryLane ? '#fda4af' : undefined,
+                        color: isDamageSummaryLane
+                          ? '#fda4af'
+                          : isWaveLane
+                            ? '#7dd3fc'
+                            : undefined,
                       }}
                       {...tooltip.bind(
                         {
@@ -610,10 +645,34 @@ export function TimelinePane({
                     const width = Math.max(4, (band.endF - band.startF) * pxPerFrame);
                     const minBandLabelW = Math.round(42 * uiScale);
                     const bandTip = normalizeTooltipContent(band.tooltip);
+                    const waveColorClass =
+                      band.kind === 'wave'
+                        ? ` wave-color-${((band.waveOrder ?? 1) - 1) % 3}`
+                        : '';
+                    const theoF = band.waveTheoreticalClearF ?? null;
+                    const effEndF = band.waveEffectiveEndF ?? null;
+                    const theoOffsetPx =
+                      band.kind === 'wave' && theoF !== null
+                        ? Math.max(0, Math.min(width, (theoF - band.startF) * pxPerFrame))
+                        : null;
+                    const lossSpanPx =
+                      band.kind === 'wave' &&
+                      theoF !== null &&
+                      effEndF !== null &&
+                      effEndF > theoF &&
+                      theoOffsetPx !== null
+                        ? Math.max(
+                            0,
+                            Math.min(width - theoOffsetPx, (effEndF - theoF) * pxPerFrame)
+                          )
+                        : 0;
+                    const waveInfo =
+                      band.waveId !== undefined ? sim.waveResolution.waveById[band.waveId] : undefined;
+
                     return (
                       <div
                         key={band.id}
-                        className={`tl-band kind-${band.kind}`}
+                        className={`tl-band kind-${band.kind}${waveColorClass}`}
                         style={{ left: `${left}px`, width: `${width}px` }}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -627,7 +686,56 @@ export function TimelinePane({
                           { stopPropagation: true, includeFocus: false }
                         )}
                       >
-                        {width >= minBandLabelW ? band.label : ''}
+                        {lossSpanPx > 1 && theoOffsetPx !== null && (
+                          <div
+                            className="tl-wave-loss-span"
+                            style={{ left: `${theoOffsetPx}px`, width: `${lossSpanPx}px` }}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="tl-band-text">
+                          {width >= minBandLabelW ? band.label : ''}
+                        </span>
+                        {theoOffsetPx !== null && theoF !== null && (
+                          <button
+                            type="button"
+                            className="tl-wave-theo-marker"
+                            style={{ left: `${theoOffsetPx}px` }}
+                            aria-label={t('timeline.waveMarkerTipTitle', {
+                              name: waveInfo
+                                ? resolveWaveDisplayName(waveInfo, locale)
+                                : band.label,
+                            })}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSeek(theoF, 0);
+                            }}
+                            {...tooltip.bind(
+                              {
+                                title: t('timeline.waveMarkerTipTitle', {
+                                  name: waveInfo
+                                    ? resolveWaveDisplayName(waveInfo, locale)
+                                    : band.label,
+                                }),
+                                badge: `${theoF}F`,
+                                lines: [
+                                  t('timeline.laneTimeLine', {
+                                    time: `${t('header.clockRemPrefix')} ${formatRemainingTime(
+                                      theoF,
+                                      sim.timeLimitF,
+                                      sim.fps
+                                    )} / ${theoF}F`,
+                                  }),
+                                  t('timeline.waveMarkerTipDesc'),
+                                ],
+                                accent: 'emerald',
+                              },
+                              { stopPropagation: true }
+                            )}
+                          >
+                            ◆
+                          </button>
+                        )}
                       </div>
                     );
                   })}
@@ -687,15 +795,17 @@ export function TimelinePane({
                           ? '◆'
                           : pin.kind === 'hit_core'
                             ? '◇'
-                            : pin.kind === 'cancel'
-                              ? '⚡'
-                              : pin.kind === 'chief'
-                                ? '★'
-                                : pin.kind === 'move'
-                                  ? '→'
-                                  : pin.kind === 'command'
-                                    ? '▸'
-                                    : '●';
+                            : pin.kind === 'enemy_defeat'
+                              ? '✕'
+                              : pin.kind === 'cancel'
+                                ? '⚡'
+                                : pin.kind === 'chief'
+                                  ? '★'
+                                  : pin.kind === 'move'
+                                    ? '→'
+                                    : pin.kind === 'command'
+                                      ? '▸'
+                                      : '●';
 
                     const pinTip = normalizeTooltipContent(pin.tooltip);
                     const pinBadge =
@@ -703,11 +813,13 @@ export function TimelinePane({
                         ? 'DMG'
                         : pin.kind === 'hit_core'
                           ? 'CORE'
-                          : pin.kind === 'cancel'
-                            ? 'CANCEL'
-                            : pin.kind === 'chief'
-                              ? t('timeline.pinBadgeChief')
-                              : undefined;
+                          : pin.kind === 'enemy_defeat'
+                            ? t('timeline.pinBadgeDefeat')
+                            : pin.kind === 'cancel'
+                              ? 'CANCEL'
+                              : pin.kind === 'chief'
+                                ? t('timeline.pinBadgeChief')
+                                : undefined;
 
                     return (
                       <button

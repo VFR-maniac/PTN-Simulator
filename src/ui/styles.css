@@ -2077,3 +2077,308 @@ input {
   border-radius: 4px;
   background: rgba(15, 23, 42, 0.55);
 }
+
+/* Wave 進行＆撃破退場 可視化（3ペイン共通・--ui-scale 比例スケーリング） */
+.board-wave-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.14rem 0.55rem;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+  font-weight: 700;
+  background: rgba(56, 189, 248, 0.2);
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  color: #e0f2fe;
+}
+
+.board-wave-badge.is-optimal {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(52, 211, 153, 0.68);
+  color: #d1fae5;
+}
+
+.board-wave-badge.has-loss {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.72);
+  color: #fef3c7;
+}
+
+.board-wave-loss {
+  font-size: 0.84rem;
+  opacity: 0.92;
+}
+
+.badge-wave {
+  background: rgba(56, 189, 248, 0.22);
+  border: 1px solid rgba(56, 189, 248, 0.62);
+  color: #bae6fd;
+}
+
+.badge-wave-optimal {
+  background: rgba(16, 185, 129, 0.22);
+  border: 1px solid rgba(52, 211, 153, 0.65);
+  color: #a7f3d0;
+}
+
+.badge-defeat {
+  background: rgba(244, 63, 94, 0.22);
+  border: 1px solid rgba(251, 113, 133, 0.65);
+  color: #fecdd3;
+}
+
+/* 右ペイン [ログ] 上部: 折りたたみ可能 Wave 進行＆理論値ロス サマリ */
+.wave-summary-card {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0.65rem;
+  border-radius: 6px;
+  background: linear-gradient(135deg, rgba(14, 116, 144, 0.16) 0%, rgba(30, 41, 59, 0.72) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  overflow: hidden;
+}
+
+.wave-summary-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.42rem 0.68rem;
+  background: rgba(15, 23, 42, 0.55);
+  border-bottom: 1px solid rgba(51, 65, 85, 0.55);
+  flex-wrap: wrap;
+}
+
+.wave-summary-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.08rem 0.2rem;
+  border: none;
+  background: transparent;
+  color: #e0f2fe;
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 0.96rem;
+}
+
+.wave-summary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  padding: 0.45rem 0.55rem;
+}
+
+.wave-summary-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  width: 100%;
+  padding: 0.34rem 0.55rem;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: rgba(11, 14, 21, 0.55);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  font-size: 0.92rem;
+  transition: border-color 0.12s, background-color 0.12s;
+}
+
+.wave-summary-row:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.65);
+}
+
+.wave-summary-row.is-current {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: var(--accent-cyan);
+}
+
+.wave-summary-row.is-unreached {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.wave-summary-name {
+  font-weight: 700;
+  color: #e0f2fe;
+}
+
+.wave-summary-metrics {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ログ行・かんたんフロー内の Wave 開始 / 敵撃破スタイル */
+.log-row.is-wave-start {
+  border-left: 3px solid #38bdf8;
+  background: rgba(14, 116, 144, 0.14);
+}
+
+.log-row.is-enemy-defeat {
+  border-left: 3px solid #fb7185;
+  background: rgba(159, 18, 57, 0.12);
+}
+
+.flow-milestone {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.42rem 0.65rem;
+  margin-bottom: 0.42rem;
+  border-radius: 5px;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  background: rgba(14, 116, 144, 0.16);
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+  font-size: 0.94rem;
+}
+
+.flow-milestone.kind-enemy_defeat {
+  border-color: rgba(251, 113, 133, 0.45);
+  background: rgba(159, 18, 57, 0.14);
+}
+
+.flow-milestone:hover {
+  border-color: var(--accent-cyan);
+  filter: brightness(1.12);
+}
+
+.flow-milestone.is-current {
+  box-shadow: 0 0 0 1.5px #fde047;
+}
+
+/* 下ペインタイムライン: Wave 帯レーン・理論最速マーカー・ロス区間・境界縦破線・敵生存バー・撃破ピン */
+.timeline-lane-row.lane-wave {
+  background: rgba(12, 24, 42, 0.72);
+  border-bottom: 1px solid rgba(56, 189, 248, 0.38);
+}
+
+.tl-wave-boundary {
+  position: absolute;
+  top: calc(32px * var(--ui-scale));
+  bottom: 0;
+  width: 0;
+  border-left: 1.5px dashed rgba(56, 189, 248, 0.52);
+  pointer-events: none;
+  z-index: 6;
+}
+
+.tl-band.kind-wave {
+  top: calc(8px * var(--ui-scale));
+  height: calc(44px * var(--ui-scale));
+  border-radius: 5px;
+  padding: 0 0.48rem;
+  font-size: 0.92rem;
+  font-weight: 700;
+  overflow: visible;
+  z-index: 7;
+}
+
+.tl-band.kind-wave.wave-color-0 {
+  background: linear-gradient(90deg, rgba(14, 116, 144, 0.44) 0%, rgba(14, 116, 144, 0.24) 100%);
+  border-color: rgba(56, 189, 248, 0.78);
+  color: #e0f2fe;
+}
+
+.tl-band.kind-wave.wave-color-1 {
+  background: linear-gradient(90deg, rgba(109, 40, 217, 0.42) 0%, rgba(109, 40, 217, 0.22) 100%);
+  border-color: rgba(192, 132, 252, 0.78);
+  color: #f3e8ff;
+}
+
+.tl-band.kind-wave.wave-color-2 {
+  background: linear-gradient(90deg, rgba(4, 120, 87, 0.44) 0%, rgba(4, 120, 87, 0.22) 100%);
+  border-color: rgba(52, 211, 153, 0.78);
+  color: #d1fae5;
+}
+
+.tl-band-text {
+  position: relative;
+  z-index: 2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tl-wave-loss-span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(251, 191, 36, 0.24) 0px,
+    rgba(251, 191, 36, 0.24) 5px,
+    rgba(251, 191, 36, 0.08) 5px,
+    rgba(251, 191, 36, 0.08) 10px
+  );
+  border-left: 1px solid rgba(52, 211, 153, 0.7);
+  border-right: 1px solid rgba(251, 191, 36, 0.7);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.tl-wave-theo-marker {
+  position: absolute;
+  top: calc(-5px * var(--ui-scale));
+  bottom: calc(-5px * var(--ui-scale));
+  width: calc(16px * var(--ui-scale));
+  transform: translateX(-50%);
+  border: none;
+  background: transparent;
+  color: #34d399;
+  font-size: 0.84rem;
+  line-height: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  z-index: 12;
+}
+
+.tl-wave-theo-marker::after {
+  content: '';
+  position: absolute;
+  top: calc(10px * var(--ui-scale));
+  bottom: calc(4px * var(--ui-scale));
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: rgba(52, 211, 153, 0.85);
+}
+
+.tl-wave-theo-marker:hover {
+  color: #fde047;
+  filter: drop-shadow(0 0 4px rgba(52, 211, 153, 0.85));
+}
+
+.tl-band.kind-enemy_alive {
+  top: calc(22px * var(--ui-scale));
+  height: calc(16px * var(--ui-scale));
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px dashed rgba(148, 163, 184, 0.34);
+  border-radius: 3px;
+  z-index: 2;
+}
+
+.tl-pin.kind-enemy_defeat {
+  color: #ffe4e6;
+  background: rgba(159, 18, 57, 0.86);
+  border-color: #fb7185;
+  border-radius: 999px;
+  padding: 0.12rem 0.46rem;
+}
+
+.tl-pin.kind-enemy_defeat.is-compact {
+  padding: 0.12rem 0.3rem;
+}

@@ -6,12 +6,14 @@ import {
   formatElapsedTime,
   formatFrameLabel,
   formatRemainingTime,
+  resolveWaveDisplayName,
   type BattleSnapshot,
   type DamageHitRecord,
   type DamageLedger,
   type LintDiagnostic,
   type SimulationTimeline,
   type TimelineEvent,
+  type WaveAdvanceReason,
 } from '../engine/index.ts';
 import {
   DEFAULT_LOCALE,
@@ -43,6 +45,7 @@ import type {
   LogRow,
   PhaseFlowCard,
   PhaseFlowGroup,
+  PhaseFlowMilestone,
   PositionedBoardPopup,
   PositionedTimelinePin,
   ResolutionMode,
@@ -585,7 +588,60 @@ export function getBoardActorActivitiesAt(
   return result;
 }
 
-// タイムラインからログ行を生成する（コマンド・着弾・コア露出・ブレイク）
+export function formatWaveAdvanceReason(
+  reason: WaveAdvanceReason,
+  locale: Locale = DEFAULT_LOCALE
+): string {
+  switch (reason) {
+    case 'cleared':
+      return translate(locale, 'wave.reason.cleared');
+    case 'timeout':
+      return translate(locale, 'wave.reason.timeout');
+    case 'final':
+      return translate(locale, 'wave.reason.final');
+    case 'unreached':
+      return translate(locale, 'wave.reason.unreached');
+  }
+}
+
+export function getWaveAdvanceReasonIcon(reason: WaveAdvanceReason): string {
+  switch (reason) {
+    case 'cleared':
+      return '⚡';
+    case 'timeout':
+      return '⏱';
+    case 'final':
+      return '★';
+    case 'unreached':
+      return '○';
+  }
+}
+
+export function formatWaveLossLabel(
+  lossF: number | null,
+  locale: Locale = DEFAULT_LOCALE
+): string {
+  if (lossF === null) {
+    return '—';
+  }
+  return lossF === 0
+    ? translate(locale, 'wave.lossOptimal')
+    : translate(locale, 'wave.lossDelta', { lossF });
+}
+
+export function formatWaveCumulativeLossLabel(
+  cumulativeLossF: number | null,
+  locale: Locale = DEFAULT_LOCALE
+): string {
+  if (cumulativeLossF === null) {
+    return '—';
+  }
+  return cumulativeLossF === 0
+    ? translate(locale, 'wave.cumLossOptimal')
+    : translate(locale, 'wave.cumLossLabel', { lossF: cumulativeLossF });
+}
+
+// タイムラインからログ行を生成する（Wave開始・敵撃破・コマンド・着弾・コア露出・ブレイク）
 export function buildLogRows(
   sim: SimulationTimeline,
   ledger?: DamageLedger,
@@ -604,6 +660,64 @@ export function buildLogRows(
   }
 
   for (const ev of sim.events) {
+    if (ev.kind === 'wave_start') {
+      const waveName = resolveWaveDisplayName(
+        { order: ev.waveOrder, name: ev.waveName },
+        locale
+      );
+      const reasonText = ev.advanceReasonFromPrev
+        ? formatWaveAdvanceReason(ev.advanceReasonFromPrev, locale)
+        : translate(locale, 'wave.defaultName', { order: ev.waveOrder });
+      const cumLossText = formatWaveCumulativeLossLabel(ev.cumulativeLossF, locale);
+      rows.push({
+        id: ev.id,
+        abs_f: ev.abs_f,
+        sub_f: ev.sub_f,
+        priority: ev.priority,
+        kind: 'wave_start',
+        actorId: 'stage',
+        actorName: translate(locale, 'actor.stage'),
+        actionId: `wave_start:${ev.waveId}`,
+        actionLabel: translate(locale, 'inspector.logWaveStartAction', { name: waveName }),
+        targetLabel: '—',
+        memo: ev.advanceReasonFromPrev
+          ? translate(locale, 'inspector.logWaveStartMemo', {
+              reason: reasonText,
+              cumLoss: cumLossText,
+            })
+          : undefined,
+        isMove: false,
+        isCancel: false,
+        detailBadge: translate(locale, 'inspector.logWaveStartBadge'),
+      });
+      continue;
+    }
+
+    if (ev.kind === 'enemy_defeat') {
+      const enemy = sim.stage.enemies.find((e) => e.instance_id === ev.enemyId);
+      const enemyName = resolveLocalizedText(enemy?.name, locale, undefined, ev.enemyId);
+      const waveInfo = ev.waveId ? sim.waveResolution.waveById[ev.waveId] : undefined;
+      const waveLabel =
+        waveInfo && !waveInfo.isImplicit ? resolveWaveDisplayName(waveInfo, locale) : undefined;
+      rows.push({
+        id: ev.id,
+        abs_f: ev.abs_f,
+        sub_f: ev.sub_f,
+        priority: ev.priority,
+        kind: 'enemy_defeat',
+        actorId: ev.enemyId,
+        actorName: enemyName,
+        actionId: 'enemy_defeat',
+        actionLabel: translate(locale, 'inspector.logEnemyDefeatAction'),
+        targetLabel: enemyName,
+        memo: waveLabel ? translate(locale, 'board.enemyWaveLine', { wave: waveLabel }) : undefined,
+        isMove: false,
+        isCancel: false,
+        detailBadge: translate(locale, 'inspector.logEnemyDefeatBadge'),
+      });
+      continue;
+    }
+
     if (ev.kind === 'command_input') {
       const cmd = ev.command;
       const isMove = cmd.action_id === 'move';
@@ -901,10 +1015,77 @@ export function buildPhaseFlowGroups(
     groupMap.set(phase, list);
   });
 
-  return Array.from(groupMap.entries()).map(([phase, cards]) => ({
+  const groups: PhaseFlowGroup[] = Array.from(groupMap.entries()).map(([phase, cards]) => ({
     phase,
     cards,
   }));
+
+  // Wave 開始・敵撃破のマイルストーンを各フェーズの時系列位置へ紐付ける（既存無定義ステージでは一切追加しない）
+  const milestones: PhaseFlowMilestone[] = [];
+  for (const ev of sim.events) {
+    if (ev.kind === 'wave_start') {
+      const waveName = resolveWaveDisplayName(
+        { order: ev.waveOrder, name: ev.waveName },
+        locale
+      );
+      const reasonText = ev.advanceReasonFromPrev
+        ? formatWaveAdvanceReason(ev.advanceReasonFromPrev, locale)
+        : undefined;
+      const cumLossText = formatWaveCumulativeLossLabel(ev.cumulativeLossF, locale);
+      milestones.push({
+        id: ev.id,
+        kind: 'wave_start',
+        abs_f: ev.abs_f,
+        sub_f: ev.sub_f,
+        label: translate(locale, 'inspector.logWaveStartAction', { name: waveName }),
+        badge: translate(locale, 'inspector.logWaveStartBadge'),
+        detail: reasonText
+          ? translate(locale, 'inspector.logWaveStartMemo', {
+              reason: reasonText,
+              cumLoss: cumLossText,
+            })
+          : undefined,
+      });
+    } else if (ev.kind === 'enemy_defeat') {
+      const enemy = sim.stage.enemies.find((e) => e.instance_id === ev.enemyId);
+      const enemyName = resolveLocalizedText(enemy?.name, locale, undefined, ev.enemyId);
+      const waveInfo = ev.waveId ? sim.waveResolution.waveById[ev.waveId] : undefined;
+      const waveLabel =
+        waveInfo && !waveInfo.isImplicit ? resolveWaveDisplayName(waveInfo, locale) : undefined;
+      milestones.push({
+        id: ev.id,
+        kind: 'enemy_defeat',
+        abs_f: ev.abs_f,
+        sub_f: ev.sub_f,
+        label: `${enemyName} — ${translate(locale, 'inspector.logEnemyDefeatAction')}`,
+        badge: translate(locale, 'inspector.logEnemyDefeatBadge'),
+        detail: waveLabel ? translate(locale, 'board.enemyWaveLine', { wave: waveLabel }) : undefined,
+      });
+    }
+  }
+
+  if (milestones.length > 0 && groups.length > 0) {
+    for (const ms of milestones) {
+      let targetIdx = groups.length - 1;
+      for (let gIdx = 0; gIdx < groups.length; gIdx += 1) {
+        const nextGroup = groups[gIdx + 1];
+        const nextStartF = nextGroup?.cards[0]?.command.input_f;
+        if (nextStartF === undefined || ms.abs_f < nextStartF) {
+          targetIdx = gIdx;
+          break;
+        }
+      }
+      const targetGroup = groups[targetIdx];
+      if (targetGroup) {
+        if (!targetGroup.milestones) {
+          targetGroup.milestones = [];
+        }
+        targetGroup.milestones.push(ms);
+      }
+    }
+  }
+
+  return groups;
 }
 
 // タイムラインの各トラック（ダメージサマリ・敵・局長・各味方）の帯・ピンを構築する
@@ -928,6 +1109,87 @@ export function buildTimelineLanes(
       list.push(hit);
       hitsByEventId.set(hit.eventId, list);
     }
+  }
+
+  // -1. Wave 帯レーン（マルチ Wave ステージ定義あり時のみ最上段へ配置し、既存ステージの後方互換を維持）
+  if (sim.waveResolution.hasExplicitWaves) {
+    const waveBands: TimelineBand[] = [];
+    for (const wave of sim.waveResolution.waves) {
+      if (wave.startF === null) {
+        continue;
+      }
+      const waveName = resolveWaveDisplayName(wave, locale);
+      const reasonIcon = getWaveAdvanceReasonIcon(wave.advanceReason);
+      const reasonLabel = formatWaveAdvanceReason(wave.advanceReason, locale);
+      const lossLabel = formatWaveLossLabel(wave.lossF, locale);
+      const cumLossLabel = formatWaveCumulativeLossLabel(wave.cumulativeLossF, locale);
+      const rawEndF = wave.nextWaveStartF ?? wave.effectiveEndF ?? maxFrame;
+      const endF = Math.min(maxFrame, Math.max(wave.startF + 1, rawEndF));
+      const bandLabel =
+        wave.lossF !== null
+          ? `${waveName} ${reasonIcon} ${lossLabel}`
+          : `${waveName} ${reasonIcon}`;
+
+      const tipLines: string[] = [
+        `${waveName} (${wave.order} / ${sim.waveResolution.waves.length})`,
+        translate(locale, 'timeline.waveTipStart', { time: fmtTipTime(wave.startF) }),
+      ];
+      if (wave.theoreticalEarliestClearF !== null) {
+        tipLines.push(
+          translate(locale, 'timeline.waveTipTheoretical', {
+            time: fmtTipTime(wave.theoreticalEarliestClearF),
+          })
+        );
+      }
+      if (wave.effectiveEndF !== null) {
+        tipLines.push(
+          translate(locale, 'timeline.waveTipActual', { time: fmtTipTime(wave.effectiveEndF) })
+        );
+      } else {
+        tipLines.push(translate(locale, 'timeline.waveTipActualNone'));
+      }
+      tipLines.push(
+        translate(locale, 'timeline.waveTipReason', { reason: `${reasonIcon} ${reasonLabel}` }),
+        translate(locale, 'timeline.waveTipLoss', { loss: lossLabel }),
+        translate(locale, 'timeline.waveTipCumLoss', { cumLoss: cumLossLabel }),
+        translate(locale, 'timeline.waveTipClick')
+      );
+
+      waveBands.push({
+        id: `wave_band_${wave.id}`,
+        kind: 'wave',
+        startF: wave.startF,
+        endF,
+        label: bandLabel,
+        tooltip: tipLines.join('\n'),
+        waveId: wave.id,
+        waveOrder: wave.order,
+        waveAdvanceReason: wave.advanceReason,
+        waveTheoreticalClearF: wave.theoreticalEarliestClearF,
+        waveEffectiveEndF: wave.effectiveEndF,
+        waveLossF: wave.lossF,
+        waveCumulativeLossF: wave.cumulativeLossF,
+      });
+    }
+
+    lanes.push({
+      id: 'lane_waves',
+      unitId: '__waves__',
+      kind: 'wave',
+      label: translate(locale, 'timeline.laneWaveTitle'),
+      sublabel:
+        sim.waveResolution.totalLossF > 0
+          ? translate(locale, 'timeline.laneWaveSub', {
+              count: sim.waveResolution.waves.length,
+              lossF: sim.waveResolution.totalLossF,
+            })
+          : translate(locale, 'timeline.laneWaveSubOptimal', {
+              count: sim.waveResolution.waves.length,
+            }),
+      accentColor: '#38bdf8',
+      bands: waveBands,
+      pins: [],
+    });
   }
 
   // 0. ダメージ発生（DMG）サマリレーン（最上段に固定配置し、着弾Fと倍率を一望できるようにする）
@@ -1026,133 +1288,238 @@ export function buildTimelineLanes(
     });
   }
 
-  // 1. 敵レーン（コア露出帯・ブレイク帯・出現／索敵ピン）
-  for (const enemy of sim.stage.enemies) {
+  // 1. 敵レーン（生存期間バー・コア露出帯・ブレイク帯・出現／索敵／撃破ピン）
+  for (const resolvedEnemy of sim.waveResolution.enemies) {
+    const enemy = resolvedEnemy.enemy;
     const enemyName = resolveLocalizedText(enemy.name, locale, undefined, enemy.instance_id);
     const bands: TimelineBand[] = [];
     const pins: TimelinePin[] = [];
+    const waveInfo =
+      resolvedEnemy.waveId !== undefined
+        ? sim.waveResolution.waveById[resolvedEnemy.waveId]
+        : undefined;
+    const waveTag =
+      waveInfo && !waveInfo.isImplicit ? `W${waveInfo.order}` : undefined;
 
-    pins.push({
-      id: `appear_${enemy.instance_id}`,
-      abs_f: enemy.spawn.appear_f,
-      sub_f: 0,
-      kind: 'appear',
-      label: translate(locale, 'timeline.laneAppear'),
-      tooltip: [
-        translate(locale, 'timeline.laneAppearTip', { name: enemyName }),
-        translate(locale, 'timeline.laneTimeLine', { time: fmtTipTime(enemy.spawn.appear_f) }),
-      ].join('\n'),
-      sourceUnitId: enemy.instance_id,
-    });
-    if (enemy.spawn.targetable_f !== enemy.spawn.appear_f) {
+    if (resolvedEnemy.reachable) {
+      const aliveEndF =
+        resolvedEnemy.defeatedF !== null
+          ? Math.min(maxFrame, Math.max(resolvedEnemy.appearF, resolvedEnemy.defeatedF))
+          : maxFrame;
+
+      if (aliveEndF > resolvedEnemy.appearF) {
+        bands.push({
+          id: `alive_${enemy.instance_id}`,
+          kind: 'enemy_alive',
+          startF: resolvedEnemy.appearF,
+          endF: aliveEndF,
+          label: '',
+          tooltip: [
+            translate(locale, 'timeline.laneEnemyAliveTip', { name: enemyName }),
+            resolvedEnemy.defeatedF !== null
+              ? translate(locale, 'timeline.lanePeriod', {
+                  start: fmtTipTime(resolvedEnemy.appearF),
+                  end: fmtTipTime(resolvedEnemy.defeatedF),
+                })
+              : translate(locale, 'timeline.laneStartToEnd', {
+                  start: fmtTipTime(resolvedEnemy.appearF),
+                }),
+            translate(locale, 'timeline.laneDuration', {
+              frames: Math.max(0, aliveEndF - resolvedEnemy.appearF),
+            }),
+          ].join('\n'),
+          sourceUnitId: enemy.instance_id,
+        });
+      }
+
       pins.push({
-        id: `targetable_${enemy.instance_id}`,
-        abs_f: enemy.spawn.targetable_f,
+        id: `appear_${enemy.instance_id}`,
+        abs_f: resolvedEnemy.appearF,
         sub_f: 0,
-        kind: 'targetable',
-        label: translate(locale, 'timeline.laneTargetable'),
+        kind: 'appear',
+        label: translate(locale, 'timeline.laneAppear'),
         tooltip: [
-          translate(locale, 'timeline.laneTargetableTip', { name: enemyName }),
-          translate(locale, 'timeline.laneTimeLine', { time: fmtTipTime(enemy.spawn.targetable_f) }),
+          translate(locale, 'timeline.laneAppearTip', { name: enemyName }),
+          translate(locale, 'timeline.laneTimeLine', { time: fmtTipTime(resolvedEnemy.appearF) }),
         ].join('\n'),
         sourceUnitId: enemy.instance_id,
       });
-    }
+      if (resolvedEnemy.targetableF !== resolvedEnemy.appearF) {
+        pins.push({
+          id: `targetable_${enemy.instance_id}`,
+          abs_f: resolvedEnemy.targetableF,
+          sub_f: 0,
+          kind: 'targetable',
+          label: translate(locale, 'timeline.laneTargetable'),
+          tooltip: [
+            translate(locale, 'timeline.laneTargetableTip', { name: enemyName }),
+            translate(locale, 'timeline.laneTimeLine', {
+              time: fmtTipTime(resolvedEnemy.targetableF),
+            }),
+          ].join('\n'),
+          sourceUnitId: enemy.instance_id,
+        });
+      }
 
-    let currentExposeStart: number | null =
-      enemy.core_spec.initial_state === 'exposed' ? enemy.spawn.appear_f : null;
-    let currentExposeCount = enemy.core_spec.initial_cores;
-    let currentBreakStart: number | null = null;
+      if (resolvedEnemy.defeatedF !== null) {
+        pins.push({
+          id: `defeat_${enemy.instance_id}`,
+          abs_f: resolvedEnemy.defeatedF,
+          sub_f: 0,
+          kind: 'enemy_defeat',
+          label: translate(locale, 'timeline.laneEnemyDefeatLabel'),
+          tooltip: [
+            translate(locale, 'timeline.laneEnemyDefeatTip', { name: enemyName }),
+            translate(locale, 'timeline.laneTimeLine', { time: fmtTipTime(resolvedEnemy.defeatedF) }),
+          ].join('\n'),
+          sourceUnitId: enemy.instance_id,
+        });
+      }
 
-    for (const ev of sim.events) {
-      if (ev.kind === 'core_expose' && ev.enemyId === enemy.instance_id) {
-        currentExposeStart = ev.abs_f;
-        currentExposeCount = ev.count;
-      } else if (ev.kind === 'core_break_start' && ev.enemyId === enemy.instance_id) {
-        if (currentExposeStart !== null) {
-          bands.push({
-            id: `expose_${enemy.instance_id}_${currentExposeStart}`,
-            kind: 'core_expose',
-            startF: currentExposeStart,
-            endF: ev.abs_f,
-            label: translate(locale, 'timeline.laneExposeLabel', { count: currentExposeCount }),
-            tooltip: [
-              translate(locale, 'timeline.laneExposeTip', {
-                name: enemyName,
-                count: currentExposeCount,
-              }),
-              translate(locale, 'timeline.lanePeriod', {
-                start: fmtTipTime(currentExposeStart),
-                end: fmtTipTime(ev.abs_f),
-              }),
-              translate(locale, 'timeline.laneDuration', { frames: ev.abs_f - currentExposeStart }),
-            ].join('\n'),
-            sourceUnitId: enemy.instance_id,
-          });
+      let currentExposeStart: number | null =
+        enemy.core_spec.initial_state === 'exposed' ? resolvedEnemy.appearF : null;
+      let currentExposeCount = enemy.core_spec.initial_cores;
+      let currentBreakStart: number | null = null;
+
+      for (const ev of sim.events) {
+        if (ev.kind === 'enemy_defeat' && ev.enemyId === enemy.instance_id) {
+          if (currentExposeStart !== null && ev.abs_f > currentExposeStart) {
+            bands.push({
+              id: `expose_${enemy.instance_id}_${currentExposeStart}`,
+              kind: 'core_expose',
+              startF: currentExposeStart,
+              endF: ev.abs_f,
+              label: translate(locale, 'timeline.laneExposeLabel', { count: currentExposeCount }),
+              tooltip: [
+                translate(locale, 'timeline.laneExposeTip', {
+                  name: enemyName,
+                  count: currentExposeCount,
+                }),
+                translate(locale, 'timeline.lanePeriod', {
+                  start: fmtTipTime(currentExposeStart),
+                  end: fmtTipTime(ev.abs_f),
+                }),
+                translate(locale, 'timeline.laneDuration', { frames: ev.abs_f - currentExposeStart }),
+              ].join('\n'),
+              sourceUnitId: enemy.instance_id,
+            });
+          }
+          if (currentBreakStart !== null && ev.abs_f > currentBreakStart) {
+            bands.push({
+              id: `break_${enemy.instance_id}_${currentBreakStart}`,
+              kind: 'core_break',
+              startF: currentBreakStart,
+              endF: ev.abs_f,
+              label: 'BREAK ×1.5',
+              tooltip: [
+                translate(locale, 'timeline.laneBreakTip', { name: enemyName }),
+                translate(locale, 'timeline.lanePeriod', {
+                  start: fmtTipTime(currentBreakStart),
+                  end: fmtTipTime(ev.abs_f),
+                }),
+                translate(locale, 'timeline.laneDuration', { frames: ev.abs_f - currentBreakStart }),
+              ].join('\n'),
+              sourceUnitId: enemy.instance_id,
+            });
+          }
           currentExposeStart = null;
-        }
-        currentBreakStart = ev.abs_f;
-      } else if (ev.kind === 'core_break_end' && ev.enemyId === enemy.instance_id) {
-        if (currentBreakStart !== null) {
-          bands.push({
-            id: `break_${enemy.instance_id}_${currentBreakStart}`,
-            kind: 'core_break',
-            startF: currentBreakStart,
-            endF: ev.abs_f,
-            label: 'BREAK ×1.5',
-            tooltip: [
-              translate(locale, 'timeline.laneBreakTip', { name: enemyName }),
-              translate(locale, 'timeline.lanePeriod', {
-                start: fmtTipTime(currentBreakStart),
-                end: fmtTipTime(ev.abs_f),
-              }),
-              translate(locale, 'timeline.laneDuration', { frames: ev.abs_f - currentBreakStart }),
-            ].join('\n'),
-            sourceUnitId: enemy.instance_id,
-          });
           currentBreakStart = null;
+        } else if (ev.kind === 'core_expose' && ev.enemyId === enemy.instance_id) {
+          currentExposeStart = ev.abs_f;
+          currentExposeCount = ev.count;
+        } else if (ev.kind === 'core_break_start' && ev.enemyId === enemy.instance_id) {
+          if (currentExposeStart !== null) {
+            bands.push({
+              id: `expose_${enemy.instance_id}_${currentExposeStart}`,
+              kind: 'core_expose',
+              startF: currentExposeStart,
+              endF: ev.abs_f,
+              label: translate(locale, 'timeline.laneExposeLabel', { count: currentExposeCount }),
+              tooltip: [
+                translate(locale, 'timeline.laneExposeTip', {
+                  name: enemyName,
+                  count: currentExposeCount,
+                }),
+                translate(locale, 'timeline.lanePeriod', {
+                  start: fmtTipTime(currentExposeStart),
+                  end: fmtTipTime(ev.abs_f),
+                }),
+                translate(locale, 'timeline.laneDuration', { frames: ev.abs_f - currentExposeStart }),
+              ].join('\n'),
+              sourceUnitId: enemy.instance_id,
+            });
+            currentExposeStart = null;
+          }
+          currentBreakStart = ev.abs_f;
+        } else if (ev.kind === 'core_break_end' && ev.enemyId === enemy.instance_id) {
+          if (currentBreakStart !== null) {
+            bands.push({
+              id: `break_${enemy.instance_id}_${currentBreakStart}`,
+              kind: 'core_break',
+              startF: currentBreakStart,
+              endF: ev.abs_f,
+              label: 'BREAK ×1.5',
+              tooltip: [
+                translate(locale, 'timeline.laneBreakTip', { name: enemyName }),
+                translate(locale, 'timeline.lanePeriod', {
+                  start: fmtTipTime(currentBreakStart),
+                  end: fmtTipTime(ev.abs_f),
+                }),
+                translate(locale, 'timeline.laneDuration', { frames: ev.abs_f - currentBreakStart }),
+              ].join('\n'),
+              sourceUnitId: enemy.instance_id,
+            });
+            currentBreakStart = null;
+          }
         }
+      }
+
+      if (currentExposeStart !== null) {
+        bands.push({
+          id: `expose_${enemy.instance_id}_${currentExposeStart}`,
+          kind: 'core_expose',
+          startF: currentExposeStart,
+          endF: aliveEndF,
+          label: translate(locale, 'timeline.laneExposeLabel', { count: currentExposeCount }),
+          tooltip: [
+            translate(locale, 'timeline.laneExposeTip', {
+              name: enemyName,
+              count: currentExposeCount,
+            }),
+            translate(locale, 'timeline.laneStartToEnd', { start: fmtTipTime(currentExposeStart) }),
+          ].join('\n'),
+          sourceUnitId: enemy.instance_id,
+        });
+      }
+      if (currentBreakStart !== null) {
+        bands.push({
+          id: `break_${enemy.instance_id}_${currentBreakStart}`,
+          kind: 'core_break',
+          startF: currentBreakStart,
+          endF: aliveEndF,
+          label: 'BREAK ×1.5',
+          tooltip: [
+            translate(locale, 'timeline.laneBreakTip', { name: enemyName }),
+            translate(locale, 'timeline.laneStartToEnd', { start: fmtTipTime(currentBreakStart) }),
+          ].join('\n'),
+          sourceUnitId: enemy.instance_id,
+        });
       }
     }
 
-    if (currentExposeStart !== null) {
-      bands.push({
-        id: `expose_${enemy.instance_id}_${currentExposeStart}`,
-        kind: 'core_expose',
-        startF: currentExposeStart,
-        endF: maxFrame,
-        label: translate(locale, 'timeline.laneExposeLabel', { count: currentExposeCount }),
-        tooltip: [
-          translate(locale, 'timeline.laneExposeTip', {
-            name: enemyName,
-            count: currentExposeCount,
-          }),
-          translate(locale, 'timeline.laneStartToEnd', { start: fmtTipTime(currentExposeStart) }),
-        ].join('\n'),
-        sourceUnitId: enemy.instance_id,
-      });
-    }
-    if (currentBreakStart !== null) {
-      bands.push({
-        id: `break_${enemy.instance_id}_${currentBreakStart}`,
-        kind: 'core_break',
-        startF: currentBreakStart,
-        endF: maxFrame,
-        label: 'BREAK ×1.5',
-        tooltip: [
-          translate(locale, 'timeline.laneBreakTip', { name: enemyName }),
-          translate(locale, 'timeline.laneStartToEnd', { start: fmtTipTime(currentBreakStart) }),
-        ].join('\n'),
-        sourceUnitId: enemy.instance_id,
-      });
-    }
+    const baseSub = enemy.classification === 'boss' ? `BOSS ${enemy.size}` : enemy.size;
+    const subParts = [
+      waveTag,
+      baseSub,
+      !resolvedEnemy.reachable ? translate(locale, 'timeline.laneEnemyUnreached') : undefined,
+    ].filter(Boolean);
 
     lanes.push({
       id: `lane_enemy_${enemy.instance_id}`,
       unitId: enemy.instance_id,
       kind: 'enemy',
       label: enemyName,
-      sublabel: enemy.classification === 'boss' ? `BOSS ${enemy.size}` : enemy.size,
+      sublabel: subParts.join(' · '),
       accentColor: enemy.classification === 'boss' ? '#f43f5e' : '#fb923c',
       bands,
       pins,
@@ -1579,8 +1946,8 @@ export function layoutTimelinePins(
     } else if (pin.kind === 'command' || pin.kind === 'cancel' || pin.kind === 'chief') {
       wantLabel = pxPerFrame >= 3.0 * Math.sqrt(safeScale);
       candidateText = pxPerFrame >= 9.2 * safeScale ? pin.label : (pin.shortLabel ?? pin.label);
-    } else if (pin.kind === 'appear' || pin.kind === 'targetable') {
-      wantLabel = pxPerFrame >= 4.0 * Math.sqrt(safeScale);
+    } else if (pin.kind === 'appear' || pin.kind === 'targetable' || pin.kind === 'enemy_defeat') {
+      wantLabel = pxPerFrame >= (pin.kind === 'enemy_defeat' ? 3.0 : 4.0) * Math.sqrt(safeScale);
       candidateText = pin.label;
     }
 

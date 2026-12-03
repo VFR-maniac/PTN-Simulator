@@ -1,10 +1,13 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import type {
-  BattleSnapshot,
-  EnemyDamageSummary,
-  LintDiagnostic,
-  SimulationTimeline,
+import { useState } from 'react';
+import {
+  getCurrentWaveAt,
+  resolveWaveDisplayName,
+  type BattleSnapshot,
+  type EnemyDamageSummary,
+  type LintDiagnostic,
+  type SimulationTimeline,
 } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
 import type { DamageBreakdown } from '../schema/index.ts';
@@ -17,7 +20,9 @@ import type {
   EvalMomentMode,
   InspectorTab,
   LogRow,
+  PhaseFlowCard,
   PhaseFlowGroup,
+  PhaseFlowMilestone,
   ResolutionMode,
   TimeDisplayMode,
   UiScale,
@@ -25,7 +30,11 @@ import type {
 import {
   countLintBySeverity,
   formatCompactCausalTime,
+  formatWaveAdvanceReason,
+  formatWaveCumulativeLossLabel,
+  formatWaveLossLabel,
   getTendencyColor,
+  getWaveAdvanceReasonIcon,
 } from './view_helpers.ts';
 
 export interface InspectorPaneProps {
@@ -108,6 +117,10 @@ export function InspectorPane({
 }: InspectorPaneProps) {
   const tooltip = useTooltip();
   const { locale, t, resolveText } = useLocale();
+  const [waveSummaryOpen, setWaveSummaryOpen] = useState<boolean>(true);
+  const currentWave = sim.waveResolution.hasExplicitWaves
+    ? getCurrentWaveAt(sim.waveResolution, absF)
+    : null;
   const lintCounts = countLintBySeverity(diagnostics);
   const lintBadgeClass =
     lintCounts.error > 0
@@ -162,9 +175,120 @@ export function InspectorPane({
       </div>
 
       <div className="inspector-body">
-        {/* [ログ] タブ: 解像度1は phase 別手順カード、解像度2/3は時刻・アクター・アクション一覧 */}
+        {/* [ログ] タブ: マルチ Wave サマリ ＋ 解像度1は phase 別手順カード、解像度2/3は時刻・アクター・アクション一覧 */}
         {activeTab === 'log' && (
           <>
+            {sim.waveResolution.hasExplicitWaves && (
+              <div className="wave-summary-card">
+                <div className="wave-summary-header">
+                  <button
+                    type="button"
+                    className="wave-summary-toggle"
+                    aria-expanded={waveSummaryOpen}
+                    onClick={() => setWaveSummaryOpen((prev) => !prev)}
+                  >
+                    <span>{waveSummaryOpen ? '▾' : '▸'}</span>
+                    <strong>{t('inspector.waveSummaryTitle')}</strong>
+                  </button>
+                  <span
+                    className={`badge ${
+                      sim.waveResolution.totalLossF > 0 ? 'badge-warning' : 'badge-wave-optimal'
+                    }`}
+                  >
+                    {sim.waveResolution.totalLossF > 0
+                      ? t('inspector.waveSummaryTotalLoss', {
+                          lossF: sim.waveResolution.totalLossF,
+                        })
+                      : t('inspector.waveSummaryOptimal')}
+                  </span>
+                </div>
+
+                {waveSummaryOpen && (
+                  <div className="wave-summary-list">
+                    {sim.waveResolution.waves.map((wave) => {
+                      const isCurrentWave = currentWave?.id === wave.id;
+                      const waveName = resolveWaveDisplayName(wave, locale);
+                      const reasonIcon = getWaveAdvanceReasonIcon(wave.advanceReason);
+                      const reasonLabel = formatWaveAdvanceReason(wave.advanceReason, locale);
+                      const lossText = formatWaveLossLabel(wave.lossF, locale);
+                      const cumText = formatWaveCumulativeLossLabel(wave.cumulativeLossF, locale);
+                      const startText =
+                        wave.startF !== null
+                          ? t('inspector.waveSummaryStart', {
+                              time: formatShortTime(
+                                wave.startF,
+                                0,
+                                sim.timeLimitF,
+                                sim.fps,
+                                timeDisplayMode,
+                                locale
+                              ),
+                            })
+                          : t('inspector.waveSummaryUnreached');
+
+                      return (
+                        <button
+                          key={wave.id}
+                          type="button"
+                          disabled={wave.startF === null}
+                          className={`wave-summary-row${isCurrentWave ? ' is-current' : ''}${
+                            wave.startF === null ? ' is-unreached' : ''
+                          }`}
+                          onClick={() => {
+                            if (wave.startF !== null) {
+                              onSeek(wave.startF, 0);
+                            }
+                          }}
+                          {...tooltip.bind(
+                            {
+                              title: waveName,
+                              badge: `${reasonIcon} ${reasonLabel}`,
+                              lines: [
+                                startText,
+                                `${t('inspector.waveSummaryLoss', { loss: lossText })} / ${t(
+                                  'inspector.waveSummaryCum',
+                                  { cum: cumText }
+                                )}`,
+                                ...(wave.startF !== null
+                                  ? [t('inspector.waveSummaryClickHint')]
+                                  : []),
+                              ],
+                              accent:
+                                wave.advanceReason === 'timeout'
+                                  ? 'amber'
+                                  : wave.advanceReason === 'cleared'
+                                    ? 'emerald'
+                                    : 'cyan',
+                            },
+                            { stopPropagation: true, includeFocus: false }
+                          )}
+                        >
+                          <span className="wave-summary-name">{waveName}</span>
+                          <span className="log-time">{startText}</span>
+                          <span
+                            className={`badge ${
+                              wave.advanceReason === 'cleared'
+                                ? 'badge-wave-optimal'
+                                : wave.advanceReason === 'timeout'
+                                  ? 'badge-warning'
+                                  : wave.advanceReason === 'final'
+                                    ? 'badge-wave'
+                                    : 'badge-muted'
+                            }`}
+                          >
+                            {reasonIcon} {reasonLabel}
+                          </span>
+                          <span className="wave-summary-metrics">
+                            {t('inspector.waveSummaryLoss', { loss: lossText })} · {cumText}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             {resolutionMode === 1 ? (
               <div>
                 <div className="pane-subtitle" style={{ marginBottom: '8px' }}>
@@ -173,7 +297,32 @@ export function InspectorPane({
                 {phaseFlowGroups.length === 0 ? (
                   <div className="pane-subtitle">{t('inspector.flowEmpty')}</div>
                 ) : (
-                  phaseFlowGroups.map((group) => (
+                  phaseFlowGroups.map((group) => {
+                    type FlowEntry =
+                      | { kind: 'card'; abs_f: number; sub_f: number; order: number; card: PhaseFlowCard }
+                      | { kind: 'milestone'; abs_f: number; sub_f: number; order: number; ms: PhaseFlowMilestone };
+                    const entries: FlowEntry[] = [
+                      ...(group.milestones ?? []).map((ms, idx) => ({
+                        kind: 'milestone' as const,
+                        abs_f: ms.abs_f,
+                        sub_f: ms.sub_f,
+                        order: ms.kind === 'wave_start' ? -1000 + idx : 1000 + idx,
+                        ms,
+                      })),
+                      ...group.cards.map((card, idx) => ({
+                        kind: 'card' as const,
+                        abs_f: card.command.input_f,
+                        sub_f: card.command.sub_f,
+                        order: idx,
+                        card,
+                      })),
+                    ].sort((a, b) => {
+                      if (a.abs_f !== b.abs_f) return a.abs_f - b.abs_f;
+                      if (a.sub_f !== b.sub_f) return a.sub_f - b.sub_f;
+                      return a.order - b.order;
+                    });
+
+                    return (
                     <div key={group.phase} className="flow-group">
                       <div className="flow-phase-header">
                         <span>◆ {group.phase}</span>
@@ -181,7 +330,43 @@ export function InspectorPane({
                           {t('inspector.flowStepCount', { count: group.cards.length })}
                         </span>
                       </div>
-                      {group.cards.map((card) => {
+                      {entries.map((item) => {
+                        if (item.kind === 'milestone') {
+                          const { ms } = item;
+                          const isCurrentMs = ms.abs_f === absF && ms.sub_f === subF;
+                          const msTimeLabel = formatShortTime(
+                            ms.abs_f,
+                            ms.sub_f,
+                            sim.timeLimitF,
+                            sim.fps,
+                            timeDisplayMode === 'frame' ? 'remaining' : timeDisplayMode,
+                            locale
+                          );
+                          return (
+                            <button
+                              key={ms.id}
+                              type="button"
+                              className={`flow-milestone kind-${ms.kind}${
+                                isCurrentMs ? ' is-current' : ''
+                              }`}
+                              onClick={() => onSeek(ms.abs_f, ms.sub_f)}
+                            >
+                              <div className="header-group">
+                                <span
+                                  className={`badge ${
+                                    ms.kind === 'wave_start' ? 'badge-wave' : 'badge-defeat'
+                                  }`}
+                                >
+                                  {ms.badge}
+                                </span>
+                                <strong>{ms.label}</strong>
+                                {ms.detail && <span className="pane-subtitle">{ms.detail}</span>}
+                              </div>
+                              <span className="log-time">{msTimeLabel}</span>
+                            </button>
+                          );
+                        }
+                        const { card } = item;
                         const isCurrent =
                           card.command.input_f === absF && card.command.sub_f === subF;
                         const isCausalLinked =
@@ -324,7 +509,8 @@ export function InspectorPane({
                         );
                       })}
                     </div>
-                  ))
+                  );
+                  })
                 )}
               </div>
             ) : (
@@ -379,6 +565,8 @@ export function InspectorPane({
                         className={`log-row${isCurrent ? ' is-current' : ''}${
                           row.isCancel ? ' is-cancel' : ''
                         }${row.kind === 'hit' ? ' is-hit' : ''}${
+                          row.kind === 'wave_start' ? ' is-wave-start' : ''
+                        }${row.kind === 'enemy_defeat' ? ' is-enemy-defeat' : ''}${
                           row.isDamageHit ? ' is-dmg-hit' : ''
                         }${isCausalLinked ? ' is-causal-linked' : ''}`}
                         onClick={() => onSeek(row.abs_f, row.sub_f)}
@@ -458,14 +646,18 @@ export function InspectorPane({
                             {row.detailBadge && (
                               <span
                                 className={`badge ${
-                                  row.detailBadge === 'BREAK'
-                                    ? 'badge-info'
-                                    : row.detailBadge === 'CORE' ||
-                                        row.kind === 'core_expose'
-                                      ? 'badge-warning'
-                                      : row.detailBadge === 'DMG'
-                                        ? 'badge-dmg'
-                                        : 'badge-muted'
+                                  row.kind === 'wave_start'
+                                    ? 'badge-wave'
+                                    : row.kind === 'enemy_defeat'
+                                      ? 'badge-defeat'
+                                      : row.detailBadge === 'BREAK'
+                                        ? 'badge-info'
+                                        : row.detailBadge === 'CORE' ||
+                                            row.kind === 'core_expose'
+                                          ? 'badge-warning'
+                                          : row.detailBadge === 'DMG'
+                                            ? 'badge-dmg'
+                                            : 'badge-muted'
                                 }`}
                               >
                                 {row.detailBadge}

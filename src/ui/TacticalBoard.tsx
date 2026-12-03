@@ -2,6 +2,8 @@
 
 import {
   formatRemainingTime,
+  getCurrentWaveAt,
+  resolveWaveDisplayName,
   type BattleSnapshot,
   type DamageSummaryAtTime,
   type SimulationTimeline,
@@ -18,11 +20,15 @@ import {
   BOARD_PAD_TOP,
   BOARD_PAD_X,
   computeAllyBadgeStackLayout,
+  formatWaveAdvanceReason,
+  formatWaveCumulativeLossLabel,
+  formatWaveLossLabel,
   getBoardActorActivitiesAt,
   getTendencyBg,
   getTendencyColor,
   getTendencyDisplayName,
   getTendencyShort,
+  getWaveAdvanceReasonIcon,
   layoutBoardPopups,
   resolveActionLabel,
   resolveActorName,
@@ -216,7 +222,7 @@ export function TacticalBoard({
     if (hit.targetEnemyIds.length > 0) {
       for (const eId of hit.targetEnemyIds) {
         const enemy = snapshot.enemies[eId];
-        if (!enemy || !enemy.appeared) continue;
+        if (!enemy || !enemy.appeared || enemy.defeated) continue;
         const toPt = enemyCenter(enemy.pos.x, enemy.pos.y, enemy.size);
         const key = `${hit.commandId}:${hit.actor}->${eId}:s${hit.seq}`;
         const existing = arrowMap.get(key);
@@ -299,7 +305,7 @@ export function TacticalBoard({
 
   if (selectedEnemyId) {
     const targetEnemy = snapshot.enemies[selectedEnemyId];
-    if (targetEnemy && targetEnemy.appeared) {
+    if (targetEnemy && targetEnemy.appeared && !targetEnemy.defeated) {
       const toPt = enemyCenter(targetEnemy.pos.x, targetEnemy.pos.y, targetEnemy.size);
       const sourceIds = new Set<string>();
 
@@ -372,7 +378,7 @@ export function TacticalBoard({
       const accent = getTendencyColor(convict?.tendency);
 
       for (const enemy of Object.values(snapshot.enemies)) {
-        if (!enemy.appeared) continue;
+        if (!enemy.appeared || enemy.defeated) continue;
         const hasMarkFromAlly = Object.values(enemy.marks).some(
           (m) => m.sourceUnitId === selectedAllyId
         );
@@ -394,9 +400,9 @@ export function TacticalBoard({
     }
   }
 
-  // 敵コマのレイアウト計算・重なり順整理（大サイズ背面・小サイズ前面でクリック性確保）・ポップアップ衝突回避
+  // 敵コマのレイアウト計算・重なり順整理（撃破退場済み defeated は非表示、大サイズ背面・小サイズ前面でクリック性確保）
   const appearedEnemies = Object.values(snapshot.enemies)
-    .filter((enemy) => enemy.appeared)
+    .filter((enemy) => enemy.appeared && !enemy.defeated)
     .sort((a, b) => {
       const sa = parseSize(a.size);
       const sb = parseSize(b.size);
@@ -565,6 +571,11 @@ export function TacticalBoard({
     margin: 4,
   });
 
+  const currentWave = sim.waveResolution.hasExplicitWaves
+    ? getCurrentWaveAt(sim.waveResolution, snapshot.absF)
+    : null;
+  const totalWaves = sim.waveResolution.waves.length;
+
   const selectedLabel = selectedEnemyId
     ? t('board.selectedEnemy', { name: snapshot.enemies[selectedEnemyId]?.name ?? selectedEnemyId })
     : selectedAllyId
@@ -579,6 +590,50 @@ export function TacticalBoard({
           <span className="pane-subtitle">
             {resolveText(sim.stage.name, sim.stage.id)} ({cols}×{rows})
           </span>
+          {currentWave && (
+            <span
+              className={`badge board-wave-badge${
+                (currentWave.cumulativeLossF ?? 0) > 0 ? ' has-loss' : ' is-optimal'
+              }`}
+              {...tooltip.bind(
+                {
+                  title: t('board.waveBadgeTipTitle', {
+                    name: resolveWaveDisplayName(currentWave, locale),
+                    current: currentWave.order,
+                    total: totalWaves,
+                  }),
+                  badge: `${getWaveAdvanceReasonIcon(currentWave.advanceReason)} ${formatWaveAdvanceReason(
+                    currentWave.advanceReason,
+                    locale
+                  )}`,
+                  lines: [
+                    currentWave.startF !== null
+                      ? t('board.waveBadgeStart', {
+                          time: formatRemainingTime(currentWave.startF, sim.timeLimitF, sim.fps),
+                          startF: currentWave.startF,
+                        })
+                      : t('wave.reason.unreached'),
+                    t('board.waveBadgeReason', {
+                      reason: formatWaveAdvanceReason(currentWave.advanceReason, locale),
+                    }),
+                    t('board.waveBadgeLoss', {
+                      loss: formatWaveLossLabel(currentWave.lossF, locale),
+                      cumLoss: formatWaveCumulativeLossLabel(currentWave.cumulativeLossF, locale),
+                    }),
+                  ],
+                  accent: (currentWave.cumulativeLossF ?? 0) > 0 ? 'amber' : 'emerald',
+                },
+                { includeFocus: false }
+              )}
+            >
+              <span>
+                {t('board.waveBadge', { current: currentWave.order, total: totalWaves })}
+              </span>
+              <span className="board-wave-loss">
+                {formatWaveCumulativeLossLabel(currentWave.cumulativeLossF, locale)}
+              </span>
+            </span>
+          )}
         </div>
         <div className="header-group">
           <span className="pane-subtitle">{selectedLabel}</span>
@@ -956,10 +1011,32 @@ export function TacticalBoard({
                     ? t('board.enemyCoreHidden')
                     : t('board.enemyCoreNone');
 
-            const enemyTipLines: string[] = [
+            const enemyWaveInfo =
+              enemy.waveId !== undefined ? sim.waveResolution.waveById[enemy.waveId] : undefined;
+            const enemyTipLines: string[] = [];
+            if (enemyWaveInfo && !enemyWaveInfo.isImplicit) {
+              enemyTipLines.push(
+                t('board.enemyWaveLine', {
+                  wave: resolveWaveDisplayName(enemyWaveInfo, locale),
+                })
+              );
+            }
+            if (enemy.defeatedAtF !== null && enemy.defeatedAtF !== undefined) {
+              enemyTipLines.push(
+                t('board.enemyDefeatPlanned', {
+                  time: `${t('header.clockRemPrefix')} ${formatRemainingTime(
+                    enemy.defeatedAtF,
+                    sim.timeLimitF,
+                    sim.fps
+                  )}`,
+                  frames: enemy.defeatedAtF,
+                })
+              );
+            }
+            enemyTipLines.push(
               `${coreStatusLine}${enemy.targetable ? '' : t('board.enemyUntargetableSuffix')}`,
-              t('board.enemyCumDamage', { mult: cumMult.toFixed(2), hits: cumHits }),
-            ];
+              t('board.enemyCumDamage', { mult: cumMult.toFixed(2), hits: cumHits })
+            );
             if (hitsNow.length > 0) {
               const nowSum = hitsNow.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
               const hitDetails = hitsNow

@@ -8,22 +8,47 @@
 
 | 層 | 配置パス | 主な責務 |
 | :--- | :--- | :--- |
-| 1. Rules | `data/rules/rules.yaml` | 基準 FPS（既定 15）、ダメージ乗区定義（`buckets`）、ダメージタグ暗黙継承（`tag_implications`） |
+| 1. Rules | `data/rules/rules.yaml` | 基準 FPS（既定 15）、ダメージ乗区定義（`buckets`）、任意マーク表示名辞書（`mark_labels`）、ダメージタグ暗黙継承（`tag_implications`） |
 | 2. Master | `data/master/convicts/*.yaml`<br>`data/master/crimebrands.yaml`<br>`data/master/chief_potestas.yaml`<br>`data/master/modules.yaml` | コンビクト本体・専属・パッシブ・スキル・リスナー・再構築定義、汎用刻印マスタ、局長権能マスタ、ステージ／モード固有モジュールマスタ |
 | 3. Stages | `data/stages/*.yaml` | 盤面サイズ・進入不可マス・出現マス・局長位置・制限時間・ステージバフ・敵インスタンス（ステータス評価ランク・実数値・コア仕様・移動経路） |
-| 4. Rosters | `data/rosters/*.yaml` | 編成ごとの育成スナップショット（レベル・枷・服従度・専属段階・スキル Lv・再構築ノード・装備刻印・実測ステ上書き） |
+| 4. Rosters | `data/rosters/*.yaml` | 編成ごとの育成スナップショット（レベル・枷・専属段階・服従度・スキル Lv・再構築ノード・装備刻印・実測ステ上書き） |
 | 5. Charts | `data/charts/*.yaml` | 対象ステージ＆編成参照、選択バフ・モジュール、初期配置、リント設定、15fps コマンド列および初〜中級者向けガイドメタデータ |
 
 ---
 
-## 2. 各層スキーマ詳細
+## 2. 方式A：`LocalizedText`（YAML 内インライン多言語辞書）仕様
 
-### 2.1. Rules（`src/schema/rules.ts`）
+5 層スキーマのすべての**人間向け表示テキストフィールド**は、`src/schema/common.ts` で定義する `LocalizedTextSchema` を採用しています。
+
+### 2.0. 型定義・受容形式・検証ルール
+- **単一文字列（従来互換）**：非空文字列（空白のみ不可）。例：`name: レクイエム`。全ロケールでその文字列をそのまま表示します。
+- **言語コードマップ（方式A インライン辞書）**：`Record<string, string>` で、すべてのキーが簡易 BCP 47 言語コード形式（`/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/`：例 `ja`, `en`, `zh`, `zh-CN`, `ko`）を満たし、1 件以上のエントリを持ち、すべての値が空白以外の文字を含む非空文字列であること。
+  ```yaml
+  name:
+    ja: 封印崩しの厄像
+    en: Seal-Breaker Idol
+    # 将来追加例: zh: 破封厄像 / ko: ...
+  ```
+- **安全弁による厳格棄却**：空文字 `""`、空白のみ `"   "`、空オブジェクト `{}`、空値を含むマップ `{ ja: "" }`、不正キー `{ "123": "bad" }` は Zod 検証（`SCHEMA_VALIDATION_ERROR`）で確実に棄却されます。
+- **解決フォールバック順（`resolveLocalizedText`）**：`要求ロケール` → `言語ベース一致（例: en-US -> en）` → `ja` → `en` → `マップ先頭の非空文字列` → `emptyFallback` の順で決定的に解決します。
+
+### 2.0.1. 将来の公式名称・他言語訳への安全な差し替え手順
+1. **既存 ID（`id`, `action_id`, `instance_id`, `field_id`, `tag` 等）は変更せず**、表示テキストフィールド（`name`, `label`, `phase`, `memo`, `notes`, `description`, `note`）の値のみを編集します。
+2. 単一文字列のフィールドを多言語化する場合は `name: { ja: "<公式JP名>", en: "<公式EN名>" }` へ置き換えるだけで、スキーマ・エンジン・UI 側のコード変更なしに即時反映されます。
+3. 新規マークの多言語表示名を追加したい場合は、`data/rules/rules.yaml` の `mark_labels` に `<tag>: { ja: ..., en: ... }` を追記します（未定義タグは組み込み辞書または `_mark` 除去タグ名へフォールバック）。
+4. 差し替え後は `npm test` および `npm run build` を実行し、`safety_guard` 検証と全テスト合格を確認します。
+
+---
+
+## 3. 各層スキーマ詳細
+
+### 3.1. Rules（`src/schema/rules.ts`）
 - `fps`：正の整数（既定 `15`）。
-- `buckets`：乗区ルール配列。各要素は `id`, `label`, `combine`（`'sum' | 'mul' | 'max' | 'replace'`）, 任意 `description` を持つ。
+- `buckets`：乗区ルール配列。各要素は `id`, `label: LocalizedText`, `combine`（`'sum' | 'mul' | 'max' | 'replace'`）, 任意 `description?: LocalizedText` を持つ。
+- `mark_labels`（任意）：`Record<string, LocalizedText>`。マークタグ（例：`freeze_mark`, `burn_mark`）ごとの多言語表示名を YAML 側で宣言的に定義・上書きできる。
 - `tag_implications`：ダメージタグの暗黙継承規則。例として `burn -> [magic]`（`default_defense_kind: 'magic'`）、`freeze -> [magic]`、`wind_erosion -> [physical]` を定義する。
 
-### 2.2. Master — Convicts（`src/schema/convict.ts`）
+### 3.2. Master — Convicts（`src/schema/convict.ts`）
 - **識別・分類ヘッダ**：
   - `id`, `name`, `code: { raw, prefix, number }`（MBCC / DIM / コラボ等の番号体系を透過表現）, `rarity`（`S | A | B`）, `tendency`（`endura | fury | umbra | reticle | arcane | catalyst`）, `combat_tags`（公式タグ文字列配列）。
 - **図鑑プロフィール（`profile`・全項目任意／不明は `null` 許容）**：
@@ -51,36 +76,36 @@
   - `listeners`（Event Bus リスナー）：`BATTLE_INIT`, `ON_ENTER`, `ON_DEATH`, `ON_REVIVE`, `SKILL_CAST`, `DAMAGE_DEALT`, `CORE_DAMAGE_DEALT`, `CORE_BROKEN`, `MARK_APPLIED`, `FIELD_REMOVED`, `HP_CHANGED`, `SHIELD_CHANGED` 等、`filter`, `icd_f`, `emit`（`delay_f`, `action_id`, `modifier`）。
   - `reconstructions`（再構築差分パッチ）：`node_id`, `name`, 排他グループ `slot`, `patches`（`target_action`, `override`, `add_modifier`, `add_listener`）。
 
-### 2.3. Master — 汎用刻印・局長権能・モジュール（`src/schema/master.ts`）
-- **汎用刻印（`data/master/crimebrands.yaml`）**：`crimebrands` 配列。各刻印は `id`, `name`, `set_size`（1〜3）, `slots`, `rarity`, `triggers`（`always | on_enter | battle_init | on_cast | on_core_break` 等）, `modifiers: ModifierSpec[]`, `listeners: ListenerSpec[]`, `notes` を持つ。
-- **局長権能（`data/master/chief_potestas.yaml`）**：`potestas` 配列。各権能は `id`, `name`, `max_charges`, `cooldown_f`, `energy_cost`, `action: ActionSpec`, `notes` を持つ。
-- **モジュール（`data/master/modules.yaml`）**：`modules` 配列。ステージ固有バフや限定モード効果として `id`, `name`, `category`, `modifiers: ModifierSpec[]`, `listeners: ListenerSpec[]`, `notes` を持つ。
+### 3.3. Master — 汎用刻印・局長権能・モジュール（`src/schema/master.ts`）
+- **汎用刻印（`data/master/crimebrands.yaml`）**：`crimebrands` 配列。各刻印は `id`, `name: LocalizedText`, `set_size`（1〜3）, `slots`, `rarity`, `triggers`（`always | on_enter | battle_init | on_cast | on_core_break` 等）, `modifiers: ModifierSpec[]`, `listeners: ListenerSpec[]`, `description?: LocalizedText`, `notes?: LocalizedText` を持つ。
+- **局長権能（`data/master/chief_potestas.yaml`）**：`potestas` 配列。各権能は `id`, `name: LocalizedText`, `max_charges`, `cooldown_f`, `energy_cost`, `action: ActionSpec`, `description?: LocalizedText`, `notes?: LocalizedText` を持つ。
+- **モジュール（`data/master/modules.yaml`）**：`modules` 配列。ステージ固有バフや限定モード効果として `id`, `name: LocalizedText`, `category`, `modifiers: ModifierSpec[]`, `listeners: ListenerSpec[]`, `description?: LocalizedText`, `notes?: LocalizedText` を持つ。
 
-### 2.4. Stages（`src/schema/stage.ts`）
+### 3.4. Stages（`src/schema/stage.ts`）
 - `grid`：`cols`, `rows`, `blocked_tiles`, `spawn_tiles`, `chief_pos`。
-- `time_limit_f`（既定 `2250`＝150 秒）、`chief_enabled`（既定 `true`）、`stage_modifiers`、`enemies`。
+- `name: LocalizedText`, `description?: LocalizedText`, `time_limit_f`（既定 `2250`＝150 秒）、`chief_enabled`（既定 `true`）、`stage_modifiers`、`enemies`。
 - `EnemyInstance`：
-  - `instance_id`, `name`, `classification`（`normal | elite | boss | summon`）, `size`（`1x1 | 2x2 | 3x3 | 1x2 | 2x1`）。
+  - `instance_id`, `name: LocalizedText`, `classification`（`normal | elite | boss | summon`）, `size`（`1x1 | 2x2 | 3x3 | 1x2 | 2x1`）。
   - `stat_grades`（`S+`〜`E` の図鑑評価ランク：刻印条件判定用）。
   - `stats`（`hp / def / mdf` は未解析 `null` 許容）。
   - `spawn`（`pos`, `appear_f`, `targetable_f`）。
-  - `core_spec`：`has_core`（コアを持つ個体か）と `initial_state`（`'none' | 'hidden' | 'exposed' | 'broken'`）を厳格分離し、`initial_cores`, `break_duration_f`, `expose_events`（`clock: 'stage_f' | 'enemy_active_f' | 'hp_pct'`, `at_f`, `pct`, `fallback_f`, `count`）を定義する。
+  - `core_spec`：`has_core`（コアを持つ個体か）と `initial_state`（`'none' | 'hidden' | 'exposed' | 'broken'`）を厳格分離し、`initial_cores`, `break_duration_f`, `expose_events`（`clock: 'stage_f' | 'enemy_active_f' | 'hp_pct'`, `at_f`, `pct`, `fallback_f`, `count`, `note?: LocalizedText`）を定義する。
   - `path`：移動キーフレーム配列（`{ f, pos }`）。
 
-### 2.5. Rosters & Charts（`src/schema/roster_chart.ts`）
-- `RosterFile`：`id`, `name`, `entries`（`convict_id`, `level`, `shackle`, `compliance`, `ecb_level`, `skills` 4 要素タプル, `reconstructions`, `crimebrands`, `stat_override`）。
-- `ChartFile`：`id`, `name`, `stage_id`, `roster_id`, `selected_buffs`, `selected_modules`, `initial_positions`, `lint_config`（`min_global_input_gap_f` 既定 `2`）, `commands`（`id`, `input_f`, `sub_f`, `actor`, `action_id`, `purpose: 'action' | 'reposition' | 'cancel'`, `target_pos`, `target_unit`, `max_seq`, `override_hit_f`, `phase`, `depends_on`, `tier: 'core' | 'optimize' | 'frame_perfect'`, `memo`）。
+### 3.5. Rosters & Charts（`src/schema/roster_chart.ts`）
+- `RosterFile`：`id`, `name: LocalizedText`, `description?: LocalizedText`, `entries`（`convict_id`, `level`, `shackle`, `compliance`, `ecb_level`, `skills` 4 要素タプル, `reconstructions`, `crimebrands`, `stat_override`）。
+- `ChartFile`：`id`, `name: LocalizedText`, `description?: LocalizedText`, `stage_id`, `roster_id`, `selected_buffs`, `selected_modules`, `initial_positions`, `lint_config`（`min_global_input_gap_f` 既定 `2`）, `commands`（`id`, `input_f`, `sub_f`, `actor`, `action_id`, `purpose: 'action' | 'reposition' | 'cancel'`, `target_pos`, `target_unit`, `max_seq`, `override_hit_f`, `phase?: LocalizedText`, `depends_on`, `tier: 'core' | 'optimize' | 'frame_perfect'`, `memo?: LocalizedText`）。
 
-### 2.6. エンジン出力契約（`src/schema/breakdown.ts`）
-- `BucketEntryTrace`：`sourceUnitId`, `sourceType`, `label`, `rawValue`, `status`（`'active' | 'discarded_by_max' | 'inactive_condition'`）, `reason?`, `effectiveGainPct?`。
+### 3.6. エンジン出力契約（`src/schema/breakdown.ts`）
+- `BucketEntryTrace`：`sourceUnitId`, `sourceType`, `label`, `rawValue`, `status`（`'active' | 'discarded_by_max' | 'inactive_condition'`）, `reason?`, `effectiveGainPct?`, `dependencies?`。
 - `BucketTrace`：`bucketId`, `label`, `combine`, `effectiveValue`, `entries`。
-- `DamageBreakdown`：`absF`, `subF`, `casterId`, `actionId`, `targetEnemyId`, `baseMultiplier`, `totalEffectiveMultiplier`, `mode`（`'multiplier_only' | 'estimated_damage'`）, `buckets`。
+- `DamageBreakdown`：`absF`, `subF`, `casterId`, `actionId`, `targetEnemyId`, `baseMultiplier`, `totalEffectiveMultiplier`, `mode`（`'multiplier_only' | 'estimated_damage'`）, `evalMaxPriority?`, `buckets`。
 
 ---
 
-## 3. 安全弁・境界検証ルール（`src/safety/safety_guard.ts`）
+## 4. 安全弁・境界検証ルール（`src/safety/safety_guard.ts`）
 
-すべての YAML 入力は以下の多段ゲートで検証され、違反時は構造化エラー配列（`SafetyValidationIssue[]`：`code`, `source`, `path`, `message`）として返却されます。
+すべての YAML 入力は以下の多段ゲートで検証され、違反時は構造化エラー配列（`SafetyValidationIssue[]`：`code`, `source`, `path`, `message`）として返却されます。`parseAndValidateYaml` および `validateDatasetIntegrity` は任意引数 `locale` を受け取り、UI からは現在ロケール（`ja` / `en`）を渡すことで検証エラー文も多言語表示されます（直接呼び出しで `locale` 省略時は英語互換を既定維持）。
 
 1. **入力サイズ上限チェック**：単一 YAML テキストのバイト長が上限（既定 `512 KiB`、呼び出し時に上書き可能）を超える場合はパース前に即時棄却。
 2. **YAML 構文パース**：`js-yaml` の安全パース（`JSON_SCHEMA` / 標準ロード。コード実行系タグは不許可）で構文エラーを捕捉し、行・列情報付きで返却。

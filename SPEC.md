@@ -48,35 +48,43 @@
 ### 2.4. スキーマの将来拡張性維持
 - `src/schema/` には基本機能だけでなく、Event Bus リスナー、再構築差分パッチ、1D パス積分・距離依存飛翔体・X 軸スキャン着弾、ステ変換、スキルクリティカル解放、召喚物継承、エネルギー 4 系統、図鑑プロフィールといった将来機能向けの受け皿フィールドをあらかじめ保持します。既存フィールドの無断削減は禁止します。
 
+### 2.5. 多言語対応（i18n）不変条件（方式A：インライン辞書＋UI辞書集約）
+- 5 層 YAML の人間向け表示テキストフィールドはすべて `LocalizedText`（従来の非空単一文字列 `string` または 1 つ以上の非空言語コードエントリを持つマップ `{ ja, en, zh?, ko?, ... }`）として定義し、単一文字列のみの既存 YAML との 100% 後方互換を保ちます。
+- 翻訳解決（`src/i18n/resolve.ts`）および正本辞書（`src/i18n/locales/{ja,en}.ts`）は React/DOM 非依存の純粋 TypeScript として実装し、計算エンジン（`src/engine/`）および安全弁（`src/safety/`）からは React 層（`LocaleContext.tsx`）を一切参照しません。
+- 言語切替（`ja` ⇔ `en`）は表示文言・理由文・ラベルのみを切り替え、15fps イベント順・ダメージ実効倍率・乗区採用/破棄ステータス・リント診断コードといった計算結果には一切影響を与えません。
+
 ---
 
 ## 3. モジュール索引
 
 | パス | 責務 |
 | :--- | :--- |
-| `src/schema/common.ts` | 座標・サイズ・特化・レアリティ・合成則・タイミング・効果プリミティブ・条件・イベントリスナー等の共通 Zod スキーマ |
-| `src/schema/rules.ts` | `data/rules/rules.yaml` 用スキーマ（FPS・乗区ルール・ダメージタグ暗黙継承） |
+| `src/i18n/types.ts` / `resolve.ts` / `index.ts` | React/DOM 非依存の純粋 i18n コア（`Locale`・`LocalizedText` 型、`resolveLocalizedText`、`translate` 補間、`resolveMarkLabel`、`cycleLocale` / `normalizeLocale` / `loadLocale` / `saveLocale`） |
+| `src/i18n/locales/ja.ts` / `en.ts` | 全 UI・エンジン・安全弁メッセージの正本辞書（`Record<MessageKey, string>` によるコンパイル時 1:1 キー完全一致保証） |
+| `src/i18n/LocaleContext.tsx` | React 向け薄いロケールコンテキスト（`LocaleProvider` / `useLocale`、`localStorage` 永続化、`document.documentElement.lang` 同期） |
+| `src/schema/common.ts` | `LocalizedTextSchema`、座標・サイズ・特化・レアリティ・合成則・タイミング・効果プリミティブ・条件・イベントリスナー等の共通 Zod スキーマ |
+| `src/schema/rules.ts` | `data/rules/rules.yaml` 用スキーマ（FPS・乗区ルール・任意 `mark_labels` 多言語マーク辞書・ダメージタグ暗黙継承） |
 | `src/schema/convict.ts` | `data/master/convicts/*.yaml` 用スキーマ（基本情報・図鑑プロフィール・基礎ステ・専属・パッシブ・アクション・リスナー・再構築） |
 | `src/schema/master.ts` | 汎用刻印（`crimebrands.yaml`）・局長権能（`chief_potestas.yaml`）・モジュール（`modules.yaml`）用スキーマ |
 | `src/schema/stage.ts` | `data/stages/*.yaml` 用スキーマ（盤面・敵インスタンス・コア露出イベント・移動キーフレーム） |
 | `src/schema/roster_chart.ts` | `data/rosters/*.yaml` および `data/charts/*.yaml` 用スキーマ（育成スナップショット・戦術譜面コマンド） |
 | `src/schema/breakdown.ts` | 計算エンジン出力契約（`DependencyTrace`, `BucketEntryTrace`, `BucketTrace`, `DamageBreakdown`） |
 | `src/schema/index.ts` | 全スキーマおよび推論 TypeScript 型の統合エクスポート（バレル） |
-| `src/safety/safety_guard.ts` | サイズ上限・YAML パース・Zod 検証フォーマット・クロスリファレンス検証（`selected_buffs` / `selected_modules` 含む）・盤面境界検証・DAG 循環検出・論理矛盾検証 |
+| `src/safety/safety_guard.ts` | サイズ上限・YAML パース・Zod 検証フォーマット・クロスリファレンス検証（`selected_buffs` / `selected_modules` 含む）・盤面境界検証・DAG 循環検出・論理矛盾検証（`locale` 対応エラー） |
 | `src/data/loader.ts` | `import.meta.glob` によるバンドル YAML 原文取得・一括読込および `safety_guard` 経由の統合データセット構築 |
 | `src/engine/time.ts` | 15fps 整数フレーム基準の `mm:ss.mm` 残り時間／経過時間フォーマット（整数センチ秒分解）および `(abs_f, sub_f, priority, seqOrder)` 厳密比較 |
 | `src/engine/expr.ts` | `eval` / `new Function` 不使用のホワイトリスト型式評価器（トークナイザ・再帰下降パーサ・安全評価器・プロトタイプ汚染遮断・AST 依存参照抽出） |
 | `src/engine/timeline.ts` | 5層データからの 15fps 離散イベント展開（`fixed` / `axis_scan` / `distance` / `override_hit_f`、`max_seq`、`requires`、ブレイク・失効スケジュール、発生元メタデータ刻印） |
-| `src/engine/state.ts` | 任意の `(abs_f, sub_f)` および優先度上限に対する決定的スナップショット `getStateAt` 算出（マーク／ブレイク／力場／バフ／直前必殺の由来メタデータ保持） |
-| `src/engine/lint.ts` | 操作ロック・効果保証（空切替キャンセル許可）・全体入力間隔・索敵・コア未露出・前提マーク未付与の 6 種リント診断 |
-| `src/engine/breakdown.ts` | 乗区合成・タグ暗黙継承・MAX 参照破棄・加算希釈伸び率・未発動理由・未解析防御フォールバック・依存トレース紐付けを含む `DamageBreakdown` 算出 |
+| `src/engine/state.ts` | 任意の `(abs_f, sub_f)`・優先度上限・`locale` に対する決定的スナップショット `getStateAt` 算出（マーク／ブレイク／力場／バフ／直前必殺の由来メタデータ保持） |
+| `src/engine/lint.ts` | 操作ロック・効果保証（空切替キャンセル許可）・全体入力間隔・索敵・コア未露出・前提マーク未付与の 6 種リント診断（`locale` 対応メッセージ） |
+| `src/engine/breakdown.ts` | 乗区合成・タグ暗黙継承・MAX 参照破棄・加算希釈伸び率・未発動理由・未解析防御フォールバック・依存トレース紐付けを含む `DamageBreakdown` 算出（`locale` 対応ラベル・理由文） |
 | `src/engine/damage_ledger.ts` | 全ダメージ着弾イベントの事前評価台帳（`buildDamageLedger`）および任意時点の敵別累積ダメージ・味方寄与・当 F ヒット集計（`summarizeEnemyDamageAt`） |
-| `src/engine/causal_graph.ts` | 選択中／試算中ヒットの依存因果グラフ＆ニアミス検出（`same_frame_after_hit` / `upcoming_after_hit` / `never_triggered`）純粋ビルダー（`buildBreakdownCausalTimeline`） |
+| `src/engine/causal_graph.ts` | 選択中／試算中ヒットの依存因果グラフ＆ニアミス検出（`same_frame_after_hit` / `upcoming_after_hit` / `never_triggered`）純粋ビルダー（`buildBreakdownCausalTimeline`、`locale` 対応） |
 | `src/engine/index.ts` | 計算エンジン公開 API の統合エクスポート |
-| `src/ui/playback.ts` / `shortcuts.ts` / `yaml_upload.ts` / `view_helpers.ts` | 15fps・`sub_f` 再生制御、イベント／ダメージ発生 F スナップ、左手完結ショートカット解決、ローカル YAML 差分読込・エラー整形、ログフィルタ・手順カード、スキル発動⇔着弾の因果リンク索引（`buildCommandCausalIndex`）および盤面状態分離（`getBoardActorActivitiesAt`）、UI 表示倍率（`100% / 115% / 130%`）管理、盤面ポップアップ衝突回避（`layoutBoardPopups`）、`y = 0` 上端クリップ防止の味方 3 段バッジ配置（`computeAllyBadgeStackLayout`）、カスタムツールチップ 4 辺クランプ座標算出（`computeTooltipPosition`）、UI 倍率連動の 2 段ピン＆目盛り配置、因果ミニタイムライン 3 カラム座標レイアウト（`computeCausalMiniTimelineLayout`） |
-| `src/ui/TooltipLayer.tsx` / `HeaderBar.tsx` / `TacticalBoard.tsx` / `InspectorPane.tsx` / `FormulaInspector.tsx` / `BreakdownCausalTimeline.tsx` / `TimelinePane.tsx` / `ErrorPanel.tsx` | 100vh 3 ペイン動的フルハイト SPA コンポーネント群（`--ui-scale` 連動の共通カスタムツールチップ基盤、UI 表示倍率切替ヘッダ、2D 盤面 SVG・発動/遅延着弾バッジ分離・`y = 0` 安全配置・矢印遅延ラベル・`1×1` 境界内バッジ収容・衝突回避ポップアップ・`mm:ss.mm` ログ＆発動/着弾ワンクリック往復チップ・累積集計＆専用依存因果ミニタイムライン付き計算式インスペクタ・発動→着弾 SVG アーク＆DMG サマリレーン付き 15fps タイムライン・エラー可視化） |
+| `src/ui/playback.ts` / `shortcuts.ts` / `yaml_upload.ts` / `view_helpers.ts` | 15fps・`sub_f` 再生制御、イベント／ダメージ発生 F スナップ、左手完結ショートカット解決、ローカル YAML 差分読込・エラー整形、ログフィルタ・手順カード、スキル発動⇔着弾の因果リンク索引（`buildCommandCausalIndex`）および盤面状態分離（`getBoardActorActivitiesAt`）、UI 表示倍率（`100% / 115% / 130%`）管理、盤面ポップアップ衝突回避（`layoutBoardPopups`）、`y = 0` 上端クリップ防止の味方 3 段バッジ配置（`computeAllyBadgeStackLayout`）、カスタムツールチップ 4 辺クランプ座標算出（`computeTooltipPosition`）、UI 倍率連動の 2 段ピン＆目盛り配置、因果ミニタイムライン 3 カラム＋上段着弾ピル縦分離レイアウト（`computeCausalMiniTimelineLayout`） |
+| `src/ui/TooltipLayer.tsx` / `HeaderBar.tsx` / `TacticalBoard.tsx` / `InspectorPane.tsx` / `FormulaInspector.tsx` / `BreakdownCausalTimeline.tsx` / `TimelinePane.tsx` / `ErrorPanel.tsx` | 100vh 3 ペイン動的フルハイト SPA コンポーネント群（`--ui-scale` 連動の共通カスタムツールチップ基盤、UI 表示倍率＆`JA/EN` 言語切替ヘッダ、2D 盤面 SVG・発動/遅延着弾バッジ分離・`y = 0` 安全配置・矢印遅延ラベル・`1×1` 境界内バッジ収容・衝突回避ポップアップ・`mm:ss.mm` ログ＆発動/着弾ワンクリック往復チップ・累積集計＆上段ピル縦分離済み依存因果ミニタイムライン付き計算式インスペクタ・発動→着弾 SVG アーク＆DMG サマリレーン付き 15fps タイムライン・エラー可視化） |
 | `src/ui/version.ts` / `types.ts` / `styles.css` | `package.json` バージョン自動同期、UI 共通型、`--ui-scale` 比例スケーリング高コントラストダークテーマ CSS |
-| `src/App.tsx` / `src/main.tsx` | 3 ペイン UI のルートオーケストレータ（`requestAnimationFrame` 再生ループ・`hoveredCommandId` 3 ペイン横断因果ハイライト・キーボードリスナー・ドラッグ＆ドロップ読込） |
+| `src/App.tsx` / `src/main.tsx` | 3 ペイン UI のルートオーケストレータ（`LocaleProvider` ラップ、`requestAnimationFrame` 再生ループ、`hoveredCommandId` 3 ペイン横断因果ハイライト、キーボードリスナー、ドラッグ＆ドロップ読込） |
 | `vite.config.ts` | Vite / Vitest 統合設定（`base: './'` 静的配信維持・`manualChunks` による `vendor-react` / `vendor-zod` / `vendor-yaml` 分離） |
 
 ---

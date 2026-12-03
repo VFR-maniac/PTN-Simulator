@@ -4,7 +4,7 @@
 
 - **完全クライアントサイド動作**：外部 API 通信やバックエンドを必要とせず、ローカル環境および GitHub Pages 上で自己完結して動作します。
 - **計算根拠の全開示**：乗区ごとの合算・乗算・MAX 参照による破棄理由・条件未達理由・希釈後の実質伸び率を構造化して可視化する設計を採用しています。
-- **オープンデータ分離**：計算ルール・マスタ定義・ステージ・育成スナップショット・戦術チャートを 5 層の YAML ファイルに分離し、スキーマ検証と境界チェックで安全性を担保します。
+- **オープンデータ分離＆多言語対応（i18n）**：計算ルール・マスタ定義・ステージ・育成スナップショット・戦術チャートを 5 層の YAML ファイルに分離し、単一文字列 YAML 互換を保ったままインライン多言語マップ（`{ ja, en, ... }`）とヘッダからの即時 `JA / EN` 切替に対応します。
 
 ---
 
@@ -64,12 +64,18 @@ ptn_simulator/
 │       ├── data_schema.md        # 5 層 YAML スキーマ・境界検証仕様
 │       └── engine_and_ui.md      # 計算エンジン・Web UI 仕様
 ├── src/                          # アプリケーションソースコード
-│   ├── main.tsx                  # React マウントエントリ
+│   ├── main.tsx                  # React マウントエントリ（LocaleProvider 結線）
 │   ├── App.tsx                   # 3 ペイン統合・再生ループ・ショートカット・D&D オーケストレータ
-│   ├── schema/                   # 責務別 Zod スキーマ＆出力型契約
-│   ├── safety/                   # 外部 YAML 境界検証・クロスリファレンス安全弁
+│   ├── i18n/                     # 多言語対応基盤（純粋 TS コア＋薄い React コンテキスト層）
+│   │   ├── types.ts              # Locale / LocalizedText 型定義・永続化キー定数
+│   │   ├── resolve.ts            # resolveLocalizedText・補間翻訳・マーク/合成則/特化解決・localStorage 永続化
+│   │   ├── locales/              # UI・エンジン・安全弁メッセージ正本辞書（ja.ts / en.ts）
+│   │   ├── index.ts              # React/DOM 非依存の純粋 i18n バレル
+│   │   └── LocaleContext.tsx     # React LocaleProvider / useLocale フック（document.documentElement.lang 同期）
+│   ├── schema/                   # 責務別 Zod スキーマ（LocalizedText 対応）＆出力型契約
+│   ├── safety/                   # 外部 YAML 境界検証・クロスリファレンス安全弁（ロケール対応エラー）
 │   ├── data/                     # バンドル YAML ローダ（import.meta.glob）
-│   ├── engine/                   # React/DOM 非依存の純粋 TypeScript 計算エンジン
+│   ├── engine/                   # React/DOM 非依存の純粋 TypeScript 計算エンジン（locale オプション対応）
 │   │   ├── time.ts               # 15fps 整数センチ秒 mm:ss.mm 時間フォーマット・厳密ソート比較
 │   │   ├── expr.ts               # ホワイトリスト型・安全式評価器（eval 不使用）
 │   │   ├── timeline.ts           # 5層データからの 15fps 離散タイムライン展開
@@ -85,21 +91,22 @@ ptn_simulator/
 │       ├── playback.ts           # 15fps / sub_f コマ送り・イベント／DMGスナップ・mm:ss.mm 時計表記
 │       ├── shortcuts.ts          # 左手完結キーボードショートカット＆フォーカス保護ガード
 │       ├── yaml_upload.ts        # ローカル YAML 読込・差分統合・検証エラー整形
-│       ├── view_helpers.ts       # ログフィルタ・phase 手順カード・因果リンク索引／盤面状態分離・UI倍率管理・盤面ポップアップ衝突回避・y=0 バッジ安全配置・ツールチップ4辺クランプ座標算出・2段ピン＆目盛り配置・因果ミニタイムライン座標レイアウト
+│       ├── view_helpers.ts       # ログフィルタ・phase 手順カード・因果リンク索引／盤面状態分離・UI倍率管理・盤面ポップアップ衝突回避・y=0 バッジ安全配置・ツールチップ4辺クランプ座標算出・2段ピン＆目盛り配置・因果ミニタイムライン縦レーン分離座標レイアウト
 │       ├── TooltipLayer.tsx      # アプリ共通の大型ダークテーマ・カスタムツールチップ基盤（--ui-scale 連動・SVG/HTML対応・ゴースト防止）
-│       ├── HeaderBar.tsx         # 上部ヘッダ（チャート切替・mm:ss.mm時計・再生・前/次DMG・解像度・UI倍率切替・YAML読込）
+│       ├── HeaderBar.tsx         # 上部ヘッダ（チャート切替・mm:ss.mm時計・再生・前/次DMG・解像度・UI倍率切替・JA/EN言語切替・YAML読込）
 │       ├── TacticalBoard.tsx     # 左ペイン：SVG 2D タクティカル盤面・発動/遅延着弾バッジ分離・y=0 上端クリップ防止・矢印ラベル・累積DMGバッジ・衝突回避ポップアップ・1×1境界収容・供給ライン
 │       ├── InspectorPane.tsx     # 右ペイン：ログ / 警告 / 計算式タブ（DMG実効倍率バッジ・発動元/着弾往復チップ・かんたんフロー対応）
 │       ├── FormulaInspector.tsx  # 累積ダメージ集計・味方別寄与・発動元ジャンプ付き履歴・依存因果ミニタイムライン統合・DamageBreakdown 乗区カード
-│       ├── BreakdownCausalTimeline.tsx # [計算式] タブ内：選択ヒット専用の依存因果ミニタイムライン SVG/HTML フォーカス図
+│       ├── BreakdownCausalTimeline.tsx # [計算式] タブ内：選択ヒット専用の依存因果ミニタイムライン SVG/HTML フォーカス図（上段着弾ピル・ルーラー縦分離）
 │       ├── TimelinePane.tsx      # 下ペイン：15fps タイムライン（DMGサマリレーン・発動→着弾 SVG 因果アーク・2段ピン＆目盛り・スクラブ）
 │       ├── ErrorPanel.tsx        # 検証エラー詳細パネル＆ワンクリックコピー
 │       └── styles.css            # 100vh 3 ペイン・--ui-scale 比例スケーリング高コントラストダークテーマ CSS
 └── tests/                        # サブシステム別 Vitest 単体テスト
+    ├── i18n/                     # LocalizedText 解決・辞書キー完全一致・永続化・スキーマ＆エンジン多言語互換テスト
     ├── schema/                   # サンプル YAML スキーマ＆整合性検証テスト
     ├── safety/                   # 不正入力・循環参照・論理矛盾の拒絶テスト
     ├── engine/                   # 式評価・タイムライン／状態・リント・計算根拠・ダメージ台帳・依存因果グラフテスト
-    └── ui/                       # ショートカット・再生境界値・移動フィルタ・YAML読込エラー・因果リンク索引・UI倍率／盤面＆タイムライン＆ツールチップ＆因果ミニ図配置テスト
+    └── ui/                       # ショートカット・再生境界値・移動フィルタ・YAML読込エラー・因果リンク索引・UI倍率／盤面＆タイムライン＆ツールチップ＆因果ミニ図非衝突テスト
 ```
 
 ---

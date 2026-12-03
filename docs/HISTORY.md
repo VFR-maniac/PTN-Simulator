@@ -4,6 +4,28 @@
 
 ---
 
+## v0.8.0 — 多言語対応（i18n）基盤構築（方式A インライン辞書＋UI辞書集約＋`JA / EN` 切替）＆ 依存因果ミニタイムライン視認性改善
+
+- **方式A `LocalizedText` 互換スキーマと純粋 i18n コア（`src/i18n/`, `src/schema/`）**：
+  - React/DOM 非依存の純粋 TypeScript コア（`src/i18n/types.ts`, `resolve.ts`, `index.ts`, `locales/ja.ts`, `locales/en.ts`）と薄い React コンテキスト層（`src/i18n/LocaleContext.tsx`）を責務分離して新設。`Record<MessageKey, string>` により `ja` / `en` 辞書の 1:1 キー完全一致をコンパイル時に保証。
+  - `src/schema/common.ts` に `LocalizedTextSchema`（従来の非空単一文字列 `string` または 1 件以上の非空言語コードマップ `{ ja, en, zh?, ko?, ... }`）を導入し、5 層 Zod スキーマ（`rules.ts`, `convict.ts`, `master.ts`, `stage.ts`, `roster_chart.ts`）の全人間向け表示テキストフィールドを多言語対応へ拡張。空文字・空オブジェクト `{}`・不正言語コードキーは安全弁で厳格棄却。
+  - `data/rules/rules.yaml` に任意フィールド `mark_labels?: Record<string, LocalizedText>` を追加し、マーク表示名の YAML 側拡張に対応。
+- **純粋エンジン＆安全弁のロケール対応（`src/engine/`, `src/safety/safety_guard.ts`, `src/data/loader.ts`）**：
+  - `getStateAt`・`lintTimeline`・`evaluateDamageBreakdown`・`buildDamageLedger`・`buildBreakdownCausalTimeline`・`checkRequires` へ後方互換オプショナル引数 `locale?: Locale`（既定 `'ja'`）を追加し、数値計算結果（実効倍率・乗区値・リント診断コード・イベント順）を一切変えずに出力ラベル・理由文・診断メッセージを日英切替。
+  - `parseAndValidateYaml`・`validateDatasetIntegrity` にも `locale` オプションを追加（直接呼び出しで省略時は既存テスト互換のため `'en'` 既定維持、UI 経由時は現在ロケールで日英切替）。
+- **全 UI コンポーネントの翻訳辞書集約＆ヘッダ `JA / EN` 切替（`src/main.tsx`, `src/App.tsx`, `src/ui/*`）**：
+  - 各コンポーネントへ分散していたハードコード文言・ラベルマップ（`MARK_LABELS`, `COMBINE_LABELS`, `TENDENCY_META`, 盤面・ログ・計算式・ミニタイムライン・下段タイムライン・ヘッダ・エラーパネル・CSS ドラッグオーバーレイ）を `src/i18n/locales/{ja,en}.ts` へ完全集約。
+  - ヘッダ右上の `文字 100%` ボタン隣に言語切替ボタン（`言語: 日本語` ⇔ `Lang: EN`）を配置し、`localStorage` 永続化（破損／例外時は `'ja'` 安全フォールバック）および `document.documentElement.lang` 同期を実装。英語表示時の盤面ピル・特化エンブレム・バッジ幅も動的最適化。
+- **サンプル YAML の方式A実証（`data/**/*.yaml`）**：
+  - 既存の日本語表記を 1 文字も変更せず `ja:` 下に保持したまま、全サンプル YAML（`rules.yaml`, `black_abyss_yakuzo.yaml`, `yakuzo_sample.yaml`, `sample_roster.yaml`, `requiem.yaml`, `falulu.yaml`, `crimebrands.yaml`, `chief_potestas.yaml`, `modules.yaml`）へ暫定英語 `en:` を並記し、`JA / EN` 即時切替を実動検証。
+- **依存因果ミニタイムラインの視認性修正（`src/ui/BreakdownCausalTimeline.tsx`, `src/ui/view_helpers.ts`, `src/ui/types.ts`, `src/ui/styles.css`）**：
+  - 上部 `★着弾 92F` ピル行（`hitFlagRect`: `y=3..21`＋下向きポインタ）とルーラー目盛りテキスト行（`tickLabelTopY=26..37`, `rulerY=43`）を縦レーン厳密分離し、目盛り時刻（例：`02:24.00`）と着弾ピルが水平近接しても 1px も重ならない構造へ改善。
+  - 複数ニアミス行（例：`92F` の凍結付与＋コアブレイク）で下端ノードラベル（`+2F / pri40`）が切れにくいよう、`laneHeight=44`・ニアミス見出し間隔 `34px`・SVG 下部余白 `34px`・3 カラム幅（`svgWidth=660`）へ拡張。
+- **単体テスト追加・同期（`tests/i18n/i18n.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - `resolveLocalizedText`・`ja/en` 辞書キー＆プレースホルダ完全一致・永続化＆例外フォールバック・プレーン文字列／多言語マップ Zod 検証と `{}` 棄却・エンジン日英数値完全一致・ミニタイムライン上段ピル縦非衝突＆下部余白・`APP_VERSION` (`0.8.0`) を Vitest でロック（全 14 ファイル・71 テスト合格）。
+
+---
+
 ## v0.7.0 — 状態由来メタデータ（Provenance）刻印 ＆ `[計算式]` タブ内・選択ヒット専用「依存因果ミニタイムライン」
 
 - **計算エンジンへの状態由来（Provenance）刻印と依存トレース紐付け（`src/schema/breakdown.ts`, `src/engine/expr.ts`, `src/engine/timeline.ts`, `src/engine/state.ts`, `src/engine/breakdown.ts`）**：

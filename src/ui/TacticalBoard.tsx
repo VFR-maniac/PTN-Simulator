@@ -1,18 +1,21 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import type {
-  BattleSnapshot,
-  DamageSummaryAtTime,
-  SimulationTimeline,
-  TimelineEvent,
+import {
+  formatRemainingTime,
+  type BattleSnapshot,
+  type DamageSummaryAtTime,
+  type SimulationTimeline,
+  type TimelineEvent,
 } from '../engine/index.ts';
 import type { DamageBreakdown, GridSize } from '../schema/index.ts';
-import type { BoardPopupInput, BoardRect } from './types.ts';
+import type { BoardPopupInput, BoardRect, CommandCausalIndex } from './types.ts';
 import {
+  getBoardActorActivitiesAt,
   getTendencyBg,
   getTendencyColor,
   getTendencyShort,
   layoutBoardPopups,
+  resolveActionLabel,
   resolveActorName,
 } from './view_helpers.ts';
 
@@ -20,14 +23,17 @@ export interface TacticalBoardProps {
   sim: SimulationTimeline;
   snapshot: BattleSnapshot;
   damageSummary: DamageSummaryAtTime;
+  causalIndex: CommandCausalIndex;
   selectedEnemyId: string | null;
   selectedAllyId: string | null;
   hoveredSourceUnitId: string | null;
+  hoveredCommandId: string | null;
   activeBreakdown: DamageBreakdown | null;
   onSelectEnemy: (enemyId: string) => void;
   onSelectAlly: (allyId: string) => void;
   onClearSelection: () => void;
   onHoverSource: (unitId: string | null) => void;
+  onHoverCommand: (commandId: string | null) => void;
 }
 
 const CELL_SIZE = 74;
@@ -73,14 +79,17 @@ export function TacticalBoard({
   sim,
   snapshot,
   damageSummary,
+  causalIndex,
   selectedEnemyId,
   selectedAllyId,
   hoveredSourceUnitId,
+  hoveredCommandId,
   activeBreakdown,
   onSelectEnemy,
   onSelectAlly,
   onClearSelection,
   onHoverSource,
+  onHoverCommand,
 }: TacticalBoardProps) {
   const { cols, rows, blocked_tiles, spawn_tiles, chief_pos } = sim.stage.grid;
   const svgW = PAD_X * 2 + cols * CELL_SIZE;
@@ -89,20 +98,17 @@ export function TacticalBoard({
   const blockedSet = new Set(blocked_tiles.map((t) => `${t.x},${t.y}`));
   const spawnSet = new Set(spawn_tiles.map((t) => `${t.x},${t.y}`));
 
-  // 現在フレームで発動／着弾中のイベント抽出
-  const activeCastActors = new Set<string>();
+  // 現在フレームのアクター状態（新規発動 casting / 遅延着弾 resolving_hit / 重複 both）を純粋算出で明確分離
+  const actorActivities = getBoardActorActivitiesAt(snapshot, causalIndex);
+
   const activeHits: Array<Extract<TimelineEvent, { kind: 'effect_hit' }>> = [];
   const activeMoves: Array<Extract<TimelineEvent, { kind: 'unit_move' }>> = [];
 
   for (const ev of snapshot.activeEvents) {
-    if (ev.kind === 'command_input') {
-      activeCastActors.add(ev.command.actor);
-    } else if (ev.kind === 'effect_hit') {
+    if (ev.kind === 'effect_hit') {
       activeHits.push(ev);
-      activeCastActors.add(ev.actor);
     } else if (ev.kind === 'unit_move') {
       activeMoves.push(ev);
-      activeCastActors.add(ev.actor);
     }
   }
 
@@ -114,15 +120,25 @@ export function TacticalBoard({
     }
   }
 
-  // 発動元 → 対象矢印（重複排除）
-  const actionArrows: Array<{
-    key: string;
-    from: { cx: number; cy: number };
-    to: { cx: number; cy: number };
-    color: string;
-    dashed?: boolean;
-  }> = [];
-  const arrowKeys = new Set<string>();
+  // 発動元 → 対象矢印（同一コマンド×同一対象の重複効果は最高優先度 1 本へ集約し、スキル識別＋遅延ラベルを付与）
+  const effectPriority = (type: string): number =>
+    type === 'dmg' ? 4 : type === 'core' ? 3 : type === 'mark' ? 2 : type === 'field' ? 1 : 0;
+
+  const arrowMap = new Map<
+    string,
+    {
+      key: string;
+      commandId?: string;
+      sourceUnitId?: string;
+      from: { cx: number; cy: number };
+      to: { cx: number; cy: number };
+      color: string;
+      priority: number;
+      dashed?: boolean;
+      label?: string;
+      tooltip?: string;
+    }
+  >();
 
   for (const hit of activeHits) {
     const fromPt =
@@ -130,53 +146,95 @@ export function TacticalBoard({
         ? tileCenter(chief_pos.x, chief_pos.y)
         : tileCenter(hit.casterPos.x, hit.casterPos.y);
 
+    const causal = causalIndex.byCommandId.get(hit.commandId);
+    const delayF = causal ? hit.abs_f - causal.castAbsF : 0;
+    const isMultiHit = causal ? causal.hits.length > 1 : false;
+    const instLabel = causal?.instanceLabel ?? '';
+    const actionName = resolveActionLabel(sim.dataset, hit.actor, hit.actionId);
+    const actorName = resolveActorName(sim.dataset, hit.actor);
+
+    const idParts = [
+      instLabel,
+      isMultiHit ? `seq${hit.seq}` : '',
+      delayF > 0 ? `+${delayF}F` : '',
+    ].filter(Boolean);
+    const arrowLabel = idParts.length > 0 ? idParts.join(' ') : undefined;
+    const castInfo =
+      causal && delayF > 0
+        ? `（${formatRemainingTime(causal.castAbsF, sim.timeLimitF, sim.fps)}発 / +${delayF}F遅延）`
+        : '（即時着弾）';
+    const arrowTooltip = `${actorName}「${actionName}${instLabel ? ` ${instLabel}` : ''}」${
+      isMultiHit ? ` seq${hit.seq}` : ''
+    }${castInfo}`;
+
+    const pri = effectPriority(hit.effect.type);
+    const color =
+      hit.effect.type === 'core'
+        ? '#fbbf24'
+        : hit.effect.type === 'mark'
+          ? '#38bdf8'
+          : hit.effect.type === 'field'
+            ? '#c084fc'
+            : '#fb7185';
+
     if (hit.targetEnemyIds.length > 0) {
       for (const eId of hit.targetEnemyIds) {
         const enemy = snapshot.enemies[eId];
         if (!enemy || !enemy.appeared) continue;
         const toPt = enemyCenter(enemy.pos.x, enemy.pos.y, enemy.size);
-        const key = `${hit.actor}->${eId}:${hit.effect.type}`;
-        if (!arrowKeys.has(key)) {
-          arrowKeys.add(key);
-          actionArrows.push({
+        const key = `${hit.commandId}:${hit.actor}->${eId}:s${hit.seq}`;
+        const existing = arrowMap.get(key);
+        if (!existing || pri > existing.priority) {
+          arrowMap.set(key, {
             key,
+            commandId: hit.commandId,
+            sourceUnitId: hit.actor,
             from: fromPt,
             to: toPt,
-            color:
-              hit.effect.type === 'core'
-                ? '#fbbf24'
-                : hit.effect.type === 'mark'
-                  ? '#38bdf8'
-                  : hit.effect.type === 'field'
-                    ? '#c084fc'
-                    : '#fb7185',
+            color,
+            priority: pri,
+            label: arrowLabel,
+            tooltip: arrowTooltip,
           });
         }
       }
     } else if (hit.area !== 'self') {
       const toPt = tileCenter(hit.targetPos.x, hit.targetPos.y);
-      const key = `${hit.actor}->(${hit.targetPos.x},${hit.targetPos.y}):${hit.effect.type}`;
-      if (!arrowKeys.has(key)) {
-        arrowKeys.add(key);
-        actionArrows.push({
+      const key = `${hit.commandId}:${hit.actor}->(${hit.targetPos.x},${hit.targetPos.y}):s${hit.seq}`;
+      const existing = arrowMap.get(key);
+      if (!existing || pri > existing.priority) {
+        arrowMap.set(key, {
           key,
+          commandId: hit.commandId,
+          sourceUnitId: hit.actor,
           from: fromPt,
           to: toPt,
-          color: hit.effect.type === 'field' ? '#c084fc' : '#fb7185',
+          color: hit.effect.type === 'field' ? '#c084fc' : color,
+          priority: pri,
+          label: arrowLabel,
+          tooltip: arrowTooltip,
         });
       }
     }
   }
+
+  const actionArrows = Array.from(arrowMap.values());
 
   for (const mv of activeMoves) {
     const fromPt = tileCenter(mv.fromPos.x, mv.fromPos.y);
     const toPt = tileCenter(mv.toPos.x, mv.toPos.y);
     actionArrows.push({
       key: `move:${mv.id}`,
+      commandId: mv.commandId,
+      sourceUnitId: mv.actor,
       from: fromPt,
       to: toPt,
       color: mv.purpose === 'cancel' ? '#c084fc' : '#94a3b8',
+      priority: 0,
       dashed: true,
+      tooltip: `${resolveActorName(sim.dataset, mv.actor)} ${
+        mv.purpose === 'cancel' ? 'モーキャン移動' : '移動'
+      }`,
     });
   }
 
@@ -1055,7 +1113,7 @@ export function TacticalBoard({
             );
           })}
 
-          {/* 5. 味方コンビクト（円内特化エンブレム＋下部ピルでフルネーム見切れゼロ表示） */}
+          {/* 5. 味方コンビクト（円内特化エンブレム＋下部ピルでフルネーム見切れゼロ表示・発動/遅延着弾バッジ分離） */}
           {Object.values(snapshot.allies).map((ally) => {
             const convict = sim.dataset.convicts[ally.convictId];
             const color = getTendencyColor(convict?.tendency);
@@ -1064,8 +1122,66 @@ export function TacticalBoard({
             const { cx, cy } = tileCenter(ally.pos.x, ally.pos.y);
             const circleCy = cy - 6;
             const isSelected = selectedAllyId === ally.convictId;
-            const isHovered = hoveredSourceUnitId === ally.convictId;
-            const isCasting = activeCastActors.has(ally.convictId);
+            const activity = actorActivities[ally.convictId];
+            const isCasting = activity?.mode === 'casting' || activity?.mode === 'both';
+            const isResolvingHit = activity?.mode === 'resolving_hit' || activity?.mode === 'both';
+            const isCommandHovered =
+              hoveredCommandId !== null &&
+              Boolean(
+                activity?.casts.some((c) => c.commandId === hoveredCommandId) ||
+                  activity?.delayedHits.some((h) => h.commandId === hoveredCommandId)
+              );
+            const isHovered = hoveredSourceUnitId === ally.convictId || isCommandHovered;
+
+            const primaryCast = activity?.casts[0];
+            const primaryDelayed =
+              activity?.delayedHits.find((h) => h.hasDamage) ?? activity?.delayedHits[0];
+
+            const castBadgeText = primaryCast
+              ? primaryCast.instanceLabel
+                ? `発動 ${primaryCast.instanceLabel}`
+                : '発動'
+              : '発動';
+            const castBadgeW = Math.max(36, Math.ceil(castBadgeText.length * 8.4 + 10));
+
+            const hitBadgeText = primaryDelayed
+              ? `着弾 (+${primaryDelayed.delayF}F)`
+              : '着弾';
+            const hitBadgeW = Math.max(58, Math.ceil(hitBadgeText.length * 6.5 + 10));
+
+            // 上部バッジの縦積み位置（着弾 → 発動 → LOCK の順に重なりゼロで積み上げ）
+            let nextBadgeY = circleCy - 30;
+            const hitBadgeY = isResolvingHit ? nextBadgeY : null;
+            if (isResolvingHit) nextBadgeY -= 16;
+            const castBadgeY = isCasting ? nextBadgeY : null;
+            if (isCasting) nextBadgeY -= 16;
+            const lockBadgeY = ally.inputLockRemainingF > 0 ? nextBadgeY : null;
+
+            const tooltipParts: string[] = [ally.name];
+            if (activity && activity.casts.length > 0) {
+              const castDesc = activity.casts
+                .map(
+                  (c) =>
+                    `${c.actionName}${c.instanceLabel ? ` ${c.instanceLabel}` : ''}${
+                      c.hasInstantHit ? '（即時着弾）' : ''
+                    }`
+                )
+                .join(' / ');
+              tooltipParts.push(`発動: ${castDesc}`);
+            }
+            if (activity && activity.delayedHits.length > 0) {
+              const hitDesc = activity.delayedHits
+                .map(
+                  (h) =>
+                    `${h.actionName}${h.instanceLabel ? ` ${h.instanceLabel}` : ''} (${formatRemainingTime(
+                      h.castAbsF,
+                      sim.timeLimitF,
+                      sim.fps
+                    )}発 +${h.delayF}F)`
+                )
+                .join(' / ');
+              tooltipParts.push(`遅延着弾: ${hitDesc}`);
+            }
 
             const nameLen = ally.name.length;
             const nameFontSize = nameLen <= 5 ? 10 : nameLen <= 7 ? 9 : 8.2;
@@ -1084,16 +1200,25 @@ export function TacticalBoard({
                   e.stopPropagation();
                   onSelectAlly(ally.convictId);
                 }}
-                onMouseEnter={() => onHoverSource(ally.convictId)}
-                onMouseLeave={() => onHoverSource(null)}
+                onMouseEnter={() => {
+                  onHoverSource(ally.convictId);
+                  const activeCmdId = primaryDelayed?.commandId ?? primaryCast?.commandId ?? null;
+                  if (activeCmdId) {
+                    onHoverCommand(activeCmdId);
+                  }
+                }}
+                onMouseLeave={() => {
+                  onHoverSource(null);
+                  onHoverCommand(null);
+                }}
               >
-                <title>{ally.name}</title>
+                <title>{tooltipParts.join(' ／ ')}</title>
                 {(isHovered || isSelected) && (
                   <circle
                     cx={cx}
                     cy={circleCy}
-                    r={23}
-                    fill={isHovered ? 'rgba(253, 224, 71, 0.22)' : 'rgba(56, 189, 248, 0.18)'}
+                    r={23.5}
+                    fill={isHovered ? 'rgba(253, 224, 71, 0.24)' : 'rgba(56, 189, 248, 0.18)'}
                     stroke={isHovered ? '#fde047' : '#38bdf8'}
                     strokeWidth={2.4}
                   />
@@ -1104,9 +1229,20 @@ export function TacticalBoard({
                     cy={circleCy}
                     r={20.5}
                     fill="none"
-                    stroke="#fbbf24"
-                    strokeWidth={2}
+                    stroke="#38bdf8"
+                    strokeWidth={2.2}
                     strokeDasharray="4 2"
+                  />
+                )}
+                {isResolvingHit && (
+                  <circle
+                    cx={cx}
+                    cy={circleCy}
+                    r={isCasting ? 22.8 : 20.5}
+                    fill="none"
+                    stroke="#fb923c"
+                    strokeWidth={2.2}
+                    strokeDasharray={isCasting ? '2 2' : '4 2'}
                   />
                 )}
                 <circle cx={cx} cy={circleCy} r={17} fill={bg} stroke={color} strokeWidth={2.2} />
@@ -1143,33 +1279,63 @@ export function TacticalBoard({
                   {ally.name}
                 </text>
 
-                {isCasting && (
+                {/* 遅延着弾バッジ（橙〜赤系: 過去フレーム発動のスキル着弾を明示） */}
+                {isResolvingHit && hitBadgeY !== null && (
                   <g>
                     <rect
-                      x={cx - 18}
-                      y={circleCy - 30}
-                      width={36}
+                      x={cx - hitBadgeW / 2}
+                      y={hitBadgeY}
+                      width={hitBadgeW}
                       height={14}
-                      rx={3}
-                      fill="#fbbf24"
+                      rx={3.5}
+                      fill="#c2410c"
+                      stroke="#fdba74"
+                      strokeWidth={1}
                     />
                     <text
                       x={cx}
-                      y={circleCy - 20}
+                      y={hitBadgeY + 10.2}
                       textAnchor="middle"
-                      fontSize="8.5"
+                      fontSize="8.6"
                       fontWeight="700"
-                      fill="#0b0e15"
+                      fill="#fff7ed"
                     >
-                      発動中
+                      {hitBadgeText}
                     </text>
                   </g>
                 )}
-                {ally.inputLockRemainingF > 0 && (
+
+                {/* コマンド新規発動バッジ（青〜シアン系: 今まさに発動入力したフレームを明示） */}
+                {isCasting && castBadgeY !== null && (
+                  <g>
+                    <rect
+                      x={cx - castBadgeW / 2}
+                      y={castBadgeY}
+                      width={castBadgeW}
+                      height={14}
+                      rx={3.5}
+                      fill="#0284c7"
+                      stroke="#7dd3fc"
+                      strokeWidth={1}
+                    />
+                    <text
+                      x={cx}
+                      y={castBadgeY + 10.2}
+                      textAnchor="middle"
+                      fontSize="8.8"
+                      fontWeight="700"
+                      fill="#f0f9ff"
+                    >
+                      {castBadgeText}
+                    </text>
+                  </g>
+                )}
+
+                {lockBadgeY !== null && (
                   <g>
                     <rect
                       x={cx - 23}
-                      y={isCasting ? circleCy - 45 : circleCy - 30}
+                      y={lockBadgeY}
                       width={46}
                       height={13}
                       rx={3}
@@ -1179,7 +1345,7 @@ export function TacticalBoard({
                     />
                     <text
                       x={cx}
-                      y={(isCasting ? circleCy - 45 : circleCy - 30) + 9.5}
+                      y={lockBadgeY + 9.5}
                       textAnchor="middle"
                       fontSize="8.2"
                       fontWeight="700"
@@ -1193,8 +1359,8 @@ export function TacticalBoard({
             );
           })}
 
-          {/* 6. 現在フレームの発動／着弾／移動矢印 */}
-          {actionArrows.map((arrow) => {
+          {/* 6. 現在フレームの発動／着弾／移動矢印（スキル識別・遅延ラベル＆ホバー連動強調） */}
+          {actionArrows.map((arrow, idx) => {
             const markerId =
               arrow.color === '#fbbf24'
                 ? 'url(#arrow-core)'
@@ -1203,19 +1369,92 @@ export function TacticalBoard({
                   : arrow.color === '#c084fc'
                     ? 'url(#arrow-violet)'
                     : 'url(#arrow-dmg)';
+            const isCmdHighlighted =
+              hoveredCommandId !== null && arrow.commandId === hoveredCommandId;
+            const isDimmed =
+              hoveredCommandId !== null &&
+              arrow.commandId !== undefined &&
+              arrow.commandId !== hoveredCommandId;
+
+            const dx = arrow.to.cx - arrow.from.cx;
+            const dy = arrow.to.cy - arrow.from.cy;
+            const len = Math.max(1, Math.hypot(dx, dy));
+            // 矢印中点（44%地点）から法線方向へ僅かにずらして矢印線・敵バッジとの重なりを避ける
+            const nx = -dy / len;
+            const ny = dx / len;
+            const sideSign = idx % 2 === 0 ? -1 : 1;
+            const rawMidX = arrow.from.cx + dx * 0.44 + nx * 13 * sideSign;
+            const rawMidY = arrow.from.cy + dy * 0.44 + ny * 13 * sideSign;
+            const pillText = arrow.label ?? '';
+            const pillW = pillText ? Math.max(40, Math.ceil(pillText.length * 6.4 + 12)) : 0;
+            const pillH = 16;
+            const midX = Math.max(pillW / 2 + 4, Math.min(svgW - pillW / 2 - 4, rawMidX));
+            const midY = Math.max(pillH / 2 + 4, Math.min(svgH - pillH / 2 - 4, rawMidY));
+
             return (
-              <line
+              <g
                 key={arrow.key}
-                x1={arrow.from.cx}
-                y1={arrow.from.cy}
-                x2={arrow.to.cx}
-                y2={arrow.to.cy}
-                stroke={arrow.color}
-                strokeWidth={2.4}
-                strokeDasharray={arrow.dashed ? '5 3' : undefined}
-                markerEnd={markerId}
-                style={{ pointerEvents: 'none' }}
-              />
+                opacity={isDimmed ? 0.32 : 1}
+                onMouseEnter={() => {
+                  if (arrow.commandId) onHoverCommand(arrow.commandId);
+                  if (arrow.sourceUnitId) onHoverSource(arrow.sourceUnitId);
+                }}
+                onMouseLeave={() => {
+                  onHoverCommand(null);
+                  onHoverSource(null);
+                }}
+              >
+                {arrow.tooltip && <title>{arrow.tooltip}</title>}
+                {isCmdHighlighted && (
+                  <line
+                    x1={arrow.from.cx}
+                    y1={arrow.from.cy}
+                    x2={arrow.to.cx}
+                    y2={arrow.to.cy}
+                    stroke="#fde047"
+                    strokeWidth={6.5}
+                    strokeOpacity={0.38}
+                    strokeLinecap="round"
+                    style={{ pointerEvents: 'none' }}
+                  />
+                )}
+                <line
+                  x1={arrow.from.cx}
+                  y1={arrow.from.cy}
+                  x2={arrow.to.cx}
+                  y2={arrow.to.cy}
+                  stroke={isCmdHighlighted ? '#fde047' : arrow.color}
+                  strokeWidth={isCmdHighlighted ? 3.8 : 2.5}
+                  strokeDasharray={arrow.dashed ? '5 3' : undefined}
+                  markerEnd={markerId}
+                  style={{ cursor: arrow.commandId ? 'pointer' : 'default' }}
+                />
+                {pillText && len >= 36 && (
+                  <g style={{ cursor: arrow.commandId ? 'pointer' : 'default' }}>
+                    <rect
+                      x={midX - pillW / 2}
+                      y={midY - pillH / 2}
+                      width={pillW}
+                      height={pillH}
+                      rx={8}
+                      fill={isCmdHighlighted ? '#451a03' : 'rgba(11, 14, 21, 0.92)'}
+                      stroke={isCmdHighlighted ? '#fde047' : arrow.color}
+                      strokeWidth={isCmdHighlighted ? 1.8 : 1.2}
+                    />
+                    <text
+                      x={midX}
+                      y={midY + 3.6}
+                      textAnchor="middle"
+                      fontSize="9.5"
+                      fontWeight="700"
+                      fontFamily="Consolas, Cascadia Mono, monospace"
+                      fill={isCmdHighlighted ? '#fef08a' : '#ffedd5'}
+                    >
+                      {pillText}
+                    </text>
+                  </g>
+                )}
+              </g>
             );
           })}
 
@@ -1293,6 +1532,14 @@ export function TacticalBoard({
       <div className="board-footer">
         <div className="header-group">
           <span className="legend-item">
+            <span className="legend-dot" style={{ background: '#0284c7' }} />
+            発動
+          </span>
+          <span className="legend-item">
+            <span className="legend-dot" style={{ background: '#c2410c' }} />
+            遅延着弾
+          </span>
+          <span className="legend-item">
             <span className="legend-dot" style={{ background: '#fb923c' }} />
             コア露出 / 累積DMG
           </span>
@@ -1309,7 +1556,7 @@ export function TacticalBoard({
             DMG着弾フラッシュ
           </span>
         </div>
-        <span>敵タップ→計算式＆累積詳細 / カードホバー→発生源発光</span>
+        <span>敵タップ→計算式＆累積詳細 / カード・矢印ホバー→因果連動発光</span>
       </div>
     </section>
   );

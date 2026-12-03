@@ -10,6 +10,7 @@ import type { DamageBreakdown } from '../schema/index.ts';
 import { FormulaInspector } from './FormulaInspector.tsx';
 import { formatShortTime } from './playback.ts';
 import type {
+  CommandCausalIndex,
   DamageActionOption,
   EvalMomentMode,
   InspectorTab,
@@ -18,11 +19,16 @@ import type {
   ResolutionMode,
   TimeDisplayMode,
 } from './types.ts';
-import { countLintBySeverity, getTendencyColor } from './view_helpers.ts';
+import {
+  countLintBySeverity,
+  formatCompactCausalTime,
+  getTendencyColor,
+} from './view_helpers.ts';
 
 export interface InspectorPaneProps {
   sim: SimulationTimeline;
   evalSnapshot: BattleSnapshot;
+  causalIndex: CommandCausalIndex;
   activeTab: InspectorTab;
   onSelectTab: (tab: InspectorTab) => void;
   absF: number;
@@ -52,11 +58,14 @@ export interface InspectorPaneProps {
   onChangeEvalMomentMode: (mode: EvalMomentMode) => void;
   hoveredSourceUnitId: string | null;
   onHoverSource: (unitId: string | null) => void;
+  hoveredCommandId: string | null;
+  onHoverCommand: (commandId: string | null) => void;
 }
 
 export function InspectorPane({
   sim,
   evalSnapshot,
+  causalIndex,
   activeTab,
   onSelectTab,
   absF,
@@ -85,6 +94,8 @@ export function InspectorPane({
   onChangeEvalMomentMode,
   hoveredSourceUnitId,
   onHoverSource,
+  hoveredCommandId,
+  onHoverCommand,
 }: InspectorPaneProps) {
   const lintCounts = countLintBySeverity(diagnostics);
   const lintBadgeClass =
@@ -160,6 +171,13 @@ export function InspectorPane({
                       {group.cards.map((card) => {
                         const isCurrent =
                           card.command.input_f === absF && card.command.sub_f === subF;
+                        const isCausalLinked =
+                          hoveredCommandId !== null && hoveredCommandId === card.command.id;
+                        const causal = causalIndex.byCommandId.get(card.command.id);
+                        const delayedHits = causal
+                          ? causal.hits.filter((h) => h.delayF > 0)
+                          : [];
+                        const firstDelayed = delayedHits[0];
                         const timeLabel = formatShortTime(
                           card.command.input_f,
                           card.command.sub_f,
@@ -168,13 +186,31 @@ export function InspectorPane({
                           timeDisplayMode === 'frame' ? 'remaining' : timeDisplayMode
                         );
                         return (
-                          <button
+                          <div
                             key={card.command.id}
-                            type="button"
-                            className={`flow-card${isCurrent ? ' is-current' : ''}`}
+                            role="button"
+                            tabIndex={0}
+                            className={`flow-card${isCurrent ? ' is-current' : ''}${
+                              isCausalLinked ? ' is-causal-linked' : ''
+                            }`}
                             onClick={() => onSeek(card.command.input_f, card.command.sub_f)}
-                            onMouseEnter={() => onHoverSource(card.command.actor)}
-                            onMouseLeave={() => onHoverSource(null)}
+                            onKeyDown={(e) => {
+                              if (
+                                e.target === e.currentTarget &&
+                                (e.key === 'Enter' || e.key === ' ')
+                              ) {
+                                e.preventDefault();
+                                onSeek(card.command.input_f, card.command.sub_f);
+                              }
+                            }}
+                            onMouseEnter={() => {
+                              onHoverSource(card.command.actor);
+                              onHoverCommand(card.command.id);
+                            }}
+                            onMouseLeave={() => {
+                              onHoverSource(null);
+                              onHoverCommand(null);
+                            }}
                           >
                             <div className="flow-card-head">
                               <div className="header-group">
@@ -185,6 +221,11 @@ export function InspectorPane({
                                 />
                                 <strong>{card.actorName}</strong>
                                 <span>{card.actionLabel}</span>
+                                {causal?.instanceLabel && (
+                                  <span className="badge badge-causal-idx">
+                                    {causal.instanceLabel}
+                                  </span>
+                                )}
                                 {card.isCancel && (
                                   <span className="badge badge-cancel">モーキャン</span>
                                 )}
@@ -194,6 +235,31 @@ export function InspectorPane({
                               </div>
                               <span className="log-time">{timeLabel}</span>
                             </div>
+
+                            {firstDelayed && (
+                              <div className="header-group">
+                                <button
+                                  type="button"
+                                  className="causal-jump-chip is-hit-target"
+                                  title={`着弾フレーム (${firstDelayed.hitAbsF}F) へ直接ジャンプ`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onSeek(firstDelayed.hitAbsF, firstDelayed.hitSubF);
+                                  }}
+                                >
+                                  →{' '}
+                                  {formatCompactCausalTime(
+                                    firstDelayed.hitAbsF,
+                                    firstDelayed.hitSubF,
+                                    sim.timeLimitF,
+                                    sim.fps,
+                                    timeDisplayMode === 'frame' ? 'remaining' : timeDisplayMode
+                                  )}
+                                  着 (+{firstDelayed.delayF}F
+                                  {delayedHits.length > 1 ? `・${delayedHits.length}段` : ''})
+                                </button>
+                              </div>
+                            )}
 
                             {card.targetLabel !== '—' && (
                               <div className="log-target">対象: {card.targetLabel}</div>
@@ -213,7 +279,7 @@ export function InspectorPane({
                             {card.command.memo && (
                               <div className="log-memo">{card.command.memo}</div>
                             )}
-                          </button>
+                          </div>
                         );
                       })}
                     </div>
@@ -235,18 +301,63 @@ export function InspectorPane({
                 <div className="log-list">
                   {filteredLogRows.map((row) => {
                     const isCurrent = row.abs_f === absF && row.sub_f === subF;
+                    const isCausalLinked =
+                      hoveredCommandId !== null &&
+                      row.commandId !== undefined &&
+                      row.commandId === hoveredCommandId;
+                    const causal = row.commandId
+                      ? causalIndex.byCommandId.get(row.commandId)
+                      : undefined;
+                    const rowDelayF =
+                      causal && (row.kind === 'hit' || row.kind === 'core_break_start')
+                        ? row.abs_f - causal.castAbsF
+                        : 0;
+                    const delayedHitsForCommand =
+                      causal && row.kind === 'command'
+                        ? causal.hits.filter((h) => h.delayF > 0)
+                        : [];
+                    const firstDelayedHit = delayedHitsForCommand[0];
+                    const delayedHitsTooltip = delayedHitsForCommand
+                      .map(
+                        (h) =>
+                          `seq${h.seq}: ${formatCompactCausalTime(
+                            h.hitAbsF,
+                            h.hitSubF,
+                            sim.timeLimitF,
+                            sim.fps,
+                            timeDisplayMode
+                          )} (+${h.delayF}F / ${h.hitAbsF}F)`
+                      )
+                      .join(' ／ ');
+
                     return (
-                      <button
+                      <div
                         key={row.id}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         className={`log-row${isCurrent ? ' is-current' : ''}${
                           row.isCancel ? ' is-cancel' : ''
                         }${row.kind === 'hit' ? ' is-hit' : ''}${
                           row.isDamageHit ? ' is-dmg-hit' : ''
-                        }`}
+                        }${isCausalLinked ? ' is-causal-linked' : ''}`}
                         onClick={() => onSeek(row.abs_f, row.sub_f)}
-                        onMouseEnter={() => onHoverSource(row.actorId)}
-                        onMouseLeave={() => onHoverSource(null)}
+                        onKeyDown={(e) => {
+                          if (
+                            e.target === e.currentTarget &&
+                            (e.key === 'Enter' || e.key === ' ')
+                          ) {
+                            e.preventDefault();
+                            onSeek(row.abs_f, row.sub_f);
+                          }
+                        }}
+                        onMouseEnter={() => {
+                          onHoverSource(row.actorId);
+                          onHoverCommand(row.commandId ?? null);
+                        }}
+                        onMouseLeave={() => {
+                          onHoverSource(null);
+                          onHoverCommand(null);
+                        }}
                       >
                         <span className="log-time">
                           {formatShortTime(
@@ -269,6 +380,14 @@ export function InspectorPane({
                             >
                               {row.actionLabel}
                             </span>
+                            {row.instanceLabel && (
+                              <span
+                                className="badge badge-causal-idx"
+                                title="同一スキルの発動通し番号"
+                              >
+                                {row.instanceLabel}
+                              </span>
+                            )}
                             {row.isCancel && <span className="badge badge-cancel">モーキャン</span>}
                             {row.isMove && row.purpose === 'reposition' && (
                               <span className="badge badge-muted">通常移動</span>
@@ -299,13 +418,60 @@ export function InspectorPane({
                                   : ''}
                               </span>
                             )}
+                            {/* 着弾行 → 発動元フレームへのワンクリックジャンプチップ */}
+                            {causal && rowDelayF > 0 && (
+                              <button
+                                type="button"
+                                className="causal-jump-chip is-cast-source"
+                                title={`発動元フレーム (${causal.castAbsF}F) へ直接ジャンプ`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSeek(causal.castAbsF, causal.castSubF);
+                                }}
+                              >
+                                {formatCompactCausalTime(
+                                  causal.castAbsF,
+                                  causal.castSubF,
+                                  sim.timeLimitF,
+                                  sim.fps,
+                                  timeDisplayMode
+                                )}
+                                発 (+{rowDelayF}F)
+                              </button>
+                            )}
+                            {/* コマンド発動行 → 遅延着弾フレームへのワンクリックジャンプチップ */}
+                            {firstDelayedHit && (
+                              <button
+                                type="button"
+                                className="causal-jump-chip is-hit-target"
+                                title={`着弾フレームへ直接ジャンプ — ${delayedHitsTooltip}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSeek(firstDelayedHit.hitAbsF, firstDelayedHit.hitSubF);
+                                }}
+                              >
+                                →{' '}
+                                {formatCompactCausalTime(
+                                  firstDelayedHit.hitAbsF,
+                                  firstDelayedHit.hitSubF,
+                                  sim.timeLimitF,
+                                  sim.fps,
+                                  timeDisplayMode
+                                )}
+                                着 (+{firstDelayedHit.delayF}F
+                                {delayedHitsForCommand.length > 1
+                                  ? `・${delayedHitsForCommand.length}段`
+                                  : ''}
+                                )
+                              </button>
+                            )}
                             {row.targetLabel !== '—' && (
                               <span className="log-target">@ {row.targetLabel}</span>
                             )}
                           </div>
                           {row.memo && <div className="log-memo">{row.memo}</div>}
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -330,8 +496,12 @@ export function InspectorPane({
                   onClick={() => onSeek(diag.abs_f, diag.sub_f)}
                   onMouseEnter={() => {
                     if (diag.actor) onHoverSource(diag.actor);
+                    if (diag.commandId) onHoverCommand(diag.commandId);
                   }}
-                  onMouseLeave={() => onHoverSource(null)}
+                  onMouseLeave={() => {
+                    onHoverSource(null);
+                    onHoverCommand(null);
+                  }}
                 >
                   <div className="lint-head">
                     <span
@@ -368,6 +538,7 @@ export function InspectorPane({
           <FormulaInspector
             sim={sim}
             evalSnapshot={evalSnapshot}
+            causalIndex={causalIndex}
             breakdown={breakdown}
             enemyDamageSummary={enemyDamageSummary}
             absF={absF}
@@ -376,6 +547,7 @@ export function InspectorPane({
             selectedEnemyId={selectedEnemyId}
             onSelectEnemy={onSelectEnemy}
             onJumpToHit={onJumpToHit}
+            onSeek={onSeek}
             availableActions={availableActions}
             activeCasterId={activeCasterId}
             activeActionId={activeActionId}
@@ -388,6 +560,8 @@ export function InspectorPane({
             onChangeEvalMomentMode={onChangeEvalMomentMode}
             hoveredSourceUnitId={hoveredSourceUnitId}
             onHoverSource={onHoverSource}
+            hoveredCommandId={hoveredCommandId}
+            onHoverCommand={onHoverCommand}
           />
         )}
       </div>

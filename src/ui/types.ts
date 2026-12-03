@@ -77,6 +77,79 @@ export interface LogRow {
   damageHitCount?: number;
   targetEnemyId?: string;
   seq?: number;
+  instanceLabel?: string;
+  castAbsF?: number;
+  castSubF?: number;
+  delayF?: number;
+  isMultiHit?: boolean;
+}
+
+export type CausalEffectKind = 'dmg' | 'core' | 'mark' | 'field' | 'buff' | 'energy';
+
+export interface CausalHitPoint {
+  eventId: string;
+  hitAbsF: number;
+  hitSubF: number;
+  delayF: number;
+  seq: number;
+  effectTypes: CausalEffectKind[];
+  hasDamage: boolean;
+  targetEnemyIds: string[];
+  representativeMultiplier?: number;
+}
+
+export interface CommandCausalEntry {
+  commandId: string;
+  actorId: string;
+  actionId: string;
+  actionName: string;
+  castAbsF: number;
+  castSubF: number;
+  occurrenceIndex: number;
+  totalOccurrences: number;
+  instanceLabel: string;
+  hasDelayedHit: boolean;
+  hits: CausalHitPoint[];
+  damageHits: CausalHitPoint[];
+  maxDelayF: number;
+}
+
+export interface CommandCausalIndex {
+  byCommandId: ReadonlyMap<string, CommandCausalEntry>;
+  entries: readonly CommandCausalEntry[];
+}
+
+export interface BoardActorCastActivity {
+  commandId: string;
+  actionId: string;
+  actionName: string;
+  instanceLabel: string;
+  isMove: boolean;
+  isCancel: boolean;
+  hasInstantHit: boolean;
+}
+
+export interface BoardActorDelayedHitActivity {
+  commandId: string;
+  actionId: string;
+  actionName: string;
+  instanceLabel: string;
+  castAbsF: number;
+  castSubF: number;
+  delayF: number;
+  seq: number;
+  hasDamage: boolean;
+  effectTypes: CausalEffectKind[];
+  targetEnemyIds: string[];
+}
+
+export type BoardActorActivityMode = 'idle' | 'casting' | 'resolving_hit' | 'both';
+
+export interface BoardActorActivityState {
+  actorId: string;
+  mode: BoardActorActivityMode;
+  casts: BoardActorCastActivity[];
+  delayedHits: BoardActorDelayedHitActivity[];
 }
 
 export interface PhaseFlowCard {
@@ -126,10 +199,14 @@ export interface TimelinePin {
   shortLabel?: string;
   tooltip: string;
   commandId?: string;
+  commandIds?: string[];
   sourceUnitId?: string;
   targetEnemyId?: string;
   actionId?: string;
   seq?: number;
+  instanceLabel?: string;
+  castAbsF?: number;
+  delayF?: number;
   effectiveMultiplier?: number;
   hitCount?: number;
 }

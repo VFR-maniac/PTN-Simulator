@@ -9,8 +9,14 @@ import {
 } from '../engine/index.ts';
 import type { CombineRule, DamageBreakdown } from '../schema/index.ts';
 import { formatShortTime } from './playback.ts';
-import type { DamageActionOption, EvalMomentMode, TimeDisplayMode } from './types.ts';
+import type {
+  CommandCausalIndex,
+  DamageActionOption,
+  EvalMomentMode,
+  TimeDisplayMode,
+} from './types.ts';
 import {
+  formatCompactCausalTime,
   formatMultiplier,
   formatPctSigned,
   getTendencyColor,
@@ -21,6 +27,7 @@ import {
 export interface FormulaInspectorProps {
   sim: SimulationTimeline;
   evalSnapshot: BattleSnapshot;
+  causalIndex: CommandCausalIndex;
   breakdown: DamageBreakdown | null;
   enemyDamageSummary: EnemyDamageSummary | null;
   absF: number;
@@ -29,6 +36,7 @@ export interface FormulaInspectorProps {
   selectedEnemyId: string;
   onSelectEnemy: (enemyId: string) => void;
   onJumpToHit: (absF: number, subF: number, enemyId: string) => void;
+  onSeek: (absF: number, subF: number) => void;
   availableActions: readonly DamageActionOption[];
   activeCasterId: string;
   activeActionId: string;
@@ -41,6 +49,8 @@ export interface FormulaInspectorProps {
   onChangeEvalMomentMode: (mode: EvalMomentMode) => void;
   hoveredSourceUnitId: string | null;
   onHoverSource: (unitId: string | null) => void;
+  hoveredCommandId: string | null;
+  onHoverCommand: (commandId: string | null) => void;
 }
 
 const COMBINE_LABELS: Record<CombineRule, string> = {
@@ -53,6 +63,7 @@ const COMBINE_LABELS: Record<CombineRule, string> = {
 export function FormulaInspector({
   sim,
   evalSnapshot,
+  causalIndex,
   breakdown,
   enemyDamageSummary,
   absF,
@@ -61,6 +72,7 @@ export function FormulaInspector({
   selectedEnemyId,
   onSelectEnemy,
   onJumpToHit,
+  onSeek,
   availableActions,
   activeCasterId,
   activeActionId,
@@ -73,6 +85,8 @@ export function FormulaInspector({
   onChangeEvalMomentMode,
   hoveredSourceUnitId,
   onHoverSource,
+  hoveredCommandId,
+  onHoverCommand,
 }: FormulaInspectorProps) {
   // 空バケットは初期折りたたみ、エントリ有りバケットは初期展開（ユーザー手動切替を保持）
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
@@ -320,17 +334,39 @@ export function FormulaInspector({
                     sim.fps,
                     timeDisplayMode === 'frame' ? 'remaining' : timeDisplayMode
                   );
+                  const causal = causalIndex.byCommandId.get(hit.commandId);
+                  const delayF = causal ? hit.absF - causal.castAbsF : 0;
+                  const isMultiHit = causal ? causal.hits.length > 1 : hit.seq > 1;
+                  const isCausalLinked =
+                    hoveredCommandId !== null && hoveredCommandId === hit.commandId;
+
                   return (
-                    <button
+                    <div
                       key={hit.hitId}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       className={`hit-history-row${isCurrent ? ' is-current' : ''}${
                         isFuture ? ' is-future' : ''
-                      }`}
+                      }${isCausalLinked ? ' is-causal-linked' : ''}`}
                       onClick={() => onJumpToHit(hit.absF, hit.subF, hit.targetEnemyId)}
-                      onMouseEnter={() => onHoverSource(hit.casterId)}
-                      onMouseLeave={() => onHoverSource(null)}
-                      title={`${timeStr} (${hit.absF}F) クリックで該当フレームへ移動`}
+                      onKeyDown={(e) => {
+                        if (
+                          e.target === e.currentTarget &&
+                          (e.key === 'Enter' || e.key === ' ')
+                        ) {
+                          e.preventDefault();
+                          onJumpToHit(hit.absF, hit.subF, hit.targetEnemyId);
+                        }
+                      }}
+                      onMouseEnter={() => {
+                        onHoverSource(hit.casterId);
+                        onHoverCommand(hit.commandId);
+                      }}
+                      onMouseLeave={() => {
+                        onHoverSource(null);
+                        onHoverCommand(null);
+                      }}
+                      title={`${timeStr} (${hit.absF}F) クリックで着弾フレームへ移動`}
                     >
                       <span className="hit-hist-time">
                         {timeStr}
@@ -341,18 +377,42 @@ export function FormulaInspector({
                         <span>{resolveActorName(sim.dataset, hit.casterId)}</span>
                       </span>
                       <span className="hit-hist-skill">
-                        {resolveActionLabel(sim.dataset, hit.casterId, hit.actionId)}
-                        {hit.seq > 1 ? ` #${hit.seq}` : ''}
+                        <span className="hit-hist-skill-name">
+                          {resolveActionLabel(sim.dataset, hit.casterId, hit.actionId)}
+                          {isMultiHit ? ` seq${hit.seq}` : ''}
+                        </span>
+                        {causal?.instanceLabel && (
+                          <span
+                            className="badge badge-causal-idx"
+                            title="同一スキルの発動通し番号"
+                          >
+                            {causal.instanceLabel}
+                          </span>
+                        )}
+                        {causal && delayF > 0 && (
+                          <button
+                            type="button"
+                            className="causal-jump-chip is-cast-source"
+                            title={`発動元フレーム (${causal.castAbsF}F) へ直接ジャンプ`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSeek(causal.castAbsF, causal.castSubF);
+                            }}
+                          >
+                            {formatCompactCausalTime(
+                              causal.castAbsF,
+                              causal.castSubF,
+                              sim.timeLimitF,
+                              sim.fps,
+                              timeDisplayMode
+                            )}
+                            発 (+{delayF}F)
+                          </button>
+                        )}
                         {hit.isCoreBrokenAtHit && (
-                          <span className="badge badge-info" style={{ marginLeft: '4px' }}>
-                            BREAK
-                          </span>
+                          <span className="badge badge-info">BREAK</span>
                         )}
-                        {isFuture && (
-                          <span className="badge badge-muted" style={{ marginLeft: '4px' }}>
-                            予定
-                          </span>
-                        )}
+                        {isFuture && <span className="badge badge-muted">予定</span>}
                       </span>
                       <span className="hit-hist-nums">
                         <strong className="hit-hist-delta">
@@ -360,7 +420,7 @@ export function FormulaInspector({
                         </strong>
                         <span className="hit-hist-cum">→ {cumulativeAfter.toFixed(2)}x</span>
                       </span>
-                    </button>
+                    </div>
                   );
                 })}
               </div>

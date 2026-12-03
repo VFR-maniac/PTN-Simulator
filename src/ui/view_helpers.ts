@@ -2,6 +2,9 @@
 
 import {
   compareTimePoint,
+  DEFAULT_FPS,
+  formatElapsedTime,
+  formatFrameLabel,
   formatRemainingTime,
   type BattleSnapshot,
   type DamageHitRecord,
@@ -12,9 +15,16 @@ import {
 } from '../engine/index.ts';
 import type { ChartCommand, GameDataset, RosterFile, Tendency } from '../schema/index.ts';
 import type {
+  BoardActorActivityState,
+  BoardActorCastActivity,
+  BoardActorDelayedHitActivity,
   BoardPopupInput,
   BoardRect,
   BoardViewport,
+  CausalEffectKind,
+  CausalHitPoint,
+  CommandCausalEntry,
+  CommandCausalIndex,
   DamageActionOption,
   EvalMomentMode,
   FormulaTargetSelection,
@@ -24,6 +34,7 @@ import type {
   PositionedBoardPopup,
   PositionedTimelinePin,
   ResolutionMode,
+  TimeDisplayMode,
   TimelineBand,
   TimelineLane,
   TimelinePin,
@@ -211,9 +222,301 @@ function pickPrimaryHit(
   return best;
 }
 
+// 因果チップ向けのコンパクト時刻表記（例: 02:24.87 / 00:05.13 / 77F）
+export function formatCompactCausalTime(
+  absF: number,
+  subF: number,
+  timeLimitF: number,
+  fps: number,
+  mode: TimeDisplayMode
+): string {
+  const safeFps = fps > 0 ? fps : DEFAULT_FPS;
+  const subSuffix = subF > 0 ? `[s${subF}]` : '';
+  switch (mode) {
+    case 'remaining':
+      return `${formatRemainingTime(absF, timeLimitF, safeFps)}${subSuffix}`;
+    case 'elapsed':
+      return `${formatElapsedTime(absF, safeFps)}${subSuffix}`;
+    case 'frame':
+      return formatFrameLabel(absF, subF);
+  }
+}
+
+// タイムライン短ラベル用に括弧付き詳細名を簡潔化する（例: "必殺4（憤怒の炎）" -> "必殺4"）
+export function makeCompactActionName(actionLabel: string): string {
+  const parenIdx = actionLabel.search(/[（(]/);
+  if (parenIdx >= 2) {
+    return actionLabel.slice(0, parenIdx).trim();
+  }
+  return actionLabel.length > 6 ? `${actionLabel.slice(0, 6)}…` : actionLabel;
+}
+
+function toCausalEffectKind(effectType: string): CausalEffectKind | null {
+  switch (effectType) {
+    case 'dmg':
+    case 'core':
+    case 'mark':
+    case 'field':
+    case 'buff':
+    case 'energy':
+      return effectType;
+    default:
+      return null;
+  }
+}
+
+// タイムラインおよび DamageLedger から commandId 単位の「発動 ⇔ 全着弾」因果索引を構築する純粋関数。
+// 同一アクター・同一 action_id の複数回発動には時系列順で #1, #2... を自動採番し、
+// 単発アクションでは instanceLabel を空文字として冗長表記を避ける。
+export function buildCommandCausalIndex(
+  sim: SimulationTimeline,
+  ledger?: DamageLedger
+): CommandCausalIndex {
+  const hitsByEventId = new Map<string, DamageHitRecord[]>();
+  if (ledger) {
+    for (const hit of ledger.hits) {
+      const list = hitsByEventId.get(hit.eventId) ?? [];
+      list.push(hit);
+      hitsByEventId.set(hit.eventId, list);
+    }
+  }
+
+  // 1. 全 command_input を時系列順に抽出し、(actor, action_id) ごとの総出現数を確定する
+  const commandEvents = sim.events.filter(
+    (ev): ev is Extract<TimelineEvent, { kind: 'command_input' }> => ev.kind === 'command_input'
+  );
+
+  const totalCountByKey = new Map<string, number>();
+  for (const ev of commandEvents) {
+    const key = `${ev.command.actor}::${ev.command.action_id}`;
+    totalCountByKey.set(key, (totalCountByKey.get(key) ?? 0) + 1);
+  }
+
+  const seenCountByKey = new Map<string, number>();
+  const entryMap = new Map<string, CommandCausalEntry>();
+  const entries: CommandCausalEntry[] = [];
+
+  for (const ev of commandEvents) {
+    const cmd = ev.command;
+    const key = `${cmd.actor}::${cmd.action_id}`;
+    const occ = (seenCountByKey.get(key) ?? 0) + 1;
+    seenCountByKey.set(key, occ);
+    const total = totalCountByKey.get(key) ?? 1;
+    const entry: CommandCausalEntry = {
+      commandId: cmd.id,
+      actorId: cmd.actor,
+      actionId: cmd.action_id,
+      actionName: resolveActionLabel(sim.dataset, cmd.actor, cmd.action_id),
+      castAbsF: ev.abs_f,
+      castSubF: ev.sub_f,
+      occurrenceIndex: occ,
+      totalOccurrences: total,
+      instanceLabel: total > 1 ? `#${occ}` : '',
+      hasDelayedHit: false,
+      hits: [],
+      damageHits: [],
+      maxDelayF: 0,
+    };
+    entryMap.set(cmd.id, entry);
+    entries.push(entry);
+  }
+
+  // 2. 各 effect_hit を (commandId, hitAbsF, hitSubF, seq) で集約して着弾ポイント一覧へ紐付ける
+  const hitGroupMap = new Map<string, CausalHitPoint>();
+
+  for (const ev of sim.events) {
+    if (ev.kind !== 'effect_hit') continue;
+    const entry = entryMap.get(ev.commandId);
+    if (!entry) continue;
+
+    const effKind = toCausalEffectKind(ev.effect.type);
+    if (!effKind) continue;
+
+    const groupKey = `${ev.commandId}::${ev.abs_f}:${ev.sub_f}::${ev.seq}`;
+    let point = hitGroupMap.get(groupKey);
+    if (!point) {
+      point = {
+        eventId: ev.id,
+        hitAbsF: ev.abs_f,
+        hitSubF: ev.sub_f,
+        delayF: ev.abs_f - entry.castAbsF,
+        seq: ev.seq,
+        effectTypes: [],
+        hasDamage: false,
+        targetEnemyIds: [],
+      };
+      hitGroupMap.set(groupKey, point);
+      entry.hits.push(point);
+    }
+
+    if (!point.effectTypes.includes(effKind)) {
+      point.effectTypes.push(effKind);
+    }
+    for (const enemyId of ev.targetEnemyIds) {
+      if (!point.targetEnemyIds.includes(enemyId)) {
+        point.targetEnemyIds.push(enemyId);
+      }
+    }
+
+    if (effKind === 'dmg') {
+      point.hasDamage = true;
+      point.eventId = ev.id;
+      const eventHits = hitsByEventId.get(ev.id) ?? [];
+      const primary = pickPrimaryHit(sim, eventHits);
+      if (primary !== undefined) {
+        point.representativeMultiplier = primary.effectiveMultiplier;
+      }
+    }
+  }
+
+  // 3. 着弾ポイントの時系列・seq 昇順ソートとサマリ派生値の確定
+  for (const entry of entries) {
+    entry.hits.sort((a, b) => {
+      const timeCmp = compareTimePoint(
+        { abs_f: a.hitAbsF, sub_f: a.hitSubF },
+        { abs_f: b.hitAbsF, sub_f: b.hitSubF }
+      );
+      if (timeCmp !== 0) return timeCmp;
+      return a.seq - b.seq;
+    });
+    entry.damageHits = entry.hits.filter((h) => h.hasDamage);
+    entry.hasDelayedHit = entry.hits.some((h) => h.delayF > 0);
+    entry.maxDelayF = entry.hits.reduce((acc, h) => Math.max(acc, h.delayF), 0);
+  }
+
+  return {
+    byCommandId: entryMap,
+    entries,
+  };
+}
+
+// 指定フレームスナップショット上の各アクター状態を
+// 「今フレームの新規発動 (casting)」と「過去フレーム発動スキルの遅延着弾 (resolving_hit)」へ明確分離する。
+// delayF === 0 の同フレーム着弾は即時発動＆着弾として casting 側へ統合し、遅延着弾とは区別する。
+export function getBoardActorActivitiesAt(
+  snapshot: BattleSnapshot,
+  causalIndex: CommandCausalIndex
+): Record<string, BoardActorActivityState> {
+  const result: Record<string, BoardActorActivityState> = {};
+
+  const ensureActor = (actorId: string): BoardActorActivityState => {
+    let state = result[actorId];
+    if (!state) {
+      state = {
+        actorId,
+        mode: 'idle',
+        casts: [],
+        delayedHits: [],
+      };
+      result[actorId] = state;
+    }
+    return state;
+  };
+
+  for (const allyId of Object.keys(snapshot.allies)) {
+    ensureActor(allyId);
+  }
+
+  // 同フレーム内で即時着弾 (delayF === 0) を伴うコマンドIDを先行収集する
+  const instantHitCommandIds = new Set<string>();
+  for (const ev of snapshot.activeEvents) {
+    if (ev.kind !== 'effect_hit') continue;
+    const entry = causalIndex.byCommandId.get(ev.commandId);
+    const delayF = entry ? ev.abs_f - entry.castAbsF : 0;
+    if (delayF === 0) {
+      instantHitCommandIds.add(ev.commandId);
+    }
+  }
+
+  const delayedGroupMap = new Map<string, BoardActorDelayedHitActivity>();
+
+  for (const ev of snapshot.activeEvents) {
+    if (ev.kind === 'command_input') {
+      const cmd = ev.command;
+      const entry = causalIndex.byCommandId.get(cmd.id);
+      const actorState = ensureActor(cmd.actor);
+      const castActivity: BoardActorCastActivity = {
+        commandId: cmd.id,
+        actionId: cmd.action_id,
+        actionName: entry?.actionName ?? cmd.action_id,
+        instanceLabel: entry?.instanceLabel ?? '',
+        isMove: cmd.action_id === 'move',
+        isCancel: cmd.purpose === 'cancel',
+        hasInstantHit: instantHitCommandIds.has(cmd.id),
+      };
+      actorState.casts.push(castActivity);
+      continue;
+    }
+
+    if (ev.kind === 'effect_hit') {
+      const entry = causalIndex.byCommandId.get(ev.commandId);
+      const delayF = entry ? ev.abs_f - entry.castAbsF : 0;
+      if (delayF <= 0) {
+        // delayF === 0 は即時発動＆着弾として casting 側で扱う
+        continue;
+      }
+      const effKind = toCausalEffectKind(ev.effect.type);
+      if (!effKind) continue;
+
+      const actorState = ensureActor(ev.actor);
+      const groupKey = `${ev.actor}::${ev.commandId}::${ev.seq}`;
+      let delayed = delayedGroupMap.get(groupKey);
+      if (!delayed) {
+        delayed = {
+          commandId: ev.commandId,
+          actionId: ev.actionId,
+          actionName: entry?.actionName ?? ev.actionId,
+          instanceLabel: entry?.instanceLabel ?? '',
+          castAbsF: entry?.castAbsF ?? ev.abs_f - delayF,
+          castSubF: entry?.castSubF ?? 0,
+          delayF,
+          seq: ev.seq,
+          hasDamage: false,
+          effectTypes: [],
+          targetEnemyIds: [],
+        };
+        delayedGroupMap.set(groupKey, delayed);
+        actorState.delayedHits.push(delayed);
+      }
+
+      if (!delayed.effectTypes.includes(effKind)) {
+        delayed.effectTypes.push(effKind);
+      }
+      if (effKind === 'dmg') {
+        delayed.hasDamage = true;
+      }
+      for (const enemyId of ev.targetEnemyIds) {
+        if (!delayed.targetEnemyIds.includes(enemyId)) {
+          delayed.targetEnemyIds.push(enemyId);
+        }
+      }
+    }
+  }
+
+  for (const state of Object.values(result)) {
+    const hasCast = state.casts.length > 0;
+    const hasDelayed = state.delayedHits.length > 0;
+    state.mode =
+      hasCast && hasDelayed
+        ? 'both'
+        : hasCast
+          ? 'casting'
+          : hasDelayed
+            ? 'resolving_hit'
+            : 'idle';
+  }
+
+  return result;
+}
+
 // タイムラインからログ行を生成する（コマンド・着弾・コア露出・ブレイク）
-export function buildLogRows(sim: SimulationTimeline, ledger?: DamageLedger): LogRow[] {
+export function buildLogRows(
+  sim: SimulationTimeline,
+  ledger?: DamageLedger,
+  causalIndex?: CommandCausalIndex
+): LogRow[] {
   const rows: LogRow[] = [];
+  const resolvedCausal = causalIndex ?? buildCommandCausalIndex(sim, ledger);
   const hitsByEventId = new Map<string, DamageHitRecord[]>();
   if (ledger) {
     for (const hit of ledger.hits) {
@@ -228,6 +531,7 @@ export function buildLogRows(sim: SimulationTimeline, ledger?: DamageLedger): Lo
       const cmd = ev.command;
       const isMove = cmd.action_id === 'move';
       const isCancel = cmd.purpose === 'cancel';
+      const causal = resolvedCausal.byCommandId.get(cmd.id);
       rows.push({
         id: ev.id,
         abs_f: ev.abs_f,
@@ -247,6 +551,11 @@ export function buildLogRows(sim: SimulationTimeline, ledger?: DamageLedger): Lo
         isCancel,
         actionCategory: ev.actionCategory,
         commandId: cmd.id,
+        instanceLabel: causal?.instanceLabel || undefined,
+        castAbsF: ev.abs_f,
+        castSubF: ev.sub_f,
+        delayF: 0,
+        isMultiHit: causal ? causal.hits.length > 1 : false,
       });
       continue;
     }
@@ -274,6 +583,7 @@ export function buildLogRows(sim: SimulationTimeline, ledger?: DamageLedger): Lo
 
     if (ev.kind === 'core_break_start') {
       const enemy = sim.stage.enemies.find((e) => e.instance_id === ev.enemyId);
+      const causal = resolvedCausal.byCommandId.get(ev.sourceCommandId);
       rows.push({
         id: ev.id,
         abs_f: ev.abs_f,
@@ -289,6 +599,11 @@ export function buildLogRows(sim: SimulationTimeline, ledger?: DamageLedger): Lo
         isCancel: false,
         commandId: ev.sourceCommandId,
         detailBadge: 'BREAK',
+        instanceLabel: causal?.instanceLabel || undefined,
+        castAbsF: causal?.castAbsF,
+        castSubF: causal?.castSubF,
+        delayF: causal ? ev.abs_f - causal.castAbsF : undefined,
+        isMultiHit: causal ? causal.hits.length > 1 : false,
       });
       continue;
     }
@@ -369,6 +684,7 @@ export function buildLogRows(sim: SimulationTimeline, ledger?: DamageLedger): Lo
       const targetEnemies = ev.targetEnemyIds
         .map((id) => sim.stage.enemies.find((e) => e.instance_id === id)?.name ?? id)
         .join(', ');
+      const causal = resolvedCausal.byCommandId.get(ev.commandId);
 
       rows.push({
         id: ev.id,
@@ -391,6 +707,11 @@ export function buildLogRows(sim: SimulationTimeline, ledger?: DamageLedger): Lo
         damageHitCount,
         targetEnemyId,
         seq: ev.seq,
+        instanceLabel: causal?.instanceLabel || undefined,
+        castAbsF: causal?.castAbsF,
+        castSubF: causal?.castSubF,
+        delayF: causal ? ev.abs_f - causal.castAbsF : undefined,
+        isMultiHit: causal ? causal.hits.length > 1 : false,
       });
     }
   }
@@ -472,9 +793,11 @@ export function buildPhaseFlowGroups(
 export function buildTimelineLanes(
   sim: SimulationTimeline,
   maxFrame: number,
-  ledger?: DamageLedger
+  ledger?: DamageLedger,
+  causalIndex?: CommandCausalIndex
 ): TimelineLane[] {
   const lanes: TimelineLane[] = [];
+  const resolvedCausal = causalIndex ?? buildCommandCausalIndex(sim, ledger);
   const fmtTipTime = (absF: number): string =>
     `残 ${formatRemainingTime(absF, sim.timeLimitF, sim.fps)} / ${absF}F`;
 
@@ -508,12 +831,18 @@ export function buildTimelineLanes(
       const primaryEnemyHits = frameHits.filter((h) => h.targetEnemyId === primaryEnemyId);
       const primaryEnemyMult = primaryEnemyHits.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
       const uniqueTargets = new Set(frameHits.map((h) => h.targetEnemyId)).size;
+      const commandIds = Array.from(new Set(frameHits.map((h) => h.commandId)));
+      const primaryCausal = primary ? resolvedCausal.byCommandId.get(primary.commandId) : undefined;
+      const singleCmdTag =
+        commandIds.length === 1 && primaryCausal?.instanceLabel
+          ? ` ${primaryCausal.instanceLabel}`
+          : '';
 
       const label =
         uniqueTargets > 1
-          ? `×${primaryEnemyMult.toFixed(2)} (+${uniqueTargets - 1})`
-          : `×${primaryEnemyMult.toFixed(2)}`;
-      const shortLabel = `×${primaryEnemyMult.toFixed(1)}`;
+          ? `×${primaryEnemyMult.toFixed(2)}${singleCmdTag} (+${uniqueTargets - 1})`
+          : `×${primaryEnemyMult.toFixed(2)}${singleCmdTag}`;
+      const shortLabel = `×${primaryEnemyMult.toFixed(1)}${singleCmdTag}`;
 
       const detailLines = frameHits.map((h) => {
         const casterName = resolveActorName(sim.dataset, h.casterId);
@@ -521,7 +850,14 @@ export function buildTimelineLanes(
         const enemyName =
           sim.stage.enemies.find((e) => e.instance_id === h.targetEnemyId)?.name ??
           h.targetEnemyId;
-        return `${casterName}「${actionName}」→ ${enemyName} ×${h.effectiveMultiplier.toFixed(2)}${
+        const hitCausal = resolvedCausal.byCommandId.get(h.commandId);
+        const instSuffix = hitCausal?.instanceLabel ? ` ${hitCausal.instanceLabel}` : '';
+        const delayF = hitCausal ? h.absF - hitCausal.castAbsF : 0;
+        const delayInfo =
+          hitCausal && delayF > 0
+            ? ` [${formatRemainingTime(hitCausal.castAbsF, sim.timeLimitF, sim.fps)}発 +${delayF}F]`
+            : '';
+        return `${casterName}「${actionName}${instSuffix}」→ ${enemyName} ×${h.effectiveMultiplier.toFixed(2)}${delayInfo}${
           h.isCoreBrokenAtHit ? ' [BREAK]' : ''
         }`;
       });
@@ -534,10 +870,15 @@ export function buildTimelineLanes(
         label,
         shortLabel,
         tooltip: `[DMG ${fmtTipTime(pt.abs_f)}] ${detailLines.join(' ／ ')}`,
+        commandId: primary?.commandId,
+        commandIds,
         sourceUnitId: primary?.casterId,
         targetEnemyId: primaryEnemyId,
         actionId: primary?.actionId,
         seq: primary?.seq,
+        instanceLabel: primaryCausal?.instanceLabel || undefined,
+        castAbsF: primaryCausal?.castAbsF,
+        delayF: primary && primaryCausal ? primary.absF - primaryCausal.castAbsF : undefined,
         effectiveMultiplier: primaryEnemyMult,
         hitCount: frameHits.length,
       });
@@ -663,15 +1004,22 @@ export function buildTimelineLanes(
   if (sim.stage.chief_enabled || chiefCmds.length > 0) {
     const chiefPins: TimelinePin[] = chiefCmds.map((ev) => {
       const lbl = resolveActionLabel(sim.dataset, 'chief', ev.command.action_id);
+      const causal = resolvedCausal.byCommandId.get(ev.command.id);
+      const instSuffix = causal?.instanceLabel ? ` ${causal.instanceLabel}` : '';
       return {
         id: ev.id,
         abs_f: ev.abs_f,
         sub_f: ev.sub_f,
         kind: 'chief',
-        label: lbl,
-        tooltip: `局長権能「${lbl}」(${fmtTipTime(ev.abs_f)})${ev.command.memo ? ` — ${ev.command.memo}` : ''}`,
+        label: `${lbl}${instSuffix}`,
+        shortLabel: `${makeCompactActionName(lbl)}${instSuffix}`,
+        tooltip: `局長権能「${lbl}${instSuffix}」(${fmtTipTime(ev.abs_f)})${ev.command.memo ? ` — ${ev.command.memo}` : ''}`,
         commandId: ev.command.id,
         sourceUnitId: 'chief',
+        actionId: ev.command.action_id,
+        instanceLabel: causal?.instanceLabel || undefined,
+        castAbsF: ev.abs_f,
+        delayF: 0,
       };
     });
     lanes.push({
@@ -738,6 +1086,17 @@ export function buildTimelineLanes(
           lastCancelMode = ev.cancelMode;
         }
 
+        const causal = resolvedCausal.byCommandId.get(cmd.id);
+        const instSuffix = causal?.instanceLabel ? ` ${causal.instanceLabel}` : '';
+        const compactAction = makeCompactActionName(actionLabel);
+        const delayedHitSummary =
+          causal && causal.hasDelayedHit
+            ? ` ／ 着弾: ${causal.hits
+                .filter((h) => h.delayF > 0)
+                .map((h) => `${fmtTipTime(h.hitAbsF)} (+${h.delayF}F)`)
+                .join(', ')}`
+            : '';
+
         pins.push({
           id: ev.id,
           abs_f: ev.abs_f,
@@ -748,34 +1107,53 @@ export function buildTimelineLanes(
               : cmd.action_id === 'move'
                 ? 'move'
                 : 'command',
-          label: actionLabel,
-          shortLabel: actionLabel.length > 6 ? `${actionLabel.slice(0, 6)}…` : actionLabel,
-          tooltip: `${convict?.name ?? entry.convict_id} 「${actionLabel}」(${fmtTipTime(ev.abs_f)})${cmd.memo ? ` — ${cmd.memo}` : ''}`,
+          label: `${actionLabel}${instSuffix}`,
+          shortLabel: `${compactAction}${instSuffix}`,
+          tooltip: `${convict?.name ?? entry.convict_id} 「${actionLabel}${instSuffix}」(${fmtTipTime(ev.abs_f)})${delayedHitSummary}${cmd.memo ? ` — ${cmd.memo}` : ''}`,
           commandId: cmd.id,
           sourceUnitId: entry.convict_id,
           actionId: cmd.action_id,
+          instanceLabel: causal?.instanceLabel || undefined,
+          castAbsF: ev.abs_f,
+          delayF: 0,
         });
       } else if (ev.kind === 'effect_hit' && ev.actor === entry.convict_id) {
         const eff = ev.effect;
         const actionLabel = resolveActionLabel(sim.dataset, ev.actor, ev.actionId);
+        const causal = resolvedCausal.byCommandId.get(ev.commandId);
+        const instLabel = causal?.instanceLabel ?? '';
+        const instSuffix = instLabel ? ` ${instLabel}` : '';
+        const isMultiHit = causal ? causal.hits.length > 1 : false;
+        const delayF = causal ? ev.abs_f - causal.castAbsF : 0;
+        const castTipSuffix =
+          causal && delayF > 0
+            ? ` [発動元: ${fmtTipTime(causal.castAbsF)} / +${delayF}F]`
+            : '';
+
         if (eff.type === 'dmg') {
           const eventHits = hitsByEventId.get(ev.id) ?? [];
           const primary = pickPrimaryHit(sim, eventHits);
           const effMult = primary?.effectiveMultiplier;
           const multText = effMult !== undefined ? `×${effMult.toFixed(2)}` : `基礎×${eff.mult}`;
+          const shortBase = effMult !== undefined ? `×${effMult.toFixed(1)}` : `s${ev.seq}`;
+          const fullTag = [instLabel, isMultiHit ? `seq${ev.seq}` : ''].filter(Boolean).join(' ');
+          const shortTag = [instLabel, isMultiHit ? `s${ev.seq}` : ''].filter(Boolean).join(' ');
           pins.push({
             id: ev.id,
             abs_f: ev.abs_f,
             sub_f: ev.sub_f,
             kind: 'hit_dmg',
-            label: `DMG ${multText}`,
-            shortLabel: effMult !== undefined ? `×${effMult.toFixed(1)}` : `s${ev.seq}`,
-            tooltip: `${actionLabel} ダメージ着弾 seq${ev.seq} ${multText} (${fmtTipTime(ev.abs_f)})`,
+            label: fullTag ? `DMG ${multText} ${fullTag}` : `DMG ${multText}`,
+            shortLabel: shortTag ? `${shortBase} ${shortTag}` : shortBase,
+            tooltip: `${actionLabel}${instSuffix} ダメージ着弾 seq${ev.seq} ${multText} (${fmtTipTime(ev.abs_f)})${castTipSuffix}`,
             commandId: ev.commandId,
             sourceUnitId: entry.convict_id,
             targetEnemyId: primary?.targetEnemyId ?? ev.targetEnemyIds[0],
             actionId: ev.actionId,
             seq: ev.seq,
+            instanceLabel: instLabel || undefined,
+            castAbsF: causal?.castAbsF,
+            delayF,
             effectiveMultiplier: effMult,
           });
         } else if (eff.type === 'core') {
@@ -784,11 +1162,16 @@ export function buildTimelineLanes(
             abs_f: ev.abs_f,
             sub_f: ev.sub_f,
             kind: 'hit_core',
-            label: `破核-${eff.value}`,
+            label: instSuffix ? `破核-${eff.value}${instSuffix}` : `破核-${eff.value}`,
             shortLabel: `-${eff.value}`,
-            tooltip: `${actionLabel} 破核 -${eff.value} (${fmtTipTime(ev.abs_f)})`,
+            tooltip: `${actionLabel}${instSuffix} 破核 -${eff.value} (${fmtTipTime(ev.abs_f)})${castTipSuffix}`,
             commandId: ev.commandId,
             sourceUnitId: entry.convict_id,
+            actionId: ev.actionId,
+            seq: ev.seq,
+            instanceLabel: instLabel || undefined,
+            castAbsF: causal?.castAbsF,
+            delayF,
           });
         } else if (eff.type === 'field') {
           const endF = eff.duration_f < 9999 ? Math.min(maxFrame, ev.abs_f + eff.duration_f) : maxFrame;

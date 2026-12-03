@@ -8,7 +8,13 @@ import {
   getRecommendedViewEndFrame,
   getTimelineMaxFrame,
 } from './playback.ts';
-import type { ResolutionMode, TimeDisplayMode, TimelineLane, UiScale } from './types.ts';
+import type {
+  CommandCausalIndex,
+  ResolutionMode,
+  TimeDisplayMode,
+  TimelineLane,
+  UiScale,
+} from './types.ts';
 import {
   chooseTickSteps,
   getTimelineHeaderWidth,
@@ -18,6 +24,7 @@ import {
 export interface TimelinePaneProps {
   sim: SimulationTimeline;
   lanes: readonly TimelineLane[];
+  causalIndex: CommandCausalIndex;
   diagnostics: readonly LintDiagnostic[];
   absF: number;
   subF: number;
@@ -25,8 +32,10 @@ export interface TimelinePaneProps {
   resolutionMode: ResolutionMode;
   uiScale: UiScale;
   hoveredSourceUnitId: string | null;
+  hoveredCommandId: string | null;
   onSeek: (absF: number, subF: number) => void;
   onHoverSource: (unitId: string | null) => void;
+  onHoverCommand: (commandId: string | null) => void;
   onClickLintMarker: (absF: number, subF: number) => void;
   onClickDamagePin: (absF: number, subF: number, targetEnemyId?: string) => void;
 }
@@ -37,6 +46,7 @@ const MAX_PX_PER_FRAME = 34;
 export function TimelinePane({
   sim,
   lanes,
+  causalIndex,
   diagnostics,
   absF,
   subF,
@@ -44,8 +54,10 @@ export function TimelinePane({
   resolutionMode,
   uiScale,
   hoveredSourceUnitId,
+  hoveredCommandId,
   onSeek,
   onHoverSource,
+  onHoverCommand,
   onClickLintMarker,
   onClickDamagePin,
 }: TimelinePaneProps) {
@@ -159,6 +171,28 @@ export function TimelinePane({
   }, [adjustZoom]);
 
   const playheadLeftPx = laneHeaderW + absF * pxPerFrame;
+  const laneHeightPx = Math.round(60 * uiScale);
+
+  // 因果ハイライト対象の commandId 集合（ホバー優先、未ホバー時はプレイヘッド上の発動／着弾コマンドを自動強調）
+  const activeCausalCommandIds = useMemo(() => {
+    const set = new Set<string>();
+    if (hoveredCommandId) {
+      set.add(hoveredCommandId);
+      return set;
+    }
+    for (const entry of causalIndex.entries) {
+      if (entry.castAbsF === absF && entry.castSubF === subF) {
+        set.add(entry.commandId);
+        continue;
+      }
+      if (entry.hits.some((h) => h.hitAbsF === absF && h.hitSubF === subF)) {
+        set.add(entry.commandId);
+      }
+    }
+    return set;
+  }, [causalIndex, hoveredCommandId, absF, subF]);
+
+  const hasCausalFocus = activeCausalCommandIds.size > 0;
 
   return (
     <section className="timeline-pane" aria-label="15fps タイムライン">
@@ -328,6 +362,128 @@ export function TimelinePane({
 
             const positionedPins = layoutTimelinePins(visiblePins, pxPerFrame, lane.kind, uiScale);
 
+            // 味方／局長トラック内の「発動 ──→ 遅延着弾」SVGアークを算出（クモの巣防止のため非アクティブ時は極薄表示）
+            const causalArcs: Array<{
+              key: string;
+              commandId: string;
+              x1: number;
+              y1: number;
+              x2: number;
+              y2: number;
+              pathD: string;
+              midX: number;
+              midY: number;
+              delayLabel: string;
+              pillW: number;
+              pillH: number;
+              hasDamage: boolean;
+              isActive: boolean;
+              isHovered: boolean;
+            }> = [];
+
+            if (lane.kind === 'ally' || lane.kind === 'chief') {
+              const tierCenterY = (tier: 0 | 1): number =>
+                tier === 0 ? Math.round(15 * uiScale) : Math.round(42 * uiScale);
+
+              for (const entry of causalIndex.entries) {
+                if (entry.actorId !== lane.unitId) continue;
+                const castPositioned = positionedPins.find(
+                  (pp) =>
+                    pp.pin.commandId === entry.commandId &&
+                    (pp.pin.kind === 'command' ||
+                      pp.pin.kind === 'cancel' ||
+                      pp.pin.kind === 'chief')
+                );
+                const x1 = castPositioned ? castPositioned.leftPx : entry.castAbsF * pxPerFrame;
+                const y1 = tierCenterY(castPositioned?.tier ?? 0);
+                const isActive = activeCausalCommandIds.has(entry.commandId);
+                const isHovered = hoveredCommandId === entry.commandId;
+
+                for (const hit of entry.hits) {
+                  if (hit.delayF <= 0) continue;
+                  const shouldShowArc =
+                    hit.hasDamage ||
+                    (resolutionMode >= 2 &&
+                      hit.effectTypes.some(
+                        (t) => t === 'core' || t === 'field' || t === 'buff' || t === 'mark'
+                      ));
+                  if (!shouldShowArc) continue;
+
+                  const hitPositioned =
+                    positionedPins.find(
+                      (pp) =>
+                        pp.pin.commandId === entry.commandId &&
+                        pp.pin.kind === 'hit_dmg' &&
+                        pp.pin.seq === hit.seq
+                    ) ??
+                    positionedPins.find(
+                      (pp) =>
+                        pp.pin.commandId === entry.commandId &&
+                        pp.pin.abs_f === hit.hitAbsF &&
+                        pp.pin.kind === 'hit_core'
+                    );
+
+                  const x2 = hitPositioned ? hitPositioned.leftPx : hit.hitAbsF * pxPerFrame;
+                  const y2 = hitPositioned ? tierCenterY(hitPositioned.tier) : tierCenterY(1);
+                  const dx = Math.max(8, x2 - x1);
+                  const qx = (x1 + x2) / 2;
+
+                  let qy: number;
+                  if (entry.hits.length > 1) {
+                    // 多段着弾（例: ファルル専属 5F/7F）は段ごとに上下へ曲線・ラベルを分離し接触を防ぐ
+                    qy =
+                      hit.seq % 2 === 1
+                        ? Math.round(4 * uiScale)
+                        : Math.round(laneHeightPx - 6 * uiScale);
+                  } else if (Math.abs(y2 - y1) < 4) {
+                    const bow = Math.round((15 + ((entry.occurrenceIndex - 1) % 2) * 5) * uiScale);
+                    qy = y1 < laneHeightPx / 2 ? y1 + bow : y1 - bow;
+                  } else {
+                    const ratio = entry.occurrenceIndex % 2 === 1 ? 0.22 : 0.78;
+                    qy = y1 + (y2 - y1) * ratio;
+                  }
+
+                  const midX = 0.25 * x1 + 0.5 * qx + 0.25 * x2;
+                  const rawMidY = 0.25 * y1 + 0.5 * qy + 0.25 * y2;
+                  const pillH = Math.round(16 * uiScale);
+                  const minMidY = Math.ceil(pillH / 2) + 2;
+                  const maxMidY = laneHeightPx - Math.ceil(pillH / 2) - 2;
+                  const midY = Math.max(minMidY, Math.min(maxMidY, rawMidY));
+
+                  const delayLabel =
+                    entry.hits.length > 1 && dx >= 38 * uiScale
+                      ? `seq${hit.seq} +${hit.delayF}F`
+                      : entry.instanceLabel && dx >= 46 * uiScale
+                        ? `${entry.instanceLabel} +${hit.delayF}F`
+                        : `+${hit.delayF}F`;
+                  const pillW = Math.ceil(
+                    Math.max(36, delayLabel.length * 6.8 + 12) * uiScale
+                  );
+
+                  causalArcs.push({
+                    key: `arc-${entry.commandId}-s${hit.seq}-${hit.hitAbsF}`,
+                    commandId: entry.commandId,
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    pathD: `M ${x1} ${y1} Q ${qx} ${qy} ${x2} ${y2}`,
+                    midX,
+                    midY,
+                    delayLabel,
+                    pillW,
+                    pillH,
+                    hasDamage: hit.hasDamage,
+                    isActive,
+                    isHovered,
+                  });
+                }
+              }
+            }
+
+            const inactiveArcs = causalArcs.filter((a) => !a.isActive);
+            const activeArcs = causalArcs.filter((a) => a.isActive);
+
             return (
               <div
                 key={lane.id}
@@ -339,7 +495,10 @@ export function TimelinePane({
                     onHoverSource(lane.unitId);
                   }
                 }}
-                onMouseLeave={() => onHoverSource(null)}
+                onMouseLeave={() => {
+                  onHoverSource(null);
+                  onHoverCommand(null);
+                }}
               >
                 <div className="timeline-lane-header-sticky">
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
@@ -391,9 +550,54 @@ export function TimelinePane({
                     );
                   })}
 
+                  {/* 背景レイヤー: 未強調の因果リンクアーク（低不透明度・細破線でクモの巣化を防止） */}
+                  {inactiveArcs.length > 0 && (
+                    <svg
+                      className="tl-causal-svg is-bg-layer"
+                      width={trackWidthPx}
+                      height={laneHeightPx}
+                      aria-hidden="true"
+                    >
+                      {inactiveArcs.map((arc) => (
+                        <g key={arc.key} opacity={hasCausalFocus ? 0.16 : 0.36}>
+                          <path
+                            d={arc.pathD}
+                            fill="none"
+                            stroke={arc.hasDamage ? '#fb923c' : '#38bdf8'}
+                            strokeWidth={1.35}
+                            strokeDasharray="4 3"
+                          />
+                          <circle
+                            cx={arc.x1}
+                            cy={arc.y1}
+                            r={2.4}
+                            fill="#38bdf8"
+                          />
+                          <circle
+                            cx={arc.x2}
+                            cy={arc.y2}
+                            r={2.6}
+                            fill={arc.hasDamage ? '#fb7185' : '#38bdf8'}
+                          />
+                        </g>
+                      ))}
+                    </svg>
+                  )}
+
                   {positionedPins.map(({ pin, leftPx, tier, displayText, showLabel }) => {
                     const isDmgPin = pin.kind === 'damage_summary' || pin.kind === 'hit_dmg';
                     const isActiveNow = pin.abs_f === absF && pin.sub_f === subF;
+                    const pinCommandIds =
+                      pin.commandIds && pin.commandIds.length > 0
+                        ? pin.commandIds
+                        : pin.commandId
+                          ? [pin.commandId]
+                          : [];
+                    const isCausalLinked =
+                      pinCommandIds.length > 0 &&
+                      pinCommandIds.some((cid) => activeCausalCommandIds.has(cid));
+                    const isCausalDimmed =
+                      hasCausalFocus && pinCommandIds.length > 0 && !isCausalLinked;
                     const symbol =
                       pin.kind === 'damage_summary'
                         ? '✦'
@@ -417,7 +621,9 @@ export function TimelinePane({
                         type="button"
                         className={`tl-pin kind-${pin.kind} tier-${tier}${
                           showLabel ? ' has-label' : ' is-compact'
-                        }${isActiveNow ? ' is-current' : ''}`}
+                        }${isActiveNow ? ' is-current' : ''}${
+                          isCausalLinked ? ' is-causal-active' : ''
+                        }${isCausalDimmed ? ' is-causal-dimmed' : ''}`}
                         style={{ left: `${leftPx}px` }}
                         title={pin.tooltip}
                         onClick={(e) => {
@@ -433,10 +639,14 @@ export function TimelinePane({
                           if (pin.sourceUnitId) {
                             onHoverSource(pin.sourceUnitId);
                           }
+                          if (pin.commandId) {
+                            onHoverCommand(pin.commandId);
+                          }
                         }}
                         onMouseLeave={() => {
                           setHoverInfo(null);
                           onHoverSource(null);
+                          onHoverCommand(null);
                         }}
                       >
                         <span className="tl-pin-symbol">{symbol}</span>
@@ -446,6 +656,84 @@ export function TimelinePane({
                       </button>
                     );
                   })}
+
+                  {/* 前面レイヤー: ホバー中／現在F関連コマンドの鮮明な発光アーク＋遅延ラベル */}
+                  {activeArcs.length > 0 && (
+                    <svg
+                      className="tl-causal-svg is-active-layer"
+                      width={trackWidthPx}
+                      height={laneHeightPx}
+                      aria-hidden="true"
+                    >
+                      {activeArcs.map((arc) => {
+                        const strokeColor = arc.hasDamage
+                          ? arc.isHovered
+                            ? '#fde047'
+                            : '#fb923c'
+                          : '#38bdf8';
+                        return (
+                          <g key={arc.key}>
+                            {/* 外側グロー線 */}
+                            <path
+                              d={arc.pathD}
+                              fill="none"
+                              stroke={strokeColor}
+                              strokeWidth={5.2}
+                              strokeOpacity={0.28}
+                              strokeLinecap="round"
+                            />
+                            {/* 主アーク線 */}
+                            <path
+                              d={arc.pathD}
+                              fill="none"
+                              stroke={strokeColor}
+                              strokeWidth={2.4}
+                              strokeLinecap="round"
+                            />
+                            {/* 発動点（シアン）＆着弾点（橙／赤）マーカー */}
+                            <circle
+                              cx={arc.x1}
+                              cy={arc.y1}
+                              r={4}
+                              fill="#38bdf8"
+                              stroke="#0b0e15"
+                              strokeWidth={1.3}
+                            />
+                            <circle
+                              cx={arc.x2}
+                              cy={arc.y2}
+                              r={4.2}
+                              fill={arc.hasDamage ? '#fb7185' : '#38bdf8'}
+                              stroke="#fde047"
+                              strokeWidth={1.3}
+                            />
+                            {/* アーク中央の遅延ラベルピル（例: +24F / seq1 +5F） */}
+                            <rect
+                              x={arc.midX - arc.pillW / 2}
+                              y={arc.midY - arc.pillH / 2}
+                              width={arc.pillW}
+                              height={arc.pillH}
+                              rx={Math.round(8 * uiScale)}
+                              fill="rgba(11, 14, 21, 0.95)"
+                              stroke={strokeColor}
+                              strokeWidth={1.35}
+                            />
+                            <text
+                              x={arc.midX}
+                              y={arc.midY + Math.round(4 * uiScale)}
+                              textAnchor="middle"
+                              fontSize={Math.round(10.5 * uiScale)}
+                              fontWeight="700"
+                              fontFamily="Consolas, Cascadia Mono, monospace"
+                              fill="#fef3c7"
+                            >
+                              {arc.delayLabel}
+                            </text>
+                          </g>
+                        );
+                      })}
+                    </svg>
+                  )}
                 </div>
               </div>
             );

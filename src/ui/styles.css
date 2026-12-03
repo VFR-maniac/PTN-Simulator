@@ -530,6 +530,56 @@ input {
   font-family: var(--font-mono);
 }
 
+.badge-causal-idx {
+  background: rgba(56, 189, 248, 0.22);
+  color: #e0f2fe;
+  border: 1px solid rgba(125, 211, 252, 0.72);
+  font-family: var(--font-mono);
+  padding: 0.08rem 0.42rem;
+}
+
+.causal-jump-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.1rem 0.48rem;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s, box-shadow 0.12s;
+}
+
+.causal-jump-chip.is-cast-source {
+  background: rgba(2, 132, 199, 0.24);
+  color: #bae6fd;
+  border: 1px solid rgba(56, 189, 248, 0.72);
+}
+
+.causal-jump-chip.is-cast-source:hover {
+  background: rgba(2, 132, 199, 0.45);
+  border-color: #7dd3fc;
+  color: #f0f9ff;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.4);
+}
+
+.causal-jump-chip.is-hit-target {
+  background: rgba(234, 88, 12, 0.24);
+  color: #fed7aa;
+  border: 1px solid rgba(251, 146, 60, 0.78);
+}
+
+.causal-jump-chip.is-hit-target:hover {
+  background: rgba(234, 88, 12, 0.46);
+  border-color: #fdba74;
+  color: #fff7ed;
+  box-shadow: 0 0 8px rgba(251, 146, 60, 0.45);
+}
+
 .inspector-body {
   flex: 1;
   min-height: 0;
@@ -597,6 +647,13 @@ input {
 .log-row.is-dmg-hit.is-current {
   border-color: var(--accent-cyan);
   box-shadow: inset 3px 0 0 #fb7185, 0 0 0 1px rgba(56, 189, 248, 0.55);
+}
+
+.log-row.is-causal-linked,
+.flow-card.is-causal-linked {
+  border-color: #fde047;
+  background: rgba(250, 204, 21, 0.14);
+  box-shadow: 0 0 0 1px rgba(253, 224, 71, 0.58), inset 3px 0 0 #fde047;
 }
 
 .log-time {
@@ -939,6 +996,13 @@ input {
   opacity: 0.92;
 }
 
+.hit-history-row.is-causal-linked {
+  border-color: #fde047;
+  background: rgba(250, 204, 21, 0.16);
+  box-shadow: 0 0 0 1px rgba(253, 224, 71, 0.58), inset 3px 0 0 #fde047;
+  opacity: 1;
+}
+
 .hit-hist-time {
   font-family: var(--font-mono);
   font-size: 0.94rem;
@@ -961,10 +1025,17 @@ input {
 }
 
 .hit-hist-skill {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  min-width: 0;
   color: var(--text-secondary);
+}
+
+.hit-hist-skill-name {
+  color: var(--text-primary);
+  font-weight: 600;
 }
 
 .hit-hist-nums {
@@ -1328,6 +1399,21 @@ input {
   font-size: 0.92rem;
 }
 
+.tl-causal-svg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.tl-causal-svg.is-bg-layer {
+  z-index: 5;
+}
+
+.tl-causal-svg.is-active-layer {
+  z-index: 15;
+}
+
 .tl-pin {
   position: absolute;
   top: calc(4px * var(--ui-scale));
@@ -1345,7 +1431,7 @@ input {
   line-height: 1.2;
   z-index: 8;
   white-space: nowrap;
-  transition: transform 0.1s, filter 0.1s, border-color 0.1s;
+  transition: transform 0.1s, filter 0.12s, border-color 0.12s, opacity 0.12s, box-shadow 0.12s;
 }
 
 .tl-pin.is-compact {
@@ -1363,12 +1449,27 @@ input {
 
 .tl-pin:hover {
   filter: brightness(1.22);
-  z-index: 16;
+  z-index: 18;
 }
 
 .tl-pin.is-current {
   box-shadow: 0 0 0 1.5px #fde047;
   z-index: 14;
+}
+
+.tl-pin.is-causal-active {
+  box-shadow: 0 0 0 2px #fde047, 0 0 10px rgba(253, 224, 71, 0.55);
+  filter: brightness(1.16);
+  z-index: 17;
+  opacity: 1;
+}
+
+.tl-pin.is-causal-dimmed {
+  opacity: 0.4;
+}
+
+.tl-pin.is-causal-dimmed:hover {
+  opacity: 0.95;
 }
 
 .tl-pin-symbol {

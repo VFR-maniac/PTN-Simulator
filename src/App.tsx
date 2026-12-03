@@ -42,6 +42,7 @@ import type {
   UploadedYamlFile,
 } from './ui/types.ts';
 import {
+  buildCommandCausalIndex,
   buildLogRows,
   buildPhaseFlowGroups,
   buildTimelineLanes,
@@ -107,6 +108,7 @@ export function App() {
   const [selectedEnemyId, setSelectedEnemyId] = useState<string | null>(null);
   const [selectedAllyId, setSelectedAllyId] = useState<string | null>(null);
   const [hoveredSourceUnitId, setHoveredSourceUnitId] = useState<string | null>(null);
+  const [hoveredCommandId, setHoveredCommandId] = useState<string | null>(null);
   const [manualFormulaAction, setManualFormulaAction] = useState<{
     casterId: string;
     actionId: string;
@@ -140,6 +142,13 @@ export function App() {
     () => (sim ? buildDamageLedger(sim, sim.dataset.rules, sim.dataset) : null),
     [sim]
   );
+  const causalIndex = useMemo(
+    () =>
+      sim
+        ? buildCommandCausalIndex(sim, damageLedger ?? undefined)
+        : { byCommandId: new Map(), entries: [] },
+    [sim, damageLedger]
+  );
   const maxFrame = useMemo(() => (sim ? getTimelineMaxFrame(sim) : 0), [sim]);
   const subFrameIndex = useMemo(() => (sim ? buildSubFrameIndex(sim) : new Map<number, number[]>()), [sim]);
   const eventTimePoints = useMemo(() => (sim ? extractEventTimePoints(sim) : []), [sim]);
@@ -148,8 +157,8 @@ export function App() {
     [damageLedger]
   );
   const allLogRows = useMemo(
-    () => (sim ? buildLogRows(sim, damageLedger ?? undefined) : []),
-    [sim, damageLedger]
+    () => (sim ? buildLogRows(sim, damageLedger ?? undefined, causalIndex) : []),
+    [sim, damageLedger, causalIndex]
   );
   const filteredLogRows = useMemo(
     () => filterLogRows(allLogRows, showAllMoves, resolutionMode),
@@ -160,8 +169,8 @@ export function App() {
     [sim, showAllMoves]
   );
   const timelineLanes = useMemo(
-    () => (sim ? buildTimelineLanes(sim, maxFrame, damageLedger ?? undefined) : []),
-    [sim, maxFrame, damageLedger]
+    () => (sim ? buildTimelineLanes(sim, maxFrame, damageLedger ?? undefined, causalIndex) : []),
+    [sim, maxFrame, damageLedger, causalIndex]
   );
   const availableDamageActions = useMemo(
     () => (sim ? getAvailableDamageActions(sim.dataset, sim.roster) : []),
@@ -175,6 +184,8 @@ export function App() {
     setTimePoint({ abs_f: 0, sub_f: 0 });
     setSelectedEnemyId(null);
     setSelectedAllyId(null);
+    setHoveredSourceUnitId(null);
+    setHoveredCommandId(null);
     setManualFormulaAction(null);
   }, []);
 
@@ -677,19 +688,23 @@ export function App() {
           sim={sim}
           snapshot={boardSnapshot}
           damageSummary={damageSummary}
+          causalIndex={causalIndex}
           selectedEnemyId={selectedEnemyId}
           selectedAllyId={selectedAllyId}
           hoveredSourceUnitId={hoveredSourceUnitId}
+          hoveredCommandId={hoveredCommandId}
           activeBreakdown={activeBreakdown}
           onSelectEnemy={handleSelectEnemyFromBoard}
           onSelectAlly={handleSelectAllyFromBoard}
           onClearSelection={handleClearSelection}
           onHoverSource={setHoveredSourceUnitId}
+          onHoverCommand={setHoveredCommandId}
         />
 
         <InspectorPane
           sim={sim}
           evalSnapshot={evalSnapshot}
+          causalIndex={causalIndex}
           activeTab={activeTab}
           onSelectTab={setActiveTab}
           absF={timePoint.abs_f}
@@ -725,6 +740,8 @@ export function App() {
           onChangeEvalMomentMode={setEvalMomentMode}
           hoveredSourceUnitId={hoveredSourceUnitId}
           onHoverSource={setHoveredSourceUnitId}
+          hoveredCommandId={hoveredCommandId}
+          onHoverCommand={setHoveredCommandId}
         />
       </main>
 
@@ -732,6 +749,7 @@ export function App() {
       <TimelinePane
         sim={sim}
         lanes={timelineLanes}
+        causalIndex={causalIndex}
         diagnostics={diagnostics}
         absF={timePoint.abs_f}
         subF={timePoint.sub_f}
@@ -739,8 +757,10 @@ export function App() {
         resolutionMode={resolutionMode}
         uiScale={uiScale}
         hoveredSourceUnitId={hoveredSourceUnitId}
+        hoveredCommandId={hoveredCommandId}
         onSeek={handleSeek}
         onHoverSource={setHoveredSourceUnitId}
+        onHoverCommand={setHoveredCommandId}
         onClickLintMarker={(f, sf) => {
           handleSeek(f, sf);
           setActiveTab('lint');

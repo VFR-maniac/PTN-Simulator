@@ -94,7 +94,8 @@
    - `Chart.stage_id` がロード済みステージに存在すること。
    - `Chart.roster_id` がロード済み編成に存在すること。
    - `Roster.entries[*].convict_id` および装備 `crimebrands` / `reconstructions` がマスタに存在すること。
-   - `Chart.selected_modules` がモジュールマスタに存在すること。
+   - `Chart.selected_buffs` の各 ID が参照先 `Stage.stage_modifiers[*].id` に実在すること（未定義 ID は即時棄却）。
+   - `Chart.selected_modules` の各 ID がマスタ `modules.yaml` に実在すること（未定義 ID は即時棄却）。
    - `Chart.initial_positions` の各ユニット ID が編成に含まれ、かつ座標が対象ステージの盤面範囲内であること。
    - `Chart.commands`：
      - コマンド `id` の重複がないこと。

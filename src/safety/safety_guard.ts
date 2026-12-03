@@ -505,7 +505,18 @@ export function validateDatasetIntegrity(
       });
     }
 
+    const stageModifierIds = new Set<string>();
     stage.stage_modifiers.forEach((mod, idx) => {
+      if (stageModifierIds.has(mod.id)) {
+        issues.push({
+          code: 'DUPLICATE_ID',
+          source,
+          path: `stage_modifiers[${idx}].id`,
+          message: `Duplicate stage modifier id '${mod.id}' in stage '${stage.id}'.`,
+        });
+      } else {
+        stageModifierIds.add(mod.id);
+      }
       validateModifierBucket(mod, source, `stage_modifiers[${idx}]`);
     });
 
@@ -625,6 +636,22 @@ export function validateDatasetIntegrity(
       });
     }
 
+    // selected_buffs は参照先ステージの stage_modifiers[*].id に実在することを確認する
+    if (stage) {
+      const stageBuffIds = new Set(stage.stage_modifiers.map((m) => m.id));
+      chart.selected_buffs.forEach((buffId, bIdx) => {
+        if (!stageBuffIds.has(buffId)) {
+          issues.push({
+            code: 'MISSING_REFERENCE',
+            source,
+            path: `selected_buffs[${bIdx}]`,
+            message: `Undefined stage buff '${buffId}' referenced by chart '${chart.id}' (not found in stage '${stage.id}' stage_modifiers).`,
+          });
+        }
+      });
+    }
+
+    // selected_modules はマスタ modules.yaml に実在することを確認する
     chart.selected_modules.forEach((modId, mIdx) => {
       if (!dataset.modules[modId]) {
         issues.push({

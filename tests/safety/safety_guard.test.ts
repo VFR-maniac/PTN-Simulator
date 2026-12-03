@@ -184,4 +184,43 @@ enemies:
       )
     ).toBe(true);
   });
+
+  it('rejects undefined selected_buffs and selected_modules while accepting defined IDs', () => {
+    const dataset = cloneValidDataset();
+    dataset.stages.black_abyss_yakuzo.stage_modifiers.push({
+      id: 'stage_magic_up',
+      label: 'ステージ魔法強化',
+      source_type: 'stage',
+      scope: 'team',
+      bucket: 'dmg_up',
+      value: 0.15,
+    });
+
+    // 正常系: 定義済みの stage_modifiers ID と modules.yaml ID は通過すること
+    dataset.charts.yakuzo_sample.selected_buffs = ['stage_magic_up'];
+    dataset.charts.yakuzo_sample.selected_modules = ['abyss_magic_surge'];
+    expect(validateDatasetIntegrity(dataset)).toEqual([]);
+
+    // 異常系: 未定義の selected_buffs と selected_modules は MISSING_REFERENCE で即時棄却されること
+    dataset.charts.yakuzo_sample.selected_buffs = ['stage_magic_up', 'undefined_stage_buff'];
+    dataset.charts.yakuzo_sample.selected_modules = ['abyss_magic_surge', 'undefined_module_id'];
+
+    const issues = validateDatasetIntegrity(dataset);
+    expect(
+      issues.some(
+        (i) =>
+          i.code === 'MISSING_REFERENCE' &&
+          i.path === 'selected_buffs[1]' &&
+          i.message.includes('undefined_stage_buff')
+      )
+    ).toBe(true);
+    expect(
+      issues.some(
+        (i) =>
+          i.code === 'MISSING_REFERENCE' &&
+          i.path === 'selected_modules[1]' &&
+          i.message.includes('undefined_module_id')
+      )
+    ).toBe(true);
+  });
 });

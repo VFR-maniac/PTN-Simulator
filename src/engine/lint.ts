@@ -6,11 +6,18 @@ import {
   translate,
   type Locale,
 } from '../i18n/index.ts';
-import type { ActionSpec, ModifierSpec } from '../schema/index.ts';
+import { getFootprintTiles } from '../safety/safety_guard.ts';
+import type { ActionSpec, GridPos, ModifierSpec } from '../schema/index.ts';
 import { evaluateCondition, extractReferencedTargetMarks } from './expr.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareTimePoint } from './time.ts';
-import { expandDamageTags, type SimulationTimeline } from './timeline.ts';
+import {
+  expandDamageTags,
+  getEnemyPositionAt,
+  toGridPos,
+  type SimulationTimeline,
+} from './timeline.ts';
+import { resolveWaveDisplayName } from './waves.ts';
 
 export type LintSeverity = 'error' | 'warning' | 'info';
 
@@ -20,7 +27,9 @@ export type LintCode =
   | 'GLOBAL_INPUT_GAP_WARNING'
   | 'TARGET_NOT_TARGETABLE'
   | 'CORE_NOT_EXPOSED'
-  | 'MISSING_SYNERGY_MARK';
+  | 'MISSING_SYNERGY_MARK'
+  | 'TARGET_ALREADY_DEFEATED'
+  | 'DEFEAT_BEFORE_APPEAR';
 
 export interface LintDiagnostic {
   abs_f: number;
@@ -183,13 +192,24 @@ function buildLintExprEnv(
   };
 }
 
-// 展開済みタイムラインおよび状態遷移から全6種の戦術リント診断を検出する
+function tilesOverlap(a: readonly GridPos[], b: readonly GridPos[]): boolean {
+  for (const ta of a) {
+    for (const tb of b) {
+      if (ta.x === tb.x && ta.y === tb.y) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// 展開済みタイムラインおよび状態遷移から全8種の戦術リント診断を検出する
 export function lintTimeline(
   sim: SimulationTimeline,
   locale: Locale = DEFAULT_LOCALE
 ): LintDiagnostic[] {
   const diagnostics: LintDiagnostic[] = [];
-  const enemyById = new Map(sim.stage.enemies.map((e) => [e.instance_id, e]));
+  const resolvedEnemyById = sim.waveResolution.enemyById;
 
   const actorLocks = new Map<string, ActorLockTracker>();
   const actorGuards = new Map<string, ActorGuardTracker>();
@@ -198,6 +218,50 @@ export function lintTimeline(
 
   // 重複診断抑止キー（同一コマンド・対象・フレーム・コードの二重報告を防止）
   const reportedTargetable = new Set<string>();
+  const reportedDefeated = new Set<string>();
+
+  // 0. Wave・撃破タイミングの物理矛盾診断（出現前の撃破指定 / 最終敵出現前の全滅指定）
+  for (const re of sim.waveResolution.enemies) {
+    if (re.hasDefeatBeforeAppearAnomaly && re.rawDefeatedF !== null) {
+      diagnostics.push({
+        abs_f: re.rawDefeatedF,
+        sub_f: 0,
+        severity: 'warning',
+        code: 'DEFEAT_BEFORE_APPEAR',
+        commandId: '',
+        targetId: re.instanceId,
+        message: translate(locale, 'engine.lint.defeatBeforeAppear', {
+          enemy: resolveLocalizedText(re.enemy.name, locale, undefined, re.instanceId),
+          defeatedF: re.rawDefeatedF,
+          appearF: re.appearF,
+        }),
+      });
+    }
+  }
+
+  const waveClears = sim.chart.wave_clears ?? {};
+  for (const wave of sim.waveResolution.waves) {
+    const rawWaveClear = waveClears[wave.id];
+    if (
+      rawWaveClear !== undefined &&
+      wave.theoreticalEarliestClearF !== null &&
+      rawWaveClear < wave.theoreticalEarliestClearF
+    ) {
+      diagnostics.push({
+        abs_f: rawWaveClear,
+        sub_f: 0,
+        severity: 'warning',
+        code: 'DEFEAT_BEFORE_APPEAR',
+        commandId: '',
+        targetId: wave.id,
+        message: translate(locale, 'engine.lint.waveClearBeforeSpawn', {
+          wave: resolveWaveDisplayName(wave, locale),
+          clearF: rawWaveClear,
+          earliestF: wave.theoreticalEarliestClearF,
+        }),
+      });
+    }
+  }
 
   // 1. コマンド入力レベルのリント（入力ロック / 効果保証・正規キャンセル / 全体入力間隔 / 索敵前ロック）
   const cmdEvents = sim.events.filter(
@@ -306,9 +370,9 @@ export function lintTimeline(
 
     // (d) 索敵解禁前の明示ターゲットロック警告
     if (cmd.target_unit) {
-      const targetEnemy = enemyById.get(cmd.target_unit);
-      if (targetEnemy && cmd.input_f < targetEnemy.spawn.targetable_f) {
-        const key = `lock:${cmd.id}:${targetEnemy.instance_id}`;
+      const resolvedTarget = resolvedEnemyById[cmd.target_unit];
+      if (resolvedTarget && resolvedTarget.reachable && cmd.input_f < resolvedTarget.targetableF) {
+        const key = `lock:${cmd.id}:${resolvedTarget.instanceId}`;
         if (!reportedTargetable.has(key)) {
           reportedTargetable.add(key);
           diagnostics.push({
@@ -319,10 +383,15 @@ export function lintTimeline(
             commandId: cmd.id,
             actor: cmd.actor,
             actionId: cmd.action_id,
-            targetId: targetEnemy.instance_id,
+            targetId: resolvedTarget.instanceId,
             message: translate(locale, 'engine.lint.targetNotTargetableLock', {
-              enemy: resolveLocalizedText(targetEnemy.name, locale, undefined, targetEnemy.instance_id),
-              targetableF: targetEnemy.spawn.targetable_f,
+              enemy: resolveLocalizedText(
+                resolvedTarget.enemy.name,
+                locale,
+                undefined,
+                resolvedTarget.instanceId
+              ),
+              targetableF: resolvedTarget.targetableF,
               inputF: cmd.input_f,
             }),
           });
@@ -373,11 +442,71 @@ export function lintTimeline(
 
     const eff = ev.effect;
 
+    // 撃破・退場済みの敵への着弾チェック（明示ターゲット／空振り範囲着弾の両方を検出）
+    const isEnemyOffensiveEffect =
+      eff.type === 'dmg' ||
+      eff.type === 'core' ||
+      eff.type === 'mark' ||
+      (eff.type === 'buff' && (eff.modifier.scope === 'enemy' || eff.modifier.scope === 'target'));
+
+    if (isEnemyOffensiveEffect) {
+      const defeatedTargets = new Set<string>();
+      for (const enemyId of ev.targetEnemyIds) {
+        const re = resolvedEnemyById[enemyId];
+        if (re && re.reachable && re.defeatedF !== null && ev.abs_f >= re.defeatedF) {
+          defeatedTargets.add(enemyId);
+        }
+      }
+      // 範囲攻撃が生存敵へ1体も当たらず、すでに撃破退場した敵の跡地タイルに着弾した場合も警告する
+      if (ev.targetEnemyIds.length === 0 && ev.area !== 'self' && ev.area !== 'global') {
+        for (const re of sim.waveResolution.enemies) {
+          if (!re.reachable || re.defeatedF === null || ev.abs_f < re.defeatedF) {
+            continue;
+          }
+          const lastPos = toGridPos(getEnemyPositionAt(re.enemy, re.defeatedF, re.path));
+          const footprint = getFootprintTiles(lastPos, re.enemy.size);
+          if (tilesOverlap(ev.affectedTiles, footprint)) {
+            defeatedTargets.add(re.instanceId);
+          }
+        }
+      }
+
+      for (const enemyId of defeatedTargets) {
+        const re = resolvedEnemyById[enemyId];
+        if (!re || re.defeatedF === null) continue;
+        const key = `defeated:${ev.commandId}:${ev.seq}:${enemyId}:${ev.abs_f}`;
+        if (!reportedDefeated.has(key)) {
+          reportedDefeated.add(key);
+          diagnostics.push({
+            abs_f: ev.abs_f,
+            sub_f: ev.sub_f,
+            severity: 'warning',
+            code: 'TARGET_ALREADY_DEFEATED',
+            commandId: ev.commandId,
+            actor: ev.actor,
+            actionId: ev.actionId,
+            targetId: enemyId,
+            message: translate(locale, 'engine.lint.targetAlreadyDefeated', {
+              action: ev.actionId,
+              seq: ev.seq,
+              enemy: resolveLocalizedText(re.enemy.name, locale, undefined, re.instanceId),
+              defeatedF: re.defeatedF,
+            }),
+          });
+        }
+      }
+    }
+
     // 索敵未解禁の敵への着弾チェック
     if (eff.type === 'dmg' || eff.type === 'core' || eff.type === 'mark') {
       for (const enemyId of ev.targetEnemyIds) {
-        const enemySpec = enemyById.get(enemyId);
-        if (enemySpec && ev.abs_f < enemySpec.spawn.targetable_f) {
+        const re = resolvedEnemyById[enemyId];
+        if (
+          re &&
+          re.reachable &&
+          (re.defeatedF === null || ev.abs_f < re.defeatedF) &&
+          ev.abs_f < re.targetableF
+        ) {
           const key = `hit:${ev.commandId}:${ev.seq}:${enemyId}:${ev.abs_f}`;
           if (!reportedTargetable.has(key)) {
             reportedTargetable.add(key);
@@ -393,8 +522,8 @@ export function lintTimeline(
               message: translate(locale, 'engine.lint.targetNotTargetableHit', {
                 action: ev.actionId,
                 seq: ev.seq,
-                enemy: resolveLocalizedText(enemySpec.name, locale, undefined, enemySpec.instance_id),
-                targetableF: enemySpec.spawn.targetable_f,
+                enemy: resolveLocalizedText(re.enemy.name, locale, undefined, re.instanceId),
+                targetableF: re.targetableF,
               }),
             });
           }
@@ -405,8 +534,13 @@ export function lintTimeline(
     // コア未露出状態でのコアダメージ着弾チェック
     if (eff.type === 'core') {
       for (const enemyId of ev.targetEnemyIds) {
-        const enemySpec = enemyById.get(enemyId);
-        if (!enemySpec || ev.abs_f < enemySpec.spawn.targetable_f) {
+        const re = resolvedEnemyById[enemyId];
+        if (
+          !re ||
+          !re.reachable ||
+          ev.abs_f < re.targetableF ||
+          (re.defeatedF !== null && ev.abs_f >= re.defeatedF)
+        ) {
           continue;
         }
         const rt = liveCoreState.get(enemyId);
@@ -421,7 +555,7 @@ export function lintTimeline(
             actionId: ev.actionId,
             targetId: enemyId,
             message: translate(locale, 'engine.lint.coreNotExposed', {
-              enemy: resolveLocalizedText(enemySpec.name, locale, undefined, enemySpec.instance_id),
+              enemy: resolveLocalizedText(re.enemy.name, locale, undefined, re.instanceId),
               state: rt?.state ?? 'none',
             }),
           });

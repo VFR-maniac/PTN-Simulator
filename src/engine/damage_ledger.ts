@@ -104,8 +104,8 @@ export function buildDamageLedger(
 
     for (const targetEnemyId of ev.targetEnemyIds) {
       const enemySnap = hitSnapshot.enemies[targetEnemyId];
-      // 未出現または索敵解禁前の敵には実ダメージが着弾しないため除外する（state.ts の破核・マーク規則と一致）
-      if (!enemySnap || !enemySnap.appeared || !enemySnap.targetable) {
+      // 未出現・索敵解禁前・撃破退場済みの敵には実ダメージが着弾しないため除外する
+      if (!enemySnap || !enemySnap.appeared || !enemySnap.targetable || enemySnap.defeated) {
         continue;
       }
 

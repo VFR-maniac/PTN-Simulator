@@ -27,6 +27,7 @@ import {
   type StateProvenance,
   type TimelineEvent,
 } from './timeline.ts';
+import type { ResolvedEnemyTiming } from './waves.ts';
 
 export interface LastUltProvenance {
   actionId: string;
@@ -97,8 +98,11 @@ export interface EnemySnapshot {
   name: string;
   classification: EnemyInstance['classification'];
   size: GridSize;
+  waveId?: string;
   appeared: boolean;
   targetable: boolean;
+  defeated: boolean;
+  defeatedAtF?: number | null;
   pos: ContinuousPos;
   gridPos: GridPos;
   footprint: GridPos[];
@@ -153,6 +157,8 @@ interface MutableAllyState {
 
 interface MutableEnemyState {
   spec: EnemyInstance;
+  resolved: ResolvedEnemyTiming;
+  defeated: boolean;
   coreState: 'none' | 'hidden' | 'exposed' | 'broken';
   currentCores: number;
   maxExposedCores: number;
@@ -259,9 +265,12 @@ export function getStateAt(
   }
 
   const enemyStates = new Map<string, MutableEnemyState>();
-  for (const enemy of sim.stage.enemies) {
+  for (const resolved of sim.waveResolution.enemies) {
+    const enemy = resolved.enemy;
     enemyStates.set(enemy.instance_id, {
       spec: enemy,
+      resolved,
+      defeated: false,
       coreState: enemy.core_spec.initial_state,
       currentCores: enemy.core_spec.initial_cores,
       maxExposedCores: enemy.core_spec.initial_cores,
@@ -272,6 +281,12 @@ export function getStateAt(
       debuffs: new Map(),
     });
   }
+
+  const isEnemyAliveAndTargetable = (enemy: MutableEnemyState, evAbsF: number): boolean =>
+    enemy.resolved.reachable &&
+    !enemy.defeated &&
+    evAbsF >= enemy.resolved.targetableF &&
+    (enemy.resolved.defeatedF === null || evAbsF < enemy.resolved.defeatedF);
 
   const activeFields: ActiveFieldInstance[] = [];
   const activeEvents: TimelineEvent[] = [];
@@ -289,13 +304,34 @@ export function getStateAt(
     }
 
     switch (ev.kind) {
+      case 'wave_start':
       case 'enemy_appear':
       case 'enemy_targetable':
         break;
 
+      case 'enemy_defeat': {
+        const enemy = enemyStates.get(ev.enemyId);
+        if (enemy) {
+          enemy.defeated = true;
+          enemy.coreState = enemy.spec.core_spec.has_core ? 'hidden' : 'none';
+          enemy.currentCores = 0;
+          enemy.breakEndF = null;
+          enemy.coreContributors = [];
+          enemy.coreBreakProvenance = null;
+          enemy.marks.clear();
+          enemy.debuffs.clear();
+        }
+        break;
+      }
+
       case 'core_expose': {
         const enemy = enemyStates.get(ev.enemyId);
-        if (enemy && enemy.spec.core_spec.has_core && enemy.coreState !== 'broken') {
+        if (
+          enemy &&
+          !enemy.defeated &&
+          enemy.spec.core_spec.has_core &&
+          enemy.coreState !== 'broken'
+        ) {
           enemy.coreState = 'exposed';
           enemy.currentCores = ev.count;
           enemy.maxExposedCores = ev.count;
@@ -307,7 +343,7 @@ export function getStateAt(
 
       case 'core_break_start': {
         const enemy = enemyStates.get(ev.enemyId);
-        if (enemy) {
+        if (enemy && !enemy.defeated) {
           enemy.coreState = 'broken';
           enemy.currentCores = 0;
           enemy.breakEndF = ev.abs_f + ev.breakDurationF;
@@ -333,7 +369,7 @@ export function getStateAt(
 
       case 'core_break_end': {
         const enemy = enemyStates.get(ev.enemyId);
-        if (enemy && enemy.coreState === 'broken' && enemy.breakEndF === ev.abs_f) {
+        if (enemy && !enemy.defeated && enemy.coreState === 'broken' && enemy.breakEndF === ev.abs_f) {
           enemy.coreState = 'hidden';
           enemy.currentCores = 0;
           enemy.breakEndF = null;
@@ -403,7 +439,7 @@ export function getStateAt(
         for (const targetId of ev.targetUnitIds) {
           if (isEnemyDebuff) {
             const enemy = enemyStates.get(targetId);
-            if (enemy) {
+            if (enemy && isEnemyAliveAndTargetable(enemy, ev.abs_f)) {
               upsertBuff(
                 enemy.debuffs,
                 ev.sourceUnitId,
@@ -484,11 +520,7 @@ export function getStateAt(
         if (eff.type === 'core') {
           for (const enemyId of ev.targetEnemyIds) {
             const enemy = enemyStates.get(enemyId);
-            if (
-              !enemy ||
-              ev.abs_f < enemy.spec.spawn.targetable_f ||
-              enemy.coreState !== 'exposed'
-            ) {
+            if (!enemy || !isEnemyAliveAndTargetable(enemy, ev.abs_f) || enemy.coreState !== 'exposed') {
               continue;
             }
             const appliedCoreDmg = Math.min(enemy.currentCores, eff.value);
@@ -512,7 +544,7 @@ export function getStateAt(
         } else if (eff.type === 'mark') {
           for (const enemyId of ev.targetEnemyIds) {
             const enemy = enemyStates.get(enemyId);
-            if (!enemy || ev.abs_f < enemy.spec.spawn.targetable_f) {
+            if (!enemy || !isEnemyAliveAndTargetable(enemy, ev.abs_f)) {
               continue;
             }
             const expiresAtF =
@@ -560,14 +592,14 @@ export function getStateAt(
             }
           } else if (mod.scope === 'all_enemies') {
             for (const enemy of enemyStates.values()) {
-              if (ev.abs_f >= enemy.spec.spawn.targetable_f) {
+              if (isEnemyAliveAndTargetable(enemy, ev.abs_f)) {
                 upsertBuff(enemy.debuffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
               }
             }
           } else {
             for (const enemyId of ev.targetEnemyIds) {
               const enemy = enemyStates.get(enemyId);
-              if (enemy && ev.abs_f >= enemy.spec.spawn.targetable_f) {
+              if (enemy && isEnemyAliveAndTargetable(enemy, ev.abs_f)) {
                 upsertBuff(enemy.debuffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
               }
             }
@@ -637,52 +669,66 @@ export function getStateAt(
 
   const enemies: Record<string, EnemySnapshot> = {};
   for (const [id, st] of enemyStates.entries()) {
-    const pos = getEnemyPositionAt(st.spec, absF);
+    const resolved = st.resolved;
+    const isDefeated =
+      resolved.reachable && resolved.defeatedF !== null && absF >= resolved.defeatedF;
+    const appeared = resolved.reachable && absF >= resolved.appearF;
+    const targetable = appeared && absF >= resolved.targetableF && !isDefeated;
+    const pos = getEnemyPositionAt(st.spec, absF, resolved.path);
     const gridPos = toGridPos(pos);
     const footprint = getFootprintTiles(gridPos, st.spec.size);
 
     const marks: Record<string, ActiveMarkInstance> = {};
-    for (const [tag, mark] of st.marks.entries()) {
-      if (mark.expiresAtF !== null && mark.expiresAtF <= absF) {
-        continue;
+    if (!isDefeated) {
+      for (const [tag, mark] of st.marks.entries()) {
+        if (mark.expiresAtF !== null && mark.expiresAtF <= absF) {
+          continue;
+        }
+        marks[tag] = {
+          ...mark,
+          remainingF: mark.expiresAtF !== null ? Math.max(0, mark.expiresAtF - absF) : null,
+        };
       }
-      marks[tag] = {
-        ...mark,
-        remainingF: mark.expiresAtF !== null ? Math.max(0, mark.expiresAtF - absF) : null,
-      };
     }
 
     const debuffs: ActiveBuffInstance[] = [];
-    for (const d of st.debuffs.values()) {
-      if (d.expiresAtF !== null && d.expiresAtF <= absF) {
-        continue;
+    if (!isDefeated) {
+      for (const d of st.debuffs.values()) {
+        if (d.expiresAtF !== null && d.expiresAtF <= absF) {
+          continue;
+        }
+        debuffs.push({
+          ...d,
+          remainingF: d.expiresAtF !== null ? Math.max(0, d.expiresAtF - absF) : null,
+        });
       }
-      debuffs.push({
-        ...d,
-        remainingF: d.expiresAtF !== null ? Math.max(0, d.expiresAtF - absF) : null,
-      });
     }
 
     const breakRemainingF =
-      st.coreState === 'broken' && st.breakEndF !== null ? Math.max(0, st.breakEndF - absF) : 0;
+      !isDefeated && st.coreState === 'broken' && st.breakEndF !== null
+        ? Math.max(0, st.breakEndF - absF)
+        : 0;
 
     enemies[id] = {
       instanceId: st.spec.instance_id,
       name: resolveLocalizedText(st.spec.name, locale, undefined, st.spec.instance_id),
       classification: st.spec.classification,
       size: st.spec.size,
-      appeared: absF >= st.spec.spawn.appear_f,
-      targetable: absF >= st.spec.spawn.targetable_f,
+      waveId: resolved.waveId,
+      appeared,
+      targetable,
+      defeated: isDefeated,
+      defeatedAtF: resolved.defeatedF,
       pos,
       gridPos,
       footprint,
       hasCore: st.spec.core_spec.has_core,
-      coreState: st.coreState,
-      currentCores: st.currentCores,
+      coreState: isDefeated ? (st.spec.core_spec.has_core ? 'hidden' : 'none') : st.coreState,
+      currentCores: isDefeated ? 0 : st.currentCores,
       maxExposedCores: st.maxExposedCores,
       breakRemainingF,
       coreBreakProvenance:
-        st.coreState === 'broken' && st.coreBreakProvenance
+        !isDefeated && st.coreState === 'broken' && st.coreBreakProvenance
           ? {
               ...st.coreBreakProvenance,
               contributors: st.coreBreakProvenance.contributors.map((c) => ({ ...c })),

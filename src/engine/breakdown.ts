@@ -601,9 +601,11 @@ export function evaluateDamageBreakdown(
     evaluatedByBucket.set(bucketRule.id, []);
   }
 
-  // 単体対象ボーナス（定義されている場合のみ skill_scale 乗区へ記録）
+  // 単体対象ボーナス（定義されている場合のみ skill_scale 乗区へ記録。撃破退場済みの敵は場数から除外する）
   if (dmgEffect?.single_target_bonus !== undefined && evaluatedByBucket.has('skill_scale')) {
-    const appearedCount = Object.values(state.enemies).filter((e) => e.appeared).length;
+    const appearedCount = Object.values(state.enemies).filter(
+      (e) => e.appeared && !e.defeated
+    ).length;
     const isSingle = options.isSingleTarget ?? appearedCount <= 1;
     const resolvedActionName = resolveLocalizedText(action?.name, locale, undefined, actionId);
     const singleLabel = translate(locale, 'engine.bd.singleTargetLabel', {

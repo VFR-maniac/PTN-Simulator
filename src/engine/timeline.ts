@@ -22,6 +22,12 @@ import type {
   Timing,
 } from '../schema/index.ts';
 import { compareEventOrder, type EventOrderKey } from './time.ts';
+import {
+  resolveStageWaves,
+  type ResolvedEnemyTiming,
+  type StageWaveResolution,
+  type WaveAdvanceReason,
+} from './waves.ts';
 
 // 永続扱いとみなす持続フレーム閾値（schema 規約: 未指定または 9999 以上は永続）
 export const PERMANENT_DURATION_F = 9999;
@@ -64,6 +70,15 @@ export interface CoreDamageContribution extends StateProvenance {
 export type TimelineEvent =
   | (EventOrderKey & {
       id: string;
+      kind: 'wave_start';
+      waveId: string;
+      waveOrder: number;
+      waveName?: LocalizedText;
+      advanceReasonFromPrev?: WaveAdvanceReason;
+      cumulativeLossF: number;
+    })
+  | (EventOrderKey & {
+      id: string;
       kind: 'enemy_appear';
       enemyId: string;
     })
@@ -71,6 +86,12 @@ export type TimelineEvent =
       id: string;
       kind: 'enemy_targetable';
       enemyId: string;
+    })
+  | (EventOrderKey & {
+      id: string;
+      kind: 'enemy_defeat';
+      enemyId: string;
+      waveId?: string;
     })
   | (EventOrderKey & {
       id: string;
@@ -178,6 +199,7 @@ export interface SimulationTimeline {
   stage: Stage;
   roster: RosterFile;
   chart: ChartFile;
+  waveResolution: StageWaveResolution;
   sortedCommands: ChartCommand[];
   events: TimelineEvent[];
   skippedSteps: SkippedStepRecord[];
@@ -285,9 +307,13 @@ export function resolveHitFrame(
   }
 }
 
-// 敵の path キーフレーム間の線形補間座標を算出する
-export function getEnemyPositionAt(enemy: EnemyInstance, absF: number): ContinuousPos {
-  const path = enemy.path;
+// 敵の path キーフレーム間の線形補間座標を算出する（Wave 解決済み path を渡すことで相対移動へ対応）
+export function getEnemyPositionAt(
+  enemy: EnemyInstance,
+  absF: number,
+  resolvedPath?: ReadonlyArray<{ f: number; pos: GridPos }>
+): ContinuousPos {
+  const path = resolvedPath ?? enemy.path;
   if (path.length === 0) {
     return { x: enemy.spawn.pos.x, y: enemy.spawn.pos.y };
   }
@@ -427,44 +453,49 @@ function tilesOverlap(a: readonly GridPos[], b: readonly GridPos[]): boolean {
 }
 
 function resolveTargetEnemyIds(
-  stage: Stage,
+  waveResolution: StageWaveResolution,
   area: string,
   affectedTiles: readonly GridPos[],
   targetUnit: string | undefined,
   evalF: number
 ): string[] {
-  const enemyById = new Map<string, EnemyInstance>();
-  for (const e of stage.enemies) {
-    enemyById.set(e.instance_id, e);
-  }
+  const resolvedById = waveResolution.enemyById;
 
   if (area === 'self') {
     return [];
   }
 
-  if (area === 'target_unit' && targetUnit && enemyById.has(targetUnit)) {
+  if (area === 'target_unit' && targetUnit && resolvedById[targetUnit]) {
     return [targetUnit];
   }
 
   if (area === 'global') {
-    return stage.enemies
-      .filter((e) => evalF >= e.spawn.appear_f)
-      .map((e) => e.instance_id);
+    return waveResolution.enemies
+      .filter(
+        (re) =>
+          re.reachable &&
+          evalF >= re.appearF &&
+          (re.defeatedF === null || evalF < re.defeatedF)
+      )
+      .map((re) => re.instanceId);
   }
 
   const matched = new Set<string>();
-  if (targetUnit && enemyById.has(targetUnit) && area === 'tile') {
+  if (targetUnit && resolvedById[targetUnit] && area === 'tile') {
     matched.add(targetUnit);
   }
 
-  for (const enemy of stage.enemies) {
-    if (evalF < enemy.spawn.appear_f) {
+  for (const re of waveResolution.enemies) {
+    if (!re.reachable || evalF < re.appearF) {
       continue;
     }
-    const gridPos = toGridPos(getEnemyPositionAt(enemy, evalF));
-    const footprint = getFootprintTiles(gridPos, enemy.size);
+    if (re.defeatedF !== null && evalF >= re.defeatedF) {
+      continue;
+    }
+    const gridPos = toGridPos(getEnemyPositionAt(re.enemy, evalF, re.path));
+    const footprint = getFootprintTiles(gridPos, re.enemy.size);
     if (tilesOverlap(affectedTiles, footprint)) {
-      matched.add(enemy.instance_id);
+      matched.add(re.instanceId);
     }
   }
 
@@ -533,14 +564,41 @@ export function buildTimeline(
 
   const pendingQueue: TimelineEvent[] = [];
   const skippedSteps: SkippedStepRecord[] = [];
+  const waveResolution = resolveStageWaves(stage, chart);
 
-  // 1. 敵の出現・索敵解禁・コア露出イベントをスケジュール
-  for (const enemy of stage.enemies) {
+  // 0. 明示 Wave 定義ありの場合、到達済み各 Wave の開始イベントをスケジュール（既存無定義ステージへは一切非挿入）
+  if (waveResolution.hasExplicitWaves) {
+    for (let wIdx = 0; wIdx < waveResolution.waves.length; wIdx += 1) {
+      const wave = waveResolution.waves[wIdx];
+      if (!wave || wave.startF === null) continue;
+      const prevWave = wIdx > 0 ? waveResolution.waves[wIdx - 1] : undefined;
+      pendingQueue.push({
+        id: allocId('wave'),
+        kind: 'wave_start',
+        waveId: wave.id,
+        waveOrder: wave.order,
+        waveName: wave.name,
+        advanceReasonFromPrev: prevWave?.advanceReason,
+        cumulativeLossF: wave.cumulativeLossF ?? 0,
+        abs_f: wave.startF,
+        sub_f: 0,
+        priority: 4,
+        seqOrder: allocSeq(),
+      });
+    }
+  }
+
+  // 1. 敵の出現・索敵解禁・コア露出・撃破退場イベントをスケジュール（未到達 Wave の敵は出現させない）
+  for (const resolvedEnemy of waveResolution.enemies) {
+    if (!resolvedEnemy.reachable) {
+      continue;
+    }
+    const enemy = resolvedEnemy.enemy;
     pendingQueue.push({
       id: allocId('appear'),
       kind: 'enemy_appear',
       enemyId: enemy.instance_id,
-      abs_f: enemy.spawn.appear_f,
+      abs_f: resolvedEnemy.appearF,
       sub_f: 0,
       priority: 5,
       seqOrder: allocSeq(),
@@ -549,37 +607,44 @@ export function buildTimeline(
       id: allocId('targetable'),
       kind: 'enemy_targetable',
       enemyId: enemy.instance_id,
-      abs_f: enemy.spawn.targetable_f,
+      abs_f: resolvedEnemy.targetableF,
       sub_f: 0,
       priority: 6,
       seqOrder: allocSeq(),
     });
 
     if (enemy.core_spec.has_core) {
-      for (const expose of enemy.core_spec.expose_events) {
-        let exposeF: number | undefined;
-        if (expose.clock === 'stage_f') {
-          exposeF = expose.at_f;
-        } else if (expose.clock === 'enemy_active_f') {
-          exposeF = expose.at_f !== undefined ? enemy.spawn.appear_f + expose.at_f : undefined;
-        } else if (expose.clock === 'hp_pct') {
-          exposeF = expose.fallback_f;
-        }
-
-        if (exposeF !== undefined) {
+      for (const expose of resolvedEnemy.exposeEvents) {
+        if (expose.absF !== undefined) {
+          if (resolvedEnemy.defeatedF !== null && expose.absF >= resolvedEnemy.defeatedF) {
+            continue;
+          }
           pendingQueue.push({
             id: allocId('expose'),
             kind: 'core_expose',
             enemyId: enemy.instance_id,
             count: expose.count,
             note: expose.note,
-            abs_f: exposeF,
+            abs_f: expose.absF,
             sub_f: 0,
             priority: 8,
             seqOrder: allocSeq(),
           });
         }
       }
+    }
+
+    if (resolvedEnemy.defeatedF !== null) {
+      pendingQueue.push({
+        id: allocId('defeat'),
+        kind: 'enemy_defeat',
+        enemyId: enemy.instance_id,
+        waveId: resolvedEnemy.waveId,
+        abs_f: resolvedEnemy.defeatedF,
+        sub_f: 0,
+        priority: 8,
+        seqOrder: allocSeq(),
+      });
     }
   }
 
@@ -697,9 +762,11 @@ export function buildTimeline(
     if (cmd.target_pos) {
       targetPos = cmd.target_pos;
     } else if (cmd.target_unit) {
-      const targetEnemy = stage.enemies.find((e) => e.instance_id === cmd.target_unit);
-      if (targetEnemy) {
-        targetPos = toGridPos(getEnemyPositionAt(targetEnemy, cmd.input_f));
+      const resolvedTarget = waveResolution.enemyById[cmd.target_unit];
+      if (resolvedTarget) {
+        targetPos = toGridPos(
+          getEnemyPositionAt(resolvedTarget.enemy, cmd.input_f, resolvedTarget.path)
+        );
       } else {
         const allyTarget = allyPosMap.get(cmd.target_unit);
         if (allyTarget) {
@@ -738,15 +805,19 @@ export function buildTimeline(
           : rawHitF;
       const hitSubF = hitF === cmd.input_f ? cmd.sub_f : 0;
 
-      // snapshot_mode: on_cast_tile の場合は発動フレームの敵占有マスをロックする
+      // snapshot_mode: on_cast_tile の場合は発動フレームの生存敵占有マスをロックする
       let affectedTiles: GridPos[];
       if (step.area === 'all_enemy_tiles') {
         const refF = action.snapshot_mode === 'on_cast_tile' ? cmd.input_f : hitF;
         const locked: GridPos[] = [];
-        for (const enemy of stage.enemies) {
-          if (refF >= enemy.spawn.appear_f) {
-            const gPos = toGridPos(getEnemyPositionAt(enemy, refF));
-            locked.push(...getFootprintTiles(gPos, enemy.size));
+        for (const re of waveResolution.enemies) {
+          if (
+            re.reachable &&
+            refF >= re.appearF &&
+            (re.defeatedF === null || refF < re.defeatedF)
+          ) {
+            const gPos = toGridPos(getEnemyPositionAt(re.enemy, refF, re.path));
+            locked.push(...getFootprintTiles(gPos, re.enemy.size));
           }
         }
         affectedTiles = locked.length > 0 ? locked : getAreaTiles('tile', targetPos, stage.grid.cols, stage.grid.rows);
@@ -755,7 +826,7 @@ export function buildTimeline(
       }
 
       const targetEnemyIds = resolveTargetEnemyIds(
-        stage,
+        waveResolution,
         step.area,
         affectedTiles,
         cmd.target_unit,
@@ -800,7 +871,9 @@ export function buildTimeline(
     string,
     {
       spec: EnemyInstance;
+      resolved: ResolvedEnemyTiming;
       targetable: boolean;
+      defeated: boolean;
       coreState: 'none' | 'hidden' | 'exposed' | 'broken';
       currentCores: number;
       breakEndF: number | null;
@@ -808,10 +881,14 @@ export function buildTimeline(
       coreContributors: CoreDamageContribution[];
     }
   >();
-  for (const enemy of stage.enemies) {
+  for (const re of waveResolution.enemies) {
+    const enemy = re.enemy;
+    const defeatedAtZero = re.reachable && re.defeatedF !== null && re.defeatedF <= 0;
     enemyRuntime.set(enemy.instance_id, {
       spec: enemy,
-      targetable: enemy.spawn.targetable_f === 0,
+      resolved: re,
+      targetable: re.reachable && re.targetableF === 0 && !defeatedAtZero,
+      defeated: defeatedAtZero,
       coreState: enemy.core_spec.initial_state,
       currentCores: enemy.core_spec.initial_cores,
       breakEndF: null,
@@ -837,8 +914,23 @@ export function buildTimeline(
 
     if (ev.kind === 'enemy_targetable') {
       const rt = enemyRuntime.get(ev.enemyId);
-      if (rt) {
+      if (rt && !rt.defeated) {
         rt.targetable = true;
+      }
+      finalEvents.push(ev);
+      continue;
+    }
+
+    if (ev.kind === 'enemy_defeat') {
+      const rt = enemyRuntime.get(ev.enemyId);
+      if (rt) {
+        rt.defeated = true;
+        rt.targetable = false;
+        rt.coreState = rt.spec.core_spec.has_core ? 'hidden' : 'none';
+        rt.currentCores = 0;
+        rt.breakEndF = null;
+        rt.coreContributors = [];
+        rt.markExpiry.clear();
       }
       finalEvents.push(ev);
       continue;
@@ -846,7 +938,7 @@ export function buildTimeline(
 
     if (ev.kind === 'core_expose') {
       const rt = enemyRuntime.get(ev.enemyId);
-      if (rt && rt.spec.core_spec.has_core && rt.coreState !== 'broken') {
+      if (rt && !rt.defeated && rt.spec.core_spec.has_core && rt.coreState !== 'broken') {
         rt.coreState = 'exposed';
         rt.currentCores = ev.count;
         rt.coreContributors = [];
@@ -857,7 +949,7 @@ export function buildTimeline(
 
     if (ev.kind === 'core_break_end') {
       const rt = enemyRuntime.get(ev.enemyId);
-      if (rt && rt.coreState === 'broken' && rt.breakEndF === ev.abs_f) {
+      if (rt && !rt.defeated && rt.coreState === 'broken' && rt.breakEndF === ev.abs_f) {
         rt.coreState = 'hidden';
         rt.currentCores = 0;
         rt.breakEndF = null;
@@ -869,7 +961,7 @@ export function buildTimeline(
 
     if (ev.kind === 'mark_expire') {
       const rt = enemyRuntime.get(ev.enemyId);
-      if (rt && rt.markExpiry.get(ev.tag) === ev.abs_f) {
+      if (rt && !rt.defeated && rt.markExpiry.get(ev.tag) === ev.abs_f) {
         rt.markExpiry.delete(ev.tag);
         finalEvents.push(ev);
       }
@@ -929,7 +1021,7 @@ export function buildTimeline(
       if (eff.type === 'core') {
         for (const enemyId of ev.targetEnemyIds) {
           const rt = enemyRuntime.get(enemyId);
-          if (!rt || !rt.targetable || rt.coreState !== 'exposed') {
+          if (!rt || rt.defeated || !rt.targetable || rt.coreState !== 'exposed') {
             continue;
           }
           const appliedCoreDmg = Math.min(rt.currentCores, eff.value);
@@ -984,7 +1076,7 @@ export function buildTimeline(
       } else if (eff.type === 'mark') {
         for (const enemyId of ev.targetEnemyIds) {
           const rt = enemyRuntime.get(enemyId);
-          if (!rt || !rt.targetable) {
+          if (!rt || rt.defeated || !rt.targetable) {
             continue;
           }
           if (eff.duration_f < PERMANENT_DURATION_F) {
@@ -1019,11 +1111,20 @@ export function buildTimeline(
         } else if (mod.scope === 'ally') {
           targets = ev.targetUnit ? [ev.targetUnit] : [ev.actor];
         } else if (mod.scope === 'all_enemies') {
-          targets = stage.enemies
-            .filter((e) => ev.abs_f >= e.spawn.appear_f && ev.abs_f >= e.spawn.targetable_f)
-            .map((e) => e.instance_id);
+          targets = waveResolution.enemies
+            .filter(
+              (re) =>
+                re.reachable &&
+                ev.abs_f >= re.appearF &&
+                ev.abs_f >= re.targetableF &&
+                (re.defeatedF === null || ev.abs_f < re.defeatedF)
+            )
+            .map((re) => re.instanceId);
         } else {
-          targets = ev.targetEnemyIds.filter((eid) => enemyRuntime.get(eid)?.targetable);
+          targets = ev.targetEnemyIds.filter((eid) => {
+            const rt = enemyRuntime.get(eid);
+            return Boolean(rt && !rt.defeated && rt.targetable);
+          });
         }
 
         if (expiresAtF !== null) {
@@ -1088,6 +1189,7 @@ export function buildTimeline(
     stage,
     roster,
     chart,
+    waveResolution,
     sortedCommands,
     events: finalEvents,
     skippedSteps,

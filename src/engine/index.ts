@@ -2,6 +2,7 @@
 
 export * from './time.ts';
 export * from './expr.ts';
+export * from './waves.ts';
 export * from './timeline.ts';
 export * from './state.ts';
 export * from './lint.ts';

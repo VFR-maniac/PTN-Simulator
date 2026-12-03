@@ -17,7 +17,7 @@
   - `priority = 50`：召喚物展開、エネルギー回復
 - 着弾フレームは `fixed`・`axis_scan`（四捨五入明示）・`distance`（`euclidean` / `manhattan` および `round` / `ceil` / `floor`）の 3 方式に対応し、チャート側 `override_hit_f` が指定された場合はそれを優先します。また `max_seq` および `requires`（枷・専属段階・再構築・刻印）によるステップ／パッシブのフィルタリングを行います。
 - 同一フレーム内で「ダメージ（20）→ 破核（30）→ マーク付与（40）」の順序が厳密に再現されるため、例としてファルル専属 1 爆目のダメージ着弾直後に凍結マークが付与され、2 爆目以降から凍結条件バフが乗る挙動を決定論的に計算できます。
-- 任意時点の状態取得 API（`getStateAt(sim, absF, subF, { maxPriority })`）は O(イベント数) の純粋関数として動作し、味方座標・`last_ult_id`（`category: 'switch'` では上書きしない）・入力ロック／効果保証残 F・敵の線形補間座標とフットプリント・動的コア状態（`none | hidden | exposed | broken`）・残コア数・有効なマーク／バフ／フィールドおよび同フレームのアクティブイベント列を返します。
+- 任意時点の状態取得 API（`getStateAt(sim, absF, subF, { maxPriority })`）は O(イベント数) の純粋関数として動作し、味方座標・`last_ult_id` および直前必殺由来（`lastUlt`: `commandId`・`castAbsF`・`castSubF`、`category: 'switch'` では上書きしない）・入力ロック／効果保証残 F・敵の線形補間座標とフットプリント・動的コア状態（`none | hidden | exposed | broken`）・残コア数・ブレイク成立由来（`coreBreakProvenance`：最終破核コマンド・発動 F・ブレイク成立 F・寄与削りイベント一覧）・有効なマーク（初回付与由来 `firstProvenance` ＆最新スタック由来 `latestProvenance`）／バフ・デバフ（`firstProvenance` / `latestProvenance`）／フィールド（`provenance`）および同フレームのアクティブイベント列を返します。
 - **時刻フォーマット不変条件（`src/engine/time.ts`）**：`formatFramesAsClock(frames, fps)` は必ず整数センチ秒 `totalCs = Math.max(0, Math.round((frames / fps) * 100))` へ変換してから `min = Math.floor(totalCs / 6000)`、`sec = Math.floor((totalCs % 6000) / 100)`、`cs = totalCs % 100` を 2 桁ゼロ埋めして実機タイマー準拠の **`mm:ss.mm`**（例：`02:30.00`, `02:23.87`, `00:06.13`, `00:00.00`）を生成します。これにより浮動小数点丸めによる `01:60.00` 等の不正表記を防止し、負フレームは標準で `00:00.00` へ安全クランプします（`allowNegative` 指定時は負符号付きで出力）。
 
 ### 1.2. 戦術リント規則（`src/engine/lint.ts`）
@@ -40,13 +40,22 @@
   - `replace`：後続の有効値で上書きし、置換された項を理由付きで保持します。
 - **条件未達トレーシング**：条件式を満たさないバフや未ブレイク時の `core_break_mul`（ブレイク時は ×1.5 相当を `active`、未ブレイク時は残コア数等の理由付きで `inactive_condition`）を削除せず保持します。
 - **未解析ステータスへの安全フォールバック**：対象敵の `stats.def / mdf / hp` のいずれかが `null` の場合は防御減衰を省略し、`mode: 'multiplier_only'`（実効倍率モード）で返却します。実数値が揃っている場合は `mode: 'estimated_damage'` を返却します。
+- **依存由来トレーシング（`dependencies?: DependencyTrace[]`）**：各 `BucketEntryTrace` に後方互換のオプショナル項目 `dependencies` を付与し、`core_break_mul`（ブレイク成立コマンド由来）、マーク条件成立パッシブ／バフ（対象マークの初回付与／スタック由来）、`caster.last_ult_id` 条件成立パッシブ（直前必殺コマンド由来）、力場・時限バフ／デバフ（設置／付与コマンド由来）、および動的依存を持たない常駐効果（`passive_always`）を自動紐付けします。また `DamageBreakdown.evalMaxPriority` に評価時の優先度上限を記録します。
 - **安全な条件・数式評価（`src/engine/expr.ts`）**：トークナイザ＋再帰下降パーサ＋評価器により、`eval()` / `new Function()` を一切使用せず式を評価します。プロトタイプ汚染キー（`__proto__`, `constructor`, `prototype`）・未登録関数・ゼロ除算・`NaN`・`Infinity`・構文エラー・未知識別子はすべて型付きエラー（`{ ok: false, error }`）として安全に遮断します。
 
 ### 1.4. ダメージ台帳＆累積集計エンジン（`src/engine/damage_ledger.ts`）
 - **`buildDamageLedger(sim, rules, dataset)`**：タイムライン上の全 `dmg` 効果イベントを `(abs_f, sub_f, priority, seqOrder)` 順に走査し、出現済みかつ索敵解禁済み（`appeared && targetable`）の敵インスタンスごとに着弾時点スナップショット（`getStateAt(sim, hit.absF, hit.subF, { maxPriority: 20 })`）で `evaluateDamageBreakdown` を評価し、`DamageHitRecord[]` および重複排除済みのダメージ発生フレーム一覧（`damageFrames`）を事前構築します。
 - **`summarizeEnemyDamageAt(ledger, absF, subF)`**：指定時点 `(absF, subF)` 以前（`<=`）に発生した全ヒットから、敵インスタンスごとに累積実効倍率（`totalEffectiveMultiplier`）・累積ヒット数（`hitCount`）・味方別寄与内訳（`byCaster`：`sharePct` 0〜100%、合計 0 時は 0）・ちょうど現在フレームのヒット一覧（`hitsAtCurrentFrame`）・現在までの履歴（`recentHits`）・譜面全体の履歴（`allHits`）を算出します。0F や未着弾時点でも NaN なくゼロ値を安全返却します。
 
-### 1.5. 将来拡張アーキテクチャ（スキーマ受け皿対応済み）
+### 1.5. 選択ヒット専用・依存因果グラフビルダー（`src/engine/causal_graph.ts`）
+- **`buildBreakdownCausalTimeline(sim, rules, dataset, breakdown, options?)`**：選択中（または試算中）の `DamageBreakdown` とタイムライン全体から、React/DOM 非依存で専用フォーカス図データ（`BreakdownCausalTimeline`）を決定論的に生成します。
+  - **自動フォーカス時間窓（`windowStartF` / `windowEndF`）**：主攻撃の発動 F〜着弾 F・関与する全依存イベント・直後のニアミスイベントを適切な左右余白付きで収めます。
+  - **主攻撃メタデータ（`primaryAttack`）**：実着弾コマンド（`isSimulated: false`、`commandId`・`castAbsF`・`hitAbsF`・`delayF`）と、現在 F に着弾コマンドがない手動／待機試算（`isSimulated: true`）を明確に区分します。
+  - **状態成立単位の動的依存グルーピング（`activeDependencies`）**：同一の「発動コマンド → 状態成立（例：`92F` 凍結マーク付与）」に複数の乗区エントリが依存している場合、状態成立ノード単位に集約して `bucketIds` / `entryLabels` / `contributedEntries` を束ね、図の冗長・乱立を防止します。
+  - **ニアミス依存検出（`nearMissDependencies`）＆未発動分類（`neverTriggeredEntries`）**：`status === 'inactive_condition'` のエントリに対し、反実仮想評価を伴う未来イベント探索を行い、同フレーム優先度差による未達（`same_frame_after_hit`、例：`pri 20` 着弾直後の同 F `pri 40` マーク付与や `pri 30` コアブレイク）と直近フレーム遅刻（`upcoming_after_hit`、例：あと `+2F` でコアブレイク）を構造化抽出し、未来にも発生しない項目を `never_triggered` として分離します。
+  - **常駐効果一覧（`alwaysOnEntries`）**：動的コマンドに依存しない常駐パッシブ・枷効果等を分離整理します。
+
+### 1.6. 将来拡張アーキテクチャ（スキーマ受け皿対応済み）
 - **Event Bus**：`BATTLE_INIT`, `ON_ENTER`, `ON_DEATH`, `ON_REVIVE`, `SKILL_CAST`, `DAMAGE_DEALT`, `CORE_DAMAGE_DEALT`, `CORE_BROKEN`, `MARK_APPLIED`, `FIELD_REMOVED`, `HP_CHANGED`, `SHIELD_CHANGED` を内部キューで配送し、`icd_f`（内部クールダウン）と最大連鎖深度ガードで無限ループを遮断します。
 - **1D パス積分**：減速・凝霜・ブロック・恐怖状態による敵移動速度係数をフレームごとに積分し、`enemy_active_f` 停止と連動させます。
 - **再構築パッチ動的マージ**：編成で選択された排他 `slot` ごとの `reconstructions` パッチをコンビクト定義へ純粋関数的に合成します。
@@ -88,7 +97,9 @@
 3. **右ペイン（タブ切替・スクロール対応：`src/ui/InspectorPane.tsx`, `src/ui/FormulaInspector.tsx`）**：
    - **`[ログ]`**：残り時間 `mm:ss.mm` デフォルト表示。通常移動（`purpose: 'reposition'`）は既定で非表示とし、モーキャン操作（`purpose: 'cancel'`）を専用バッジで強調表示します。`dmg` 着弾イベント行には専用ハイライト・`DMG` バッジ・`DamageLedger` 算出済みの実効倍率バッジ（例：`×14.88`, `×22.35`, `×38.55`）を併記します。さらに遅延着弾行（`delayF > 0`）には通し番号（`#1` / `#2` 等）とクリックで発動元フレームへ直接ジャンプする **発動元時刻チップ（例：`02:24.87発 (+24F)`）** を、遅延着弾を持つコマンド発動行にはクリックで着弾フレームへ直接ジャンプする **着弾時刻チップ（例：`→ 02:23.27着 (+24F)`、多段時は段数付き）** を併記し、`e.stopPropagation()` で親行シークと分離してワンクリック往復できます。現在フレーム行および `hoveredCommandId` 一致行をハイライトします（解像度 `1` では `phase` 別手順カードへ切替）。
    - **`[警告]`**：見出しにリント件数バッジを表示し、`lint.ts` の診断結果一覧（`mm:ss.mm` 時刻表記）からクリックで該当フレームへ即ジャンプします。
-   - **`[計算式]`**：上部に **「選択敵の累積ダメージ集計パネル」**（現在フレームまでの累積実効倍率・ヒット数・防御未解析注記・味方別ダメージ寄与バー・現在 F 以前点灯／未来 F 薄字予定のダメージ発生履歴 1 クリックジャンプ一覧）を配置し、各履歴行へ同一スキル通し番号（`#1` / `#2`）・多段識別（`seq1` / `seq2`）・**発動元時刻ジャンプチップ（例：`02:24.87発 (+24F)`）** を併記して行ホバーで `hoveredCommandId` を 3 ペイン横断連動させます。続けて選択中の敵に対する `evaluateDamageBreakdown` をリアルタイム表示します。現在フレームのダメージ着弾アクションへの自動フォーカスと、任意の味方・技を選ぶ手動試算ドロップダウン、および評価時点切替（`自動`：着弾フレームは `pri≤20`・非着弾フレームは F 終了時 / `着弾時点 (pri≤20)` / `F終了時 (全pri)`）を備えます。乗区カードごとに合成則・採用値・`active`（複数重畳 `sum` 乗区の `effectiveGainPct` 加算希釈後伸び率）・`discarded_by_max`（取り消し線＋不採用理由）・`inactive_condition`（薄字＋未発動理由）を展開表示します。
+   - **`[計算式]`**：上部に **「選択敵の累積ダメージ集計パネル」**（現在フレームまでの累積実効倍率・ヒット数・防御未解析注記・味方別ダメージ寄与バー・現在 F 以前点灯／未来 F 薄字予定のダメージ発生履歴 1 クリックジャンプ一覧）を配置し、各履歴行へ同一スキル通し番号（`#1` / `#2`）・多段識別（`seq1` / `seq2`）・**発動元時刻ジャンプチップ（例：`02:24.87発 (+24F)`）** を併記して行ホバーで `hoveredCommandId` を 3 ペイン横断連動させます。続けて選択中の敵に対する `evaluateDamageBreakdown` の総実効倍率パネル、**選択ヒット専用の「依存因果ミニタイムライン」（`src/ui/BreakdownCausalTimeline.tsx`、折りたたみトグル付き・既定展開）**、および乗区カード一覧をリアルタイム表示します。
+     - **依存因果ミニタイムライン**：メイン 15fps タイムラインへ他キャラ依存線を詰め込まず、`[計算式]` タブ内の独立フォーカス枠として「上部ルーラー＋`★着弾`基準線」「レーン 1（主攻撃：`●発動 ──(+NF)──▶ ★着弾` または手動試算の単点）」「レーン 2 以降（状態成立単位でグルーピングされた動的依存：`●発動 → ◆状態成立` から `★着弾` への合流ベジェ曲線＋右列寄与乗区サマリバッジ）」「ニアミス依存（存在時のみ：`◇同F pri40 凍結付与` / `◇+2F ブレイク` を破線・アンバー系で着弾基準線右へ配置）」「下部コンパクト帯（常駐／未発動チップ）」を 3 カラム構造（`computeCausalMiniTimelineLayout`）と `--ui-scale` 連動カスタムツールチップ（`useTooltip`）で描画します。ミニ図上の依存ノード・発動ノードへのホバーで下段タイムラインの該当ピン・左ペイン 2D 盤面の発生源コマ・対応する乗区カードが同時発光し、クリックで該当フレームへ即シークします。逆に乗区カード／内訳エントリへホバーすると、ミニ図上でその項を支える依存ノードと合流アークだけが鮮明に発光し無関係なアークが減光されます。
+     - 現在フレームのダメージ着弾アクションへの自動フォーカスと、任意の味方・技を選ぶ手動試算ドロップダウン、および評価時点切替（`自動`：着弾フレームは `pri≤20`・非着弾フレームは F 終了時 / `着弾時点 (pri≤20)` / `F終了時 (全pri)`）を備えます。乗区カードごとに合成則・採用値・`active`（複数重畳 `sum` 乗区の `effectiveGainPct` 加算希釈後伸び率）・`discarded_by_max`（取り消し線＋不採用理由）・`inactive_condition`（薄字＋未発動理由）を展開表示します。
 4. **下ペイン（15fps インタラクティブ・タイムライン：`src/ui/TimelinePane.tsx`）**：
    - 横軸＝15fps 整数フレーム（時間表記モード連動の `mm:ss.mm` / `F` 目盛り、ホイールおよびボタンで 1F 単位まで拡大縮小可能、ルーラー／プレイヘッドのドラッグによる滑らかなスクラブ対応）。
    - 縦軸＝最上段に **「ダメージ発生（DMG）サマリレーン」**（着弾フレームごとの高コントラストなスパークピン＋実効倍率サマリ）、続いて敵（コア露出帯・ブレイク帯・出現／索敵ピン）、局長（権能ピン）、各味方（入力ロック帯・効果保証帯・力場／バフ帯・コマンド入力ピンと形状・色区別された `DMG` 着弾ピン）。

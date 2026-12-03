@@ -4,6 +4,23 @@
 
 ---
 
+## v0.7.0 — 状態由来メタデータ（Provenance）刻印 ＆ `[計算式]` タブ内・選択ヒット専用「依存因果ミニタイムライン」
+
+- **計算エンジンへの状態由来（Provenance）刻印と依存トレース紐付け（`src/schema/breakdown.ts`, `src/engine/expr.ts`, `src/engine/timeline.ts`, `src/engine/state.ts`, `src/engine/breakdown.ts`）**：
+  - 純粋 TypeScript 境界（React/DOM 非依存）と既存計算結果の後方互換を維持したまま、`effect_hit`・`core_break_start`・`getStateAt` スナップショットの敵マーク（初回付与 `firstProvenance` ＆最新スタック `latestProvenance`）・敵コアブレイク（最終破核コマンド＆寄与削りイベント一覧 `coreBreakProvenance`）・設置力場（`provenance`）・時限バフ／デバフ・味方直前必殺（`lastUlt`）へ発生元メタデータを刻印。
+  - `BucketEntryTrace` へ後方互換オプショナル項目 `dependencies?: DependencyTrace[]`（および `DamageBreakdown.evalMaxPriority`）を追加し、`evaluateDamageBreakdown` で `core_break_mul`・マーク条件成立パッシブ・直前必殺条件パッシブ・力場・時限バフ／デバフ・常駐パッシブ（`passive_always`）へ依存元を自動紐付け。
+- **選択ヒット専用の依存因果グラフ＆ニアミス検出純粋ビルダー（`src/engine/causal_graph.ts`, `src/engine/index.ts`）**：
+  - `buildBreakdownCausalTimeline(sim, rules, dataset, breakdown, options?)` を新設。主攻撃の発動→着弾情報（実着弾／手動試算区分）と自動フォーカス時間窓（`windowStartF` / `windowEndF`）を算出し、同一状態成立ノード（例：`92F` 凍結マーク付与）へ複数乗区エントリが依存する場合は状態成立ノード単位へグルーピングして図の冗長化を防止。
+  - `status === 'inactive_condition'` エントリに対し反実仮想チェック付きで未来イベントを探索し、同フレーム優先度差による未達（`same_frame_after_hit`：例 `92F pri 40` 凍結付与、`94F pri 30` コアブレイク）と直近フレーム遅刻（`upcoming_after_hit`：例 `92F` に対する `+2F` 後 `94F` ブレイク）を検出し、未来にも発生しない項目を `never_triggered` へ整理。
+- **`[計算式]` タブ内の専用「依存因果ミニタイムライン」UI ＆ 双方向ペイン連動（`src/ui/BreakdownCausalTimeline.tsx`, `src/ui/FormulaInspector.tsx`, `src/ui/InspectorPane.tsx`, `src/ui/view_helpers.ts`, `src/ui/types.ts`, `src/ui/styles.css`, `src/App.tsx`）**：
+  - 総実効倍率パネルと乗区カード一覧の間に、折りたたみトグル付き（既定展開）の独立フォーカス枠を新設。純粋レイアウト関数 `computeCausalMiniTimelineLayout` による 3 カラム構造（左ラベル・中央プロット＋`★着弾`基準線＋合流ベジェ曲線＋ニアミス破線ノード・右寄与サマリバッジ）と下部常駐／未発動チップ帯で近接フレームでも重なりなく可視化。
+  - すべてのノード・アーク・チップに `--ui-scale` 連動の共通カスタムツールチップ（`useTooltip`）を適用し、ネイティブ `title` / SVG `<title>` をゼロ維持。
+  - ミニ図ホバー → 下段タイムラインピン＆2D 盤面コマ＆対応乗区カードの連動発光、クリック → 該当フレームへ即シーク、乗区カード／内訳エントリホバー → 支持アーク＆ノードのみ鮮明発光・無関係アーク減光の双方向インタラクションを結線。
+- **単体テスト追加・同期（`tests/engine/causal_graph.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - `yakuzo_sample.yaml` の `96F`（`req_ult4 #1`・`92F` 凍結 3 乗区束ね＋`94F` ブレイク＋常駐 2 枷）、`92F`（`fal_ecb seq1`・同 F `pri 40` 凍結ニアミス＋`+2F` ブレイクニアミス）、`94F`（`fal_ecb seq2`・凍結昇格＋同 F `pri 30` ブレイクニアミス）、`buff` / `field` / `last_ult` / 手動試算区分、ミニ図レイアウト座標、および `APP_VERSION` (`0.7.0`) を Vitest でロック（全 13 ファイル・63 テスト合格）。
+
+---
+
 ## v0.6.1 — `--ui-scale` 連動ダークテーマ・カスタムツールチップ基盤への全面置換と盤面 `y = 0` 3 段バッジ上端クリップ解消
 
 - **アプリ共通カスタムツールチップ基盤（`src/ui/TooltipLayer.tsx`, `src/ui/view_helpers.ts`, `src/ui/types.ts`, `src/ui/styles.css`, `src/App.tsx`）**：

@@ -3,7 +3,10 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardPopupInput, BoardRect, TimelinePin, UiScale } from '../../src/ui/types.ts';
 import {
+  BOARD_ALLY_MIN_TOP_Y,
+  BOARD_PAD_TOP,
   chooseTickSteps,
+  computeAllyBadgeStackLayout,
   cycleUiScale,
   DEFAULT_UI_SCALE,
   estimatePinTextWidthPx,
@@ -259,5 +262,57 @@ describe('Scaled timeline 2-tier pin layout and ruler tick spacing', () => {
     const step130 = chooseTickSteps(8.0, 1.3 as UiScale);
     expect(step100.majorStepF).toBe(15);
     expect(step130.majorStepF).toBeGreaterThan(step100.majorStepF);
+  });
+});
+
+describe('Top-row (y = 0) ally 3-badge stack clipping guard (computeAllyBadgeStackLayout)', () => {
+  it('keeps all 3 simultaneous badges (delayed hit, cast, lock) strictly inside SVG top edge at y = 0', () => {
+    const layout = computeAllyBadgeStackLayout({
+      tileY: 0,
+      hasDelayedHit: true,
+      hasCast: true,
+      hasLock: true,
+    });
+
+    expect(BOARD_PAD_TOP).toBeGreaterThanOrEqual(36);
+    expect(layout.hitBadgeY).not.toBeNull();
+    expect(layout.castBadgeY).not.toBeNull();
+    expect(layout.lockBadgeY).not.toBeNull();
+    expect(layout.topmostY).not.toBeNull();
+
+    if (
+      layout.hitBadgeY === null ||
+      layout.castBadgeY === null ||
+      layout.lockBadgeY === null ||
+      layout.topmostY === null
+    ) {
+      return;
+    }
+
+    // SVG 上端 (y >= BOARD_ALLY_MIN_TOP_Y = 2 >= 0) を1pxも突き抜けないこと
+    expect(layout.topmostY).toBeGreaterThanOrEqual(BOARD_ALLY_MIN_TOP_Y);
+    expect(layout.lockBadgeY).toBeGreaterThanOrEqual(BOARD_ALLY_MIN_TOP_Y);
+    expect(layout.castBadgeY).toBeGreaterThanOrEqual(BOARD_ALLY_MIN_TOP_Y);
+    expect(layout.hitBadgeY).toBeGreaterThanOrEqual(BOARD_ALLY_MIN_TOP_Y);
+
+    // 3段バッジが上から LOCK -> 発動 -> 着弾 の順に重なりなく配置されること（高さ13/14に対し間隔16px）
+    expect(layout.lockBadgeY + 13).toBeLessThan(layout.castBadgeY);
+    expect(layout.castBadgeY + 14).toBeLessThan(layout.hitBadgeY);
+  });
+
+  it('safely clamps upward overflow even when a smaller custom padTop is provided', () => {
+    // 旧余白相当 (padTop = 30) を強制指定しても、安全退避により y >= 2 かつ非重複を保証すること
+    const tightLayout = computeAllyBadgeStackLayout({
+      tileY: 0,
+      hasDelayedHit: true,
+      hasCast: true,
+      hasLock: true,
+      padTop: 30,
+    });
+
+    expect(tightLayout.topmostY).toBe(BOARD_ALLY_MIN_TOP_Y);
+    expect(tightLayout.lockBadgeY).toBe(BOARD_ALLY_MIN_TOP_Y);
+    expect(tightLayout.castBadgeY).toBe(BOARD_ALLY_MIN_TOP_Y + 16);
+    expect(tightLayout.hitBadgeY).toBe(BOARD_ALLY_MIN_TOP_Y + 32);
   });
 });

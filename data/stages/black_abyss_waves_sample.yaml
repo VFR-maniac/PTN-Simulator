@@ -1,0 +1,121 @@
+id: black_abyss_waves_sample
+name:
+  ja: 黒淵・3ウェーブ連戦テスト
+  en: Black Abyss — 3-Wave Gauntlet Test
+description:
+  ja: 動的Wave開始・全滅湧き早め・タイマー満了移行・理論最速ロス算出を検証する 8×5 盤面 3-Wave サンプル
+  en: 8x5 3-wave sample stage for dynamic wave start, early clear spawn, timeout transition, and theoretical loss analysis
+grid:
+  cols: 8
+  rows: 5
+  spawn_tiles: [{ x: 7, y: 1 }, { x: 7, y: 2 }, { x: 7, y: 3 }]
+  chief_pos: { x: 0, y: 2 }
+time_limit_f: 2250 # 02:30.00 (150.00s)
+chief_enabled: true
+waves:
+  - id: wave_1
+    name:
+      ja: "Wave 1: 先鋒隊"
+      en: "Wave 1: Vanguard"
+    order: 1
+    initial_delay_f: 0
+    timeout_f: 180
+    next_wave_delay_f: 15
+  - id: wave_2
+    name:
+      ja: "Wave 2: 中ボス＆護衛"
+      en: "Wave 2: Mini-Boss & Escort"
+    order: 2
+    timeout_f: 240
+    next_wave_delay_f: 15
+  - id: wave_3
+    name:
+      ja: "Wave 3: 最終ボス"
+      en: "Wave 3: Final Boss"
+    order: 3
+    timeout_f: null
+    next_wave_delay_f: 0
+enemies:
+  - instance_id: w1_scout_a
+    name:
+      ja: 先鋒斥候A
+      en: Vanguard Scout A
+    classification: normal
+    size: "1x1"
+    wave_id: wave_1
+    spawn: { pos: { x: 7, y: 1 }, appear_f: 0, targetable_f: 5 }
+    core_spec: { has_core: false, initial_state: none }
+    path:
+      - { f: 0, pos: { x: 7, y: 1 } }
+      - { f: 20, pos: { x: 6, y: 1 } }
+  - instance_id: w1_scout_b
+    name:
+      ja: 先鋒斥候B
+      en: Vanguard Scout B
+    classification: normal
+    size: "1x1"
+    wave_id: wave_1
+    spawn: { pos: { x: 7, y: 3 }, appear_f: 30, targetable_f: 34 }
+    core_spec: { has_core: false, initial_state: none }
+    path:
+      - { f: 30, pos: { x: 7, y: 3 } }
+      - { f: 45, pos: { x: 6, y: 3 } }
+  - instance_id: w2_elite
+    name:
+      ja: 淵底の中核騎兵
+      en: Abyssal Vanguard Elite
+    classification: elite
+    size: "1x1"
+    wave_id: wave_2
+    stat_grades: { hp: A, atk: A, def: B, mdf: B }
+    stats: { hp: null, def: null, mdf: null }
+    spawn: { pos: { x: 7, y: 2 }, appear_f: 0, targetable_f: 6 }
+    core_spec:
+      has_core: true
+      initial_state: hidden
+      break_duration_f: 150
+      expose_events:
+        - clock: stage_f
+          at_f: 30
+          count: 2
+          note:
+            ja: Wave 2開始+30Fで2コア露出
+            en: Exposes 2 cores at Wave 2 +30F
+    path:
+      - { f: 0, pos: { x: 7, y: 2 } }
+      - { f: 30, pos: { x: 6, y: 2 } }
+  - instance_id: w2_guard
+    name:
+      ja: 護衛歩兵
+      en: Escort Trooper
+    classification: normal
+    size: "1x1"
+    wave_id: wave_2
+    spawn: { pos: { x: 7, y: 3 }, appear_f: 20, targetable_f: 26 }
+    core_spec: { has_core: false, initial_state: none }
+    path:
+      - { f: 20, pos: { x: 7, y: 3 } }
+      - { f: 50, pos: { x: 6, y: 3 } }
+  - instance_id: w3_boss
+    name:
+      ja: 封印崩しの厄像・極
+      en: Seal-Breaker Idol (Apex)
+    classification: boss
+    size: "2x2"
+    wave_id: wave_3
+    stat_grades: { hp: S, atk: S, def: B, mdf: A }
+    stats: { hp: null, def: null, mdf: null }
+    spawn: { pos: { x: 6, y: 1 }, appear_f: 0, targetable_f: 6 }
+    core_spec:
+      has_core: true
+      initial_state: hidden
+      break_duration_f: 150
+      expose_events:
+        - clock: stage_f
+          at_f: 45
+          count: 4
+          note:
+            ja: Wave 3開始+45Fで4コア露出
+            en: Exposes 4 cores at Wave 3 +45F
+    path:
+      - { f: 0, pos: { x: 6, y: 1 } }

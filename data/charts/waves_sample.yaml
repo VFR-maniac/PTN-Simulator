@@ -1,0 +1,103 @@
+id: waves_sample
+name:
+  ja: 3ウェーブ湧き早め＆ロス検証サンプル
+  en: 3-Wave Early Spawn & Loss Sample
+description:
+  ja: Wave 1 を +5F ロスで全滅湧き早め、Wave 2 を中ボス撃破＋護衛残存のタイマー満了で Wave 3 最終ボスへ接続する検証譜面
+  en: Clears Wave 1 early (+5F loss), advances Wave 2 on timeout after defeating the mini-boss, and bursts the Wave 3 boss
+stage_id: black_abyss_waves_sample
+roster_id: sample_roster
+initial_positions:
+  requiem: { x: 3, y: 2 }
+  falulu: { x: 4, y: 1 }
+enemy_defeats:
+  w1_scout_a: 24
+  w1_scout_b: 35
+  w2_elite: 110
+  w3_boss: 365
+commands:
+  - id: wcmd_1
+    input_f: 18
+    actor: requiem
+    action_id: req_ult1
+    phase: { ja: "Wave 1: 先鋒掃討", en: "Wave 1: Vanguard Sweep" }
+    memo:
+      ja: 22F着弾で先鋒斥候Aを処理（24F退場）
+      en: Lands at 22F to finish Vanguard Scout A (defeated at 24F)
+  - id: wcmd_2
+    input_f: 30
+    actor: requiem
+    action_id: req_ult1
+    phase: { ja: "Wave 1: 先鋒掃討", en: "Wave 1: Vanguard Sweep" }
+    depends_on: [wcmd_1]
+    memo:
+      ja: 34F着弾→35F全滅確定（理論最速30Fに対し+5FロスでWave 2を50Fに湧き早め）
+      en: Lands at 34F -> Wave 1 cleared at 35F (+5F over 30F optimal, pulling Wave 2 to 50F)
+  - id: wcmd_3
+    input_f: 65
+    actor: falulu
+    action_id: fal_ult
+    target_pos: { x: 6, y: 2 }
+    phase: { ja: "Wave 2: 中ボス処理", en: "Wave 2: Mini-Boss Clear" }
+    memo:
+      ja: Wave 2（50F開始）に合わせて聖域地雷を設置
+      en: Places sanctuary mine aligned with Wave 2 start (50F)
+  - id: wcmd_4
+    input_f: 78
+    actor: requiem
+    action_id: req_ult1
+    phase: { ja: "Wave 2: 中ボス処理", en: "Wave 2: Mini-Boss Clear" }
+    depends_on: [wcmd_3]
+    memo:
+      ja: 82F着弾で中ボス＆護衛へ凍結マーク付与
+      en: Lands at 82F to apply Freeze Mark to Mini-Boss & Escort
+  - id: wcmd_5
+    input_f: 84
+    actor: requiem
+    action_id: req_ult4
+    target_pos: { x: 6, y: 2 }
+    phase: { ja: "Wave 2: 中ボス処理", en: "Wave 2: Mini-Boss Clear" }
+    depends_on: [wcmd_4]
+    memo:
+      ja: 108F着弾で中ボス撃破（110F退場）。護衛残存のため290FタイムアウトでWave 3(305F)へ移行
+      en: Lands at 108F to defeat Mini-Boss (110F). Escort remains, triggering 290F timeout into Wave 3 (305F)
+  - id: wcmd_6
+    input_f: 330
+    actor: requiem
+    action_id: req_ult4
+    target_pos: { x: 6, y: 1 }
+    phase: { ja: "Wave 3: 最終ボス総攻撃", en: "Wave 3: Final Boss Burst" }
+    memo:
+      ja: Wave 3ボス（305F出現・350Fコア露出）へ354F着弾を予約
+      en: Queues 354F hit onto Wave 3 Boss (spawned 305F, cores expose at 350F)
+  - id: wcmd_7
+    input_f: 334
+    actor: requiem
+    action_id: req_switch
+    purpose: cancel
+    phase: { ja: "Wave 3: 最終ボス総攻撃", en: "Wave 3: Final Boss Burst" }
+    tier: frame_perfect
+    memo:
+      ja: 楽章空切替で必殺4硬直をキャンセル
+      en: Cancels Ult 4 recovery via Movement Switch
+  - id: wcmd_8
+    input_f: 336
+    actor: requiem
+    action_id: req_ult4
+    target_pos: { x: 6, y: 1 }
+    phase: { ja: "Wave 3: 最終ボス総攻撃", en: "Wave 3: Final Boss Burst" }
+    depends_on: [wcmd_7]
+    memo:
+      ja: 360F着弾の追撃（365F撃破退場）
+      en: Follow-up hit at 360F (boss defeated at 365F)
+  - id: wcmd_9
+    input_f: 345
+    actor: falulu
+    action_id: fal_ecb
+    target_pos: { x: 6, y: 1 }
+    max_seq: 2
+    phase: { ja: "Wave 3: 最終ボス総攻撃", en: "Wave 3: Final Boss Burst" }
+    depends_on: [wcmd_6]
+    memo:
+      ja: 350F(1爆目)＆352F(2爆目)で4コア破壊→354F/360Fの必殺4をブレイク直撃
+      en: 1st blast 350F & 2nd blast 352F break all 4 cores right before 354F/360F Ult 4 hits

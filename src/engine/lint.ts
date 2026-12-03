@@ -1,0 +1,495 @@
+// Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
+
+import type { ActionSpec, ModifierSpec } from '../schema/index.ts';
+import { evaluateCondition, extractReferencedTargetMarks } from './expr.ts';
+import { getStateAt, type BattleSnapshot } from './state.ts';
+import { compareTimePoint } from './time.ts';
+import { expandDamageTags, type SimulationTimeline } from './timeline.ts';
+
+export type LintSeverity = 'error' | 'warning' | 'info';
+
+export type LintCode =
+  | 'INPUT_LOCK_VIOLATION'
+  | 'CANCEL_GUARD_VIOLATION'
+  | 'GLOBAL_INPUT_GAP_WARNING'
+  | 'TARGET_NOT_TARGETABLE'
+  | 'CORE_NOT_EXPOSED'
+  | 'MISSING_SYNERGY_MARK';
+
+export interface LintDiagnostic {
+  abs_f: number;
+  sub_f: number;
+  severity: LintSeverity;
+  code: LintCode;
+  commandId: string;
+  actor?: string;
+  actionId?: string;
+  targetId?: string;
+  message: string;
+}
+
+interface ActorGuardTracker {
+  commandId: string;
+  actionId: string;
+  inputF: number;
+  guardEndF: number;
+  cancelMode: ActionSpec['cancel_mode'];
+  cancelled: boolean;
+}
+
+interface ActorLockTracker {
+  commandId: string;
+  actionId: string;
+  inputF: number;
+  lockEndF: number;
+}
+
+const SEVERITY_RANK: Record<LintSeverity, number> = {
+  error: 0,
+  warning: 1,
+  info: 2,
+};
+
+function collectSynergyModifiers(
+  sim: SimulationTimeline,
+  snapshot: BattleSnapshot,
+  casterId: string,
+  targetEnemyId: string
+): ModifierSpec[] {
+  const mods: ModifierSpec[] = [];
+
+  for (const ally of Object.values(snapshot.allies)) {
+    const isCaster = ally.convictId === casterId;
+    for (const p of ally.activePassives) {
+      if (
+        isCaster ||
+        p.scope === 'team' ||
+        p.scope === 'all_enemies' ||
+        p.scope === 'enemy'
+      ) {
+        mods.push(p);
+      }
+    }
+    for (const b of ally.activeBuffs) {
+      if (isCaster || b.modifier.scope === 'team') {
+        mods.push(b.modifier);
+      }
+    }
+
+    const rosterEntry = sim.roster.entries.find((e) => e.convict_id === ally.convictId);
+    if (rosterEntry) {
+      for (const cbId of rosterEntry.crimebrands) {
+        const cb = sim.dataset.crimebrands[cbId];
+        if (!cb) continue;
+        if (!cb.triggers.includes('always') && !cb.triggers.includes('battle_init')) {
+          continue;
+        }
+        for (const m of cb.modifiers) {
+          if (isCaster || m.scope === 'team' || m.scope === 'all_enemies') {
+            mods.push(m);
+          }
+        }
+      }
+    }
+  }
+
+  const enemy = snapshot.enemies[targetEnemyId];
+  if (enemy) {
+    for (const d of enemy.debuffs) {
+      mods.push(d.modifier);
+    }
+  }
+
+  for (const buffId of sim.chart.selected_buffs) {
+    const stageMod = sim.stage.stage_modifiers.find((m) => m.id === buffId);
+    if (stageMod) {
+      mods.push(stageMod);
+    }
+  }
+
+  for (const modId of sim.chart.selected_modules) {
+    const modSpec = sim.dataset.modules[modId];
+    if (modSpec) {
+      mods.push(...modSpec.modifiers);
+    }
+  }
+
+  return mods;
+}
+
+function buildLintExprEnv(
+  sim: SimulationTimeline,
+  snapshot: BattleSnapshot,
+  casterId: string,
+  actionId: string,
+  targetEnemyId: string,
+  expandedTags: readonly string[],
+  defenseKind: string,
+  overrideMarks?: readonly string[]
+): Record<string, unknown> {
+  const caster = sim.dataset.convicts[casterId];
+  const ally = snapshot.allies[casterId];
+  const enemy = snapshot.enemies[targetEnemyId];
+  const rosterEntry = sim.roster.entries.find((e) => e.convict_id === casterId);
+
+  const team = sim.roster.entries.map((e) => {
+    const c = sim.dataset.convicts[e.convict_id];
+    return {
+      id: e.convict_id,
+      profile: c?.profile ?? {},
+      tendency: c?.tendency ?? null,
+      rarity: c?.rarity ?? null,
+      combat_tags: c?.combat_tags ?? [],
+      shackle: e.shackle,
+      ecb_level: e.ecb_level,
+    };
+  });
+
+  return {
+    caster: {
+      id: casterId,
+      last_ult_id: ally?.lastUltId ?? null,
+      profile: caster?.profile ?? {},
+      tendency: caster?.tendency ?? null,
+      rarity: caster?.rarity ?? null,
+      combat_tags: caster?.combat_tags ?? [],
+      shackle: rosterEntry?.shackle ?? 0,
+      ecb_level: rosterEntry?.ecb_level ?? 0,
+    },
+    action: {
+      id: actionId,
+    },
+    target: {
+      id: targetEnemyId,
+      instance_id: targetEnemyId,
+      classification: enemy?.classification ?? null,
+      stat_grades: enemy?.statGrades ?? {},
+      stats: enemy?.stats ?? { hp: null, def: null, mdf: null },
+      core_state: enemy?.coreState ?? 'none',
+      current_cores: enemy?.currentCores ?? 0,
+      marks: overrideMarks ? [...overrideMarks] : enemy ? Object.keys(enemy.marks) : [],
+    },
+    event: {
+      damage_tags: [...expandedTags],
+      defense_kind: defenseKind,
+    },
+    team,
+  };
+}
+
+// 展開済みタイムラインおよび状態遷移から全6種の戦術リント診断を検出する
+export function lintTimeline(sim: SimulationTimeline): LintDiagnostic[] {
+  const diagnostics: LintDiagnostic[] = [];
+  const enemyById = new Map(sim.stage.enemies.map((e) => [e.instance_id, e]));
+
+  const actorLocks = new Map<string, ActorLockTracker>();
+  const actorGuards = new Map<string, ActorGuardTracker>();
+  let prevGlobalCmd: { id: string; input_f: number; sub_f: number; actor: string } | null = null;
+  const minGlobalGapF = sim.chart.lint_config.min_global_input_gap_f;
+
+  // 重複診断抑止キー（同一コマンド・対象・フレーム・コードの二重報告を防止）
+  const reportedTargetable = new Set<string>();
+
+  // 1. コマンド入力レベルのリント（入力ロック / 効果保証・正規キャンセル / 全体入力間隔 / 索敵前ロック）
+  const cmdEvents = sim.events.filter(
+    (ev): ev is Extract<typeof ev, { kind: 'command_input' }> => ev.kind === 'command_input'
+  );
+
+  for (const ev of cmdEvents) {
+    const cmd = ev.command;
+
+    // (a) エミュレータ／実機遅延マージン警告（全キャラ通算）
+    if (
+      minGlobalGapF > 0 &&
+      prevGlobalCmd !== null &&
+      cmd.sub_f === 0 &&
+      prevGlobalCmd.sub_f === 0
+    ) {
+      const gap = cmd.input_f - prevGlobalCmd.input_f;
+      if (gap < minGlobalGapF) {
+        diagnostics.push({
+          abs_f: cmd.input_f,
+          sub_f: cmd.sub_f,
+          severity: 'warning',
+          code: 'GLOBAL_INPUT_GAP_WARNING',
+          commandId: cmd.id,
+          actor: cmd.actor,
+          actionId: cmd.action_id,
+          message: `直前コマンド '${prevGlobalCmd.id}' (${prevGlobalCmd.input_f}F) との間隔が ${gap}F です（推奨最小間隔: ${minGlobalGapF}F）。`,
+        });
+      }
+    }
+    prevGlobalCmd = { id: cmd.id, input_f: cmd.input_f, sub_f: cmd.sub_f, actor: cmd.actor };
+
+    // (b) 同一キャラの入力ロック違反
+    const prevLock = actorLocks.get(cmd.actor);
+    if (prevLock && cmd.input_f < prevLock.lockEndF) {
+      diagnostics.push({
+        abs_f: cmd.input_f,
+        sub_f: cmd.sub_f,
+        severity: 'error',
+        code: 'INPUT_LOCK_VIOLATION',
+        commandId: cmd.id,
+        actor: cmd.actor,
+        actionId: cmd.action_id,
+        message: `'${cmd.actor}' は '${prevLock.actionId}' (${prevLock.inputF}F) の入力ロック中（${prevLock.lockEndF}F まで）のため入力できません。`,
+      });
+    }
+
+    // (c) 同一キャラの効果保証・不発リスク違反（movement_switch_cancel の正規空切替／移動キャンセルは許可）
+    const prevGuard = actorGuards.get(cmd.actor);
+    if (prevGuard && !prevGuard.cancelled && cmd.input_f < prevGuard.guardEndF) {
+      const isValidSwitchOrMoveCancel =
+        prevGuard.cancelMode === 'movement_switch_cancel' &&
+        cmd.purpose === 'cancel' &&
+        (ev.actionCategory === 'switch' || cmd.action_id === 'move');
+
+      if (isValidSwitchOrMoveCancel) {
+        prevGuard.cancelled = true;
+      } else if (prevGuard.cancelMode !== 'full_offhand') {
+        diagnostics.push({
+          abs_f: cmd.input_f,
+          sub_f: cmd.sub_f,
+          severity: 'warning',
+          code: 'CANCEL_GUARD_VIOLATION',
+          commandId: cmd.id,
+          actor: cmd.actor,
+          actionId: cmd.action_id,
+          message: `'${cmd.actor}' の '${prevGuard.actionId}' (${prevGuard.inputF}F) は ${prevGuard.guardEndF}F まで効果保証が必要です（空切替キャンセル未挿入による不発リスク）。`,
+        });
+      }
+    }
+
+    if (ev.inputLockF > 0) {
+      actorLocks.set(cmd.actor, {
+        commandId: cmd.id,
+        actionId: cmd.action_id,
+        inputF: cmd.input_f,
+        lockEndF: cmd.input_f + ev.inputLockF,
+      });
+    }
+
+    if (ev.cancelGuardF > 0) {
+      actorGuards.set(cmd.actor, {
+        commandId: cmd.id,
+        actionId: cmd.action_id,
+        inputF: cmd.input_f,
+        guardEndF: cmd.input_f + ev.cancelGuardF,
+        cancelMode: ev.cancelMode,
+        cancelled: false,
+      });
+    }
+
+    // (d) 索敵解禁前の明示ターゲットロック警告
+    if (cmd.target_unit) {
+      const targetEnemy = enemyById.get(cmd.target_unit);
+      if (targetEnemy && cmd.input_f < targetEnemy.spawn.targetable_f) {
+        const key = `lock:${cmd.id}:${targetEnemy.instance_id}`;
+        if (!reportedTargetable.has(key)) {
+          reportedTargetable.add(key);
+          diagnostics.push({
+            abs_f: cmd.input_f,
+            sub_f: cmd.sub_f,
+            severity: 'warning',
+            code: 'TARGET_NOT_TARGETABLE',
+            commandId: cmd.id,
+            actor: cmd.actor,
+            actionId: cmd.action_id,
+            targetId: targetEnemy.instance_id,
+            message: `敵 '${targetEnemy.name}' は ${targetEnemy.spawn.targetable_f}F まで索敵不可です（入力: ${cmd.input_f}F）。`,
+          });
+        }
+      }
+    }
+  }
+
+  // 2. 着弾イベントレベルのリント（索敵未解禁着弾 / コア未露出破核 / 前提マーク未付与）
+  // 同一フレーム内で複数コアダメが連続する場合も正確に判定するため、コア状態はイベント順に追跡する
+  const liveCoreState = new Map<string, { state: 'none' | 'hidden' | 'exposed' | 'broken'; cores: number }>();
+  for (const enemy of sim.stage.enemies) {
+    liveCoreState.set(enemy.instance_id, {
+      state: enemy.core_spec.initial_state,
+      cores: enemy.core_spec.initial_cores,
+    });
+  }
+
+  for (const ev of sim.events) {
+    if (ev.kind === 'core_expose') {
+      const rt = liveCoreState.get(ev.enemyId);
+      if (rt && rt.state !== 'broken') {
+        rt.state = 'exposed';
+        rt.cores = ev.count;
+      }
+      continue;
+    }
+    if (ev.kind === 'core_break_start') {
+      const rt = liveCoreState.get(ev.enemyId);
+      if (rt) {
+        rt.state = 'broken';
+        rt.cores = 0;
+      }
+      continue;
+    }
+    if (ev.kind === 'core_break_end') {
+      const rt = liveCoreState.get(ev.enemyId);
+      if (rt && rt.state === 'broken') {
+        rt.state = 'hidden';
+        rt.cores = 0;
+      }
+      continue;
+    }
+
+    if (ev.kind !== 'effect_hit') {
+      continue;
+    }
+
+    const eff = ev.effect;
+
+    // 索敵未解禁の敵への着弾チェック
+    if (eff.type === 'dmg' || eff.type === 'core' || eff.type === 'mark') {
+      for (const enemyId of ev.targetEnemyIds) {
+        const enemySpec = enemyById.get(enemyId);
+        if (enemySpec && ev.abs_f < enemySpec.spawn.targetable_f) {
+          const key = `hit:${ev.commandId}:${ev.seq}:${enemyId}:${ev.abs_f}`;
+          if (!reportedTargetable.has(key)) {
+            reportedTargetable.add(key);
+            diagnostics.push({
+              abs_f: ev.abs_f,
+              sub_f: ev.sub_f,
+              severity: 'warning',
+              code: 'TARGET_NOT_TARGETABLE',
+              commandId: ev.commandId,
+              actor: ev.actor,
+              actionId: ev.actionId,
+              targetId: enemyId,
+              message: `'${ev.actionId}' (seq ${ev.seq}) が索敵不可の敵 '${enemySpec.name}'（解禁 ${enemySpec.spawn.targetable_f}F）に着弾しました。`,
+            });
+          }
+        }
+      }
+    }
+
+    // コア未露出状態でのコアダメージ着弾チェック
+    if (eff.type === 'core') {
+      for (const enemyId of ev.targetEnemyIds) {
+        const enemySpec = enemyById.get(enemyId);
+        if (!enemySpec || ev.abs_f < enemySpec.spawn.targetable_f) {
+          continue;
+        }
+        const rt = liveCoreState.get(enemyId);
+        if (!rt || rt.state !== 'exposed') {
+          diagnostics.push({
+            abs_f: ev.abs_f,
+            sub_f: ev.sub_f,
+            severity: 'warning',
+            code: 'CORE_NOT_EXPOSED',
+            commandId: ev.commandId,
+            actor: ev.actor,
+            actionId: ev.actionId,
+            targetId: enemyId,
+            message: `コアダメージが未露出状態の敵 '${enemySpec.name}'（現在状態: ${rt?.state ?? 'none'}）に着弾しました。`,
+          });
+        } else {
+          rt.cores = Math.max(0, rt.cores - eff.value);
+          if (rt.cores === 0) {
+            rt.state = 'broken';
+          }
+        }
+      }
+    }
+
+    // ダメージ着弾時点（pri 20）で前提シナジーマークが未付与か検証
+    if (eff.type === 'dmg') {
+      // pri 20 実行時点の状態（同フレームの pri 40 マーク付与は未実行）を参照
+      const preHitSnapshot = getStateAt(sim, ev.abs_f, ev.sub_f, {
+        maxPriority: ev.priority - 1,
+      });
+      const { tags: expandedTags, defenseKind } = expandDamageTags(
+        eff.damage_tags,
+        sim.dataset.rules,
+        eff.defense_kind
+      );
+
+      for (const enemyId of ev.targetEnemyIds) {
+        const enemySnap = preHitSnapshot.enemies[enemyId];
+        if (!enemySnap || !enemySnap.targetable) {
+          continue;
+        }
+
+        const candidateMods = collectSynergyModifiers(sim, preHitSnapshot, ev.actor, enemyId);
+        const missingByTag = new Map<string, string[]>();
+
+        for (const mod of candidateMods) {
+          if (!mod.condition) continue;
+          const referencedMarks = extractReferencedTargetMarks(mod.condition);
+          if (referencedMarks.length === 0) continue;
+
+          const currentMarks = Object.keys(enemySnap.marks);
+          const envNow = buildLintExprEnv(
+            sim,
+            preHitSnapshot,
+            ev.actor,
+            ev.actionId,
+            enemyId,
+            expandedTags,
+            defenseKind,
+            currentMarks
+          );
+          const nowRes = evaluateCondition(mod.condition, envNow);
+          if (!nowRes.ok || nowRes.value) {
+            continue;
+          }
+
+          // 反実仮想チェック: 当該マークが1つ付与されていれば条件が真になる場合のみ「未付与」と判定
+          for (const markTag of referencedMarks) {
+            if (currentMarks.includes(markTag)) {
+              continue;
+            }
+            const envWithMark = buildLintExprEnv(
+              sim,
+              preHitSnapshot,
+              ev.actor,
+              ev.actionId,
+              enemyId,
+              expandedTags,
+              defenseKind,
+              [...currentMarks, markTag]
+            );
+            const withMarkRes = evaluateCondition(mod.condition, envWithMark);
+            if (withMarkRes.ok && withMarkRes.value) {
+              const labels = missingByTag.get(markTag) ?? [];
+              if (!labels.includes(mod.label)) {
+                labels.push(mod.label);
+              }
+              missingByTag.set(markTag, labels);
+            }
+          }
+        }
+
+        for (const [markTag, labels] of missingByTag.entries()) {
+          diagnostics.push({
+            abs_f: ev.abs_f,
+            sub_f: ev.sub_f,
+            severity: 'info',
+            code: 'MISSING_SYNERGY_MARK',
+            commandId: ev.commandId,
+            actor: ev.actor,
+            actionId: ev.actionId,
+            targetId: enemyId,
+            message: `'${ev.actionId}' (seq ${ev.seq}) 着弾時点で敵 '${enemySnap.name}' に前提マーク '${markTag}' が未付与のため未発動: ${labels.join(' / ')}`,
+          });
+        }
+      }
+    }
+  }
+
+  diagnostics.sort((a, b) => {
+    const timeCmp = compareTimePoint(a, b);
+    if (timeCmp !== 0) return timeCmp;
+    const sevCmp = SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity];
+    if (sevCmp !== 0) return sevCmp;
+    return a.code.localeCompare(b.code);
+  });
+
+  return diagnostics;
+}

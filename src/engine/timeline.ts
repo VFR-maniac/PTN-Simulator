@@ -1,0 +1,1023 @@
+// Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
+
+import { getFootprintTiles } from '../safety/safety_guard.ts';
+import type {
+  ActionSpec,
+  ChartCommand,
+  ChartFile,
+  DefenseKind,
+  EffectAtom,
+  EnemyInstance,
+  GameDataset,
+  GridPos,
+  ModifierSourceType,
+  ModifierSpec,
+  Requires,
+  RosterEntry,
+  RosterFile,
+  RulesFile,
+  Stage,
+  Timing,
+} from '../schema/index.ts';
+import { compareEventOrder, type EventOrderKey } from './time.ts';
+
+// 永続扱いとみなす持続フレーム閾値（schema 規約: 未指定または 9999 以上は永続）
+export const PERMANENT_DURATION_F = 9999;
+
+export interface ContinuousPos {
+  x: number;
+  y: number;
+}
+
+export interface RequiresCheckResult {
+  satisfied: boolean;
+  reason?: string;
+}
+
+export interface SkippedStepRecord {
+  commandId: string;
+  actor: string;
+  actionId: string;
+  seq?: number;
+  reason: string;
+}
+
+export type TimelineEvent =
+  | (EventOrderKey & {
+      id: string;
+      kind: 'enemy_appear';
+      enemyId: string;
+    })
+  | (EventOrderKey & {
+      id: string;
+      kind: 'enemy_targetable';
+      enemyId: string;
+    })
+  | (EventOrderKey & {
+      id: string;
+      kind: 'core_expose';
+      enemyId: string;
+      count: number;
+      note?: string;
+    })
+  | (EventOrderKey & {
+      id: string;
+      kind: 'core_break_start';
+      enemyId: string;
+      sourceCommandId: string;
+      sourceActor: string;
+      breakDurationF: number;
+    })
+  | (EventOrderKey & {
+      id: string;
+      kind: 'core_break_end';
+      enemyId: string;
+    })
+  | (EventOrderKey & {
+      id: string;
+      kind: 'command_input';
+      command: ChartCommand;
+      actionCategory: ActionSpec['category'] | 'move';
+      inputLockF: number;
+      cancelGuardF: number;
+      cancelMode: ActionSpec['cancel_mode'];
+    })
+  | (EventOrderKey & {
+      id: string;
+      kind: 'unit_move';
+      commandId: string;
+      actor: string;
+      fromPos: GridPos;
+      toPos: GridPos;
+      purpose: ChartCommand['purpose'];
+    })
+  | (EventOrderKey & {
+      id: string;
+      kind: 'effect_hit';
+      commandId: string;
+      actor: string;
+      actionId: string;
+      actionCategory: ActionSpec['category'];
+      seq: number;
+      area: string;
+      casterPos: GridPos;
+      targetPos: GridPos;
+      targetUnit?: string;
+      affectedTiles: GridPos[];
+      targetEnemyIds: string[];
+      effect: EffectAtom;
+    })
+  | (EventOrderKey & {
+      id: string;
+      kind: 'buff_apply';
+      sourceUnitId: string;
+      sourceType: ModifierSourceType;
+      targetScope: ModifierSpec['scope'];
+      targetUnitIds: string[];
+      modifier: ModifierSpec;
+      expiresAtF: number | null;
+    })
+  | (EventOrderKey & {
+      id: string;
+      kind: 'buff_expire';
+      sourceUnitId: string;
+      modifierId: string;
+      targetUnitId: string;
+      isEnemyDebuff: boolean;
+    })
+  | (EventOrderKey & {
+      id: string;
+      kind: 'mark_expire';
+      enemyId: string;
+      tag: string;
+    })
+  | (EventOrderKey & {
+      id: string;
+      kind: 'field_expire';
+      fieldInstanceId: string;
+      fieldId: string;
+    });
+
+export interface SimulationTimeline {
+  chartId: string;
+  stageId: string;
+  rosterId: string;
+  fps: number;
+  timeLimitF: number;
+  dataset: GameDataset;
+  stage: Stage;
+  roster: RosterFile;
+  chart: ChartFile;
+  sortedCommands: ChartCommand[];
+  events: TimelineEvent[];
+  skippedSteps: SkippedStepRecord[];
+}
+
+export function checkRequires(
+  requires: Requires | undefined,
+  rosterEntry: RosterEntry | undefined
+): RequiresCheckResult {
+  if (!requires) {
+    return { satisfied: true };
+  }
+  if (!rosterEntry) {
+    return { satisfied: false, reason: '編成データが見つかりません。' };
+  }
+  if (requires.min_shackle !== undefined && rosterEntry.shackle < requires.min_shackle) {
+    return {
+      satisfied: false,
+      reason: `必要枷数 ${requires.min_shackle} 未満（現在 ${rosterEntry.shackle}枷）`,
+    };
+  }
+  if (requires.max_shackle !== undefined && rosterEntry.shackle > requires.max_shackle) {
+    return {
+      satisfied: false,
+      reason: `上限枷数 ${requires.max_shackle} 超過（現在 ${rosterEntry.shackle}枷）`,
+    };
+  }
+  if (requires.min_ecb_level !== undefined && rosterEntry.ecb_level < requires.min_ecb_level) {
+    return {
+      satisfied: false,
+      reason: `必要専属段階 ${requires.min_ecb_level} 未満（現在 専属${rosterEntry.ecb_level}）`,
+    };
+  }
+  if (
+    requires.reconstruction_node !== undefined &&
+    !rosterEntry.reconstructions.includes(requires.reconstruction_node)
+  ) {
+    return {
+      satisfied: false,
+      reason: `再構築ノード '${requires.reconstruction_node}' 未解放`,
+    };
+  }
+  if (
+    requires.crimebrand !== undefined &&
+    !rosterEntry.crimebrands.includes(requires.crimebrand)
+  ) {
+    return {
+      satisfied: false,
+      reason: `刻印 '${requires.crimebrand}' 未装備`,
+    };
+  }
+  return { satisfied: true };
+}
+
+// 着弾フレーム解決（fixed / axis_scan / distance の3方式 + override_hit_f 優先）
+export function resolveHitFrame(
+  timing: Timing,
+  inputF: number,
+  casterPos: GridPos,
+  targetPos: GridPos,
+  overrideHitF?: number
+): number {
+  if (overrideHitF !== undefined) {
+    return overrideHitF;
+  }
+
+  switch (timing.mode) {
+    case 'fixed':
+      return inputF + timing.offset_f;
+
+    case 'axis_scan': {
+      // X 軸スキャン: (targetX - start_x) * f_per_col を四捨五入して整数フレームへ確定
+      const rawOffset = timing.base_f + (targetPos.x - timing.start_x) * timing.f_per_col;
+      return Math.max(0, inputF + Math.round(rawOffset));
+    }
+
+    case 'distance': {
+      const dx = targetPos.x - casterPos.x;
+      const dy = targetPos.y - casterPos.y;
+      const dist =
+        timing.metric === 'manhattan' ? Math.abs(dx) + Math.abs(dy) : Math.hypot(dx, dy);
+      const travel = dist * timing.f_per_tile;
+      let roundedTravel: number;
+      if (timing.rounding === 'ceil') {
+        roundedTravel = Math.ceil(travel);
+      } else if (timing.rounding === 'floor') {
+        roundedTravel = Math.floor(travel);
+      } else {
+        roundedTravel = Math.round(travel);
+      }
+      return Math.max(0, inputF + timing.base_f + roundedTravel);
+    }
+  }
+}
+
+// 敵の path キーフレーム間の線形補間座標を算出する
+export function getEnemyPositionAt(enemy: EnemyInstance, absF: number): ContinuousPos {
+  const path = enemy.path;
+  if (path.length === 0) {
+    return { x: enemy.spawn.pos.x, y: enemy.spawn.pos.y };
+  }
+
+  const sorted = [...path].sort((a, b) => a.f - b.f);
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
+  if (!first || !last) {
+    return { x: enemy.spawn.pos.x, y: enemy.spawn.pos.y };
+  }
+  if (absF <= first.f) {
+    return { x: first.pos.x, y: first.pos.y };
+  }
+  if (absF >= last.f) {
+    return { x: last.pos.x, y: last.pos.y };
+  }
+
+  for (let i = 0; i < sorted.length - 1; i += 1) {
+    const k0 = sorted[i];
+    const k1 = sorted[i + 1];
+    if (!k0 || !k1) continue;
+    if (absF >= k0.f && absF <= k1.f) {
+      if (k1.f === k0.f) {
+        return { x: k1.pos.x, y: k1.pos.y };
+      }
+      const t = (absF - k0.f) / (k1.f - k0.f);
+      return {
+        x: k0.pos.x + (k1.pos.x - k0.pos.x) * t,
+        y: k0.pos.y + (k1.pos.y - k0.pos.y) * t,
+      };
+    }
+  }
+
+  return { x: last.pos.x, y: last.pos.y };
+}
+
+export function toGridPos(pos: ContinuousPos): GridPos {
+  return { x: Math.round(pos.x), y: Math.round(pos.y) };
+}
+
+export function getAreaTiles(area: string, center: GridPos, cols: number, rows: number): GridPos[] {
+  const tiles: GridPos[] = [];
+  const pushIfValid = (x: number, y: number): void => {
+    if (x >= 0 && x < cols && y >= 0 && y < rows) {
+      tiles.push({ x, y });
+    }
+  };
+
+  switch (area) {
+    case 'tile':
+    case 'target_unit':
+    case 'self':
+      pushIfValid(center.x, center.y);
+      break;
+    case 'diamond_5':
+      pushIfValid(center.x, center.y);
+      pushIfValid(center.x - 1, center.y);
+      pushIfValid(center.x + 1, center.y);
+      pushIfValid(center.x, center.y - 1);
+      pushIfValid(center.x, center.y + 1);
+      break;
+    case 'grid_3x3':
+      for (let dx = -1; dx <= 1; dx += 1) {
+        for (let dy = -1; dy <= 1; dy += 1) {
+          pushIfValid(center.x + dx, center.y + dy);
+        }
+      }
+      break;
+    case 'row_col':
+      for (let x = 0; x < cols; x += 1) {
+        pushIfValid(x, center.y);
+      }
+      for (let y = 0; y < rows; y += 1) {
+        if (y !== center.y) {
+          pushIfValid(center.x, y);
+        }
+      }
+      break;
+    case 'global':
+    case 'all_enemy_tiles':
+      for (let x = 0; x < cols; x += 1) {
+        for (let y = 0; y < rows; y += 1) {
+          tiles.push({ x, y });
+        }
+      }
+      break;
+    default:
+      pushIfValid(center.x, center.y);
+      break;
+  }
+
+  return tiles;
+}
+
+// rules.yaml の tag_implications を推移閉包展開し、暗黙タグと既定防御種別を解決する
+export function expandDamageTags(
+  rawTags: readonly string[],
+  rules: RulesFile,
+  explicitDefenseKind?: DefenseKind
+): { tags: string[]; defenseKind: DefenseKind } {
+  const tagSet = new Set<string>(rawTags);
+  let impliedDefense: DefenseKind | undefined;
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const rule of rules.tag_implications) {
+      if (tagSet.has(rule.tag)) {
+        if (impliedDefense === undefined && rule.default_defense_kind) {
+          impliedDefense = rule.default_defense_kind;
+        }
+        for (const implied of rule.implies) {
+          if (!tagSet.has(implied)) {
+            tagSet.add(implied);
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    tags: Array.from(tagSet),
+    defenseKind: explicitDefenseKind ?? impliedDefense ?? 'physical',
+  };
+}
+
+function tilesOverlap(a: readonly GridPos[], b: readonly GridPos[]): boolean {
+  for (const ta of a) {
+    for (const tb of b) {
+      if (ta.x === tb.x && ta.y === tb.y) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function resolveTargetEnemyIds(
+  stage: Stage,
+  area: string,
+  affectedTiles: readonly GridPos[],
+  targetUnit: string | undefined,
+  evalF: number
+): string[] {
+  const enemyById = new Map<string, EnemyInstance>();
+  for (const e of stage.enemies) {
+    enemyById.set(e.instance_id, e);
+  }
+
+  if (area === 'self') {
+    return [];
+  }
+
+  if (area === 'target_unit' && targetUnit && enemyById.has(targetUnit)) {
+    return [targetUnit];
+  }
+
+  if (area === 'global') {
+    return stage.enemies
+      .filter((e) => evalF >= e.spawn.appear_f)
+      .map((e) => e.instance_id);
+  }
+
+  const matched = new Set<string>();
+  if (targetUnit && enemyById.has(targetUnit) && area === 'tile') {
+    matched.add(targetUnit);
+  }
+
+  for (const enemy of stage.enemies) {
+    if (evalF < enemy.spawn.appear_f) {
+      continue;
+    }
+    const gridPos = toGridPos(getEnemyPositionAt(enemy, evalF));
+    const footprint = getFootprintTiles(gridPos, enemy.size);
+    if (tilesOverlap(affectedTiles, footprint)) {
+      matched.add(enemy.instance_id);
+    }
+  }
+
+  return Array.from(matched);
+}
+
+function getActionForCommand(
+  dataset: GameDataset,
+  cmd: ChartCommand
+): ActionSpec | undefined {
+  if (cmd.action_id === 'move') {
+    return undefined;
+  }
+  if (cmd.actor === 'chief') {
+    return dataset.chiefPotestas[cmd.action_id]?.action;
+  }
+  const convict = dataset.convicts[cmd.actor];
+  return convict?.actions.find((a) => a.id === cmd.action_id);
+}
+
+// 5層検証済みデータセットと対象チャートIDから、厳密ソート済み15fpsタイムラインを構築する
+export function buildTimeline(dataset: GameDataset, chartId: string): SimulationTimeline {
+  const chart = dataset.charts[chartId];
+  if (!chart) {
+    throw new Error(`Chart '${chartId}' not found in dataset.`);
+  }
+  const stage = dataset.stages[chart.stage_id];
+  if (!stage) {
+    throw new Error(`Stage '${chart.stage_id}' not found in dataset.`);
+  }
+  const roster = dataset.rosters[chart.roster_id];
+  if (!roster) {
+    throw new Error(`Roster '${chart.roster_id}' not found in dataset.`);
+  }
+
+  const rosterMap = new Map<string, RosterEntry>();
+  for (const entry of roster.entries) {
+    rosterMap.set(entry.convict_id, entry);
+  }
+
+  const sortedCommands = chart.commands
+    .map((cmd, idx) => ({ cmd, idx }))
+    .sort((a, b) => {
+      if (a.cmd.input_f !== b.cmd.input_f) return a.cmd.input_f - b.cmd.input_f;
+      if (a.cmd.sub_f !== b.cmd.sub_f) return a.cmd.sub_f - b.cmd.sub_f;
+      return a.idx - b.idx;
+    })
+    .map((item) => item.cmd);
+
+  let nextSeqOrder = 0;
+  let nextEventId = 1;
+  const allocSeq = (): number => {
+    const val = nextSeqOrder;
+    nextSeqOrder += 1;
+    return val;
+  };
+  const allocId = (prefix: string): string => {
+    const id = `${prefix}_${nextEventId}`;
+    nextEventId += 1;
+    return id;
+  };
+
+  const pendingQueue: TimelineEvent[] = [];
+  const skippedSteps: SkippedStepRecord[] = [];
+
+  // 1. 敵の出現・索敵解禁・コア露出イベントをスケジュール
+  for (const enemy of stage.enemies) {
+    pendingQueue.push({
+      id: allocId('appear'),
+      kind: 'enemy_appear',
+      enemyId: enemy.instance_id,
+      abs_f: enemy.spawn.appear_f,
+      sub_f: 0,
+      priority: 5,
+      seqOrder: allocSeq(),
+    });
+    pendingQueue.push({
+      id: allocId('targetable'),
+      kind: 'enemy_targetable',
+      enemyId: enemy.instance_id,
+      abs_f: enemy.spawn.targetable_f,
+      sub_f: 0,
+      priority: 6,
+      seqOrder: allocSeq(),
+    });
+
+    if (enemy.core_spec.has_core) {
+      for (const expose of enemy.core_spec.expose_events) {
+        let exposeF: number | undefined;
+        if (expose.clock === 'stage_f') {
+          exposeF = expose.at_f;
+        } else if (expose.clock === 'enemy_active_f') {
+          exposeF = expose.at_f !== undefined ? enemy.spawn.appear_f + expose.at_f : undefined;
+        } else if (expose.clock === 'hp_pct') {
+          exposeF = expose.fallback_f;
+        }
+
+        if (exposeF !== undefined) {
+          pendingQueue.push({
+            id: allocId('expose'),
+            kind: 'core_expose',
+            enemyId: enemy.instance_id,
+            count: expose.count,
+            note: expose.note,
+            abs_f: exposeF,
+            sub_f: 0,
+            priority: 8,
+            seqOrder: allocSeq(),
+          });
+        }
+      }
+    }
+  }
+
+  // 2. 登場時（on_enter）時限刻印バフ（例: 奏鳴鐘塔 450F）の開始を 0F でスケジュール
+  for (const entry of roster.entries) {
+    for (const cbId of entry.crimebrands) {
+      const cb = dataset.crimebrands[cbId];
+      if (!cb || !cb.triggers.includes('on_enter')) {
+        continue;
+      }
+      for (const mod of cb.modifiers) {
+        const reqCheck = checkRequires(mod.requires, entry);
+        if (!reqCheck.satisfied) {
+          continue;
+        }
+        const duration = mod.duration_f;
+        const expiresAtF =
+          duration !== undefined && duration < PERMANENT_DURATION_F ? duration : null;
+        pendingQueue.push({
+          id: allocId('cb_enter'),
+          kind: 'buff_apply',
+          sourceUnitId: entry.convict_id,
+          sourceType: 'crimebrand',
+          targetScope: mod.scope,
+          targetUnitIds:
+            mod.scope === 'team' ? roster.entries.map((r) => r.convict_id) : [entry.convict_id],
+          modifier: mod,
+          expiresAtF,
+          abs_f: 0,
+          sub_f: 0,
+          priority: 5,
+          seqOrder: allocSeq(),
+        });
+      }
+    }
+  }
+
+  // 3. 味方位置を追跡しながらコマンドと各ステップの着弾効果を展開
+  const allyPosMap = new Map<string, GridPos>();
+  for (const [unitId, pos] of Object.entries(chart.initial_positions)) {
+    allyPosMap.set(unitId, { x: pos.x, y: pos.y });
+  }
+  const chiefPos: GridPos = stage.grid.chief_pos ?? { x: 0, y: 0 };
+
+  for (const cmd of sortedCommands) {
+    if (cmd.action_id === 'move') {
+      const fromPos = allyPosMap.get(cmd.actor) ?? { x: 0, y: 0 };
+      const toPos = cmd.target_pos ?? fromPos;
+      pendingQueue.push({
+        id: allocId('cmd'),
+        kind: 'command_input',
+        command: cmd,
+        actionCategory: 'move',
+        inputLockF: 0,
+        cancelGuardF: 0,
+        cancelMode: 'full_offhand',
+        abs_f: cmd.input_f,
+        sub_f: cmd.sub_f,
+        priority: 10,
+        seqOrder: allocSeq(),
+      });
+      pendingQueue.push({
+        id: allocId('move'),
+        kind: 'unit_move',
+        commandId: cmd.id,
+        actor: cmd.actor,
+        fromPos: { ...fromPos },
+        toPos: { ...toPos },
+        purpose: cmd.purpose,
+        abs_f: cmd.input_f,
+        sub_f: cmd.sub_f,
+        priority: 10,
+        seqOrder: allocSeq(),
+      });
+      allyPosMap.set(cmd.actor, { ...toPos });
+      continue;
+    }
+
+    const action = getActionForCommand(dataset, cmd);
+    if (!action) {
+      continue;
+    }
+
+    const rosterEntry = cmd.actor === 'chief' ? undefined : rosterMap.get(cmd.actor);
+    const actionReq = checkRequires(action.requires, rosterEntry);
+
+    pendingQueue.push({
+      id: allocId('cmd'),
+      kind: 'command_input',
+      command: cmd,
+      actionCategory: action.category,
+      inputLockF: action.input_lock_f,
+      cancelGuardF: action.cancel_guard_f,
+      cancelMode: action.cancel_mode,
+      abs_f: cmd.input_f,
+      sub_f: cmd.sub_f,
+      priority: 10,
+      seqOrder: allocSeq(),
+    });
+
+    if (!actionReq.satisfied) {
+      skippedSteps.push({
+        commandId: cmd.id,
+        actor: cmd.actor,
+        actionId: cmd.action_id,
+        reason: actionReq.reason ?? 'requires 条件未達',
+      });
+      continue;
+    }
+
+    const casterPos: GridPos =
+      cmd.actor === 'chief' ? chiefPos : (allyPosMap.get(cmd.actor) ?? { x: 0, y: 0 });
+
+    let targetPos: GridPos = casterPos;
+    if (cmd.target_pos) {
+      targetPos = cmd.target_pos;
+    } else if (cmd.target_unit) {
+      const targetEnemy = stage.enemies.find((e) => e.instance_id === cmd.target_unit);
+      if (targetEnemy) {
+        targetPos = toGridPos(getEnemyPositionAt(targetEnemy, cmd.input_f));
+      } else {
+        const allyTarget = allyPosMap.get(cmd.target_unit);
+        if (allyTarget) {
+          targetPos = allyTarget;
+        }
+      }
+    }
+
+    const eligibleSteps = action.events
+      .filter((step) => cmd.max_seq === undefined || step.seq <= cmd.max_seq)
+      .sort((a, b) => a.seq - b.seq);
+
+    const firstStep = eligibleSteps[0];
+    const firstBaseHitF = firstStep
+      ? resolveHitFrame(firstStep.timing, cmd.input_f, casterPos, targetPos)
+      : cmd.input_f;
+
+    for (const step of eligibleSteps) {
+      const stepReq = checkRequires(step.requires, rosterEntry);
+      if (!stepReq.satisfied) {
+        skippedSteps.push({
+          commandId: cmd.id,
+          actor: cmd.actor,
+          actionId: cmd.action_id,
+          seq: step.seq,
+          reason: stepReq.reason ?? 'step requires 条件未達',
+        });
+        continue;
+      }
+
+      const rawHitF = resolveHitFrame(step.timing, cmd.input_f, casterPos, targetPos);
+      // override_hit_f が指定されている場合はそれを優先（多段ステップでは初段からの相対間隔を維持）
+      const hitF =
+        cmd.override_hit_f !== undefined
+          ? Math.max(0, cmd.override_hit_f + (rawHitF - firstBaseHitF))
+          : rawHitF;
+      const hitSubF = hitF === cmd.input_f ? cmd.sub_f : 0;
+
+      // snapshot_mode: on_cast_tile の場合は発動フレームの敵占有マスをロックする
+      let affectedTiles: GridPos[];
+      if (step.area === 'all_enemy_tiles') {
+        const refF = action.snapshot_mode === 'on_cast_tile' ? cmd.input_f : hitF;
+        const locked: GridPos[] = [];
+        for (const enemy of stage.enemies) {
+          if (refF >= enemy.spawn.appear_f) {
+            const gPos = toGridPos(getEnemyPositionAt(enemy, refF));
+            locked.push(...getFootprintTiles(gPos, enemy.size));
+          }
+        }
+        affectedTiles = locked.length > 0 ? locked : getAreaTiles('tile', targetPos, stage.grid.cols, stage.grid.rows);
+      } else {
+        affectedTiles = getAreaTiles(step.area, targetPos, stage.grid.cols, stage.grid.rows);
+      }
+
+      const targetEnemyIds = resolveTargetEnemyIds(
+        stage,
+        step.area,
+        affectedTiles,
+        cmd.target_unit,
+        hitF
+      );
+
+      // ステップ内効果を pri 昇順（同 pri は定義順）に展開
+      const sortedEffects = step.effects
+        .map((eff, idx) => ({ eff, idx }))
+        .sort((a, b) => (a.eff.pri !== b.eff.pri ? a.eff.pri - b.eff.pri : a.idx - b.idx));
+
+      for (const { eff } of sortedEffects) {
+        pendingQueue.push({
+          id: allocId('hit'),
+          kind: 'effect_hit',
+          commandId: cmd.id,
+          actor: cmd.actor,
+          actionId: cmd.action_id,
+          actionCategory: action.category,
+          seq: step.seq,
+          area: step.area,
+          casterPos: { ...casterPos },
+          targetPos: { ...targetPos },
+          targetUnit: cmd.target_unit,
+          affectedTiles,
+          targetEnemyIds,
+          effect: eff,
+          abs_f: hitF,
+          sub_f: hitSubF,
+          priority: eff.pri,
+          seqOrder: allocSeq(),
+        });
+      }
+    }
+  }
+
+  // 4. 離散イベントを (abs_f, sub_f, priority, seqOrder) 順に前方走査し、
+  //    ブレイク開始／終了およびマーク・バフ・力場の失効イベントを確定生成する
+  const enemyRuntime = new Map<
+    string,
+    {
+      spec: EnemyInstance;
+      targetable: boolean;
+      coreState: 'none' | 'hidden' | 'exposed' | 'broken';
+      currentCores: number;
+      breakEndF: number | null;
+      markExpiry: Map<string, number | null>;
+    }
+  >();
+  for (const enemy of stage.enemies) {
+    enemyRuntime.set(enemy.instance_id, {
+      spec: enemy,
+      targetable: enemy.spawn.targetable_f === 0,
+      coreState: enemy.core_spec.initial_state,
+      currentCores: enemy.core_spec.initial_cores,
+      breakEndF: null,
+      markExpiry: new Map(),
+    });
+  }
+
+  const buffExpiry = new Map<string, number | null>();
+  const fieldQueueByKey = new Map<string, Array<{ instanceId: string; expiresAtF: number | null }>>();
+  const finalEvents: TimelineEvent[] = [];
+
+  const insertSorted = (ev: TimelineEvent): void => {
+    pendingQueue.push(ev);
+    pendingQueue.sort(compareEventOrder);
+  };
+
+  pendingQueue.sort(compareEventOrder);
+
+  while (pendingQueue.length > 0) {
+    const ev = pendingQueue.shift();
+    if (!ev) break;
+
+    if (ev.kind === 'enemy_targetable') {
+      const rt = enemyRuntime.get(ev.enemyId);
+      if (rt) {
+        rt.targetable = true;
+      }
+      finalEvents.push(ev);
+      continue;
+    }
+
+    if (ev.kind === 'core_expose') {
+      const rt = enemyRuntime.get(ev.enemyId);
+      if (rt && rt.spec.core_spec.has_core && rt.coreState !== 'broken') {
+        rt.coreState = 'exposed';
+        rt.currentCores = ev.count;
+      }
+      finalEvents.push(ev);
+      continue;
+    }
+
+    if (ev.kind === 'core_break_end') {
+      const rt = enemyRuntime.get(ev.enemyId);
+      if (rt && rt.coreState === 'broken' && rt.breakEndF === ev.abs_f) {
+        rt.coreState = 'hidden';
+        rt.currentCores = 0;
+        rt.breakEndF = null;
+        finalEvents.push(ev);
+      }
+      continue;
+    }
+
+    if (ev.kind === 'mark_expire') {
+      const rt = enemyRuntime.get(ev.enemyId);
+      if (rt && rt.markExpiry.get(ev.tag) === ev.abs_f) {
+        rt.markExpiry.delete(ev.tag);
+        finalEvents.push(ev);
+      }
+      continue;
+    }
+
+    if (ev.kind === 'buff_apply') {
+      finalEvents.push(ev);
+      if (ev.expiresAtF !== null) {
+        const isEnemyDebuff =
+          ev.targetScope === 'enemy' ||
+          ev.targetScope === 'all_enemies' ||
+          ev.targetScope === 'target';
+        for (const targetId of ev.targetUnitIds) {
+          const key = `${isEnemyDebuff ? 'E' : 'A'}:${targetId}:${ev.sourceUnitId}:${ev.modifier.id}`;
+          buffExpiry.set(key, ev.expiresAtF);
+          insertSorted({
+            id: allocId('buff_exp'),
+            kind: 'buff_expire',
+            sourceUnitId: ev.sourceUnitId,
+            modifierId: ev.modifier.id,
+            targetUnitId: targetId,
+            isEnemyDebuff,
+            abs_f: ev.expiresAtF,
+            sub_f: 0,
+            priority: 9,
+            seqOrder: allocSeq(),
+          });
+        }
+      }
+      continue;
+    }
+
+    if (ev.kind === 'buff_expire') {
+      const key = `${ev.isEnemyDebuff ? 'E' : 'A'}:${ev.targetUnitId}:${ev.sourceUnitId}:${ev.modifierId}`;
+      if (buffExpiry.get(key) === ev.abs_f) {
+        buffExpiry.delete(key);
+        finalEvents.push(ev);
+      }
+      continue;
+    }
+
+    if (ev.kind === 'field_expire') {
+      const list = fieldQueueByKey.get(ev.fieldId);
+      const idx = list?.findIndex((f) => f.instanceId === ev.fieldInstanceId) ?? -1;
+      if (list && idx >= 0) {
+        list.splice(idx, 1);
+        finalEvents.push(ev);
+      }
+      continue;
+    }
+
+    if (ev.kind === 'effect_hit') {
+      finalEvents.push(ev);
+      const eff = ev.effect;
+
+      if (eff.type === 'core') {
+        for (const enemyId of ev.targetEnemyIds) {
+          const rt = enemyRuntime.get(enemyId);
+          if (!rt || !rt.targetable || rt.coreState !== 'exposed') {
+            continue;
+          }
+          rt.currentCores = Math.max(0, rt.currentCores - eff.value);
+          if (rt.currentCores === 0) {
+            const breakDur = rt.spec.core_spec.break_duration_f;
+            rt.coreState = 'broken';
+            rt.breakEndF = ev.abs_f + breakDur;
+            // 同フレーム pri=30 で即座にブレイク開始イベントを記録
+            insertSorted({
+              id: allocId('break_start'),
+              kind: 'core_break_start',
+              enemyId,
+              sourceCommandId: ev.commandId,
+              sourceActor: ev.actor,
+              breakDurationF: breakDur,
+              abs_f: ev.abs_f,
+              sub_f: ev.sub_f,
+              priority: 30,
+              seqOrder: allocSeq(),
+            });
+            insertSorted({
+              id: allocId('break_end'),
+              kind: 'core_break_end',
+              enemyId,
+              abs_f: ev.abs_f + breakDur,
+              sub_f: 0,
+              priority: 9,
+              seqOrder: allocSeq(),
+            });
+          }
+        }
+      } else if (eff.type === 'mark') {
+        for (const enemyId of ev.targetEnemyIds) {
+          const rt = enemyRuntime.get(enemyId);
+          if (!rt || !rt.targetable) {
+            continue;
+          }
+          if (eff.duration_f < PERMANENT_DURATION_F) {
+            const expF = ev.abs_f + eff.duration_f;
+            rt.markExpiry.set(eff.tag, expF);
+            insertSorted({
+              id: allocId('mark_exp'),
+              kind: 'mark_expire',
+              enemyId,
+              tag: eff.tag,
+              abs_f: expF,
+              sub_f: 0,
+              priority: 9,
+              seqOrder: allocSeq(),
+            });
+          } else {
+            rt.markExpiry.set(eff.tag, null);
+          }
+        }
+      } else if (eff.type === 'buff') {
+        const mod = eff.modifier;
+        const duration = mod.duration_f;
+        const expiresAtF =
+          duration !== undefined && duration < PERMANENT_DURATION_F ? ev.abs_f + duration : null;
+        const isEnemyDebuff =
+          mod.scope === 'enemy' || mod.scope === 'all_enemies' || mod.scope === 'target';
+        let targets: string[];
+        if (mod.scope === 'self') {
+          targets = [ev.actor];
+        } else if (mod.scope === 'team') {
+          targets = roster.entries.map((r) => r.convict_id);
+        } else if (mod.scope === 'ally') {
+          targets = ev.targetUnit ? [ev.targetUnit] : [ev.actor];
+        } else if (mod.scope === 'all_enemies') {
+          targets = stage.enemies
+            .filter((e) => ev.abs_f >= e.spawn.appear_f && ev.abs_f >= e.spawn.targetable_f)
+            .map((e) => e.instance_id);
+        } else {
+          targets = ev.targetEnemyIds.filter((eid) => enemyRuntime.get(eid)?.targetable);
+        }
+
+        if (expiresAtF !== null) {
+          for (const targetId of targets) {
+            const key = `${isEnemyDebuff ? 'E' : 'A'}:${targetId}:${ev.actor}:${mod.id}`;
+            buffExpiry.set(key, expiresAtF);
+            insertSorted({
+              id: allocId('buff_exp'),
+              kind: 'buff_expire',
+              sourceUnitId: ev.actor,
+              modifierId: mod.id,
+              targetUnitId: targetId,
+              isEnemyDebuff,
+              abs_f: expiresAtF,
+              sub_f: 0,
+              priority: 9,
+              seqOrder: allocSeq(),
+            });
+          }
+        }
+      } else if (eff.type === 'field') {
+        const list = fieldQueueByKey.get(eff.field_id) ?? [];
+        fieldQueueByKey.set(eff.field_id, list);
+        if (list.length >= eff.max_instances) {
+          if (eff.overflow === 'reject') {
+            continue;
+          }
+          list.shift();
+        }
+        const fieldInstanceId = `${eff.field_id}@${ev.id}`;
+        const expiresAtF =
+          eff.duration_f < PERMANENT_DURATION_F ? ev.abs_f + eff.duration_f : null;
+        list.push({ instanceId: fieldInstanceId, expiresAtF });
+        if (expiresAtF !== null) {
+          insertSorted({
+            id: allocId('field_exp'),
+            kind: 'field_expire',
+            fieldInstanceId,
+            fieldId: eff.field_id,
+            abs_f: expiresAtF,
+            sub_f: 0,
+            priority: 9,
+            seqOrder: allocSeq(),
+          });
+        }
+      }
+      continue;
+    }
+
+    finalEvents.push(ev);
+  }
+
+  finalEvents.sort(compareEventOrder);
+
+  return {
+    chartId: chart.id,
+    stageId: stage.id,
+    rosterId: roster.id,
+    fps: dataset.rules.fps,
+    timeLimitF: stage.time_limit_f,
+    dataset,
+    stage,
+    roster,
+    chart,
+    sortedCommands,
+    events: finalEvents,
+    skippedSteps,
+  };
+}

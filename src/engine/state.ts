@@ -1,0 +1,608 @@
+// Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
+
+import { getFootprintTiles } from '../safety/safety_guard.ts';
+import type {
+  ActionSpec,
+  EnemyInstance,
+  GridPos,
+  GridSize,
+  ModifierSourceType,
+  ModifierSpec,
+} from '../schema/index.ts';
+import { compareTimePoint } from './time.ts';
+import {
+  checkRequires,
+  getEnemyPositionAt,
+  PERMANENT_DURATION_F,
+  toGridPos,
+  type ContinuousPos,
+  type SimulationTimeline,
+  type TimelineEvent,
+} from './timeline.ts';
+
+export interface ActiveBuffInstance {
+  sourceUnitId: string;
+  sourceType: ModifierSourceType;
+  modifier: ModifierSpec;
+  appliedAtF: number;
+  expiresAtF: number | null;
+  remainingF: number | null;
+  stacks: number;
+}
+
+export interface ActiveMarkInstance {
+  tag: string;
+  stacks: number;
+  maxStacks: number;
+  appliedAtF: number;
+  expiresAtF: number | null;
+  remainingF: number | null;
+  sourceUnitId: string;
+}
+
+export interface ActiveFieldInstance {
+  instanceId: string;
+  fieldId: string;
+  label: string;
+  sourceUnitId: string;
+  centerPos: GridPos;
+  area: string;
+  tiles: GridPos[];
+  appliedAtF: number;
+  expiresAtF: number | null;
+  remainingF: number | null;
+  modifiers: ModifierSpec[];
+}
+
+export interface AllySnapshot {
+  convictId: string;
+  name: string;
+  pos: GridPos;
+  lastUltId: string | null;
+  inputLockRemainingF: number;
+  cancelGuardRemainingF: number;
+  activePassives: ModifierSpec[];
+  inactivePassives: Array<{ modifier: ModifierSpec; reason: string }>;
+  activeBuffs: ActiveBuffInstance[];
+}
+
+export interface EnemySnapshot {
+  instanceId: string;
+  name: string;
+  classification: EnemyInstance['classification'];
+  size: GridSize;
+  appeared: boolean;
+  targetable: boolean;
+  pos: ContinuousPos;
+  gridPos: GridPos;
+  footprint: GridPos[];
+  hasCore: boolean;
+  coreState: 'none' | 'hidden' | 'exposed' | 'broken';
+  currentCores: number;
+  maxExposedCores: number;
+  breakRemainingF: number;
+  marks: Record<string, ActiveMarkInstance>;
+  debuffs: ActiveBuffInstance[];
+  statGrades: EnemyInstance['stat_grades'];
+  stats: EnemyInstance['stats'];
+}
+
+export interface BattleSnapshot {
+  absF: number;
+  subF: number;
+  maxPriority: number;
+  fps: number;
+  timeLimitF: number;
+  stageId: string;
+  rosterId: string;
+  chartId: string;
+  selectedBuffs: string[];
+  selectedModules: string[];
+  allies: Record<string, AllySnapshot>;
+  enemies: Record<string, EnemySnapshot>;
+  fields: ActiveFieldInstance[];
+  activeEvents: TimelineEvent[];
+}
+
+export interface GetStateOptions {
+  // 同一フレーム内の処理優先度上限（例: 20 を指定すると pri 30 破核・pri 40 マーク適用前の状態を復元）
+  maxPriority?: number;
+}
+
+interface MutableAllyState {
+  convictId: string;
+  name: string;
+  pos: GridPos;
+  lastUltId: string | null;
+  inputLockEndF: number;
+  cancelGuardEndF: number;
+  lastCancelMode: ActionSpec['cancel_mode'];
+  activePassives: ModifierSpec[];
+  inactivePassives: Array<{ modifier: ModifierSpec; reason: string }>;
+  buffs: Map<string, ActiveBuffInstance>;
+}
+
+interface MutableEnemyState {
+  spec: EnemyInstance;
+  coreState: 'none' | 'hidden' | 'exposed' | 'broken';
+  currentCores: number;
+  maxExposedCores: number;
+  breakEndF: number | null;
+  marks: Map<string, ActiveMarkInstance>;
+  debuffs: Map<string, ActiveBuffInstance>;
+}
+
+function upsertBuff(
+  map: Map<string, ActiveBuffInstance>,
+  sourceUnitId: string,
+  sourceType: ModifierSourceType,
+  modifier: ModifierSpec,
+  appliedAtF: number,
+  expiresAtF: number | null
+): void {
+  const key = `${sourceUnitId}:${modifier.id}`;
+  const existing = map.get(key);
+  if (!existing) {
+    map.set(key, {
+      sourceUnitId,
+      sourceType,
+      modifier,
+      appliedAtF,
+      expiresAtF,
+      remainingF: null,
+      stacks: 1,
+    });
+    return;
+  }
+
+  const maxStacks = modifier.stack?.max ?? 1;
+  const nextStacks = Math.min(maxStacks, existing.stacks + 1);
+  const refresh = modifier.stack?.refresh_on_add ?? true;
+  const bonusF = modifier.stack?.duration_bonus_per_stack_f ?? 0;
+
+  let nextExpiresAtF = existing.expiresAtF;
+  if (refresh) {
+    nextExpiresAtF = expiresAtF;
+  } else if (existing.expiresAtF !== null && bonusF > 0 && nextStacks > existing.stacks) {
+    nextExpiresAtF = existing.expiresAtF + bonusF;
+  }
+
+  map.set(key, {
+    ...existing,
+    appliedAtF,
+    expiresAtF: nextExpiresAtF,
+    stacks: nextStacks,
+  });
+}
+
+// 任意の (abs_f, sub_f) に対する盤面・戦闘状態スナップショットを O(イベント数) で決定的に算出する
+export function getStateAt(
+  sim: SimulationTimeline,
+  absF: number,
+  subF = 0,
+  options: GetStateOptions = {}
+): BattleSnapshot {
+  const maxPriority = options.maxPriority ?? Number.MAX_SAFE_INTEGER;
+  const targetTime = { abs_f: absF, sub_f: subF };
+
+  const allyStates = new Map<string, MutableAllyState>();
+  for (const entry of sim.roster.entries) {
+    const convict = sim.dataset.convicts[entry.convict_id];
+    const initPos = sim.chart.initial_positions[entry.convict_id] ?? { x: 0, y: 0 };
+    const activePassives: ModifierSpec[] = [];
+    const inactivePassives: Array<{ modifier: ModifierSpec; reason: string }> = [];
+
+    if (convict) {
+      for (const passive of convict.passives) {
+        const req = checkRequires(passive.requires, entry);
+        if (req.satisfied) {
+          activePassives.push(passive);
+        } else {
+          inactivePassives.push({
+            modifier: passive,
+            reason: req.reason ?? 'requires 条件未達',
+          });
+        }
+      }
+    }
+
+    allyStates.set(entry.convict_id, {
+      convictId: entry.convict_id,
+      name: convict?.name ?? entry.convict_id,
+      pos: { x: initPos.x, y: initPos.y },
+      lastUltId: null,
+      inputLockEndF: 0,
+      cancelGuardEndF: 0,
+      lastCancelMode: 'after_lock',
+      activePassives,
+      inactivePassives,
+      buffs: new Map(),
+    });
+  }
+
+  const enemyStates = new Map<string, MutableEnemyState>();
+  for (const enemy of sim.stage.enemies) {
+    enemyStates.set(enemy.instance_id, {
+      spec: enemy,
+      coreState: enemy.core_spec.initial_state,
+      currentCores: enemy.core_spec.initial_cores,
+      maxExposedCores: enemy.core_spec.initial_cores,
+      breakEndF: null,
+      marks: new Map(),
+      debuffs: new Map(),
+    });
+  }
+
+  const activeFields: ActiveFieldInstance[] = [];
+  const activeEvents: TimelineEvent[] = [];
+
+  for (const ev of sim.events) {
+    const cmp = compareTimePoint(ev, targetTime);
+    if (cmp > 0) {
+      break;
+    }
+    if (cmp === 0 && ev.priority > maxPriority) {
+      continue;
+    }
+    if (cmp === 0) {
+      activeEvents.push(ev);
+    }
+
+    switch (ev.kind) {
+      case 'enemy_appear':
+      case 'enemy_targetable':
+        break;
+
+      case 'core_expose': {
+        const enemy = enemyStates.get(ev.enemyId);
+        if (enemy && enemy.spec.core_spec.has_core && enemy.coreState !== 'broken') {
+          enemy.coreState = 'exposed';
+          enemy.currentCores = ev.count;
+          enemy.maxExposedCores = ev.count;
+        }
+        break;
+      }
+
+      case 'core_break_start': {
+        const enemy = enemyStates.get(ev.enemyId);
+        if (enemy) {
+          enemy.coreState = 'broken';
+          enemy.currentCores = 0;
+          enemy.breakEndF = ev.abs_f + ev.breakDurationF;
+        }
+        break;
+      }
+
+      case 'core_break_end': {
+        const enemy = enemyStates.get(ev.enemyId);
+        if (enemy && enemy.coreState === 'broken' && enemy.breakEndF === ev.abs_f) {
+          enemy.coreState = 'hidden';
+          enemy.currentCores = 0;
+          enemy.breakEndF = null;
+        }
+        break;
+      }
+
+      case 'command_input': {
+        const ally = allyStates.get(ev.command.actor);
+        if (!ally) break;
+
+        // 楽章空切替（category: 'switch'）や移動では直前使用必殺ID (lastUltId) を上書きしない
+        if (ev.actionCategory === 'ult') {
+          ally.lastUltId = ev.command.action_id;
+        }
+
+        // 正規の空切替／移動キャンセルで効果保証硬直を解除
+        if (
+          ally.lastCancelMode === 'movement_switch_cancel' &&
+          ev.command.purpose === 'cancel' &&
+          (ev.actionCategory === 'switch' || ev.actionCategory === 'move')
+        ) {
+          ally.cancelGuardEndF = ev.abs_f;
+        }
+
+        if (ev.inputLockF > 0) {
+          ally.inputLockEndF = Math.max(ally.inputLockEndF, ev.abs_f + ev.inputLockF);
+        }
+        if (ev.cancelGuardF > 0) {
+          ally.cancelGuardEndF = Math.max(ally.cancelGuardEndF, ev.abs_f + ev.cancelGuardF);
+          ally.lastCancelMode = ev.cancelMode;
+        }
+        break;
+      }
+
+      case 'unit_move': {
+        const ally = allyStates.get(ev.actor);
+        if (ally) {
+          ally.pos = { x: ev.toPos.x, y: ev.toPos.y };
+        }
+        break;
+      }
+
+      case 'buff_apply': {
+        const isEnemyDebuff =
+          ev.targetScope === 'enemy' ||
+          ev.targetScope === 'all_enemies' ||
+          ev.targetScope === 'target';
+        for (const targetId of ev.targetUnitIds) {
+          if (isEnemyDebuff) {
+            const enemy = enemyStates.get(targetId);
+            if (enemy) {
+              upsertBuff(
+                enemy.debuffs,
+                ev.sourceUnitId,
+                ev.sourceType,
+                ev.modifier,
+                ev.abs_f,
+                ev.expiresAtF
+              );
+            }
+          } else {
+            const ally = allyStates.get(targetId);
+            if (ally) {
+              upsertBuff(
+                ally.buffs,
+                ev.sourceUnitId,
+                ev.sourceType,
+                ev.modifier,
+                ev.abs_f,
+                ev.expiresAtF
+              );
+            }
+          }
+        }
+        break;
+      }
+
+      case 'buff_expire': {
+        const key = `${ev.sourceUnitId}:${ev.modifierId}`;
+        if (ev.isEnemyDebuff) {
+          const enemy = enemyStates.get(ev.targetUnitId);
+          const cur = enemy?.debuffs.get(key);
+          if (enemy && cur && cur.expiresAtF === ev.abs_f) {
+            enemy.debuffs.delete(key);
+          }
+        } else {
+          const ally = allyStates.get(ev.targetUnitId);
+          const cur = ally?.buffs.get(key);
+          if (ally && cur && cur.expiresAtF === ev.abs_f) {
+            ally.buffs.delete(key);
+          }
+        }
+        break;
+      }
+
+      case 'mark_expire': {
+        const enemy = enemyStates.get(ev.enemyId);
+        const cur = enemy?.marks.get(ev.tag);
+        if (enemy && cur && cur.expiresAtF === ev.abs_f) {
+          enemy.marks.delete(ev.tag);
+        }
+        break;
+      }
+
+      case 'field_expire': {
+        const idx = activeFields.findIndex((f) => f.instanceId === ev.fieldInstanceId);
+        if (idx >= 0) {
+          activeFields.splice(idx, 1);
+        }
+        break;
+      }
+
+      case 'effect_hit': {
+        const eff = ev.effect;
+
+        if (eff.type === 'core') {
+          for (const enemyId of ev.targetEnemyIds) {
+            const enemy = enemyStates.get(enemyId);
+            if (
+              !enemy ||
+              ev.abs_f < enemy.spec.spawn.targetable_f ||
+              enemy.coreState !== 'exposed'
+            ) {
+              continue;
+            }
+            enemy.currentCores = Math.max(0, enemy.currentCores - eff.value);
+            if (enemy.currentCores === 0) {
+              enemy.coreState = 'broken';
+              enemy.breakEndF = ev.abs_f + enemy.spec.core_spec.break_duration_f;
+            }
+          }
+        } else if (eff.type === 'mark') {
+          for (const enemyId of ev.targetEnemyIds) {
+            const enemy = enemyStates.get(enemyId);
+            if (!enemy || ev.abs_f < enemy.spec.spawn.targetable_f) {
+              continue;
+            }
+            const expiresAtF =
+              eff.duration_f < PERMANENT_DURATION_F ? ev.abs_f + eff.duration_f : null;
+            const prev = enemy.marks.get(eff.tag);
+            const nextStacks = prev
+              ? Math.min(eff.max_stacks, prev.stacks + 1)
+              : Math.min(eff.max_stacks, 1);
+            enemy.marks.set(eff.tag, {
+              tag: eff.tag,
+              stacks: nextStacks,
+              maxStacks: eff.max_stacks,
+              appliedAtF: ev.abs_f,
+              expiresAtF,
+              remainingF: null,
+              sourceUnitId: ev.actor,
+            });
+          }
+        } else if (eff.type === 'buff') {
+          const mod = eff.modifier;
+          const sourceType: ModifierSourceType =
+            mod.source_type ??
+            (ev.actor === 'chief' ? 'chief' : ev.actionCategory === 'ecb' ? 'ecb' : 'convict');
+          const duration = mod.duration_f;
+          const expiresAtF =
+            duration !== undefined && duration < PERMANENT_DURATION_F ? ev.abs_f + duration : null;
+
+          if (mod.scope === 'self') {
+            const ally = allyStates.get(ev.actor);
+            if (ally) {
+              upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF);
+            }
+          } else if (mod.scope === 'team') {
+            for (const ally of allyStates.values()) {
+              upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF);
+            }
+          } else if (mod.scope === 'ally') {
+            const targetAllyId = ev.targetUnit ?? ev.actor;
+            const ally = allyStates.get(targetAllyId);
+            if (ally) {
+              upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF);
+            }
+          } else if (mod.scope === 'all_enemies') {
+            for (const enemy of enemyStates.values()) {
+              if (ev.abs_f >= enemy.spec.spawn.targetable_f) {
+                upsertBuff(enemy.debuffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF);
+              }
+            }
+          } else {
+            for (const enemyId of ev.targetEnemyIds) {
+              const enemy = enemyStates.get(enemyId);
+              if (enemy && ev.abs_f >= enemy.spec.spawn.targetable_f) {
+                upsertBuff(enemy.debuffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF);
+              }
+            }
+          }
+        } else if (eff.type === 'field') {
+          const sameFields = activeFields.filter((f) => f.fieldId === eff.field_id);
+          if (sameFields.length >= eff.max_instances) {
+            if (eff.overflow === 'reject') {
+              break;
+            }
+            const oldest = sameFields[0];
+            if (oldest) {
+              const removeIdx = activeFields.findIndex((f) => f.instanceId === oldest.instanceId);
+              if (removeIdx >= 0) {
+                activeFields.splice(removeIdx, 1);
+              }
+            }
+          }
+          const expiresAtF =
+            eff.duration_f < PERMANENT_DURATION_F ? ev.abs_f + eff.duration_f : null;
+          activeFields.push({
+            instanceId: `${eff.field_id}@${ev.id}`,
+            fieldId: eff.field_id,
+            label: eff.label,
+            sourceUnitId: ev.actor,
+            centerPos: { ...ev.targetPos },
+            area: eff.area,
+            tiles: ev.affectedTiles.map((t) => ({ ...t })),
+            appliedAtF: ev.abs_f,
+            expiresAtF,
+            remainingF: null,
+            modifiers: eff.modifiers,
+          });
+        }
+        break;
+      }
+    }
+  }
+
+  // スナップショット時点での残F・現在座標・フットプリントを確定出力
+  const allies: Record<string, AllySnapshot> = {};
+  for (const [id, st] of allyStates.entries()) {
+    const activeBuffs: ActiveBuffInstance[] = [];
+    for (const buff of st.buffs.values()) {
+      if (buff.expiresAtF !== null && buff.expiresAtF <= absF) {
+        continue;
+      }
+      activeBuffs.push({
+        ...buff,
+        remainingF: buff.expiresAtF !== null ? Math.max(0, buff.expiresAtF - absF) : null,
+      });
+    }
+    allies[id] = {
+      convictId: st.convictId,
+      name: st.name,
+      pos: { ...st.pos },
+      lastUltId: st.lastUltId,
+      inputLockRemainingF: Math.max(0, st.inputLockEndF - absF),
+      cancelGuardRemainingF: Math.max(0, st.cancelGuardEndF - absF),
+      activePassives: [...st.activePassives],
+      inactivePassives: [...st.inactivePassives],
+      activeBuffs,
+    };
+  }
+
+  const enemies: Record<string, EnemySnapshot> = {};
+  for (const [id, st] of enemyStates.entries()) {
+    const pos = getEnemyPositionAt(st.spec, absF);
+    const gridPos = toGridPos(pos);
+    const footprint = getFootprintTiles(gridPos, st.spec.size);
+
+    const marks: Record<string, ActiveMarkInstance> = {};
+    for (const [tag, mark] of st.marks.entries()) {
+      if (mark.expiresAtF !== null && mark.expiresAtF <= absF) {
+        continue;
+      }
+      marks[tag] = {
+        ...mark,
+        remainingF: mark.expiresAtF !== null ? Math.max(0, mark.expiresAtF - absF) : null,
+      };
+    }
+
+    const debuffs: ActiveBuffInstance[] = [];
+    for (const d of st.debuffs.values()) {
+      if (d.expiresAtF !== null && d.expiresAtF <= absF) {
+        continue;
+      }
+      debuffs.push({
+        ...d,
+        remainingF: d.expiresAtF !== null ? Math.max(0, d.expiresAtF - absF) : null,
+      });
+    }
+
+    const breakRemainingF =
+      st.coreState === 'broken' && st.breakEndF !== null ? Math.max(0, st.breakEndF - absF) : 0;
+
+    enemies[id] = {
+      instanceId: st.spec.instance_id,
+      name: st.spec.name,
+      classification: st.spec.classification,
+      size: st.spec.size,
+      appeared: absF >= st.spec.spawn.appear_f,
+      targetable: absF >= st.spec.spawn.targetable_f,
+      pos,
+      gridPos,
+      footprint,
+      hasCore: st.spec.core_spec.has_core,
+      coreState: st.coreState,
+      currentCores: st.currentCores,
+      maxExposedCores: st.maxExposedCores,
+      breakRemainingF,
+      marks,
+      debuffs,
+      statGrades: st.spec.stat_grades,
+      stats: st.spec.stats,
+    };
+  }
+
+  const fields: ActiveFieldInstance[] = activeFields
+    .filter((f) => f.expiresAtF === null || f.expiresAtF > absF)
+    .map((f) => ({
+      ...f,
+      remainingF: f.expiresAtF !== null ? Math.max(0, f.expiresAtF - absF) : null,
+    }));
+
+  return {
+    absF,
+    subF,
+    maxPriority,
+    fps: sim.fps,
+    timeLimitF: sim.timeLimitF,
+    stageId: sim.stageId,
+    rosterId: sim.rosterId,
+    chartId: sim.chartId,
+    selectedBuffs: [...sim.chart.selected_buffs],
+    selectedModules: [...sim.chart.selected_modules],
+    allies,
+    enemies,
+    fields,
+    activeEvents,
+  };
+}

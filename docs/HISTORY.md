@@ -4,6 +4,22 @@
 
 ---
 
+## v0.3.0 — 3 ペイン実戦 Web UI・敵タップ連動計算式インスペクタ・15fps タイムライン・左手完結ショートカット
+
+- **純粋 UI コントローラ＆ローカル YAML 安全読込（`src/ui/playback.ts`, `shortcuts.ts`, `yaml_upload.ts`, `view_helpers.ts`, `version.ts`）**：
+  - 15fps・`sub_f` 時間停止フレーム対応のコマ送り／15F ジャンプ／前後イベントスナップ／境界クランプ、時間表記循環、および `package.json` からのバージョン自動同期を実装。
+  - `input` / `textarea` / `select` / `contentEditable` フォーカス保護付きの左手完結ショートカットマッピング（`Space`, `A/D`, `Q/E`, `W/S`, `R`, `M`, `T`, `Z/X`, `1/2/3` および矢印・補助キー）を実装。
+  - ローカル YAML（チャート／ステージ／編成／マスタ）の種別自動判定・同 ID 上書きマージ・`safety_guard` 検証とエラー整形を実装し、`src/data/loader.ts` へバンドル原文マップ取得補助 `getBundledRawFiles` を追加。
+- **3 ペイン動的フルハイト SPA（`src/ui/HeaderBar.tsx`, `TacticalBoard.tsx`, `InspectorPane.tsx`, `FormulaInspector.tsx`, `TimelinePane.tsx`, `ErrorPanel.tsx`, `styles.css`, `src/App.tsx`）**：
+  - **上部ヘッダ**：チャート切替（既定 `yakuzo_sample`）、残り時間大表示＋時停 `sub_f` アクセント強調、15fps `requestAnimationFrame` 再生制御、移動ログフィルタ、3 段階解像度切替（`1: かんたんフロー` / `2: バフ帯` / `3: 15fps詳細`）、ドラッグ＆ドロップ／ファイル選択によるローカル YAML 読込と初期データリセットを実装。
+  - **左ペイン（2D タクティカル盤面 SVG）**：公式アセット非使用でグリッド・力場オーバーレイ・発動／着弾矢印・効果範囲ハイライト・味方・複数マス占有敵（未索敵半透明、コア状態・マークスタックバッジ）を描画。未選択時は供給ラインを隠しつつ、敵／味方タップで供給ライン描画および右ペイン `[計算式]` 展開、乗区カード／内訳ホバーで盤面コマとタイムライントラックを同時発光。
+  - **右ペイン（ログ／警告／計算式）**：通常移動（`reposition`）既定非表示・モーキャン（`cancel`）強調ログ、`phase` 別手順カード＆`depends_on` 因果表示（かんたんフロー）、リント警告件数バッジ＆即時ジャンプ、および `DamageBreakdown` 計算式インスペクタ（自動着弾フォーカス・手動技試算・評価時点 `pri≤20`／F 終了時切替・加算希釈 `effectiveGainPct`・`discarded_by_max` 取り消し線・`inactive_condition` 未発動理由）を実装。
+  - **下ペイン（15fps タイムライン）**：1F 単位まで拡大可能なホイール／ボタンズーム、ルーラー＆プレイヘッドのドラッグスクラブ、敵・局長・味方レーンの帯／ピン／リントマーカークリックジャンプを実装。
+- **UI コントローラ単体テスト（`tests/ui/shortcuts.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - 全ショートカットと編集欄フォーカス保護、1F／`sub_f` 送り・境界クランプ・スナップ、移動ログフィルタ・手順カード、ローカル YAML 構文／参照エラー整形、およびバージョン自動同期を Vitest でロック（全 8 ファイル・36 テスト合格）。
+
+---
+
 ## v0.2.0 — 純粋 TypeScript 計算エンジン・安全式評価器・クロスリファレンス補強・単体テスト整備
 
 - **境界検証の参照整合性補強（`src/safety/safety_guard.ts`）**：

@@ -63,7 +63,7 @@
 | `src/schema/breakdown.ts` | 計算エンジン出力契約（`BucketEntryTrace`, `BucketTrace`, `DamageBreakdown`） |
 | `src/schema/index.ts` | 全スキーマおよび推論 TypeScript 型の統合エクスポート（バレル） |
 | `src/safety/safety_guard.ts` | サイズ上限・YAML パース・Zod 検証フォーマット・クロスリファレンス検証（`selected_buffs` / `selected_modules` 含む）・盤面境界検証・DAG 循環検出・論理矛盾検証 |
-| `src/data/loader.ts` | `import.meta.glob` によるバンドル YAML 一括読込と `safety_guard` 経由の統合データセット構築 |
+| `src/data/loader.ts` | `import.meta.glob` によるバンドル YAML 原文取得・一括読込および `safety_guard` 経由の統合データセット構築 |
 | `src/engine/time.ts` | 15fps 整数フレーム基準の残り時間／経過時間フォーマットおよび `(abs_f, sub_f, priority, seqOrder)` 厳密比較 |
 | `src/engine/expr.ts` | `eval` / `new Function` 不使用のホワイトリスト型式評価器（トークナイザ・再帰下降パーサ・安全評価器・プロトタイプ汚染遮断） |
 | `src/engine/timeline.ts` | 5層データからの 15fps 離散イベント展開（`fixed` / `axis_scan` / `distance` / `override_hit_f`、`max_seq`、`requires`、ブレイク・失効スケジュール） |
@@ -71,7 +71,10 @@
 | `src/engine/lint.ts` | 入力ロック・効果保証（空切替キャンセル許可）・全体入力間隔・索敵・コア未露出・前提マーク未付与の 6 種リント診断 |
 | `src/engine/breakdown.ts` | 乗区合成・タグ暗黙継承・MAX 参照破棄・加算希釈伸び率・未発動理由・未解析防御フォールバックを含む `DamageBreakdown` 算出 |
 | `src/engine/index.ts` | 計算エンジン公開 API の統合エクスポート |
-| `src/App.tsx` / `src/main.tsx` | SPA エントリポイント（データセット検証サマリおよびエラー可視化を表示） |
+| `src/ui/playback.ts` / `shortcuts.ts` / `yaml_upload.ts` / `view_helpers.ts` | 15fps・`sub_f` 再生制御、左手完結ショートカット解決、ローカル YAML 差分読込・エラー整形、ログフィルタ・手順カード・タイムライン帯構築の純粋ロジック |
+| `src/ui/HeaderBar.tsx` / `TacticalBoard.tsx` / `InspectorPane.tsx` / `FormulaInspector.tsx` / `TimelinePane.tsx` / `ErrorPanel.tsx` | 100vh 3 ペイン動的フルハイト SPA コンポーネント群（2D 盤面 SVG・残り時間ログ・かんたんフロー・リアルタイム計算式インスペクタ・15fps タイムライン・エラー可視化） |
+| `src/ui/version.ts` / `types.ts` / `styles.css` | `package.json` バージョン自動同期、UI 共通型、高コントラストダークテーマ CSS |
+| `src/App.tsx` / `src/main.tsx` | 3 ペイン UI のルートオーケストレータ（`requestAnimationFrame` 再生ループ・キーボードリスナー・ドラッグ＆ドロップ読込） |
 
 ---
 

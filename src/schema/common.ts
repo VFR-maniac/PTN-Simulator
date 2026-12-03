@@ -1,0 +1,295 @@
+// Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
+
+import { z } from 'zod';
+
+// 盤面座標とサイズ（整数グリッド座標、左上原点 0 始まり）
+export const GridPosSchema = z.object({
+  x: z.number().int().min(0),
+  y: z.number().int().min(0),
+});
+
+export const GridSizeSchema = z.enum(['1x1', '2x2', '3x3', '1x2', '2x1']).default('1x1');
+
+export const TendencySchema = z.enum([
+  'endura',
+  'fury',
+  'umbra',
+  'reticle',
+  'arcane',
+  'catalyst',
+]);
+
+export const RaritySchema = z.enum(['S', 'A', 'B']);
+export const StatGradeSchema = z.enum(['S+', 'S', 'A', 'B', 'C', 'D', 'E']);
+export const DefenseKindSchema = z.enum(['physical', 'magic', 'true']);
+export const CritModeSchema = z.enum(['allowed', 'requires_enable', 'forbidden']);
+export const CombineRuleSchema = z.enum(['sum', 'mul', 'max', 'replace']);
+export const ConfidenceSchema = z.enum(['measured', 'cn_verified', 'assumed']).default('assumed');
+
+export const ModifierSourceTypeSchema = z.enum([
+  'convict',
+  'ecb',
+  'crimebrand',
+  'stage',
+  'module',
+  'chief',
+  'field',
+]);
+
+export const ModifierScopeSchema = z.enum([
+  'self',
+  'target',
+  'ally',
+  'team',
+  'enemy',
+  'all_enemies',
+  'tile',
+]);
+
+export const EffectAreaSchema = z.enum([
+  'self',
+  'target_unit',
+  'tile',
+  'diamond_5',
+  'grid_3x3',
+  'row_col',
+  'all_enemy_tiles',
+  'global',
+]);
+
+export const FieldAreaSchema = z.enum(['tile', 'diamond_5', 'grid_3x3', 'row_col', 'global']);
+
+// 着弾タイミング 3 方式（固定F / X軸マス進行 / 距離依存飛翔体）
+export const TimingSchema = z.discriminatedUnion('mode', [
+  z.object({
+    mode: z.literal('fixed'),
+    offset_f: z.number().int().min(0),
+  }),
+  z.object({
+    mode: z.literal('axis_scan'),
+    start_x: z.number().int(),
+    base_f: z.number().int().min(0),
+    f_per_col: z.number(),
+  }),
+  z.object({
+    mode: z.literal('distance'),
+    base_f: z.number().int().min(0),
+    metric: z.enum(['euclidean', 'manhattan']).default('euclidean'),
+    f_per_tile: z.number(),
+    rounding: z.enum(['round', 'ceil', 'floor']).default('round'),
+  }),
+]);
+
+export const RequiresSchema = z
+  .object({
+    min_shackle: z.number().int().min(0).max(5).optional(),
+    max_shackle: z.number().int().min(0).max(5).optional(),
+    min_ecb_level: z.number().int().min(0).max(3).optional(),
+    reconstruction_node: z.string().optional(),
+    crimebrand: z.string().optional(),
+  })
+  .optional();
+
+export const StatTransferSchema = z.object({
+  stat_basis: z.enum(['base_atk', 'current_atk', 'base_hp', 'current_hp']),
+  eval_mode: z.enum(['snapshot_on_cast', 'dynamic']),
+  ratio: z.number(),
+  cap_ratio: z.number().optional(),
+});
+
+export const StackSpecSchema = z.object({
+  max: z.number().int().min(1),
+  refresh_on_add: z.boolean().default(true),
+  duration_bonus_per_stack_f: z.number().int().optional(),
+});
+
+export const ModifierSpecSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  source_type: ModifierSourceTypeSchema.optional(),
+  scope: ModifierScopeSchema.default('self'),
+  bucket: z.string().min(1),
+  combine_override: CombineRuleSchema.optional(),
+  value: z.number().optional(),
+  formula: z.string().optional(),
+  condition: z.string().optional(),
+  // ステータス変換型バフ用（例: 発動時スナップショットまたは動的ATK変換）
+  stat_transfer: StatTransferSchema.optional(),
+  // スキルクリティカル解放条件フィルタ用
+  enable_crit_filter: z.string().optional(),
+  // MAX 参照比較グループ（同一グループ内で最大値のみ採用し他を破棄記録）
+  max_group: z.string().optional(),
+  duration_f: z.number().int().optional(), // 未指定または 9999 は永続扱い
+  stack: StackSpecSchema.optional(),
+  requires: RequiresSchema,
+});
+
+// 同一フレーム内の処理優先度既定値: 10=座標/時停, 20=ダメージ, 30=コアダメ, 40=マーク/バフ/場, 50=召喚/エネルギー
+export const EffectAtomSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('dmg'),
+    pri: z.number().int().default(20),
+    mult: z.number(),
+    defense_kind: DefenseKindSchema.optional(),
+    damage_tags: z.array(z.string()).default([]),
+    crit_mode: CritModeSchema.default('requires_enable'),
+    single_target_bonus: z.number().optional(),
+    note: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal('core'),
+    pri: z.number().int().default(30),
+    value: z.number().int().min(1),
+    note: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal('mark'),
+    pri: z.number().int().default(40),
+    tag: z.string().min(1),
+    duration_f: z.number().int().default(9999),
+    max_stacks: z.number().int().min(1).default(1),
+    note: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal('buff'),
+    pri: z.number().int().default(40),
+    modifier: ModifierSpecSchema,
+  }),
+  z.object({
+    type: z.literal('field'),
+    pri: z.number().int().default(40),
+    field_id: z.string().min(1),
+    label: z.string().min(1),
+    area: FieldAreaSchema.default('grid_3x3'),
+    duration_f: z.number().int().default(9999),
+    max_instances: z.number().int().min(1).default(1),
+    overflow: z.enum(['replace_oldest', 'reject']).default('replace_oldest'),
+    modifiers: z.array(ModifierSpecSchema).default([]),
+  }),
+  z.object({
+    type: z.literal('summon'),
+    pri: z.number().int().default(50),
+    summon_id: z.string().min(1),
+    label: z.string().min(1),
+    faction: z.enum(['ally', 'enemy_targetable']),
+    duration_f: z.number().int().default(9999),
+    max_instances: z.number().int().min(1).default(1),
+    inherit: z
+      .object({
+        stats: z.enum(['snapshot', 'dynamic']).default('snapshot'),
+        modifiers: z.enum(['snapshot', 'dynamic']).default('snapshot'),
+        exclude_tags: z.array(z.string()).default([]),
+      })
+      .optional(),
+  }),
+  z.object({
+    type: z.literal('energy'),
+    pri: z.number().int().default(50),
+    kind: z.enum(['instant_gain', 'periodic_gain']),
+    target: z.enum(['self', 'target_ally', 'team']).default('self'),
+    amount: z.number(),
+    interval_f: z.number().int().min(1).optional(),
+    ticks: z.number().int().min(1).optional(),
+    scales_with_regen: z.boolean().default(false),
+  }),
+  z.object({
+    type: z.literal('time_stop'),
+    pri: z.number().int().default(10),
+    auto_sequence: z.array(z.string()).default([]),
+    scale: z.number().default(1.0),
+  }),
+]);
+
+export const ActionEventStepSchema = z.object({
+  seq: z.number().int().min(1).default(1),
+  timing: TimingSchema,
+  area: EffectAreaSchema.default('tile'),
+  effects: z.array(EffectAtomSchema),
+  requires: RequiresSchema,
+  confidence: ConfidenceSchema,
+});
+
+export const ActionSpecSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  category: z.enum(['normal', 'ult', 'ecb', 'passive', 'opening', 'switch', 'move']),
+  input_lock_f: z.number().int().min(0).default(0),
+  cancel_guard_f: z.number().int().min(0).default(0),
+  cancel_mode: z
+    .enum(['full_offhand', 'after_lock', 'move_interrupt', 'movement_switch_cancel'])
+    .default('after_lock'),
+  snapshot_mode: z.enum(['on_cast_tile', 'on_cast_unit', 'on_hit']).default('on_hit'),
+  speed_scaling: z.enum(['fixed', 'atk_speed']).default('fixed'),
+  energy_cost: z.number().default(0),
+  energy_refund_base: z.number().optional(),
+  // 専属など戦闘通し回数管理のアクションは false として蘇生時リセット対象から除外する
+  reset_on_enter: z.boolean().default(true),
+  uses_per_battle: z.number().int().min(1).optional(),
+  events: z.array(ActionEventStepSchema).default([]),
+  requires: RequiresSchema,
+  notes: z.string().optional(),
+});
+
+// Event Bus 派生発火リスナー
+export const EventBusTopicSchema = z.enum([
+  'BATTLE_INIT',
+  'ON_ENTER',
+  'ON_DEATH',
+  'ON_REVIVE',
+  'SKILL_CAST',
+  'DAMAGE_DEALT',
+  'CORE_DAMAGE_DEALT',
+  'CORE_BROKEN',
+  'MARK_APPLIED',
+  'FIELD_REMOVED',
+  'HP_CHANGED',
+  'SHIELD_CHANGED',
+]);
+
+export const ListenerSpecSchema = z.object({
+  id: z.string().min(1),
+  on: EventBusTopicSchema,
+  filter: z.string().optional(),
+  icd_f: z.number().int().min(0).default(0),
+  emit: z.object({
+    delay_f: z.number().int().min(0).default(0),
+    action_id: z.string().min(1).optional(),
+    modifier: ModifierSpecSchema.optional(),
+  }),
+  requires: RequiresSchema,
+});
+
+// 再構築差分パッチ（同一 slot 内で排他選択）
+export const ReconstructionPatchSchema = z.object({
+  node_id: z.string().min(1),
+  name: z.string().min(1),
+  slot: z.string().min(1),
+  patches: z.array(
+    z.object({
+      target_action: z.string().min(1).optional(),
+      override: z.record(z.string(), z.unknown()).optional(),
+      add_modifier: ModifierSpecSchema.optional(),
+      add_listener: ListenerSpecSchema.optional(),
+    })
+  ),
+});
+
+export type GridPos = z.infer<typeof GridPosSchema>;
+export type GridSize = z.infer<typeof GridSizeSchema>;
+export type Tendency = z.infer<typeof TendencySchema>;
+export type Rarity = z.infer<typeof RaritySchema>;
+export type StatGrade = z.infer<typeof StatGradeSchema>;
+export type DefenseKind = z.infer<typeof DefenseKindSchema>;
+export type CritMode = z.infer<typeof CritModeSchema>;
+export type CombineRule = z.infer<typeof CombineRuleSchema>;
+export type Confidence = z.infer<typeof ConfidenceSchema>;
+export type ModifierSourceType = z.infer<typeof ModifierSourceTypeSchema>;
+export type Timing = z.infer<typeof TimingSchema>;
+export type Requires = z.infer<typeof RequiresSchema>;
+export type ModifierSpec = z.infer<typeof ModifierSpecSchema>;
+export type EffectAtom = z.infer<typeof EffectAtomSchema>;
+export type ActionEventStep = z.infer<typeof ActionEventStepSchema>;
+export type ActionSpec = z.infer<typeof ActionSpecSchema>;
+export type EventBusTopic = z.infer<typeof EventBusTopicSchema>;
+export type ListenerSpec = z.infer<typeof ListenerSpecSchema>;
+export type ReconstructionPatch = z.infer<typeof ReconstructionPatchSchema>;

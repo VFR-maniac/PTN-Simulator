@@ -1,0 +1,75 @@
+// Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
+
+import { z } from 'zod';
+import { GridPosSchema } from './common.ts';
+
+export const RosterEntrySchema = z.object({
+  convict_id: z.string().min(1),
+  level: z.number().int().min(1).default(90),
+  shackle: z.number().int().min(0).max(5).default(0),
+  compliance: z.number().int().min(0).max(100).default(100),
+  ecb_level: z.number().int().min(0).max(3).default(1),
+  skills: z
+    .tuple([
+      z.number().int().min(1),
+      z.number().int().min(1),
+      z.number().int().min(1),
+      z.number().int().min(1),
+    ])
+    .default([10, 10, 10, 10]),
+  reconstructions: z.array(z.string().min(1)).default([]),
+  crimebrands: z.array(z.string().min(1)).default([]),
+  stat_override: z
+    .object({
+      atk: z.number().optional(),
+      hp: z.number().optional(),
+    })
+    .optional(),
+});
+
+export const RosterFileSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  entries: z.array(RosterEntrySchema).min(1),
+});
+
+export const ChartCommandSchema = z.object({
+  id: z.string().min(1),
+  input_f: z.number().int().min(0),
+  sub_f: z.number().int().min(0).default(0),
+  actor: z.string().min(1), // convict_id または 'chief'
+  action_id: z.string().min(1), // 'move' / コンビクトaction_id / 局長権能id
+  purpose: z.enum(['action', 'reposition', 'cancel']).default('action'),
+  target_pos: GridPosSchema.optional(),
+  target_unit: z.string().min(1).optional(),
+  max_seq: z.number().int().min(1).optional(),
+  override_hit_f: z.number().int().min(0).optional(),
+  // タイムライン構造化・ガイド表示用メタデータ
+  phase: z.string().optional(),
+  depends_on: z.array(z.string().min(1)).default([]),
+  tier: z.enum(['core', 'optimize', 'frame_perfect']).default('core'),
+  memo: z.string().optional(),
+});
+
+export const ChartLintConfigSchema = z.object({
+  // 全キャラ通算での最小操作間隔（エミュレータ遅延マージン、既定 2F）
+  min_global_input_gap_f: z.number().int().min(0).default(2),
+});
+
+export const ChartFileSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  stage_id: z.string().min(1),
+  roster_id: z.string().min(1),
+  selected_buffs: z.array(z.string().min(1)).default([]),
+  selected_modules: z.array(z.string().min(1)).default([]),
+  initial_positions: z.record(z.string(), GridPosSchema),
+  lint_config: ChartLintConfigSchema.default({ min_global_input_gap_f: 2 }),
+  commands: z.array(ChartCommandSchema),
+});
+
+export type RosterEntry = z.infer<typeof RosterEntrySchema>;
+export type RosterFile = z.infer<typeof RosterFileSchema>;
+export type ChartCommand = z.infer<typeof ChartCommandSchema>;
+export type ChartLintConfig = z.infer<typeof ChartLintConfigSchema>;
+export type ChartFile = z.infer<typeof ChartFileSchema>;

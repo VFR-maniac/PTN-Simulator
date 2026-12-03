@@ -2,10 +2,10 @@ id: black_abyss_yakuzo
 name: 封印崩しの厄像・黒淵
 grid:
   cols: 8
-  rows: 4
-  spawn_tiles: [{ x: 7, y: 1 }, { x: 7, y: 2 }]
-  chief_pos: { x: 0, y: 1 }
-time_limit_f: 2250 # 150.00s
+  rows: 5
+  spawn_tiles: [{ x: 7, y: 1 }, { x: 7, y: 2 }, { x: 7, y: 3 }]
+  chief_pos: { x: 0, y: 2 }
+time_limit_f: 2250 # 02:30.00 (150.00s)
 chief_enabled: true
 enemies:
   - instance_id: boss_yakuzo
@@ -20,7 +20,7 @@ enemies:
       initial_state: hidden
       break_duration_f: 150
       expose_events:
-        - { clock: stage_f, at_f: 90, count: 4, note: 仮・6.00秒(残144.00s)コア露出 }
+        - { clock: stage_f, at_f: 90, count: 4, note: 仮・00:06.00(残02:24.00)コア露出 }
     path:
       - { f: 0, pos: { x: 6, y: 1 } }
   - instance_id: mob_1

@@ -21,7 +21,7 @@ commands:
     max_seq: 2
     phase: コアブレイク
     depends_on: [cmd_1]
-    memo: 92F(残143.87s)に1爆目、94Fに2爆目で4コア破壊
+    memo: 92F(残02:23.87)に1爆目、94F(残02:23.73)に2爆目で4コア破壊
   - id: cmd_3
     input_f: 72
     actor: requiem

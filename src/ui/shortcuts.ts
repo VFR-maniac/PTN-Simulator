@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
+import { DEFAULT_LOCALE, translate, type Locale, type MessageKey } from '../i18n/index.ts';
+
 // 左手完結キーボードショートカットの純粋マッピングと入力フォーカス競合防止ガード。
 // DOM グローバルに依存せず、Vitest から直接イベント構造体を渡してテスト可能にする。
 
@@ -154,15 +156,27 @@ export function resolveShortcutAction(event: ShortcutKeyEventLike): ShortcutMatc
   }
 }
 
-export const SHORTCUT_HELP_ITEMS: ReadonlyArray<{ keys: string; desc: string }> = [
-  { keys: 'Space', desc: '再生 / 一時停止' },
-  { keys: 'A / D / ← / → / , / .', desc: '1ステップ（時停は sub_f）戻る / 進む' },
-  { keys: 'Q / E / Shift+← / →', desc: '15F（1秒）戻る / 進む' },
-  { keys: 'W / S / ↑ / ↓', desc: '前 / 次のイベントへスナップ' },
-  { keys: 'Shift+W / S / Shift+↑ / ↓ / K / J', desc: '前 / 次のダメージ発生Fへスナップ' },
-  { keys: 'R / Home', desc: '0F へリセット' },
-  { keys: 'M', desc: '移動ログ切替（モーキャンのみ ⇔ 全移動）' },
-  { keys: 'T', desc: '時間表記切替（残り時間 mm:ss.mm → 経過 → 整数F）' },
-  { keys: 'Z / X / [ / ]', desc: '再生速度（0.25x / 0.5x / 1.0x）' },
-  { keys: '1 / 2 / 3', desc: '解像度切替（フロー / バフ帯 / 15fps詳細）' },
+const SHORTCUT_HELP_DEFS: ReadonlyArray<{ keys: string; descKey: MessageKey }> = [
+  { keys: 'Space', descKey: 'shortcut.toggle_play' },
+  { keys: 'A / D / ← / → / , / .', descKey: 'shortcut.step' },
+  { keys: 'Q / E / Shift+← / →', descKey: 'shortcut.jump1s' },
+  { keys: 'W / S / ↑ / ↓', descKey: 'shortcut.snapEvent' },
+  { keys: 'Shift+W / S / Shift+↑ / ↓ / K / J', descKey: 'shortcut.snapDamage' },
+  { keys: 'R / Home', descKey: 'shortcut.reset' },
+  { keys: 'M', descKey: 'shortcut.moveFilter' },
+  { keys: 'T', descKey: 'shortcut.timeMode' },
+  { keys: 'Z / X / [ / ]', descKey: 'shortcut.speed' },
+  { keys: '1 / 2 / 3', descKey: 'shortcut.resolution' },
 ];
+
+export function getShortcutHelpItems(
+  locale: Locale = DEFAULT_LOCALE
+): ReadonlyArray<{ keys: string; desc: string }> {
+  return SHORTCUT_HELP_DEFS.map((item) => ({
+    keys: item.keys,
+    desc: translate(locale, item.descKey),
+  }));
+}
+
+export const SHORTCUT_HELP_ITEMS: ReadonlyArray<{ keys: string; desc: string }> =
+  getShortcutHelpItems(DEFAULT_LOCALE);

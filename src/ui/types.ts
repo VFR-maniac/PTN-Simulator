@@ -333,6 +333,9 @@ export interface CausalMiniTimelineLayout {
   plotWidth: number;
   rightBadgeX: number;
   rightBadgeWidth: number;
+  hitFlagRect: BoardRect;
+  tickLabelTopY: number;
+  tickLabelBottomY: number;
   rulerY: number;
   primaryLaneY: number;
   laneHeight: number;

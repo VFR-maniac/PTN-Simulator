@@ -6,6 +6,7 @@ import type {
   LintDiagnostic,
   SimulationTimeline,
 } from '../engine/index.ts';
+import { useLocale } from '../i18n/LocaleContext.tsx';
 import type { DamageBreakdown } from '../schema/index.ts';
 import { FormulaInspector } from './FormulaInspector.tsx';
 import { formatShortTime } from './playback.ts';
@@ -106,6 +107,7 @@ export function InspectorPane({
   onHoverCommand,
 }: InspectorPaneProps) {
   const tooltip = useTooltip();
+  const { locale, t, resolveText } = useLocale();
   const lintCounts = countLintBySeverity(diagnostics);
   const lintBadgeClass =
     lintCounts.error > 0
@@ -117,7 +119,7 @@ export function InspectorPane({
           : 'badge-muted';
 
   return (
-    <section className="pane" aria-label="詳細インスペクタ">
+    <section className="pane" aria-label={t('inspector.aria')}>
       <div className="tab-bar" role="tablist">
         <button
           type="button"
@@ -126,7 +128,7 @@ export function InspectorPane({
           className={`tab-btn${activeTab === 'log' ? ' active' : ''}`}
           onClick={() => onSelectTab('log')}
         >
-          <span>{resolutionMode === 1 ? 'かんたんフロー' : 'ログ'}</span>
+          <span>{resolutionMode === 1 ? t('inspector.tabFlow') : t('inspector.tabLog')}</span>
           <span className="badge badge-muted">
             {resolutionMode === 1
               ? phaseFlowGroups.reduce((acc, g) => acc + g.cards.length, 0)
@@ -141,7 +143,7 @@ export function InspectorPane({
           className={`tab-btn${activeTab === 'lint' ? ' active' : ''}`}
           onClick={() => onSelectTab('lint')}
         >
-          <span>警告</span>
+          <span>{t('inspector.tabLint')}</span>
           <span className={`badge ${lintBadgeClass}`}>{diagnostics.length}</span>
         </button>
 
@@ -152,7 +154,7 @@ export function InspectorPane({
           className={`tab-btn${activeTab === 'formula' ? ' active' : ''}`}
           onClick={() => onSelectTab('formula')}
         >
-          <span>計算式</span>
+          <span>{t('inspector.tabFormula')}</span>
           {breakdown && (
             <span className="badge badge-info">×{breakdown.totalEffectiveMultiplier.toFixed(2)}</span>
           )}
@@ -166,16 +168,18 @@ export function InspectorPane({
             {resolutionMode === 1 ? (
               <div>
                 <div className="pane-subtitle" style={{ marginBottom: '8px' }}>
-                  初級者ビュー（フェーズ別の操作手順と前提関係・メモを表示。カードクリックで盤面移動）
+                  {t('inspector.flowSubtitle')}
                 </div>
                 {phaseFlowGroups.length === 0 ? (
-                  <div className="pane-subtitle">表示対象のコマンドがありません。</div>
+                  <div className="pane-subtitle">{t('inspector.flowEmpty')}</div>
                 ) : (
                   phaseFlowGroups.map((group) => (
                     <div key={group.phase} className="flow-group">
                       <div className="flow-phase-header">
                         <span>◆ {group.phase}</span>
-                        <span className="badge badge-muted">{group.cards.length} 手</span>
+                        <span className="badge badge-muted">
+                          {t('inspector.flowStepCount', { count: group.cards.length })}
+                        </span>
                       </div>
                       {group.cards.map((card) => {
                         const isCurrent =
@@ -192,8 +196,10 @@ export function InspectorPane({
                           card.command.sub_f,
                           sim.timeLimitF,
                           sim.fps,
-                          timeDisplayMode === 'frame' ? 'remaining' : timeDisplayMode
+                          timeDisplayMode === 'frame' ? 'remaining' : timeDisplayMode,
+                          locale
                         );
+                        const resolvedCardMemo = resolveText(card.command.memo);
                         return (
                           <div
                             key={card.command.id}
@@ -236,10 +242,12 @@ export function InspectorPane({
                                   </span>
                                 )}
                                 {card.isCancel && (
-                                  <span className="badge badge-cancel">モーキャン</span>
+                                  <span className="badge badge-cancel">{t('inspector.badgeCancel')}</span>
                                 )}
                                 {card.command.tier === 'frame_perfect' && (
-                                  <span className="badge badge-warning">精密タイミング</span>
+                                  <span className="badge badge-warning">
+                                    {t('inspector.badgeFramePerfect')}
+                                  </span>
                                 )}
                               </div>
                               <span className="log-time">{timeLabel}</span>
@@ -256,7 +264,7 @@ export function InspectorPane({
                                   }}
                                   {...tooltip.bind(
                                     {
-                                      title: '着弾フレームへ直接ジャンプ',
+                                      title: t('inspector.jumpHitTipTitle'),
                                       lines: delayedHits.map(
                                         (h) =>
                                           `seq${h.seq}: ${formatCompactCausalTime(
@@ -274,27 +282,35 @@ export function InspectorPane({
                                     { stopPropagation: true }
                                   )}
                                 >
-                                  →{' '}
-                                  {formatCompactCausalTime(
-                                    firstDelayed.hitAbsF,
-                                    firstDelayed.hitSubF,
-                                    sim.timeLimitF,
-                                    sim.fps,
-                                    timeDisplayMode === 'frame' ? 'remaining' : timeDisplayMode
-                                  )}
-                                  着 (+{firstDelayed.delayF}F
-                                  {delayedHits.length > 1 ? `・${delayedHits.length}段` : ''})
+                                  {t('inspector.jumpHitChip', {
+                                    time: formatCompactCausalTime(
+                                      firstDelayed.hitAbsF,
+                                      firstDelayed.hitSubF,
+                                      sim.timeLimitF,
+                                      sim.fps,
+                                      timeDisplayMode === 'frame' ? 'remaining' : timeDisplayMode
+                                    ),
+                                    delayF: firstDelayed.delayF,
+                                    multi:
+                                      delayedHits.length > 1
+                                        ? t('inspector.jumpHitMultiSuffix', {
+                                            count: delayedHits.length,
+                                          })
+                                        : '',
+                                  })}
                                 </button>
                               </div>
                             )}
 
                             {card.targetLabel !== '—' && (
-                              <div className="log-target">対象: {card.targetLabel}</div>
+                              <div className="log-target">
+                                {t('inspector.flowTarget', { target: card.targetLabel })}
+                              </div>
                             )}
 
                             {card.dependencyLabels.length > 0 && (
                               <div className="flow-deps">
-                                <span>前提:</span>
+                                <span>{t('inspector.flowDeps')}</span>
                                 {card.dependencyLabels.map((dep) => (
                                   <span key={dep} className="badge badge-warning">
                                     → {dep}
@@ -303,9 +319,7 @@ export function InspectorPane({
                               </div>
                             )}
 
-                            {card.command.memo && (
-                              <div className="log-memo">{card.command.memo}</div>
-                            )}
+                            {resolvedCardMemo && <div className="log-memo">{resolvedCardMemo}</div>}
                           </div>
                         );
                       })}
@@ -320,9 +334,11 @@ export function InspectorPane({
                   style={{ marginBottom: '0.45rem' }}
                 >
                   <span>
-                    移動表示: {showAllMoves ? '全移動表示（reposition含む）' : 'モーキャンのみ（通常移動は非表示）'}
+                    {showAllMoves
+                      ? t('inspector.logMoveFilterAll')
+                      : t('inspector.logMoveFilterCancel')}
                   </span>
-                  <span>行クリックで即時シーク</span>
+                  <span>{t('inspector.logClickSeekHint')}</span>
                 </div>
 
                 <div className="log-list">
@@ -390,7 +406,8 @@ export function InspectorPane({
                             row.sub_f,
                             sim.timeLimitF,
                             sim.fps,
-                            timeDisplayMode
+                            timeDisplayMode,
+                            locale
                           )}
                         </span>
                         <span
@@ -416,8 +433,10 @@ export function InspectorPane({
                                 className="badge badge-causal-idx"
                                 {...tooltip.bind(
                                   {
-                                    title: `同一スキルの発動通し番号 (${row.instanceLabel})`,
-                                    lines: ['同一キャラ・同一アクションの時系列順カウント'],
+                                    title: t('inspector.instNumTipTitle', {
+                                      inst: row.instanceLabel,
+                                    }),
+                                    lines: [t('inspector.instNumTipLine')],
                                     accent: 'cyan',
                                   },
                                   { stopPropagation: true, includeFocus: false }
@@ -426,16 +445,23 @@ export function InspectorPane({
                                 {row.instanceLabel}
                               </span>
                             )}
-                            {row.isCancel && <span className="badge badge-cancel">モーキャン</span>}
+                            {row.isCancel && (
+                              <span className="badge badge-cancel">
+                                {t('inspector.badgeCancel')}
+                              </span>
+                            )}
                             {row.isMove && row.purpose === 'reposition' && (
-                              <span className="badge badge-muted">通常移動</span>
+                              <span className="badge badge-muted">
+                                {t('inspector.badgeNormalMove')}
+                              </span>
                             )}
                             {row.detailBadge && (
                               <span
                                 className={`badge ${
                                   row.detailBadge === 'BREAK'
                                     ? 'badge-info'
-                                    : row.detailBadge === 'CORE' || row.detailBadge === 'コア露出'
+                                    : row.detailBadge === 'CORE' ||
+                                        row.kind === 'core_expose'
                                       ? 'badge-warning'
                                       : row.detailBadge === 'DMG'
                                         ? 'badge-dmg'
@@ -450,10 +476,12 @@ export function InspectorPane({
                                 className="badge badge-dmg-mult"
                                 {...tooltip.bind(
                                   {
-                                    title: `実効倍率 ×${row.effectiveMultiplier.toFixed(2)}`,
+                                    title: t('inspector.dmgMultTipTitle', {
+                                      mult: row.effectiveMultiplier.toFixed(2),
+                                    }),
                                     lines: [
-                                      '着弾時点 (pri≤20) のスナップショットで事前算出済み',
-                                      '行クリックで該当フレームへ移動します',
+                                      t('inspector.dmgMultTipLine1'),
+                                      t('inspector.dmgMultTipLine2'),
                                     ],
                                     accent: 'dmg',
                                   },
@@ -462,7 +490,7 @@ export function InspectorPane({
                               >
                                 ×{row.effectiveMultiplier.toFixed(2)}
                                 {row.damageHitCount && row.damageHitCount > 1
-                                  ? ` (${row.damageHitCount}体)`
+                                  ? t('inspector.dmgMultTargets', { count: row.damageHitCount })
                                   : ''}
                               </span>
                             )}
@@ -477,30 +505,35 @@ export function InspectorPane({
                                 }}
                                 {...tooltip.bind(
                                   {
-                                    title: '発動元フレームへ直接ジャンプ',
+                                    title: t('inspector.jumpCastTipTitle'),
                                     lines: [
-                                      `発動時刻: ${formatCompactCausalTime(
-                                        causal.castAbsF,
-                                        causal.castSubF,
-                                        sim.timeLimitF,
-                                        sim.fps,
-                                        timeDisplayMode
-                                      )} (${causal.castAbsF}F)`,
-                                      `着弾までの遅延: +${rowDelayF}F`,
+                                      t('inspector.jumpCastTipTime', {
+                                        time: formatCompactCausalTime(
+                                          causal.castAbsF,
+                                          causal.castSubF,
+                                          sim.timeLimitF,
+                                          sim.fps,
+                                          timeDisplayMode
+                                        ),
+                                        castF: causal.castAbsF,
+                                      }),
+                                      t('inspector.jumpCastTipDelay', { delayF: rowDelayF }),
                                     ],
                                     accent: 'cyan',
                                   },
                                   { stopPropagation: true }
                                 )}
                               >
-                                {formatCompactCausalTime(
-                                  causal.castAbsF,
-                                  causal.castSubF,
-                                  sim.timeLimitF,
-                                  sim.fps,
-                                  timeDisplayMode
-                                )}
-                                発 (+{rowDelayF}F)
+                                {t('inspector.jumpCastChip', {
+                                  time: formatCompactCausalTime(
+                                    causal.castAbsF,
+                                    causal.castSubF,
+                                    sim.timeLimitF,
+                                    sim.fps,
+                                    timeDisplayMode
+                                  ),
+                                  delayF: rowDelayF,
+                                })}
                               </button>
                             )}
                             {/* コマンド発動行 → 遅延着弾フレームへのワンクリックジャンプチップ */}
@@ -514,26 +547,29 @@ export function InspectorPane({
                                 }}
                                 {...tooltip.bind(
                                   {
-                                    title: '着弾フレームへ直接ジャンプ',
+                                    title: t('inspector.jumpHitTipTitle'),
                                     lines: delayedHitTooltipLines,
                                     accent: 'amber',
                                   },
                                   { stopPropagation: true }
                                 )}
                               >
-                                →{' '}
-                                {formatCompactCausalTime(
-                                  firstDelayedHit.hitAbsF,
-                                  firstDelayedHit.hitSubF,
-                                  sim.timeLimitF,
-                                  sim.fps,
-                                  timeDisplayMode
-                                )}
-                                着 (+{firstDelayedHit.delayF}F
-                                {delayedHitsForCommand.length > 1
-                                  ? `・${delayedHitsForCommand.length}段`
-                                  : ''}
-                                )
+                                {t('inspector.jumpHitChip', {
+                                  time: formatCompactCausalTime(
+                                    firstDelayedHit.hitAbsF,
+                                    firstDelayedHit.hitSubF,
+                                    sim.timeLimitF,
+                                    sim.fps,
+                                    timeDisplayMode
+                                  ),
+                                  delayF: firstDelayedHit.delayF,
+                                  multi:
+                                    delayedHitsForCommand.length > 1
+                                      ? t('inspector.jumpHitMultiSuffix', {
+                                          count: delayedHitsForCommand.length,
+                                        })
+                                      : '',
+                                })}
                               </button>
                             )}
                             {row.targetLabel !== '—' && (
@@ -556,7 +592,7 @@ export function InspectorPane({
           <div>
             {diagnostics.length === 0 ? (
               <div style={{ padding: '16px', textAlign: 'center', color: '#34d399' }}>
-                リント警告・エラーはありません（全タイミング整合チェック合格）
+                {t('inspector.lintEmpty')}
               </div>
             ) : (
               diagnostics.map((diag, idx) => (
@@ -592,7 +628,8 @@ export function InspectorPane({
                         diag.sub_f,
                         sim.timeLimitF,
                         sim.fps,
-                        timeDisplayMode
+                        timeDisplayMode,
+                        locale
                       )}
                     </span>
                     <span className="lint-code">{diag.code}</span>

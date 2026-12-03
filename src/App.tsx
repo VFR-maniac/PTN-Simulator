@@ -11,6 +11,7 @@ import {
   summarizeEnemyDamageAt,
   type TimePoint,
 } from './engine/index.ts';
+import { useLocale } from './i18n/LocaleContext.tsx';
 import type { SafetyValidationIssue } from './safety/safety_guard.ts';
 import type { GameDataset } from './schema/index.ts';
 import { ErrorPanel } from './ui/ErrorPanel.tsx';
@@ -29,7 +30,7 @@ import {
   stepForward,
   stepPlaybackSpeed,
 } from './ui/playback.ts';
-import { resolveShortcutAction, SHORTCUT_HELP_ITEMS } from './ui/shortcuts.ts';
+import { getShortcutHelpItems, resolveShortcutAction } from './ui/shortcuts.ts';
 import { TacticalBoard } from './ui/TacticalBoard.tsx';
 import { TimelinePane } from './ui/TimelinePane.tsx';
 import { TooltipProvider } from './ui/TooltipLayer.tsx';
@@ -65,6 +66,8 @@ function pickInitialChartId(dataset: GameDataset): string {
 }
 
 export function App() {
+  const { locale, t } = useLocale();
+
   const initialBundled = useMemo(() => {
     const raw = getBundledRawFiles();
     const res = loadDatasetFromRawFiles(raw);
@@ -132,23 +135,23 @@ export function App() {
   const sim = useMemo(() => {
     if (!dataset || !effectiveChartId) return null;
     try {
-      return buildTimeline(dataset, effectiveChartId);
+      return buildTimeline(dataset, effectiveChartId, locale);
     } catch {
       return null;
     }
-  }, [dataset, effectiveChartId]);
+  }, [dataset, effectiveChartId, locale]);
 
-  const diagnostics = useMemo(() => (sim ? lintTimeline(sim) : []), [sim]);
+  const diagnostics = useMemo(() => (sim ? lintTimeline(sim, locale) : []), [sim, locale]);
   const damageLedger = useMemo(
-    () => (sim ? buildDamageLedger(sim, sim.dataset.rules, sim.dataset) : null),
-    [sim]
+    () => (sim ? buildDamageLedger(sim, sim.dataset.rules, sim.dataset, locale) : null),
+    [sim, locale]
   );
   const causalIndex = useMemo(
     () =>
       sim
-        ? buildCommandCausalIndex(sim, damageLedger ?? undefined)
+        ? buildCommandCausalIndex(sim, damageLedger ?? undefined, locale)
         : { byCommandId: new Map(), entries: [] },
-    [sim, damageLedger]
+    [sim, damageLedger, locale]
   );
   const maxFrame = useMemo(() => (sim ? getTimelineMaxFrame(sim) : 0), [sim]);
   const subFrameIndex = useMemo(() => (sim ? buildSubFrameIndex(sim) : new Map<number, number[]>()), [sim]);
@@ -158,25 +161,26 @@ export function App() {
     [damageLedger]
   );
   const allLogRows = useMemo(
-    () => (sim ? buildLogRows(sim, damageLedger ?? undefined, causalIndex) : []),
-    [sim, damageLedger, causalIndex]
+    () => (sim ? buildLogRows(sim, damageLedger ?? undefined, causalIndex, locale) : []),
+    [sim, damageLedger, causalIndex, locale]
   );
   const filteredLogRows = useMemo(
     () => filterLogRows(allLogRows, showAllMoves, resolutionMode),
     [allLogRows, showAllMoves, resolutionMode]
   );
   const phaseFlowGroups = useMemo(
-    () => (sim ? buildPhaseFlowGroups(sim, showAllMoves) : []),
-    [sim, showAllMoves]
+    () => (sim ? buildPhaseFlowGroups(sim, showAllMoves, locale) : []),
+    [sim, showAllMoves, locale]
   );
   const timelineLanes = useMemo(
-    () => (sim ? buildTimelineLanes(sim, maxFrame, damageLedger ?? undefined, causalIndex) : []),
-    [sim, maxFrame, damageLedger, causalIndex]
+    () => (sim ? buildTimelineLanes(sim, maxFrame, damageLedger ?? undefined, causalIndex, locale) : []),
+    [sim, maxFrame, damageLedger, causalIndex, locale]
   );
   const availableDamageActions = useMemo(
-    () => (sim ? getAvailableDamageActions(sim.dataset, sim.roster) : []),
-    [sim]
+    () => (sim ? getAvailableDamageActions(sim.dataset, sim.roster, locale) : []),
+    [sim, locale]
   );
+  const shortcutHelpItems = useMemo(() => getShortcutHelpItems(locale), [locale]);
 
   // チャート切替時の安全な状態リセット
   const handleSelectChart = useCallback((chartId: string) => {
@@ -193,8 +197,8 @@ export function App() {
   // 盤面描画用スナップショット（フレーム終了時点の全イベント反映状態）
   const boardSnapshot = useMemo(() => {
     if (!sim) return null;
-    return getStateAt(sim, timePoint.abs_f, timePoint.sub_f);
-  }, [sim, timePoint.abs_f, timePoint.sub_f]);
+    return getStateAt(sim, timePoint.abs_f, timePoint.sub_f, { locale });
+  }, [sim, timePoint.abs_f, timePoint.sub_f, locale]);
 
   // 現在時点までの敵別累積ダメージ集計
   const damageSummary = useMemo(() => {
@@ -224,8 +228,8 @@ export function App() {
 
   const hasActiveDmgHit = Boolean(autoFormulaTarget?.isAutoHit);
   const evalMoment = useMemo(
-    () => resolveBreakdownMaxPriority(evalMomentMode, hasActiveDmgHit),
-    [evalMomentMode, hasActiveDmgHit]
+    () => resolveBreakdownMaxPriority(evalMomentMode, hasActiveDmgHit, locale),
+    [evalMomentMode, hasActiveDmgHit, locale]
   );
 
   // 計算式評価用スナップショット（着弾Fでは pri≤20 相当で 92F未凍結→94F凍結＆ブレイク変化を観測可能にする）
@@ -235,9 +239,11 @@ export function App() {
       sim,
       timePoint.abs_f,
       timePoint.sub_f,
-      evalMoment.maxPriority !== undefined ? { maxPriority: evalMoment.maxPriority } : {}
+      evalMoment.maxPriority !== undefined
+        ? { maxPriority: evalMoment.maxPriority, locale }
+        : { locale }
     );
-  }, [sim, timePoint.abs_f, timePoint.sub_f, evalMoment.maxPriority]);
+  }, [sim, timePoint.abs_f, timePoint.sub_f, evalMoment.maxPriority, locale]);
 
   const activeBreakdown = useMemo(() => {
     if (!sim || !evalSnapshot || !formulaTargetEnemyId || !activeFormulaCasterId || !activeFormulaActionId) {
@@ -251,8 +257,8 @@ export function App() {
       activeFormulaActionId,
       formulaTargetEnemyId,
       !manualFormulaAction && autoFormulaTarget?.seq !== undefined
-        ? { seq: autoFormulaTarget.seq }
-        : {}
+        ? { seq: autoFormulaTarget.seq, locale }
+        : { locale }
     );
   }, [
     sim,
@@ -262,6 +268,7 @@ export function App() {
     activeFormulaActionId,
     manualFormulaAction,
     autoFormulaTarget,
+    locale,
   ]);
 
   // シーク・コマ送りハンドラ群
@@ -515,14 +522,14 @@ export function App() {
               code: 'YAML_SYNTAX_ERROR',
               source: file.name,
               path: '(file)',
-              message: err instanceof Error ? err.message : 'ファイルの読み取りに失敗しました。',
+              message: err instanceof Error ? err.message : t('app.fileReadError'),
             },
           ]);
           return;
         }
       }
 
-      const mergeOutcome = applyUploadedYamlFiles(rawFiles, uploaded);
+      const mergeOutcome = applyUploadedYamlFiles(rawFiles, uploaded, locale);
       if (!mergeOutcome.result.ok) {
         setUploadErrors(mergeOutcome.result.issues);
         return;
@@ -547,12 +554,12 @@ export function App() {
         handleSelectChart(mergeOutcome.preferredChartId);
       }
     },
-    [rawFiles, handleSelectChart]
+    [rawFiles, handleSelectChart, locale, t]
   );
 
   const handleResetBundledData = useCallback(() => {
     const freshRaw = getBundledRawFiles();
-    const res = loadDatasetFromRawFiles(freshRaw);
+    const res = loadDatasetFromRawFiles(freshRaw, { locale });
     setUploadErrors([]);
     setUploadedLabels([]);
     setRawFiles(freshRaw);
@@ -564,7 +571,7 @@ export function App() {
       setDataset(null);
       setFatalIssues(res.issues);
     }
-  }, [handleSelectChart]);
+  }, [handleSelectChart, locale]);
 
   // 盤面ユニット選択連動
   const handleSelectEnemyFromBoard = useCallback((enemyId: string) => {
@@ -589,7 +596,7 @@ export function App() {
       <div style={{ padding: '20px', height: '100vh', overflow: 'auto' }}>
         <ErrorPanel
           variant="full"
-          title="YAML データセット検証エラー"
+          title={t('app.fatalErrorTitle')}
           issues={
             fatalIssues.length > 0
               ? fatalIssues
@@ -598,7 +605,7 @@ export function App() {
                     code: 'MISSING_REFERENCE',
                     source: 'dataset',
                     path: '(root)',
-                    message: '表示可能なチャートがデータセット内に見つかりません。',
+                    message: t('app.noChartError'),
                   },
                 ]
           }
@@ -612,6 +619,7 @@ export function App() {
     <TooltipProvider>
       <div
         className={`app-shell${isDraggingOver ? ' is-dragging' : ''}`}
+        data-drop-hint={t('app.dropHint')}
       onDragEnter={(e) => {
         e.preventDefault();
         dragDepthRef.current += 1;
@@ -676,7 +684,7 @@ export function App() {
         />
         {uploadErrors.length > 0 && (
           <ErrorPanel
-            title="ローカル YAML 読込・検証エラー"
+            title={t('app.uploadErrorTitle')}
             issues={uploadErrors}
             onDismiss={() => setUploadErrors([])}
             onResetBundled={uploadedLabels.length > 0 ? handleResetBundledData : undefined}
@@ -779,28 +787,28 @@ export function App() {
           className="shortcut-modal-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="キーボードショートカット一覧"
+          aria-label={t('app.shortcutModalAria')}
           onClick={() => setShowShortcutHelp(false)}
         >
           <div className="shortcut-modal" onClick={(e) => e.stopPropagation()}>
             <div className="header-row">
               <h2 style={{ margin: 0, fontSize: '1.15rem', color: '#bae6fd' }}>
-                左手完結キーボードショートカット
+                {t('app.shortcutModalTitle')}
               </h2>
               <button
                 type="button"
                 className="btn btn-sm"
                 onClick={() => setShowShortcutHelp(false)}
               >
-                閉じる (Esc)
+                {t('app.shortcutModalClose')}
               </button>
             </div>
             <p className="pane-subtitle" style={{ margin: '6px 0 4px' }}>
-              ※ 入力欄・プルダウン選択中は自動で無効化されます。
+              {t('app.shortcutModalNote')}
             </p>
             <table className="shortcut-table">
               <tbody>
-                {SHORTCUT_HELP_ITEMS.map((item) => (
+                {shortcutHelpItems.map((item) => (
                   <tr key={item.keys}>
                     <td style={{ whiteSpace: 'nowrap' }}>
                       <span className="kbd">{item.keys}</span>

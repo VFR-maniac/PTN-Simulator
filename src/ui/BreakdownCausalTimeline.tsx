@@ -9,6 +9,9 @@ import type {
   DynamicDependencyKind,
   SimulationTimeline,
 } from '../engine/index.ts';
+import type { Locale, MessageKey } from '../i18n/index.ts';
+import { translate } from '../i18n/index.ts';
+import { useLocale } from '../i18n/LocaleContext.tsx';
 import { useTooltip } from './TooltipLayer.tsx';
 import type {
   CausalNodeHoverFocus,
@@ -48,42 +51,42 @@ export interface BreakdownCausalTimelineProps {
 
 const KIND_STYLES: Record<
   DynamicDependencyKind,
-  { color: string; stroke: string; fill: string; accent: TooltipAccent; tag: string }
+  { color: string; stroke: string; fill: string; accent: TooltipAccent; tagKey: MessageKey }
 > = {
   mark: {
     color: '#38bdf8',
     stroke: '#7dd3fc',
     fill: 'rgba(14, 165, 233, 0.28)',
     accent: 'cyan',
-    tag: 'マーク',
+    tagKey: 'causal.kind.mark',
   },
   core_break: {
     color: '#fb7185',
     stroke: '#fda4af',
     fill: 'rgba(244, 63, 94, 0.28)',
     accent: 'dmg',
-    tag: 'ブレイク',
+    tagKey: 'causal.kind.core_break',
   },
   field: {
     color: '#c084fc',
     stroke: '#d8b4fe',
     fill: 'rgba(168, 85, 247, 0.28)',
     accent: 'violet',
-    tag: '力場',
+    tagKey: 'causal.kind.field',
   },
   buff: {
     color: '#34d399',
     stroke: '#6ee7b7',
     fill: 'rgba(16, 185, 129, 0.28)',
     accent: 'emerald',
-    tag: 'バフ',
+    tagKey: 'causal.kind.buff',
   },
   last_ult: {
     color: '#fbbf24',
     stroke: '#fde68a',
     fill: 'rgba(245, 158, 11, 0.28)',
     accent: 'amber',
-    tag: '直前必殺',
+    tagKey: 'causal.kind.last_ult',
   },
 };
 
@@ -102,12 +105,13 @@ function matchesFormulaFocus(
 
 function summarizeContributionsBadge(
   kind: DynamicDependencyKind,
-  entries: readonly CausalContributedEntry[]
+  entries: readonly CausalContributedEntry[],
+  locale: Locale
 ): string {
   if (kind === 'core_break' && entries.length <= 1) {
-    return 'ブレイク ×1.50';
+    return translate(locale, 'causal.badgeCoreBreakMult');
   }
-  const labels = entries.map((e) => makeCompactCausalEntryLabel(e.entryLabel));
+  const labels = entries.map((e) => makeCompactCausalEntryLabel(e.entryLabel, locale));
   const unique = Array.from(new Set(labels));
   if (unique.length <= 2) {
     return unique.join(' + ');
@@ -158,6 +162,7 @@ export function BreakdownCausalTimeline({
   onHoverCommand,
   onHoverCausalFocus,
 }: BreakdownCausalTimelineProps) {
+  const { locale, t } = useLocale();
   const [isOpen, setIsOpen] = useState<boolean>(true);
   const [localHoverNodeId, setLocalHoverNodeId] = useState<string | null>(null);
   const tooltip = useTooltip();
@@ -185,7 +190,7 @@ export function BreakdownCausalTimeline({
         activeCount: activeDependencies.length,
         nearMissCount: nearMissDependencies.length,
         hasSameFrameNearMiss,
-        svgWidth: 640,
+        svgWidth: 660,
         uiScale,
       }),
     [
@@ -211,11 +216,12 @@ export function BreakdownCausalTimeline({
       timeDisplayMode === 'frame' ? 'remaining' : timeDisplayMode
     )} (${absF}F${subF > 0 ? `.${subF}` : ''})`;
 
-  const primaryCasterName = resolveActorName(sim.dataset, primaryAttack.casterId);
+  const primaryCasterName = resolveActorName(sim.dataset, primaryAttack.casterId, locale);
   const primaryActionName = resolveActionLabel(
     sim.dataset,
     primaryAttack.casterId,
-    primaryAttack.actionId
+    primaryAttack.actionId,
+    locale
   );
   const primaryCausal = primaryAttack.commandId
     ? causalIndex.byCommandId.get(primaryAttack.commandId)
@@ -247,68 +253,93 @@ export function BreakdownCausalTimeline({
   };
 
   const buildDepTooltip = (dep: CausalDependencyNode, focusCast: boolean): TooltipContent => {
-    const actorName = resolveActorName(sim.dataset, dep.sourceUnitId);
+    const actorName = resolveActorName(sim.dataset, dep.sourceUnitId, locale);
     const actName = dep.actionId
-      ? resolveActionLabel(sim.dataset, dep.sourceUnitId, dep.actionId)
+      ? resolveActionLabel(sim.dataset, dep.sourceUnitId, dep.actionId, locale)
       : dep.label;
     const lines: string[] = [];
     if (dep.castAbsF !== undefined) {
       lines.push(
-        `発動元: ${actorName}「${actName}」 ${fmtClockPair(dep.castAbsF, dep.castSubF ?? 0)}${
-          dep.delayF > 0 ? ` (成立まで +${dep.delayF}F)` : ''
-        }`
+        t('causal.depTipOrigin', {
+          actor: actorName,
+          action: actName,
+          time: fmtClockPair(dep.castAbsF, dep.castSubF ?? 0),
+          delay:
+            dep.delayF > 0 ? t('causal.depTipOriginDelay', { delayF: dep.delayF }) : '',
+        })
       );
     }
     lines.push(
-      `状態成立: ${fmtClockPair(dep.effectAbsF, dep.effectSubF)} / pri ${dep.effectPriority}${
-        dep.leadBeforeHitF > 0 ? `（着弾の ${dep.leadBeforeHitF}F 前）` : '（同F成立）'
-      }`
+      t('causal.depTipEffect', {
+        time: fmtClockPair(dep.effectAbsF, dep.effectSubF),
+        pri: dep.effectPriority,
+        lead:
+          dep.leadBeforeHitF > 0
+            ? t('causal.depTipLead', { leadF: dep.leadBeforeHitF })
+            : t('causal.depTipSameFrame'),
+      })
     );
-    lines.push(`寄与エントリ (${dep.contributedEntries.length}件):`);
+    lines.push(t('causal.depTipEntries', { count: dep.contributedEntries.length }));
     for (const c of dep.contributedEntries) {
       const gainStr =
-        c.effectiveGainPct !== undefined ? ` / 実質+${c.effectiveGainPct.toFixed(1)}%` : '';
+        c.effectiveGainPct !== undefined
+          ? t('causal.depTipGain', { pct: c.effectiveGainPct.toFixed(1) })
+          : '';
       lines.push(`• [${c.bucketLabel}] ${c.entryLabel} (${formatPctSigned(c.rawValue)}${gainStr})`);
     }
     lines.push(
       focusCast && dep.castAbsF !== undefined
-        ? 'クリックで発動フレームへジャンプ'
-        : 'クリックで状態成立フレームへジャンプ'
+        ? t('causal.depTipClickCast')
+        : t('causal.depTipClickEffect')
     );
     return {
       title: `${dep.label} — ${actorName}`,
       lines,
-      badge: KIND_STYLES[dep.kind].tag,
+      badge: t(KIND_STYLES[dep.kind].tagKey),
       accent: KIND_STYLES[dep.kind].accent,
     };
   };
 
   const buildNearMissTooltip = (nm: CausalNearMissNode, focusCast: boolean): TooltipContent => {
-    const actorName = resolveActorName(sim.dataset, nm.sourceUnitId);
+    const actorName = resolveActorName(sim.dataset, nm.sourceUnitId, locale);
     const actName = nm.actionId
-      ? resolveActionLabel(sim.dataset, nm.sourceUnitId, nm.actionId)
+      ? resolveActionLabel(sim.dataset, nm.sourceUnitId, nm.actionId, locale)
       : nm.label;
     const lines: string[] = [];
     if (nm.detail) {
       lines.push(nm.detail);
     }
     if (nm.castAbsF !== undefined) {
-      lines.push(`発動元: ${actorName}「${actName}」 ${fmtClockPair(nm.castAbsF, nm.castSubF ?? 0)}`);
+      lines.push(
+        t('causal.nearMissTipOrigin', {
+          actor: actorName,
+          action: actName,
+          time: fmtClockPair(nm.castAbsF, nm.castSubF ?? 0),
+        })
+      );
     }
-    lines.push(`発生予定: ${fmtClockPair(nm.effectAbsF, nm.effectSubF)} / pri ${nm.effectPriority}`);
-    lines.push(`未達となった乗区エントリ (${nm.contributedEntries.length}件):`);
+    lines.push(
+      t('causal.nearMissTipScheduled', {
+        time: fmtClockPair(nm.effectAbsF, nm.effectSubF),
+        pri: nm.effectPriority,
+      })
+    );
+    lines.push(t('causal.nearMissTipEntries', { count: nm.contributedEntries.length }));
     for (const c of nm.contributedEntries) {
       lines.push(`• [${c.bucketLabel}] ${c.entryLabel} (${formatPctSigned(c.rawValue)})`);
     }
     lines.push(
       focusCast && nm.castAbsF !== undefined
-        ? 'クリックで発動フレームへジャンプ'
-        : 'クリックで発生フレームへジャンプ'
+        ? t('causal.nearMissTipClickCast')
+        : t('causal.nearMissTipClickEffect')
     );
     return {
-      title: `ニアミス未達: ${nm.label}`,
+      title: t('causal.nearMissTipTitle', { label: nm.label }),
       lines,
-      badge: nm.timing === 'same_frame_after_hit' ? `同F pri${nm.effectPriority}` : `+${nm.deltaF}F`,
+      badge:
+        nm.timing === 'same_frame_after_hit'
+          ? t('causal.nearMissTipSameFrameBadge', { pri: nm.effectPriority })
+          : `+${nm.deltaF}F`,
       accent: 'amber',
     };
   };
@@ -321,34 +352,51 @@ export function BreakdownCausalTimeline({
     localHoverNodeId === '__primary__';
 
   const primaryTooltip: TooltipContent = {
-    title: `${primaryCasterName}「${primaryActionName}${primaryInstanceTag}」${
+    title: `${t('format.actorAction', {
+      actor: primaryCasterName,
+      action: `${primaryActionName}${primaryInstanceTag}`,
+    })}${
       primaryAttack.seq !== undefined && primaryCausal && primaryCausal.hits.length > 1
         ? ` seq${primaryAttack.seq}`
         : ''
     }`,
     lines: [
       primaryAttack.isSimulated
-        ? `手動／待機試算: ${fmtClockPair(primaryAttack.hitAbsF, primaryAttack.hitSubF)}`
-        : `発動: ${fmtClockPair(primaryAttack.castAbsF, primaryAttack.castSubF)} → 着弾: ${fmtClockPair(
-            primaryAttack.hitAbsF,
-            primaryAttack.hitSubF
-          )} (+${primaryAttack.delayF}F)`,
-      `実効倍率: ${formatMultiplier(primaryAttack.totalEffectiveMultiplier)}（基礎 ${formatMultiplier(
-        primaryAttack.baseMultiplier
-      )}）`,
-      `評価優先度上限: ${
-        primaryAttack.evalMaxPriority < Number.MAX_SAFE_INTEGER
-          ? `pri ≤ ${primaryAttack.evalMaxPriority}`
-          : 'F終了時 (全pri)'
-      }`,
-      'クリックで該当フレームへジャンプ',
+        ? t('causal.primaryTipSimulated', {
+            time: fmtClockPair(primaryAttack.hitAbsF, primaryAttack.hitSubF),
+          })
+        : t('causal.primaryTipActual', {
+            castTime: fmtClockPair(primaryAttack.castAbsF, primaryAttack.castSubF),
+            hitTime: fmtClockPair(primaryAttack.hitAbsF, primaryAttack.hitSubF),
+            delayF: primaryAttack.delayF,
+          }),
+      t('causal.primaryTipMult', {
+        total: formatMultiplier(primaryAttack.totalEffectiveMultiplier),
+        base: formatMultiplier(primaryAttack.baseMultiplier),
+      }),
+      t('causal.primaryTipPriority', {
+        pri:
+          primaryAttack.evalMaxPriority < Number.MAX_SAFE_INTEGER
+            ? `pri ≤ ${primaryAttack.evalMaxPriority}`
+            : t('causal.primaryTipPriorityEnd'),
+      }),
+      t('causal.primaryTipClick'),
     ],
-    badge: primaryAttack.isSimulated ? '試算' : '着弾',
+    badge: primaryAttack.isSimulated
+      ? t('causal.primaryBadgeSimulated')
+      : t('causal.primaryBadgeHit'),
     accent: 'dmg',
   };
 
+  // ★着弾ピルの下端から着弾位置を指し示す小さなポインタ三角（ピルが端クランプ時でも位置を明示）
+  const pointerTipX = Math.max(
+    layout.hitFlagRect.x + 8,
+    Math.min(layout.hitFlagRect.x + layout.hitFlagRect.width - 8, primaryHitX)
+  );
+  const hitFlagBottomY = layout.hitFlagRect.y + layout.hitFlagRect.height;
+
   return (
-    <section className="causal-mini-card" aria-label="この着弾の成立タイムライン">
+    <section className="causal-mini-card" aria-label={t('causal.aria')}>
       <div className="causal-mini-header">
         <button
           type="button"
@@ -358,25 +406,27 @@ export function BreakdownCausalTimeline({
         >
           <span className="causal-mini-chevron">{isOpen ? '▾' : '▸'}</span>
           <strong className="causal-mini-title">
-            {primaryAttack.isSimulated
-              ? 'この試算の成立タイムライン'
-              : 'この着弾の成立タイムライン'}
+            {primaryAttack.isSimulated ? t('causal.titleSimulated') : t('causal.titleHit')}
           </strong>
         </button>
 
         <div className="causal-mini-meta">
           <span className="causal-mini-window">
-            {fmtTime(windowStartF)} 〜 {fmtTime(windowEndF)}
+            {fmtTime(windowStartF)} – {fmtTime(windowEndF)}
             <span className="causal-mini-window-f">
               {' '}
-              ({windowStartF}F〜{windowEndF}F)
+              ({windowStartF}F–{windowEndF}F)
             </span>
           </span>
           {activeDependencies.length > 0 && (
-            <span className="badge badge-info">依存 {activeDependencies.length}</span>
+            <span className="badge badge-info">
+              {t('causal.depCountBadge', { count: activeDependencies.length })}
+            </span>
           )}
           {nearMissDependencies.length > 0 && (
-            <span className="badge badge-warning">ニアミス {nearMissDependencies.length}</span>
+            <span className="badge badge-warning">
+              {t('causal.nearMissCountBadge', { count: nearMissDependencies.length })}
+            </span>
           )}
         </div>
       </div>
@@ -388,7 +438,7 @@ export function BreakdownCausalTimeline({
               className="causal-mini-svg"
               viewBox={`0 0 ${layout.svgWidth} ${layout.svgHeight}`}
               role="img"
-              aria-label="選択ヒットの依存因果ミニタイムライン図"
+              aria-label={t('causal.svgAria')}
             >
               <defs>
                 <marker
@@ -427,7 +477,7 @@ export function BreakdownCausalTimeline({
                 strokeWidth={1}
               />
 
-              {/* 上部時間軸ルーラーと縦ガイド線 */}
+              {/* 上部時間軸ルーラーと縦ガイド線（★着弾ピル行と縦レーン分離済みのため全目盛りを安全表示） */}
               <line
                 x1={layout.plotStartX - 6}
                 y1={layout.rulerY}
@@ -438,7 +488,6 @@ export function BreakdownCausalTimeline({
               />
               {layout.ticks.map((tickF) => {
                 const tx = layout.frameToX(tickF);
-                const tooCloseToHit = Math.abs(tx - primaryHitX) < 32;
                 return (
                   <g key={`tick-${tickF}`}>
                     <line
@@ -458,21 +507,19 @@ export function BreakdownCausalTimeline({
                       stroke="rgba(148, 163, 184, 0.55)"
                       strokeWidth={1}
                     />
-                    {!tooCloseToHit && (
-                      <text
-                        x={tx}
-                        y={layout.rulerY - 8}
-                        textAnchor="middle"
-                        className="causal-svg-tick"
-                      >
-                        {fmtTime(tickF)}
-                      </text>
-                    )}
+                    <text
+                      x={tx}
+                      y={layout.tickLabelBottomY - 1}
+                      textAnchor="middle"
+                      className="causal-svg-tick"
+                    >
+                      {fmtTime(tickF)}
+                    </text>
                   </g>
                 );
               })}
 
-              {/* 主攻撃の着弾基準線（★着弾） */}
+              {/* 主攻撃の着弾基準線（上段ピル専用レーン y=3..21 ＋ 下向きポインタ ＋ ルーラー以下破線） */}
               <g className="causal-hit-ref-line">
                 <line
                   x1={primaryHitX}
@@ -485,24 +532,28 @@ export function BreakdownCausalTimeline({
                   opacity={0.85}
                 />
                 <rect
-                  x={primaryHitX - 38}
-                  y={3}
-                  width={76}
-                  height={18}
+                  x={layout.hitFlagRect.x}
+                  y={layout.hitFlagRect.y}
+                  width={layout.hitFlagRect.width}
+                  height={layout.hitFlagRect.height}
                   rx={9}
                   fill="rgba(225, 29, 72, 0.9)"
                   stroke="#fda4af"
                   strokeWidth={1}
                 />
+                <polygon
+                  points={`${pointerTipX - 3.5},${hitFlagBottomY} ${pointerTipX + 3.5},${hitFlagBottomY} ${pointerTipX},${hitFlagBottomY + 3.5}`}
+                  fill="#fda4af"
+                />
                 <text
-                  x={primaryHitX}
-                  y={15.5}
+                  x={layout.hitFlagRect.x + layout.hitFlagRect.width / 2}
+                  y={layout.hitFlagRect.y + layout.hitFlagRect.height - 5.5}
                   textAnchor="middle"
                   className="causal-svg-hit-flag"
                 >
                   {primaryAttack.isSimulated
-                    ? `★試算 ${primaryAttack.hitAbsF}F`
-                    : `★着弾 ${primaryAttack.hitAbsF}F`}
+                    ? t('causal.hitFlagSimulated', { frames: primaryAttack.hitAbsF })
+                    : t('causal.hitFlagHit', { frames: primaryAttack.hitAbsF })}
                 </text>
               </g>
 
@@ -609,13 +660,21 @@ export function BreakdownCausalTimeline({
                       onClick={() => onSeek(primaryAttack.castAbsF, primaryAttack.castSubF)}
                       {...tooltip.bind(
                         {
-                          title: `主攻撃 発動 — ${primaryCasterName}「${primaryActionName}${primaryInstanceTag}」`,
+                          title: t('causal.primaryCastTipTitle', {
+                            actor: primaryCasterName,
+                            action: `${primaryActionName}${primaryInstanceTag}`,
+                          }),
                           lines: [
-                            `発動時刻: ${fmtClockPair(primaryAttack.castAbsF, primaryAttack.castSubF)}`,
-                            `着弾時刻: ${fmtClockPair(primaryAttack.hitAbsF, primaryAttack.hitSubF)} (+${primaryAttack.delayF}F)`,
-                            'クリックで発動フレームへジャンプ',
+                            t('causal.primaryCastTipCastTime', {
+                              time: fmtClockPair(primaryAttack.castAbsF, primaryAttack.castSubF),
+                            }),
+                            t('causal.primaryCastTipHitTime', {
+                              time: fmtClockPair(primaryAttack.hitAbsF, primaryAttack.hitSubF),
+                              delayF: primaryAttack.delayF,
+                            }),
+                            t('causal.primaryCastTipClick'),
                           ],
-                          badge: '発動',
+                          badge: t('causal.primaryCastBadge'),
                           accent: 'cyan',
                         },
                         { includeFocus: false }
@@ -635,7 +694,7 @@ export function BreakdownCausalTimeline({
                         textAnchor="middle"
                         className="causal-svg-node-f"
                       >
-                        発 {primaryAttack.castAbsF}F
+                        {t('causal.primaryCastNodeLabel', { frames: primaryAttack.castAbsF })}
                       </text>
                     </g>
                   </>
@@ -687,8 +746,13 @@ export function BreakdownCausalTimeline({
                     textAnchor="middle"
                     className="causal-svg-primary-mult"
                   >
-                    {primaryAttack.isSimulated ? '試算 ' : '着弾 '}
-                    {formatMultiplier(primaryAttack.totalEffectiveMultiplier)}
+                    {primaryAttack.isSimulated
+                      ? t('causal.primaryRightSimulated', {
+                          mult: formatMultiplier(primaryAttack.totalEffectiveMultiplier),
+                        })
+                      : t('causal.primaryRightHit', {
+                          mult: formatMultiplier(primaryAttack.totalEffectiveMultiplier),
+                        })}
                   </text>
                 </g>
               </g>
@@ -700,7 +764,7 @@ export function BreakdownCausalTimeline({
                 const castX = dep.castAbsF !== undefined ? layout.frameToX(dep.castAbsF) : null;
                 const hasCastSpan = castX !== null && dep.delayF > 0 && effX - castX >= 6;
                 const st = KIND_STYLES[dep.kind];
-                const actorName = resolveActorName(sim.dataset, dep.sourceUnitId);
+                const actorName = resolveActorName(sim.dataset, dep.sourceUnitId, locale);
                 const actorColor =
                   dep.sourceUnitId === 'chief'
                     ? '#eab308'
@@ -718,7 +782,11 @@ export function BreakdownCausalTimeline({
                   (hasFormulaFocus && !matchesFormulaFocus(dep.contributedEntries, hoveredFormulaFocus)) ||
                   (localHoverNodeId !== null && localHoverNodeId !== dep.id);
 
-                const badgeText = summarizeContributionsBadge(dep.kind, dep.contributedEntries);
+                const badgeText = summarizeContributionsBadge(
+                  dep.kind,
+                  dep.contributedEntries,
+                  locale
+                );
 
                 return (
                   <g
@@ -855,11 +923,11 @@ export function BreakdownCausalTimeline({
               {activeDependencies.length === 0 && nearMissDependencies.length === 0 && (
                 <text
                   x={layout.plotStartX + layout.plotWidth / 2}
-                  y={layout.svgHeight - 8}
+                  y={layout.svgHeight - 10}
                   textAnchor="middle"
                   className="causal-svg-empty-note"
                 >
-                  この着弾を支える動的依存コマンドはありません（常駐効果・基礎倍率のみ）
+                  {t('causal.emptyNote')}
                 </text>
               )}
 
@@ -877,22 +945,22 @@ export function BreakdownCausalTimeline({
                   />
                   <text
                     x={10}
-                    y={layout.nearMissDividerY + 12}
+                    y={layout.nearMissDividerY + 14}
                     className="causal-svg-nearmiss-heading"
                   >
-                    ◇ 惜しくも間に合わなかった依存（ニアミス）
+                    {t('causal.nearMissHeading')}
                   </text>
 
                   {nearMissDependencies.map((nm, j) => {
                     const laneY =
                       layout.nearMissLaneYs[j] ??
-                      layout.nearMissDividerY! + 26 + j * layout.laneHeight;
+                      layout.nearMissDividerY! + 34 + j * layout.laneHeight;
                     const isSameFrame = nm.timing === 'same_frame_after_hit';
                     const nmX = isSameFrame
                       ? layout.sameFrameNearMissX
                       : layout.frameToX(nm.effectAbsF);
                     const castX = nm.castAbsF !== undefined ? layout.frameToX(nm.castAbsF) : null;
-                    const actorName = resolveActorName(sim.dataset, nm.sourceUnitId);
+                    const actorName = resolveActorName(sim.dataset, nm.sourceUnitId, locale);
                     const actorColor =
                       nm.sourceUnitId === 'chief'
                         ? '#eab308'
@@ -928,7 +996,7 @@ export function BreakdownCausalTimeline({
                           {actorName}
                         </text>
                         <text x={20} y={laneY + 13} className="causal-svg-lane-sub is-amber">
-                          未達: {nm.shortLabel}
+                          {t('causal.nearMissMissPrefix', { label: nm.shortLabel })}
                         </text>
 
                         {/* 発動元（存在時）からニアミス位置までの破線 */}
@@ -1055,7 +1123,7 @@ export function BreakdownCausalTimeline({
 
           {/* 下部コンパクト帯：常駐パッシブ ＆ 未来にも発生しない未発動チップ */}
           {(alwaysOnEntries.length > 0 || neverTriggeredEntries.length > 0) && (
-            <div className="causal-chip-strip" aria-label="常駐・未発動サマリ">
+            <div className="causal-chip-strip" aria-label={t('causal.chipStripAria')}>
               {alwaysOnEntries.map((item) => {
                 const isFocused =
                   hoveredFormulaFocus !== null &&
@@ -1081,25 +1149,32 @@ export function BreakdownCausalTimeline({
                     onMouseLeave={clearHover}
                     {...tooltip.bind(
                       {
-                        title: `常駐効果: ${item.entryLabel}`,
+                        title: t('causal.chipAlwaysTitle', { label: item.entryLabel }),
                         lines: [
-                          `発生源: ${resolveActorName(sim.dataset, item.sourceUnitId)}`,
-                          `乗区: ${item.bucketLabel} (${formatPctSigned(item.rawValue)}${
-                            item.effectiveGainPct !== undefined
-                              ? ` / 実質+${item.effectiveGainPct.toFixed(1)}%`
-                              : ''
-                          })`,
-                          ...(item.detail ? [`詳細: ${item.detail}`] : []),
+                          t('causal.chipAlwaysSource', {
+                            actor: resolveActorName(sim.dataset, item.sourceUnitId, locale),
+                          }),
+                          t('causal.chipAlwaysBucket', {
+                            bucket: item.bucketLabel,
+                            raw: formatPctSigned(item.rawValue),
+                            gain:
+                              item.effectiveGainPct !== undefined
+                                ? t('causal.depTipGain', { pct: item.effectiveGainPct.toFixed(1) })
+                                : '',
+                          }),
+                          ...(item.detail
+                            ? [t('causal.chipAlwaysDetail', { detail: item.detail })]
+                            : []),
                         ],
-                        badge: '常駐',
+                        badge: t('causal.chipAlwaysTag'),
                         accent: 'emerald',
                       },
                       { includeFocus: false }
                     )}
                   >
-                    <span className="causal-chip-tag">常駐</span>
+                    <span className="causal-chip-tag">{t('causal.chipAlwaysTag')}</span>
                     <span>
-                      {makeCompactCausalEntryLabel(item.entryLabel)}{' '}
+                      {makeCompactCausalEntryLabel(item.entryLabel, locale)}{' '}
                       {formatPctSigned(item.rawValue)}
                     </span>
                   </span>
@@ -1131,21 +1206,28 @@ export function BreakdownCausalTimeline({
                     onMouseLeave={clearHover}
                     {...tooltip.bind(
                       {
-                        title: `未発動: ${item.entryLabel}`,
+                        title: t('causal.chipNeverTitle', { label: item.entryLabel }),
                         lines: [
-                          `発生源: ${resolveActorName(sim.dataset, item.sourceUnitId)}`,
-                          `乗区: ${item.bucketLabel} (名目 ${formatPctSigned(item.rawValue)})`,
-                          ...(item.reason ? [`理由: ${item.reason}`] : []),
-                          'このタイムライン上では条件を満たす後続イベントがありません',
+                          t('causal.chipNeverSource', {
+                            actor: resolveActorName(sim.dataset, item.sourceUnitId, locale),
+                          }),
+                          t('causal.chipNeverBucket', {
+                            bucket: item.bucketLabel,
+                            raw: formatPctSigned(item.rawValue),
+                          }),
+                          ...(item.reason
+                            ? [t('causal.chipNeverReason', { reason: item.reason })]
+                            : []),
+                          t('causal.chipNeverNote'),
                         ],
-                        badge: '未発動',
+                        badge: t('causal.chipNeverTag'),
                         accent: 'cyan',
                       },
                       { includeFocus: false }
                     )}
                   >
-                    <span className="causal-chip-tag">未発動</span>
-                    <span>{makeCompactCausalEntryLabel(item.entryLabel)}</span>
+                    <span className="causal-chip-tag">{t('causal.chipNeverTag')}</span>
+                    <span>{makeCompactCausalEntryLabel(item.entryLabel, locale)}</span>
                   </span>
                 );
               })}

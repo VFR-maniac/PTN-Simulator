@@ -9,6 +9,7 @@ import {
   type SimulationTimeline,
   type TimePoint,
 } from '../engine/index.ts';
+import { DEFAULT_LOCALE, translate, type Locale } from '../i18n/index.ts';
 import type { ClockDisplayParts, PlaybackSpeed, TimeDisplayMode } from './types.ts';
 
 export const PLAYBACK_SPEEDS: readonly PlaybackSpeed[] = [0.25, 0.5, 1.0];
@@ -207,14 +208,17 @@ export function stepPlaybackSpeed(
   return PLAYBACK_SPEEDS[nextIdx] ?? 1.0;
 }
 
-export function getTimeDisplayModeLabel(mode: TimeDisplayMode): string {
+export function getTimeDisplayModeLabel(
+  mode: TimeDisplayMode,
+  locale: Locale = DEFAULT_LOCALE
+): string {
   switch (mode) {
     case 'remaining':
-      return '残り時間';
+      return translate(locale, 'header.timeMode.remaining');
     case 'elapsed':
-      return '経過時間';
+      return translate(locale, 'header.timeMode.elapsed');
     case 'frame':
-      return '整数F';
+      return translate(locale, 'header.timeMode.frame');
   }
 }
 
@@ -223,15 +227,18 @@ export function formatShortTime(
   subF: number,
   timeLimitF: number,
   fps: number,
-  mode: TimeDisplayMode
+  mode: TimeDisplayMode,
+  locale: Locale = DEFAULT_LOCALE
 ): string {
   const safeFps = fps > 0 ? fps : DEFAULT_FPS;
   const subSuffix = subF > 0 ? ` [s${subF}]` : '';
+  const remPrefix = translate(locale, 'header.clockRemPrefix');
+  const elapPrefix = translate(locale, 'header.clockElapPrefix');
   switch (mode) {
     case 'remaining':
-      return `残 ${formatRemainingTime(absF, timeLimitF, safeFps)}${subSuffix}`;
+      return `${remPrefix} ${formatRemainingTime(absF, timeLimitF, safeFps)}${subSuffix}`;
     case 'elapsed':
-      return `経過 ${formatElapsedTime(absF, safeFps)}${subSuffix}`;
+      return `${elapPrefix} ${formatElapsedTime(absF, safeFps)}${subSuffix}`;
     case 'frame':
       return formatFrameLabel(absF, subF);
   }
@@ -242,31 +249,34 @@ export function formatClockDisplay(
   subF: number,
   timeLimitF: number,
   fps: number,
-  mode: TimeDisplayMode
+  mode: TimeDisplayMode,
+  locale: Locale = DEFAULT_LOCALE
 ): ClockDisplayParts {
   const safeFps = fps > 0 ? fps : DEFAULT_FPS;
   const rem = formatRemainingTime(absF, timeLimitF, safeFps);
   const elp = formatElapsedTime(absF, safeFps);
   const frameLbl = formatFrameLabel(absF, subF);
   const isTimeStop = subF > 0;
+  const remPrefix = translate(locale, 'header.clockRemPrefix');
+  const elapPrefix = translate(locale, 'header.clockElapPrefix');
 
   switch (mode) {
     case 'remaining':
       return {
-        primary: `残 ${rem}`,
-        secondary: `(${absF}F / sub:${subF} / 経過 ${elp})`,
+        primary: `${remPrefix} ${rem}`,
+        secondary: `(${absF}F / sub:${subF} / ${elapPrefix} ${elp})`,
         isTimeStop,
       };
     case 'elapsed':
       return {
-        primary: `経過 ${elp}`,
-        secondary: `(${absF}F / sub:${subF} / 残 ${rem})`,
+        primary: `${elapPrefix} ${elp}`,
+        secondary: `(${absF}F / sub:${subF} / ${remPrefix} ${rem})`,
         isTimeStop,
       };
     case 'frame':
       return {
         primary: frameLbl,
-        secondary: `(sub:${subF} / 残 ${rem} / 経過 ${elp})`,
+        secondary: `(sub:${subF} / ${remPrefix} ${rem} / ${elapPrefix} ${elp})`,
         isTimeStop,
       };
   }

@@ -13,6 +13,14 @@ import {
   type SimulationTimeline,
   type TimelineEvent,
 } from '../engine/index.ts';
+import {
+  DEFAULT_LOCALE,
+  getTendencyLabel as i18nGetTendencyLabel,
+  getTendencyShortLabel as i18nGetTendencyShortLabel,
+  resolveLocalizedText,
+  translate,
+  type Locale,
+} from '../i18n/index.ts';
 import type { ChartCommand, GameDataset, RosterFile, Tendency } from '../schema/index.ts';
 import type {
   AllyBadgeStackInput,
@@ -136,12 +144,42 @@ export const TENDENCY_META: Record<
   Tendency,
   { label: string; short: string; color: string; bg: string }
 > = {
-  endura: { label: '堅忍', short: '堅', color: '#60a5fa', bg: '#1e3a5f' },
-  fury: { label: 'フューリー', short: '狂', color: '#f87171', bg: '#5c1f25' },
-  umbra: { label: 'アンブラ', short: '暗', color: '#c084fc', bg: '#3e215c' },
-  reticle: { label: 'レチクル', short: '精', color: '#fbbf24', bg: '#543c14' },
-  arcane: { label: 'アーケイン', short: '秘', color: '#38bdf8', bg: '#133d54' },
-  catalyst: { label: 'カタリシス', short: '啓', color: '#34d399', bg: '#154736' },
+  endura: {
+    label: i18nGetTendencyLabel('endura', DEFAULT_LOCALE),
+    short: i18nGetTendencyShortLabel('endura', DEFAULT_LOCALE),
+    color: '#60a5fa',
+    bg: '#1e3a5f',
+  },
+  fury: {
+    label: i18nGetTendencyLabel('fury', DEFAULT_LOCALE),
+    short: i18nGetTendencyShortLabel('fury', DEFAULT_LOCALE),
+    color: '#f87171',
+    bg: '#5c1f25',
+  },
+  umbra: {
+    label: i18nGetTendencyLabel('umbra', DEFAULT_LOCALE),
+    short: i18nGetTendencyShortLabel('umbra', DEFAULT_LOCALE),
+    color: '#c084fc',
+    bg: '#3e215c',
+  },
+  reticle: {
+    label: i18nGetTendencyLabel('reticle', DEFAULT_LOCALE),
+    short: i18nGetTendencyShortLabel('reticle', DEFAULT_LOCALE),
+    color: '#fbbf24',
+    bg: '#543c14',
+  },
+  arcane: {
+    label: i18nGetTendencyLabel('arcane', DEFAULT_LOCALE),
+    short: i18nGetTendencyShortLabel('arcane', DEFAULT_LOCALE),
+    color: '#38bdf8',
+    bg: '#133d54',
+  },
+  catalyst: {
+    label: i18nGetTendencyLabel('catalyst', DEFAULT_LOCALE),
+    short: i18nGetTendencyShortLabel('catalyst', DEFAULT_LOCALE),
+    color: '#34d399',
+    bg: '#154736',
+  },
 };
 
 export function getTendencyColor(tendency: Tendency | undefined): string {
@@ -152,58 +190,85 @@ export function getTendencyBg(tendency: Tendency | undefined): string {
   return tendency ? TENDENCY_META[tendency].bg : '#273142';
 }
 
-export function getTendencyShort(tendency: Tendency | undefined): string {
-  return tendency ? TENDENCY_META[tendency].short : '●';
+export function getTendencyShort(
+  tendency: Tendency | undefined,
+  locale: Locale = DEFAULT_LOCALE
+): string {
+  return tendency ? i18nGetTendencyShortLabel(tendency, locale) : '●';
+}
+
+export function getTendencyDisplayName(
+  tendency: Tendency | undefined,
+  locale: Locale = DEFAULT_LOCALE
+): string {
+  return tendency
+    ? i18nGetTendencyLabel(tendency, locale)
+    : translate(locale, 'actor.allyFallback');
 }
 
 export function getShortUnitName(name: string): string {
   return name.length <= 4 ? name : name.slice(0, 4);
 }
 
-export function resolveActorName(dataset: GameDataset, actorId: string): string {
+export function resolveActorName(
+  dataset: GameDataset,
+  actorId: string,
+  locale: Locale = DEFAULT_LOCALE
+): string {
   if (actorId === 'chief') {
-    return '局長';
+    return translate(locale, 'actor.chief');
   }
   if (actorId === 'stage') {
-    return 'ステージ';
+    return translate(locale, 'actor.stage');
   }
   const convict = dataset.convicts[actorId];
   if (convict) {
-    return convict.name;
+    return resolveLocalizedText(convict.name, locale, undefined, actorId);
   }
   const mod = dataset.modules[actorId];
   if (mod) {
-    return mod.name;
+    return resolveLocalizedText(mod.name, locale, undefined, actorId);
   }
   for (const st of Object.values(dataset.stages)) {
     const enemy = st.enemies.find((e) => e.instance_id === actorId);
     if (enemy) {
-      return enemy.name;
+      return resolveLocalizedText(enemy.name, locale, undefined, actorId);
     }
   }
   return actorId;
 }
 
-export function resolveActionLabel(dataset: GameDataset, actorId: string, actionId: string): string {
+export function resolveActionLabel(
+  dataset: GameDataset,
+  actorId: string,
+  actionId: string,
+  locale: Locale = DEFAULT_LOCALE
+): string {
   if (actionId === 'move') {
-    return '移動';
+    return translate(locale, 'actor.move');
   }
   if (actorId === 'chief') {
-    return dataset.chiefPotestas[actionId]?.name ?? actionId;
+    return resolveLocalizedText(dataset.chiefPotestas[actionId]?.name, locale, undefined, actionId);
   }
   const convict = dataset.convicts[actorId];
-  return convict?.actions.find((a) => a.id === actionId)?.name ?? actionId;
+  const action = convict?.actions.find((a) => a.id === actionId);
+  return resolveLocalizedText(action?.name, locale, undefined, actionId);
 }
 
 export function formatTargetLabel(
   sim: SimulationTimeline,
   targetPos?: { x: number; y: number },
-  targetUnit?: string
+  targetUnit?: string,
+  locale: Locale = DEFAULT_LOCALE
 ): string {
   const parts: string[] = [];
   if (targetUnit) {
     const enemy = sim.stage.enemies.find((e) => e.instance_id === targetUnit);
-    parts.push(enemy ? enemy.name : resolveActorName(sim.dataset, targetUnit));
+    parts.push(
+      enemy
+        ? resolveLocalizedText(enemy.name, locale, undefined, enemy.instance_id)
+        : resolveActorName(sim.dataset, targetUnit, locale)
+    );
   }
   if (targetPos) {
     parts.push(`(${targetPos.x},${targetPos.y})`);
@@ -250,13 +315,15 @@ export function formatCompactCausalTime(
   }
 }
 
-// タイムライン短ラベル用に括弧付き詳細名を簡潔化する（例: "必殺4（憤怒の炎）" -> "必殺4"）
+// タイムライン短ラベル用に括弧付き詳細名を簡潔化する（例: "必殺4（憤怒の炎）" -> "必殺4", "Ult 4 (Flames)" -> "Ult 4"）
 export function makeCompactActionName(actionLabel: string): string {
   const parenIdx = actionLabel.search(/[（(]/);
   if (parenIdx >= 2) {
     return actionLabel.slice(0, parenIdx).trim();
   }
-  return actionLabel.length > 6 ? `${actionLabel.slice(0, 6)}…` : actionLabel;
+  const isAscii = /^[\x20-\x7e]+$/.test(actionLabel);
+  const limit = isAscii ? 10 : 6;
+  return actionLabel.length > limit ? `${actionLabel.slice(0, limit)}…` : actionLabel;
 }
 
 function toCausalEffectKind(effectType: string): CausalEffectKind | null {
@@ -278,7 +345,8 @@ function toCausalEffectKind(effectType: string): CausalEffectKind | null {
 // 単発アクションでは instanceLabel を空文字として冗長表記を避ける。
 export function buildCommandCausalIndex(
   sim: SimulationTimeline,
-  ledger?: DamageLedger
+  ledger?: DamageLedger,
+  locale: Locale = DEFAULT_LOCALE
 ): CommandCausalIndex {
   const hitsByEventId = new Map<string, DamageHitRecord[]>();
   if (ledger) {
@@ -314,7 +382,7 @@ export function buildCommandCausalIndex(
       commandId: cmd.id,
       actorId: cmd.actor,
       actionId: cmd.action_id,
-      actionName: resolveActionLabel(sim.dataset, cmd.actor, cmd.action_id),
+      actionName: resolveActionLabel(sim.dataset, cmd.actor, cmd.action_id, locale),
       castAbsF: ev.abs_f,
       castSubF: ev.sub_f,
       occurrenceIndex: occ,
@@ -521,10 +589,11 @@ export function getBoardActorActivitiesAt(
 export function buildLogRows(
   sim: SimulationTimeline,
   ledger?: DamageLedger,
-  causalIndex?: CommandCausalIndex
+  causalIndex?: CommandCausalIndex,
+  locale: Locale = DEFAULT_LOCALE
 ): LogRow[] {
   const rows: LogRow[] = [];
-  const resolvedCausal = causalIndex ?? buildCommandCausalIndex(sim, ledger);
+  const resolvedCausal = causalIndex ?? buildCommandCausalIndex(sim, ledger, locale);
   const hitsByEventId = new Map<string, DamageHitRecord[]>();
   if (ledger) {
     for (const hit of ledger.hits) {
@@ -540,6 +609,8 @@ export function buildLogRows(
       const isMove = cmd.action_id === 'move';
       const isCancel = cmd.purpose === 'cancel';
       const causal = resolvedCausal.byCommandId.get(cmd.id);
+      const resolvedMemo = resolveLocalizedText(cmd.memo, locale);
+      const resolvedPhase = resolveLocalizedText(cmd.phase, locale);
       rows.push({
         id: ev.id,
         abs_f: ev.abs_f,
@@ -547,12 +618,12 @@ export function buildLogRows(
         priority: ev.priority,
         kind: 'command',
         actorId: cmd.actor,
-        actorName: resolveActorName(sim.dataset, cmd.actor),
+        actorName: resolveActorName(sim.dataset, cmd.actor, locale),
         actionId: cmd.action_id,
-        actionLabel: resolveActionLabel(sim.dataset, cmd.actor, cmd.action_id),
-        targetLabel: formatTargetLabel(sim, cmd.target_pos, cmd.target_unit),
-        memo: cmd.memo,
-        phase: cmd.phase,
+        actionLabel: resolveActionLabel(sim.dataset, cmd.actor, cmd.action_id, locale),
+        targetLabel: formatTargetLabel(sim, cmd.target_pos, cmd.target_unit, locale),
+        memo: resolvedMemo || undefined,
+        phase: resolvedPhase || undefined,
         tier: cmd.tier,
         purpose: cmd.purpose,
         isMove,
@@ -570,6 +641,8 @@ export function buildLogRows(
 
     if (ev.kind === 'core_expose') {
       const enemy = sim.stage.enemies.find((e) => e.instance_id === ev.enemyId);
+      const enemyName = resolveLocalizedText(enemy?.name, locale, undefined, ev.enemyId);
+      const resolvedNote = resolveLocalizedText(ev.note, locale);
       rows.push({
         id: ev.id,
         abs_f: ev.abs_f,
@@ -577,20 +650,21 @@ export function buildLogRows(
         priority: ev.priority,
         kind: 'core_expose',
         actorId: ev.enemyId,
-        actorName: enemy?.name ?? ev.enemyId,
+        actorName: enemyName,
         actionId: 'core_expose',
-        actionLabel: `コア露出 (◆${ev.count})`,
-        targetLabel: enemy?.name ?? ev.enemyId,
-        memo: ev.note,
+        actionLabel: translate(locale, 'inspector.logCoreExpose', { count: ev.count }),
+        targetLabel: enemyName,
+        memo: resolvedNote || undefined,
         isMove: false,
         isCancel: false,
-        detailBadge: 'コア露出',
+        detailBadge: translate(locale, 'inspector.logCoreExposeBadge'),
       });
       continue;
     }
 
     if (ev.kind === 'core_break_start') {
       const enemy = sim.stage.enemies.find((e) => e.instance_id === ev.enemyId);
+      const enemyName = resolveLocalizedText(enemy?.name, locale, undefined, ev.enemyId);
       const causal = resolvedCausal.byCommandId.get(ev.sourceCommandId);
       rows.push({
         id: ev.id,
@@ -599,10 +673,12 @@ export function buildLogRows(
         priority: ev.priority,
         kind: 'core_break_start',
         actorId: ev.sourceActor,
-        actorName: resolveActorName(sim.dataset, ev.sourceActor),
+        actorName: resolveActorName(sim.dataset, ev.sourceActor, locale),
         actionId: 'core_break',
-        actionLabel: `コアブレイク (${(ev.breakDurationF / sim.fps).toFixed(1)}s)`,
-        targetLabel: enemy?.name ?? ev.enemyId,
+        actionLabel: translate(locale, 'inspector.logCoreBreak', {
+          sec: (ev.breakDurationF / sim.fps).toFixed(1),
+        }),
+        targetLabel: enemyName,
         isMove: false,
         isCancel: false,
         commandId: ev.sourceCommandId,
@@ -618,6 +694,7 @@ export function buildLogRows(
 
     if (ev.kind === 'core_break_end') {
       const enemy = sim.stage.enemies.find((e) => e.instance_id === ev.enemyId);
+      const enemyName = resolveLocalizedText(enemy?.name, locale, undefined, ev.enemyId);
       rows.push({
         id: ev.id,
         abs_f: ev.abs_f,
@@ -625,20 +702,20 @@ export function buildLogRows(
         priority: ev.priority,
         kind: 'core_break_end',
         actorId: ev.enemyId,
-        actorName: enemy?.name ?? ev.enemyId,
+        actorName: enemyName,
         actionId: 'core_break_end',
-        actionLabel: 'ブレイク終了',
-        targetLabel: enemy?.name ?? ev.enemyId,
+        actionLabel: translate(locale, 'inspector.logCoreBreakEnd'),
+        targetLabel: enemyName,
         isMove: false,
         isCancel: false,
-        detailBadge: '回復',
+        detailBadge: translate(locale, 'inspector.logCoreBreakEndBadge'),
       });
       continue;
     }
 
     if (ev.kind === 'effect_hit') {
       const eff = ev.effect;
-      const baseAction = resolveActionLabel(sim.dataset, ev.actor, ev.actionId);
+      const baseAction = resolveActionLabel(sim.dataset, ev.actor, ev.actionId, locale);
       let detail = '';
       let badge = '';
       let isDamageHit = false;
@@ -658,9 +735,8 @@ export function buildLogRows(
           if (eventHits.length > 1) {
             extraMemo = eventHits
               .map((h) => {
-                const ename =
-                  sim.stage.enemies.find((e) => e.instance_id === h.targetEnemyId)?.name ??
-                  h.targetEnemyId;
+                const enemyObj = sim.stage.enemies.find((e) => e.instance_id === h.targetEnemyId);
+                const ename = resolveLocalizedText(enemyObj?.name, locale, undefined, h.targetEnemyId);
                 return `${ename} ×${h.effectiveMultiplier.toFixed(2)}`;
               })
               .join(' / ');
@@ -668,29 +744,52 @@ export function buildLogRows(
         } else {
           targetEnemyId = ev.targetEnemyIds[0];
         }
-        detail = `${baseAction} 着弾 [seq${ev.seq} / 基礎×${eff.mult}]`;
+        detail = translate(locale, 'inspector.logHitDmg', {
+          action: baseAction,
+          seq: ev.seq,
+          mult: eff.mult,
+        });
         badge = 'DMG';
       } else if (eff.type === 'core') {
-        detail = `${baseAction} 破核 [seq${ev.seq} -${eff.value}]`;
+        detail = translate(locale, 'inspector.logHitCore', {
+          action: baseAction,
+          seq: ev.seq,
+          value: eff.value,
+        });
         badge = 'CORE';
       } else if (eff.type === 'mark') {
-        detail = `${baseAction} マーク付与 [${eff.tag}]`;
+        detail = translate(locale, 'inspector.logHitMark', {
+          action: baseAction,
+          tag: eff.tag,
+        });
         badge = 'MARK';
       } else if (eff.type === 'field') {
-        detail = `${baseAction} 力場展開 [${eff.label}]`;
+        detail = translate(locale, 'inspector.logHitField', {
+          action: baseAction,
+          label: resolveLocalizedText(eff.label, locale, undefined, eff.field_id),
+        });
         badge = 'FIELD';
       } else if (eff.type === 'buff') {
-        detail = `${baseAction} バフ [${eff.modifier.label}]`;
+        detail = translate(locale, 'inspector.logHitBuff', {
+          action: baseAction,
+          label: resolveLocalizedText(eff.modifier.label, locale, undefined, eff.modifier.id),
+        });
         badge = 'BUFF';
       } else if (eff.type === 'energy') {
-        detail = `${baseAction} エネルギー +${eff.amount}`;
+        detail = translate(locale, 'inspector.logHitEnergy', {
+          action: baseAction,
+          amount: eff.amount,
+        });
         badge = 'EN';
       } else {
         continue;
       }
 
       const targetEnemies = ev.targetEnemyIds
-        .map((id) => sim.stage.enemies.find((e) => e.instance_id === id)?.name ?? id)
+        .map((id) => {
+          const eObj = sim.stage.enemies.find((e) => e.instance_id === id);
+          return resolveLocalizedText(eObj?.name, locale, undefined, id);
+        })
         .join(', ');
       const causal = resolvedCausal.byCommandId.get(ev.commandId);
 
@@ -701,7 +800,7 @@ export function buildLogRows(
         priority: ev.priority,
         kind: 'hit',
         actorId: ev.actor,
-        actorName: resolveActorName(sim.dataset, ev.actor),
+        actorName: resolveActorName(sim.dataset, ev.actor, locale),
         actionId: ev.actionId,
         actionLabel: detail,
         targetLabel: targetEnemies || `(${ev.targetPos.x},${ev.targetPos.y})`,
@@ -749,7 +848,8 @@ export function filterLogRows(
 // 解像度モード 1（かんたんフロー）用の phase 別手順カードを構築する
 export function buildPhaseFlowGroups(
   sim: SimulationTimeline,
-  showAllMoves: boolean
+  showAllMoves: boolean,
+  locale: Locale = DEFAULT_LOCALE
 ): PhaseFlowGroup[] {
   const commandIndexById = new Map<string, { order: number; cmd: ChartCommand }>();
   const visibleCommands = sim.sortedCommands.filter(
@@ -763,25 +863,35 @@ export function buildPhaseFlowGroups(
   const groupMap = new Map<string, PhaseFlowCard[]>();
 
   visibleCommands.forEach((cmd, idx) => {
-    const phase = cmd.phase && cmd.phase.trim().length > 0 ? cmd.phase.trim() : '基本手順';
+    const resolvedPhase = resolveLocalizedText(cmd.phase, locale).trim();
+    const phase =
+      resolvedPhase.length > 0 ? resolvedPhase : translate(locale, 'inspector.logDefaultPhase');
     const convict = cmd.actor === 'chief' ? undefined : sim.dataset.convicts[cmd.actor];
     const dependencyLabels = cmd.depends_on.map((depId) => {
       const found = commandIndexById.get(depId);
       if (!found) {
         return depId;
       }
-      const depActor = resolveActorName(sim.dataset, found.cmd.actor);
-      const depAction = resolveActionLabel(sim.dataset, found.cmd.actor, found.cmd.action_id);
-      return `#${found.order} ${depActor}「${depAction}」`;
+      const depActor = resolveActorName(sim.dataset, found.cmd.actor, locale);
+      const depAction = resolveActionLabel(
+        sim.dataset,
+        found.cmd.actor,
+        found.cmd.action_id,
+        locale
+      );
+      return `#${found.order} ${translate(locale, 'format.actorAction', {
+        actor: depActor,
+        action: depAction,
+      })}`;
     });
 
     const card: PhaseFlowCard = {
       order: idx + 1,
       command: cmd,
-      actorName: resolveActorName(sim.dataset, cmd.actor),
+      actorName: resolveActorName(sim.dataset, cmd.actor, locale),
       tendency: convict?.tendency,
-      actionLabel: resolveActionLabel(sim.dataset, cmd.actor, cmd.action_id),
-      targetLabel: formatTargetLabel(sim, cmd.target_pos, cmd.target_unit),
+      actionLabel: resolveActionLabel(sim.dataset, cmd.actor, cmd.action_id, locale),
+      targetLabel: formatTargetLabel(sim, cmd.target_pos, cmd.target_unit, locale),
       dependencyLabels,
       isCancel: cmd.purpose === 'cancel',
     };
@@ -802,12 +912,14 @@ export function buildTimelineLanes(
   sim: SimulationTimeline,
   maxFrame: number,
   ledger?: DamageLedger,
-  causalIndex?: CommandCausalIndex
+  causalIndex?: CommandCausalIndex,
+  locale: Locale = DEFAULT_LOCALE
 ): TimelineLane[] {
   const lanes: TimelineLane[] = [];
-  const resolvedCausal = causalIndex ?? buildCommandCausalIndex(sim, ledger);
+  const resolvedCausal = causalIndex ?? buildCommandCausalIndex(sim, ledger, locale);
+  const remPrefix = translate(locale, 'header.clockRemPrefix');
   const fmtTipTime = (absF: number): string =>
-    `残 ${formatRemainingTime(absF, sim.timeLimitF, sim.fps)} / ${absF}F`;
+    `${remPrefix} ${formatRemainingTime(absF, sim.timeLimitF, sim.fps)} / ${absF}F`;
 
   const hitsByEventId = new Map<string, DamageHitRecord[]>();
   if (ledger) {
@@ -853,19 +965,25 @@ export function buildTimelineLanes(
       const shortLabel = `×${primaryEnemyMult.toFixed(1)}${singleCmdTag}`;
 
       const detailLines = frameHits.map((h) => {
-        const casterName = resolveActorName(sim.dataset, h.casterId);
-        const actionName = resolveActionLabel(sim.dataset, h.casterId, h.actionId);
-        const enemyName =
-          sim.stage.enemies.find((e) => e.instance_id === h.targetEnemyId)?.name ??
-          h.targetEnemyId;
+        const casterName = resolveActorName(sim.dataset, h.casterId, locale);
+        const actionName = resolveActionLabel(sim.dataset, h.casterId, h.actionId, locale);
+        const enemyObj = sim.stage.enemies.find((e) => e.instance_id === h.targetEnemyId);
+        const enemyName = resolveLocalizedText(enemyObj?.name, locale, undefined, h.targetEnemyId);
         const hitCausal = resolvedCausal.byCommandId.get(h.commandId);
         const instSuffix = hitCausal?.instanceLabel ? ` ${hitCausal.instanceLabel}` : '';
         const delayF = hitCausal ? h.absF - hitCausal.castAbsF : 0;
         const delayInfo =
           hitCausal && delayF > 0
-            ? `（${formatRemainingTime(hitCausal.castAbsF, sim.timeLimitF, sim.fps)}発 +${delayF}F）`
-            : '（即時着弾）';
-        return `• ${casterName}「${actionName}${instSuffix}」→ ${enemyName}  ×${h.effectiveMultiplier.toFixed(2)}${
+            ? translate(locale, 'timeline.laneDmgDelayed', {
+                time: formatRemainingTime(hitCausal.castAbsF, sim.timeLimitF, sim.fps),
+                delayF,
+              })
+            : translate(locale, 'timeline.laneDmgInstant');
+        const actorAction = translate(locale, 'format.actorAction', {
+          actor: casterName,
+          action: `${actionName}${instSuffix}`,
+        });
+        return `• ${actorAction} → ${enemyName}  ×${h.effectiveMultiplier.toFixed(2)}${
           h.isCoreBrokenAtHit ? ' [BREAK]' : ''
         } ${delayInfo}`;
       });
@@ -878,9 +996,9 @@ export function buildTimelineLanes(
         label,
         shortLabel,
         tooltip: [
-          `DMG 着弾サマリ — ${fmtTipTime(pt.abs_f)}`,
+          translate(locale, 'timeline.laneDmgSummaryTip', { time: fmtTipTime(pt.abs_f) }),
           ...detailLines,
-          'クリックで計算式タブへフォーカス',
+          translate(locale, 'timeline.laneClickFormula'),
         ].join('\n'),
         commandId: primary?.commandId,
         commandIds,
@@ -900,7 +1018,7 @@ export function buildTimelineLanes(
       id: 'lane_damage_summary',
       unitId: '__damage_summary__',
       kind: 'damage_summary',
-      label: 'ダメージ発生 (DMG)',
+      label: translate(locale, 'timeline.laneDmgSummary'),
       sublabel: `${ledger.damageFrames.length}F / ${ledger.hits.length} Hit`,
       accentColor: '#fb7185',
       bands: [],
@@ -910,6 +1028,7 @@ export function buildTimelineLanes(
 
   // 1. 敵レーン（コア露出帯・ブレイク帯・出現／索敵ピン）
   for (const enemy of sim.stage.enemies) {
+    const enemyName = resolveLocalizedText(enemy.name, locale, undefined, enemy.instance_id);
     const bands: TimelineBand[] = [];
     const pins: TimelinePin[] = [];
 
@@ -918,8 +1037,11 @@ export function buildTimelineLanes(
       abs_f: enemy.spawn.appear_f,
       sub_f: 0,
       kind: 'appear',
-      label: '出現',
-      tooltip: [`${enemy.name} — 出現`, `時刻: ${fmtTipTime(enemy.spawn.appear_f)}`].join('\n'),
+      label: translate(locale, 'timeline.laneAppear'),
+      tooltip: [
+        translate(locale, 'timeline.laneAppearTip', { name: enemyName }),
+        translate(locale, 'timeline.laneTimeLine', { time: fmtTipTime(enemy.spawn.appear_f) }),
+      ].join('\n'),
       sourceUnitId: enemy.instance_id,
     });
     if (enemy.spawn.targetable_f !== enemy.spawn.appear_f) {
@@ -928,8 +1050,11 @@ export function buildTimelineLanes(
         abs_f: enemy.spawn.targetable_f,
         sub_f: 0,
         kind: 'targetable',
-        label: '索敵可',
-        tooltip: [`${enemy.name} — 索敵解禁`, `時刻: ${fmtTipTime(enemy.spawn.targetable_f)}`].join('\n'),
+        label: translate(locale, 'timeline.laneTargetable'),
+        tooltip: [
+          translate(locale, 'timeline.laneTargetableTip', { name: enemyName }),
+          translate(locale, 'timeline.laneTimeLine', { time: fmtTipTime(enemy.spawn.targetable_f) }),
+        ].join('\n'),
         sourceUnitId: enemy.instance_id,
       });
     }
@@ -950,11 +1075,17 @@ export function buildTimelineLanes(
             kind: 'core_expose',
             startF: currentExposeStart,
             endF: ev.abs_f,
-            label: `露出 ◆${currentExposeCount}`,
+            label: translate(locale, 'timeline.laneExposeLabel', { count: currentExposeCount }),
             tooltip: [
-              `${enemy.name} — コア露出 ◆${currentExposeCount}`,
-              `期間: ${fmtTipTime(currentExposeStart)} 〜 ${fmtTipTime(ev.abs_f)}`,
-              `持続: ${ev.abs_f - currentExposeStart}F`,
+              translate(locale, 'timeline.laneExposeTip', {
+                name: enemyName,
+                count: currentExposeCount,
+              }),
+              translate(locale, 'timeline.lanePeriod', {
+                start: fmtTipTime(currentExposeStart),
+                end: fmtTipTime(ev.abs_f),
+              }),
+              translate(locale, 'timeline.laneDuration', { frames: ev.abs_f - currentExposeStart }),
             ].join('\n'),
             sourceUnitId: enemy.instance_id,
           });
@@ -970,9 +1101,12 @@ export function buildTimelineLanes(
             endF: ev.abs_f,
             label: 'BREAK ×1.5',
             tooltip: [
-              `${enemy.name} — コアブレイク (×1.5)`,
-              `期間: ${fmtTipTime(currentBreakStart)} 〜 ${fmtTipTime(ev.abs_f)}`,
-              `持続: ${ev.abs_f - currentBreakStart}F`,
+              translate(locale, 'timeline.laneBreakTip', { name: enemyName }),
+              translate(locale, 'timeline.lanePeriod', {
+                start: fmtTipTime(currentBreakStart),
+                end: fmtTipTime(ev.abs_f),
+              }),
+              translate(locale, 'timeline.laneDuration', { frames: ev.abs_f - currentBreakStart }),
             ].join('\n'),
             sourceUnitId: enemy.instance_id,
           });
@@ -987,10 +1121,13 @@ export function buildTimelineLanes(
         kind: 'core_expose',
         startF: currentExposeStart,
         endF: maxFrame,
-        label: `露出 ◆${currentExposeCount}`,
+        label: translate(locale, 'timeline.laneExposeLabel', { count: currentExposeCount }),
         tooltip: [
-          `${enemy.name} — コア露出 ◆${currentExposeCount}`,
-          `開始: ${fmtTipTime(currentExposeStart)}〜（終端まで）`,
+          translate(locale, 'timeline.laneExposeTip', {
+            name: enemyName,
+            count: currentExposeCount,
+          }),
+          translate(locale, 'timeline.laneStartToEnd', { start: fmtTipTime(currentExposeStart) }),
         ].join('\n'),
         sourceUnitId: enemy.instance_id,
       });
@@ -1003,8 +1140,8 @@ export function buildTimelineLanes(
         endF: maxFrame,
         label: 'BREAK ×1.5',
         tooltip: [
-          `${enemy.name} — コアブレイク (×1.5)`,
-          `開始: ${fmtTipTime(currentBreakStart)}〜（終端まで）`,
+          translate(locale, 'timeline.laneBreakTip', { name: enemyName }),
+          translate(locale, 'timeline.laneStartToEnd', { start: fmtTipTime(currentBreakStart) }),
         ].join('\n'),
         sourceUnitId: enemy.instance_id,
       });
@@ -1014,7 +1151,7 @@ export function buildTimelineLanes(
       id: `lane_enemy_${enemy.instance_id}`,
       unitId: enemy.instance_id,
       kind: 'enemy',
-      label: enemy.name,
+      label: enemyName,
       sublabel: enemy.classification === 'boss' ? `BOSS ${enemy.size}` : enemy.size,
       accentColor: enemy.classification === 'boss' ? '#f43f5e' : '#fb923c',
       bands,
@@ -1029,15 +1166,16 @@ export function buildTimelineLanes(
   );
   if (sim.stage.chief_enabled || chiefCmds.length > 0) {
     const chiefPins: TimelinePin[] = chiefCmds.map((ev) => {
-      const lbl = resolveActionLabel(sim.dataset, 'chief', ev.command.action_id);
+      const lbl = resolveActionLabel(sim.dataset, 'chief', ev.command.action_id, locale);
       const causal = resolvedCausal.byCommandId.get(ev.command.id);
       const instSuffix = causal?.instanceLabel ? ` ${causal.instanceLabel}` : '';
       const tipLines = [
-        `局長権能「${lbl}${instSuffix}」`,
-        `発動時刻: ${fmtTipTime(ev.abs_f)}`,
+        translate(locale, 'timeline.laneChiefTip', { action: `${lbl}${instSuffix}` }),
+        translate(locale, 'timeline.laneCastTime', { time: fmtTipTime(ev.abs_f) }),
       ];
-      if (ev.command.memo) {
-        tipLines.push(`メモ: ${ev.command.memo}`);
+      const resolvedMemo = resolveLocalizedText(ev.command.memo, locale);
+      if (resolvedMemo) {
+        tipLines.push(translate(locale, 'timeline.laneMemo', { memo: resolvedMemo }));
       }
       return {
         id: ev.id,
@@ -1059,8 +1197,8 @@ export function buildTimelineLanes(
       id: 'lane_chief',
       unitId: 'chief',
       kind: 'chief',
-      label: '局長',
-      sublabel: '権能',
+      label: translate(locale, 'actor.chief'),
+      sublabel: translate(locale, 'timeline.laneChiefSub'),
       accentColor: '#eab308',
       bands: [],
       pins: chiefPins,
@@ -1070,6 +1208,7 @@ export function buildTimelineLanes(
   // 3. 味方レーン（入力ロック帯・効果保証帯・力場帯・バフ帯・コマンド／着弾ピン）
   for (const entry of sim.roster.entries) {
     const convict = sim.dataset.convicts[entry.convict_id];
+    const convictName = resolveLocalizedText(convict?.name, locale, undefined, entry.convict_id);
     const bands: TimelineBand[] = [];
     const pins: TimelinePin[] = [];
 
@@ -1079,7 +1218,7 @@ export function buildTimelineLanes(
     for (const ev of sim.events) {
       if (ev.kind === 'command_input' && ev.command.actor === entry.convict_id) {
         const cmd = ev.command;
-        const actionLabel = resolveActionLabel(sim.dataset, cmd.actor, cmd.action_id);
+        const actionLabel = resolveActionLabel(sim.dataset, cmd.actor, cmd.action_id, locale);
 
         if (
           openCancelGuard &&
@@ -1089,7 +1228,9 @@ export function buildTimelineLanes(
           ev.abs_f < openCancelGuard.endF
         ) {
           openCancelGuard.endF = ev.abs_f;
-          openCancelGuard.tooltip += `\n状態: ${fmtTipTime(ev.abs_f)} で正規キャンセル`;
+          openCancelGuard.tooltip += `\n${translate(locale, 'timeline.laneNormalCancel', {
+            time: fmtTipTime(ev.abs_f),
+          })}`;
           openCancelGuard = null;
         }
 
@@ -1099,10 +1240,16 @@ export function buildTimelineLanes(
             kind: 'input_lock',
             startF: ev.abs_f,
             endF: ev.abs_f + ev.inputLockF,
-            label: `ロック ${ev.inputLockF}F`,
+            label: translate(locale, 'timeline.laneLockLabel', { frames: ev.inputLockF }),
             tooltip: [
-              `${actionLabel} — 入力ロック (${ev.inputLockF}F)`,
-              `期間: ${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(ev.abs_f + ev.inputLockF)}`,
+              translate(locale, 'timeline.laneLockTip', {
+                action: actionLabel,
+                frames: ev.inputLockF,
+              }),
+              translate(locale, 'timeline.lanePeriod', {
+                start: fmtTipTime(ev.abs_f),
+                end: fmtTipTime(ev.abs_f + ev.inputLockF),
+              }),
             ].join('\n'),
             sourceUnitId: entry.convict_id,
           });
@@ -1113,10 +1260,16 @@ export function buildTimelineLanes(
             kind: 'cancel_guard',
             startF: ev.abs_f,
             endF: ev.abs_f + ev.cancelGuardF,
-            label: `保証 ${ev.cancelGuardF}F`,
+            label: translate(locale, 'timeline.laneGuardLabel', { frames: ev.cancelGuardF }),
             tooltip: [
-              `${actionLabel} — 効果保証 (${ev.cancelGuardF}F)`,
-              `期間: ${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(ev.abs_f + ev.cancelGuardF)}`,
+              translate(locale, 'timeline.laneGuardTip', {
+                action: actionLabel,
+                frames: ev.cancelGuardF,
+              }),
+              translate(locale, 'timeline.lanePeriod', {
+                start: fmtTipTime(ev.abs_f),
+                end: fmtTipTime(ev.abs_f + ev.cancelGuardF),
+              }),
             ].join('\n'),
             sourceUnitId: entry.convict_id,
           };
@@ -1129,8 +1282,11 @@ export function buildTimelineLanes(
         const instSuffix = causal?.instanceLabel ? ` ${causal.instanceLabel}` : '';
         const compactAction = makeCompactActionName(actionLabel);
         const cmdTipLines: string[] = [
-          `${convict?.name ?? entry.convict_id}「${actionLabel}${instSuffix}」`,
-          `発動時刻: ${fmtTipTime(ev.abs_f)}`,
+          translate(locale, 'format.actorAction', {
+            actor: convictName,
+            action: `${actionLabel}${instSuffix}`,
+          }),
+          translate(locale, 'timeline.laneCastTime', { time: fmtTipTime(ev.abs_f) }),
         ];
         if (causal && causal.hasDelayedHit) {
           const delayedHits = causal.hits.filter((h) => h.delayF > 0);
@@ -1140,11 +1296,19 @@ export function buildTimelineLanes(
                 ? ` / ×${h.representativeMultiplier.toFixed(2)}`
                 : '';
             const seqStr = delayedHits.length > 1 ? `seq${h.seq} ` : '';
-            cmdTipLines.push(`着弾 (${seqStr}+${h.delayF}F): ${fmtTipTime(h.hitAbsF)}${multStr}`);
+            cmdTipLines.push(
+              translate(locale, 'timeline.laneHitLine', {
+                seq: seqStr,
+                delayF: h.delayF,
+                time: fmtTipTime(h.hitAbsF),
+                mult: multStr,
+              })
+            );
           }
         }
-        if (cmd.memo) {
-          cmdTipLines.push(`メモ: ${cmd.memo}`);
+        const resolvedMemo = resolveLocalizedText(cmd.memo, locale);
+        if (resolvedMemo) {
+          cmdTipLines.push(translate(locale, 'timeline.laneMemo', { memo: resolvedMemo }));
         }
 
         pins.push({
@@ -1169,7 +1333,7 @@ export function buildTimelineLanes(
         });
       } else if (ev.kind === 'effect_hit' && ev.actor === entry.convict_id) {
         const eff = ev.effect;
-        const actionLabel = resolveActionLabel(sim.dataset, ev.actor, ev.actionId);
+        const actionLabel = resolveActionLabel(sim.dataset, ev.actor, ev.actionId, locale);
         const causal = resolvedCausal.byCommandId.get(ev.commandId);
         const instLabel = causal?.instanceLabel ?? '';
         const instSuffix = instLabel ? ` ${instLabel}` : '';
@@ -1180,22 +1344,40 @@ export function buildTimelineLanes(
           const eventHits = hitsByEventId.get(ev.id) ?? [];
           const primary = pickPrimaryHit(sim, eventHits);
           const effMult = primary?.effectiveMultiplier;
-          const multText = effMult !== undefined ? `×${effMult.toFixed(2)}` : `基礎×${eff.mult}`;
+          const multText =
+            effMult !== undefined
+              ? `×${effMult.toFixed(2)}`
+              : translate(locale, 'timeline.laneBaseMult', { mult: eff.mult });
           const shortBase = effMult !== undefined ? `×${effMult.toFixed(1)}` : `s${ev.seq}`;
           const fullTag = [instLabel, isMultiHit ? `seq${ev.seq}` : ''].filter(Boolean).join(' ');
           const shortTag = [instLabel, isMultiHit ? `s${ev.seq}` : ''].filter(Boolean).join(' ');
           const targetNames = ev.targetEnemyIds
-            .map((id) => sim.stage.enemies.find((e) => e.instance_id === id)?.name ?? id)
+            .map((id) => {
+              const eObj = sim.stage.enemies.find((e) => e.instance_id === id);
+              return resolveLocalizedText(eObj?.name, locale, undefined, id);
+            })
             .join(', ');
           const dmgTipLines: string[] = [
-            `${convict?.name ?? entry.convict_id}「${actionLabel}${instSuffix}」ダメージ着弾 (seq${ev.seq})`,
-            `着弾時刻: ${fmtTipTime(ev.abs_f)}`,
-            `実効倍率: ${multText}${targetNames ? ` → ${targetNames}` : ''}`,
+            translate(locale, 'timeline.laneDmgHitTip', {
+              actor: convictName,
+              action: `${actionLabel}${instSuffix}`,
+              seq: ev.seq,
+            }),
+            translate(locale, 'timeline.laneHitTime', { time: fmtTipTime(ev.abs_f) }),
+            translate(locale, 'timeline.laneEffMult', {
+              mult: multText,
+              targets: targetNames ? ` → ${targetNames}` : '',
+            }),
           ];
           if (causal && delayF > 0) {
-            dmgTipLines.push(`発動元: ${fmtTipTime(causal.castAbsF)} (+${delayF}F)`);
+            dmgTipLines.push(
+              translate(locale, 'timeline.laneOrigin', {
+                time: fmtTipTime(causal.castAbsF),
+                delayF,
+              })
+            );
           }
-          dmgTipLines.push('クリックで計算式タブへフォーカス');
+          dmgTipLines.push(translate(locale, 'timeline.laneClickFormula'));
 
           pins.push({
             id: ev.id,
@@ -1217,18 +1399,30 @@ export function buildTimelineLanes(
           });
         } else if (eff.type === 'core') {
           const coreTipLines: string[] = [
-            `${convict?.name ?? entry.convict_id}「${actionLabel}${instSuffix}」破核 (-${eff.value})`,
-            `着弾時刻: ${fmtTipTime(ev.abs_f)}`,
+            translate(locale, 'timeline.laneCoreHitTip', {
+              actor: convictName,
+              action: `${actionLabel}${instSuffix}`,
+              value: eff.value,
+            }),
+            translate(locale, 'timeline.laneHitTime', { time: fmtTipTime(ev.abs_f) }),
           ];
           if (causal && delayF > 0) {
-            coreTipLines.push(`発動元: ${fmtTipTime(causal.castAbsF)} (+${delayF}F)`);
+            coreTipLines.push(
+              translate(locale, 'timeline.laneOrigin', {
+                time: fmtTipTime(causal.castAbsF),
+                delayF,
+              })
+            );
           }
           pins.push({
             id: ev.id,
             abs_f: ev.abs_f,
             sub_f: ev.sub_f,
             kind: 'hit_core',
-            label: instSuffix ? `破核-${eff.value}${instSuffix}` : `破核-${eff.value}`,
+            label: translate(locale, 'timeline.laneCoreLabel', {
+              value: eff.value,
+              inst: instSuffix,
+            }),
             shortLabel: `-${eff.value}`,
             tooltip: coreTipLines.join('\n'),
             commandId: ev.commandId,
@@ -1241,48 +1435,60 @@ export function buildTimelineLanes(
           });
         } else if (eff.type === 'field') {
           const endF = eff.duration_f < 9999 ? Math.min(maxFrame, ev.abs_f + eff.duration_f) : maxFrame;
+          const fieldLbl = resolveLocalizedText(eff.label, locale, undefined, eff.field_id);
           bands.push({
             id: `field_${ev.id}`,
             kind: 'field',
             startF: ev.abs_f,
             endF,
-            label: eff.label,
+            label: fieldLbl,
             tooltip: [
-              `力場「${eff.label}」`,
-              `期間: ${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(endF)}`,
-              `持続: ${endF - ev.abs_f}F`,
+              translate(locale, 'timeline.laneFieldTip', { label: fieldLbl }),
+              translate(locale, 'timeline.lanePeriod', {
+                start: fmtTipTime(ev.abs_f),
+                end: fmtTipTime(endF),
+              }),
+              translate(locale, 'timeline.laneDuration', { frames: endF - ev.abs_f }),
             ].join('\n'),
             sourceUnitId: entry.convict_id,
           });
         } else if (eff.type === 'buff') {
           const dur = eff.modifier.duration_f;
           const endF = dur !== undefined && dur < 9999 ? Math.min(maxFrame, ev.abs_f + dur) : maxFrame;
+          const modLbl = resolveLocalizedText(eff.modifier.label, locale, undefined, eff.modifier.id);
           bands.push({
             id: `buff_${ev.id}`,
             kind: 'buff',
             startF: ev.abs_f,
             endF,
-            label: eff.modifier.label,
+            label: modLbl,
             tooltip: [
-              `バフ「${eff.modifier.label}」`,
-              `期間: ${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(endF)}`,
-              `持続: ${endF - ev.abs_f}F`,
+              translate(locale, 'timeline.laneBuffTip', { label: modLbl }),
+              translate(locale, 'timeline.lanePeriod', {
+                start: fmtTipTime(ev.abs_f),
+                end: fmtTipTime(endF),
+              }),
+              translate(locale, 'timeline.laneDuration', { frames: endF - ev.abs_f }),
             ].join('\n'),
             sourceUnitId: entry.convict_id,
           });
         }
       } else if (ev.kind === 'buff_apply' && ev.sourceUnitId === entry.convict_id) {
         const endF = ev.expiresAtF !== null ? Math.min(maxFrame, ev.expiresAtF) : maxFrame;
+        const modLbl = resolveLocalizedText(ev.modifier.label, locale, undefined, ev.modifier.id);
         bands.push({
           id: `cb_buff_${ev.id}`,
           kind: 'buff',
           startF: ev.abs_f,
           endF,
-          label: ev.modifier.label,
+          label: modLbl,
           tooltip: [
-            `バフ「${ev.modifier.label}」`,
-            `期間: ${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(endF)}`,
-            `持続: ${endF - ev.abs_f}F`,
+            translate(locale, 'timeline.laneBuffTip', { label: modLbl }),
+            translate(locale, 'timeline.lanePeriod', {
+              start: fmtTipTime(ev.abs_f),
+              end: fmtTipTime(endF),
+            }),
+            translate(locale, 'timeline.laneDuration', { frames: endF - ev.abs_f }),
           ].join('\n'),
           sourceUnitId: entry.convict_id,
         });
@@ -1293,8 +1499,11 @@ export function buildTimelineLanes(
       id: `lane_ally_${entry.convict_id}`,
       unitId: entry.convict_id,
       kind: 'ally',
-      label: convict?.name ?? entry.convict_id,
-      sublabel: `${entry.shackle}枷 / 専${entry.ecb_level}`,
+      label: convictName,
+      sublabel: translate(locale, 'timeline.laneAllySub', {
+        shackle: entry.shackle,
+        ecb: entry.ecb_level,
+      }),
       accentColor: getTendencyColor(convict?.tendency),
       bands,
       pins,
@@ -1610,23 +1819,26 @@ export function layoutBoardPopups(
 // ドロップダウンで手動試算可能なダメージ持ちアクション一覧を抽出する
 export function getAvailableDamageActions(
   dataset: GameDataset,
-  roster: RosterFile
+  roster: RosterFile,
+  locale: Locale = DEFAULT_LOCALE
 ): DamageActionOption[] {
   const options: DamageActionOption[] = [];
   for (const entry of roster.entries) {
     const convict = dataset.convicts[entry.convict_id];
     if (!convict) continue;
+    const convictName = resolveLocalizedText(convict.name, locale, undefined, convict.id);
     for (const action of convict.actions) {
       const hasDmg = action.events.some((step) =>
         step.effects.some((eff) => eff.type === 'dmg')
       );
       if (hasDmg) {
+        const actionName = resolveLocalizedText(action.name, locale, undefined, action.id);
         options.push({
           casterId: convict.id,
-          casterName: convict.name,
+          casterName: convictName,
           actionId: action.id,
-          actionName: action.name,
-          label: `${convict.name} — ${action.name}`,
+          actionName,
+          label: `${convictName} — ${actionName}`,
         });
       }
     }
@@ -1684,19 +1896,20 @@ export function resolveAutoFormulaTarget(
 // 計算式評価に用いる maxPriority を解決する（着弾フレームでの pri 20 観測と F終了時切替を両立）
 export function resolveBreakdownMaxPriority(
   mode: EvalMomentMode,
-  hasActiveDmgHit: boolean
+  hasActiveDmgHit: boolean,
+  locale: Locale = DEFAULT_LOCALE
 ): { maxPriority: number | undefined; label: string } {
   if (mode === 'hit_pri20') {
-    return { maxPriority: 20, label: '着弾時点 (pri≤20)' };
+    return { maxPriority: 20, label: translate(locale, 'formula.evalLabelHit') };
   }
   if (mode === 'frame_end') {
-    return { maxPriority: undefined, label: 'F終了時 (全pri反映)' };
+    return { maxPriority: undefined, label: translate(locale, 'formula.evalLabelEnd') };
   }
   // auto: ダメージ着弾フレームでは pri 20（破核・マーク付与前）を自動適用し、非着弾フレームは F終了時を参照
   if (hasActiveDmgHit) {
-    return { maxPriority: 20, label: '自動: 着弾時点 (pri≤20)' };
+    return { maxPriority: 20, label: translate(locale, 'formula.evalLabelAutoHit') };
   }
-  return { maxPriority: undefined, label: '自動: F終了時 (全pri反映)' };
+  return { maxPriority: undefined, label: translate(locale, 'formula.evalLabelAutoEnd') };
 }
 
 export function formatPctSigned(rawValue: number): string {
@@ -1871,8 +2084,10 @@ export function computeTooltipPosition(input: TooltipPositionInput): TooltipPosi
 }
 
 // 計算式タブ内「依存因果ミニタイムライン」SVG の座標・目盛り・レーン配置を決定論的に算出する純粋関数。
-// 左列（アクター名＋種別）・中央プロット領域（発動→成立→着弾合流アーク）・右列（寄与乗区サマリバッジ）を
-// 3カラム構造で分離することで、近接フレーム（例: 92F/94F/96F）でも文字・ノード・アークの重なりを防ぐ。
+// 1) 左列（アクター名＋種別）・中央プロット領域・右列（寄与乗区サマリバッジ）を3カラム構造で分離。
+// 2) 上部「★着弾」ピル行 (hitFlagRect: y=3..21) とルーラー目盛りテキスト行 (tickLabelTopY=26..37) を
+//    縦レーン分離することで、目盛り時刻と着弾ピルの水平近接時でも1pxの重なりも起こらない構造とする。
+// 3) 複数ニアミス行の下端ノードラベル (+2F / pri40) が見切れない十分なレーン間隔と下部余白を確保する。
 export function computeCausalMiniTimelineLayout(
   input: CausalMiniTimelineLayoutInput
 ): CausalMiniTimelineLayout {
@@ -1880,9 +2095,9 @@ export function computeCausalMiniTimelineLayout(
     input.uiScale !== undefined && Number.isFinite(input.uiScale) && input.uiScale > 0
       ? input.uiScale
       : DEFAULT_UI_SCALE;
-  const svgWidth = Math.max(460, Math.round(input.svgWidth ?? 640));
-  const leftLabelWidth = Math.round(112 * Math.min(1.12, Math.sqrt(safeScale)));
-  const rightBadgeWidth = Math.round(154 * Math.min(1.12, Math.sqrt(safeScale)));
+  const svgWidth = Math.max(460, Math.round(input.svgWidth ?? 660));
+  const leftLabelWidth = Math.round(120 * Math.min(1.12, Math.sqrt(safeScale)));
+  const rightBadgeWidth = Math.round(160 * Math.min(1.12, Math.sqrt(safeScale)));
   const plotStartX = leftLabelWidth + 14;
   const rightBadgeX = svgWidth - rightBadgeWidth - 6;
   const plotEndX = Math.max(plotStartX + 140, rightBadgeX - 14);
@@ -1918,9 +2133,26 @@ export function computeCausalMiniTimelineLayout(
     ticks.push(startF, endF);
   }
 
-  const rulerY = 26;
-  const laneHeight = 40;
-  const primaryLaneY = rulerY + 30;
+  const hitX = frameToX(input.hitAbsF);
+  // ★着弾ピル専用の上段レーン（y = 3..21）とルーラー目盛りテキスト段（y = 26..37）を厳密に縦分離
+  const hitFlagWidth = 84;
+  const hitFlagHeight = 18;
+  const hitFlagY = 3;
+  const minFlagX = plotStartX - 6;
+  const maxFlagX = Math.max(minFlagX, plotEndX + 6 - hitFlagWidth);
+  const hitFlagX = Number(Math.max(minFlagX, Math.min(maxFlagX, hitX - hitFlagWidth / 2)).toFixed(2));
+  const hitFlagRect: BoardRect = {
+    x: hitFlagX,
+    y: hitFlagY,
+    width: hitFlagWidth,
+    height: hitFlagHeight,
+  };
+
+  const tickLabelTopY = 26;
+  const tickLabelBottomY = 37;
+  const rulerY = 43;
+  const laneHeight = 44;
+  const primaryLaneY = rulerY + 28;
   const activeLaneYs: number[] = [];
   for (let i = 0; i < input.activeCount; i += 1) {
     activeLaneYs.push(primaryLaneY + (i + 1) * laneHeight);
@@ -1932,9 +2164,9 @@ export function computeCausalMiniTimelineLayout(
   let nearMissDividerY: number | null = null;
   const nearMissLaneYs: number[] = [];
   if (input.nearMissCount > 0) {
-    nearMissDividerY = lastActiveOrPrimaryY + Math.round(laneHeight * 0.62);
+    nearMissDividerY = lastActiveOrPrimaryY + 28;
     for (let j = 0; j < input.nearMissCount; j += 1) {
-      nearMissLaneYs.push(nearMissDividerY + 26 + j * laneHeight);
+      nearMissLaneYs.push(nearMissDividerY + 34 + j * laneHeight);
     }
   }
 
@@ -1942,9 +2174,8 @@ export function computeCausalMiniTimelineLayout(
     nearMissLaneYs.length > 0
       ? (nearMissLaneYs[nearMissLaneYs.length - 1] ?? lastActiveOrPrimaryY)
       : lastActiveOrPrimaryY;
-  const svgHeight = lastLaneY + 26;
+  const svgHeight = lastLaneY + 34;
 
-  const hitX = frameToX(input.hitAbsF);
   // 同F着弾直後（例: pri 20 着弾に対し同F pri 40 付与）は着弾基準線のすぐ右へオフセット表示
   const sameFrameOffsetPx = Math.max(20, Math.min(34, plotWidth * 0.085));
   const sameFrameNearMissX = Number(Math.min(plotEndX - 8, hitX + sameFrameOffsetPx).toFixed(2));
@@ -1958,6 +2189,9 @@ export function computeCausalMiniTimelineLayout(
     plotWidth,
     rightBadgeX,
     rightBadgeWidth,
+    hitFlagRect,
+    tickLabelTopY,
+    tickLabelBottomY,
     rulerY,
     primaryLaneY,
     laneHeight,
@@ -1972,9 +2206,13 @@ export function computeCausalMiniTimelineLayout(
 }
 
 // 依存因果ミニタイムラインの寄与乗区サマリバッジ用に長いモディファイア名を簡潔化する
-export function makeCompactCausalEntryLabel(entryLabel: string): string {
+export function makeCompactCausalEntryLabel(
+  entryLabel: string,
+  locale: Locale = DEFAULT_LOCALE
+): string {
   const normalized = entryLabel
     .replace(/^パッシブ(\d+)/, 'P$1')
+    .replace(/^Passive\s*(\d+)/i, 'P$1')
     .replace(/【([^】]+)】/g, ' $1 ')
     .replace(/（([^）]+)）/g, ' $1')
     .replace(/\(([^)]+)\)/g, ' $1')
@@ -1984,7 +2222,15 @@ export function makeCompactCausalEntryLabel(entryLabel: string): string {
   if (normalized.includes('交錯共鳴')) return 'P2共鳴';
   if (normalized.includes('幸福聖域')) return '1枷聖域';
   if (normalized.includes('被凍結') && normalized.startsWith('P2')) return '被凍結+25%';
-  if (normalized.includes('コアブレイク')) return 'ブレイク ×1.50';
-  if (normalized.length <= 10) return normalized;
-  return `${normalized.slice(0, 9)}…`;
+  if (normalized.includes('コアブレイク') || /core break/i.test(normalized)) {
+    return translate(locale, 'causal.badgeCoreBreakMult');
+  }
+  if (/Resonance/i.test(normalized)) return 'P2 Reson.';
+  if (/Sanctuary/i.test(normalized)) return 'S1 Sanct.';
+  if (/Freeze Vuln/i.test(normalized)) return 'P2 Frz+25%';
+
+  const isAscii = /^[\x20-\x7e]+$/.test(normalized);
+  const maxLen = isAscii ? 14 : 10;
+  if (normalized.length <= maxLen) return normalized;
+  return `${normalized.slice(0, maxLen - 1)}…`;
 }

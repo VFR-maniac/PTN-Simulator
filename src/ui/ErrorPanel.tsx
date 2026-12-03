@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { useEffect, useRef, useState } from 'react';
+import { useLocale } from '../i18n/LocaleContext.tsx';
 import { formatSafetyIssues, type SafetyValidationIssue } from '../safety/safety_guard.ts';
 
 export interface ErrorPanelProps {
@@ -18,6 +19,7 @@ export function ErrorPanel({
   onResetBundled,
   variant = 'banner',
 }: ErrorPanelProps) {
+  const { t } = useLocale();
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
 
@@ -52,20 +54,20 @@ export function ErrorPanel({
     <section role="alert" className={containerClass}>
       <div className="error-header">
         <h2 className="error-title">
-          {title}（{issues.length} 件）
+          {t('error.titleWithCount', { title, count: issues.length })}
         </h2>
         <div className="header-group">
           <button type="button" className="btn btn-sm btn-danger" onClick={() => void handleCopy()}>
-            {copied ? 'コピー済み' : 'エラー文をコピー'}
+            {copied ? t('error.copied') : t('error.copyBtn')}
           </button>
           {onResetBundled && (
             <button type="button" className="btn btn-sm" onClick={onResetBundled}>
-              初期データへ戻す
+              {t('error.resetBundled')}
             </button>
           )}
           {onDismiss && (
             <button type="button" className="btn btn-sm" onClick={onDismiss}>
-              閉じる
+              {t('error.close')}
             </button>
           )}
         </div>

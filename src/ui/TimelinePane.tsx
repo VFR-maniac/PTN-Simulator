@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LintDiagnostic, SimulationTimeline } from '../engine/index.ts';
+import { useLocale } from '../i18n/LocaleContext.tsx';
 import {
   clampFrame,
   formatShortTime,
@@ -110,6 +111,7 @@ export function TimelinePane({
   const activeEndFrame = useMemo(() => getRecommendedViewEndFrame(sim), [sim]);
 
   const tooltip = useTooltip();
+  const { locale, t } = useLocale();
   const [pxPerFrame, setPxPerFrame] = useState<number>(4.5);
 
   // チャート切替時はアクティブ領域がちょうど見やすく収まるズーム倍率へ自動調整（UI倍率切替では現在ズームを保持）
@@ -233,18 +235,18 @@ export function TimelinePane({
   const hasCausalFocus = activeCausalCommandIds.size > 0;
 
   return (
-    <section className="timeline-pane" aria-label="15fps タイムライン">
+    <section className="timeline-pane" aria-label={t('timeline.aria')}>
       <div className="timeline-toolbar">
         <div className="header-group">
           <span className="pane-title">
             {resolutionMode === 1
-              ? 'フロー概観タイムライン'
+              ? t('timeline.titleFlow')
               : resolutionMode === 2
-                ? 'バフ・ブレイク帯タイムライン'
-                : '15fps 詳細タイムライン'}
+                ? t('timeline.titleBuff')
+                : t('timeline.titleDetail')}
           </span>
           <span className="pane-subtitle">
-            ルーラードラッグでスクラブ / ホイールで拡大縮小 ({pxPerFrame.toFixed(1)}px/F)
+            {t('timeline.toolbarHint', { px: pxPerFrame.toFixed(1) })}
           </span>
         </div>
 
@@ -254,45 +256,45 @@ export function TimelinePane({
             className="btn btn-sm"
             onClick={() => adjustZoom(1 / 1.35)}
             {...tooltip.bind({
-              title: 'タイムラインを縮小',
-              lines: ['タイムライン上のホイール下スクロールでも縮小可能'],
+              title: t('timeline.zoomOutTipTitle'),
+              lines: [t('timeline.zoomOutTipLine')],
             })}
           >
-            − 縮小
+            {t('timeline.zoomOutBtn')}
           </button>
           <button
             type="button"
             className="btn btn-sm"
             onClick={() => adjustZoom(1.35)}
             {...tooltip.bind({
-              title: 'タイムラインを拡大',
-              lines: ['1F 単位の精密確認まで拡大可能（ホイール上スクロール対応）'],
+              title: t('timeline.zoomInTipTitle'),
+              lines: [t('timeline.zoomInTipLine')],
               accent: 'cyan',
             })}
           >
-            ＋ 拡大
+            {t('timeline.zoomInBtn')}
           </button>
           <button
             type="button"
             className="btn btn-sm"
             onClick={() => fitRange(activeEndFrame)}
             {...tooltip.bind({
-              title: 'アクティブ範囲にフィット',
-              lines: [`コマンド・着弾のある区間 (0F〜${activeEndFrame}F) を画面幅へ最適化`],
+              title: t('timeline.fitActiveTipTitle'),
+              lines: [t('timeline.fitActiveTipLine', { endF: activeEndFrame })],
             })}
           >
-            アクティブ域
+            {t('timeline.fitActiveBtn')}
           </button>
           <button
             type="button"
             className="btn btn-sm"
             onClick={() => fitRange(maxFrame)}
             {...tooltip.bind({
-              title: '制限時間全体を表示',
-              lines: [`全タイムライン (0F〜${maxFrame}F) を一望表示`],
+              title: t('timeline.fitAllTipTitle'),
+              lines: [t('timeline.fitAllTipLine', { maxF: maxFrame })],
             })}
           >
-            全体 ({maxFrame}F)
+            {t('timeline.fitAllBtn', { maxF: maxFrame })}
           </button>
         </div>
       </div>
@@ -308,7 +310,7 @@ export function TimelinePane({
           {/* 上部ルーラー（ドラッグスクラブ対応） */}
           <div className="timeline-ruler-row">
             <div className="timeline-lane-header-sticky">
-              <span className="tl-ruler-heading">トラック / 時刻軸</span>
+              <span className="tl-ruler-heading">{t('timeline.rulerHeading')}</span>
             </div>
             <div
               ref={rulerTrackRef}
@@ -319,21 +321,22 @@ export function TimelinePane({
               onPointerUp={handleRulerPointerUp}
               onPointerCancel={handleRulerPointerUp}
             >
-              {ticks.map((t) => (
+              {ticks.map((tItem) => (
                 <div
-                  key={t.f}
-                  className={`timeline-tick${t.isMajor ? '' : ' is-minor'}`}
-                  style={{ left: `${t.f * pxPerFrame}px` }}
+                  key={tItem.f}
+                  className={`timeline-tick${tItem.isMajor ? '' : ' is-minor'}`}
+                  style={{ left: `${tItem.f * pxPerFrame}px` }}
                 >
-                  {t.isMajor
+                  {tItem.isMajor
                     ? formatShortTime(
-                        t.f,
+                        tItem.f,
                         0,
                         sim.timeLimitF,
                         sim.fps,
                         resolutionMode === 1 && timeDisplayMode === 'frame'
                           ? 'remaining'
-                          : timeDisplayMode
+                          : timeDisplayMode,
+                        locale
                       )
                     : null}
                 </div>
@@ -347,7 +350,8 @@ export function TimelinePane({
                     d.sub_f,
                     sim.timeLimitF,
                     sim.fps,
-                    timeDisplayMode
+                    timeDisplayMode,
+                    locale
                   );
                   const lintAccent: TooltipAccent =
                     d.severity === 'error'
@@ -379,7 +383,11 @@ export function TimelinePane({
                         {
                           title: d.code,
                           badge: d.severity.toUpperCase(),
-                          lines: [`時刻: ${lintTime} (${d.abs_f}F)`, d.message, 'クリックで警告タブへ移動'],
+                          lines: [
+                            t('timeline.lintTipTime', { time: lintTime, absF: d.abs_f }),
+                            d.message,
+                            t('timeline.lintTipClick'),
+                          ],
                           accent: lintAccent,
                         },
                         { stopPropagation: true }
@@ -698,7 +706,7 @@ export function TimelinePane({
                           : pin.kind === 'cancel'
                             ? 'CANCEL'
                             : pin.kind === 'chief'
-                              ? '局長'
+                              ? t('timeline.pinBadgeChief')
                               : undefined;
 
                     return (

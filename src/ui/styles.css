@@ -91,7 +91,7 @@ input {
 }
 
 .app-shell.is-dragging::after {
-  content: 'YAML ファイルをドロップしてローカル読込（チャート / ステージ / 編成 / マスタ対応）';
+  content: attr(data-drop-hint);
   position: fixed;
   inset: 10px;
   z-index: 900;
@@ -1893,12 +1893,13 @@ input {
 .causal-mini-svg-wrap {
   width: 100%;
   overflow-x: auto;
+  padding-bottom: 4px;
 }
 
 .causal-mini-svg {
   display: block;
   width: 100%;
-  min-width: calc(460px * var(--ui-scale));
+  min-width: calc(440px * var(--ui-scale));
   height: auto;
   user-select: none;
 }

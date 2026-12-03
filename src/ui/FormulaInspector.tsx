@@ -8,7 +8,9 @@ import {
   type EnemyDamageSummary,
   type SimulationTimeline,
 } from '../engine/index.ts';
-import type { CombineRule, DamageBreakdown } from '../schema/index.ts';
+import { getCombineLabel, resolveMarkLabel } from '../i18n/index.ts';
+import { useLocale } from '../i18n/LocaleContext.tsx';
+import type { DamageBreakdown } from '../schema/index.ts';
 import { BreakdownCausalTimeline } from './BreakdownCausalTimeline.tsx';
 import { formatShortTime } from './playback.ts';
 import { useTooltip } from './TooltipLayer.tsx';
@@ -62,13 +64,6 @@ export interface FormulaInspectorProps {
   onHoverCommand: (commandId: string | null) => void;
 }
 
-const COMBINE_LABELS: Record<CombineRule, string> = {
-  sum: '加算 sum',
-  mul: '乗算 mul',
-  max: '最大 max',
-  replace: '置換 replace',
-};
-
 export function FormulaInspector({
   sim,
   evalSnapshot,
@@ -100,6 +95,7 @@ export function FormulaInspector({
   hoveredCommandId,
   onHoverCommand,
 }: FormulaInspectorProps) {
+  const { locale, t, resolveText } = useLocale();
   // 空バケットは初期折りたたみ、エントリ有りバケットは初期展開（ユーザー手動切替を保持）
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
   const [hoveredFormulaFocus, setHoveredFormulaFocus] = useState<FormulaHoverFocus | null>(null);
@@ -112,8 +108,9 @@ export function FormulaInspector({
       commandId: isManualAction ? undefined : activeCommandId,
       seq: isManualAction ? undefined : activeSeq,
       evalMaxPriority: evalSnapshot.maxPriority,
+      locale,
     });
-  }, [sim, breakdown, isManualAction, activeCommandId, activeSeq, evalSnapshot.maxPriority]);
+  }, [sim, breakdown, isManualAction, activeCommandId, activeSeq, evalSnapshot.maxPriority, locale]);
 
   const enemySnap = evalSnapshot.enemies[selectedEnemyId];
   const currentActionKey = `${activeCasterId}::${activeActionId}`;
@@ -150,17 +147,17 @@ export function FormulaInspector({
       <div className="formula-controls">
         <div className="formula-control-row">
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flex: '1 1 140px' }}>
-            <span className="pane-subtitle">対象敵</span>
+            <span className="pane-subtitle">{t('formula.targetEnemy')}</span>
             <select
               className="ui-select"
               style={{ flex: 1, maxWidth: 'none' }}
-              aria-label="計算対象敵"
+              aria-label={t('formula.targetEnemyAria')}
               value={selectedEnemyId}
               onChange={(e) => onSelectEnemy(e.target.value)}
             >
               {sim.stage.enemies.map((e) => (
                 <option key={e.instance_id} value={e.instance_id}>
-                  {e.name} ({e.instance_id})
+                  {resolveText(e.name, e.instance_id)} ({e.instance_id})
                 </option>
               ))}
             </select>
@@ -177,16 +174,16 @@ export function FormulaInspector({
                 }`}
               >
                 {enemySnap.coreState === 'broken'
-                  ? `BREAK 残${enemySnap.breakRemainingF}F`
+                  ? t('formula.coreBroken', { frames: enemySnap.breakRemainingF })
                   : enemySnap.coreState === 'exposed'
-                    ? `露出 ◆${enemySnap.currentCores}`
+                    ? t('formula.coreExposed', { cores: enemySnap.currentCores })
                     : enemySnap.hasCore
-                      ? '未露出'
-                      : 'コア無'}
+                      ? t('formula.coreHidden')
+                      : t('formula.coreNone')}
               </span>
               {Object.values(enemySnap.marks).map((mk) => (
                 <span key={mk.tag} className="badge badge-info">
-                  {mk.tag} ×{mk.stacks}
+                  {resolveMarkLabel(mk.tag, locale, sim.dataset.rules.mark_labels)} ×{mk.stacks}
                 </span>
               ))}
             </div>
@@ -195,11 +192,11 @@ export function FormulaInspector({
 
         <div className="formula-control-row">
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flex: '1 1 200px' }}>
-            <span className="pane-subtitle">試算技</span>
+            <span className="pane-subtitle">{t('formula.testAction')}</span>
             <select
               className="ui-select"
               style={{ flex: 1, maxWidth: 'none' }}
-              aria-label="試算アクション選択"
+              aria-label={t('formula.testActionAria')}
               value={currentActionKey}
               onChange={(e) => {
                 const [casterId, actionId] = e.target.value.split('::');
@@ -217,55 +214,52 @@ export function FormulaInspector({
           </label>
           {isManualAction ? (
             <button type="button" className="btn btn-sm btn-warn" onClick={onResetAutoAction}>
-              手動試算中（自動へ戻す）
+              {t('formula.manualResetBtn')}
             </button>
           ) : (
             <span className={`badge ${isAutoHit ? 'badge-success' : 'badge-muted'}`}>
-              {isAutoHit ? '着弾自動フォーカス' : '待機試算'}
+              {isAutoHit ? t('formula.autoFocusBadge') : t('formula.standbyBadge')}
             </span>
           )}
         </div>
 
         <div className="formula-control-row" style={{ justifyContent: 'space-between' }}>
-          <div className="segmented" role="group" aria-label="評価時点切替">
+          <div className="segmented" role="group" aria-label={t('formula.evalMomentAria')}>
             <button
               type="button"
               className={`segmented-btn${evalMomentMode === 'auto' ? ' active' : ''}`}
               onClick={() => onChangeEvalMomentMode('auto')}
               {...tooltip.bind({
-                title: '評価時点: 自動',
-                lines: [
-                  'ダメージ着弾フレームでは pri≤20（破核・マーク適用前）を参照',
-                  '非着弾フレームではフレーム終了時の全効果反映状態を参照',
-                ],
+                title: t('formula.evalAutoTipTitle'),
+                lines: [t('formula.evalAutoTipLine1'), t('formula.evalAutoTipLine2')],
                 accent: 'cyan',
               })}
             >
-              自動
+              {t('formula.evalAuto')}
             </button>
             <button
               type="button"
               className={`segmented-btn${evalMomentMode === 'hit_pri20' ? ' active' : ''}`}
               onClick={() => onChangeEvalMomentMode('hit_pri20')}
               {...tooltip.bind({
-                title: '評価時点: 着弾時点 (pri≤20)',
-                lines: ['常に pri≤20（ダメージ着弾瞬間・同F破核/マーク適用前）で試算'],
+                title: t('formula.evalHitTipTitle'),
+                lines: [t('formula.evalHitTipLine')],
                 accent: 'amber',
               })}
             >
-              着弾時点 (pri≤20)
+              {t('formula.evalHit')}
             </button>
             <button
               type="button"
               className={`segmented-btn${evalMomentMode === 'frame_end' ? ' active' : ''}`}
               onClick={() => onChangeEvalMomentMode('frame_end')}
               {...tooltip.bind({
-                title: '評価時点: F終了時 (全pri)',
-                lines: ['同フレームの破核・マーク・バフ適用完了後の状態で試算'],
+                title: t('formula.evalEndTipTitle'),
+                lines: [t('formula.evalEndTipLine')],
                 accent: 'emerald',
               })}
             >
-              F終了時 (全pri)
+              {t('formula.evalEnd')}
             </button>
           </div>
           <span className="pane-subtitle">{evalMomentLabel}</span>
@@ -274,31 +268,38 @@ export function FormulaInspector({
 
       {/* 選択敵の累積ダメージ集計パネル */}
       {enemyDamageSummary && (
-        <div className="cum-panel" aria-label="選択敵の累積ダメージ集計">
+        <div className="cum-panel" aria-label={t('formula.cumAria')}>
           <div className="cum-header">
             <div>
               <div className="pane-subtitle">
-                選択敵の累積ダメージ集計（{enemySnap?.name ?? selectedEnemyId}）
+                {t('formula.cumTitle', { enemy: enemySnap?.name ?? selectedEnemyId })}
               </div>
               <div className="cum-main-row">
                 <span className="cum-total-val">
-                  累積実効倍率: {enemyDamageSummary.totalEffectiveMultiplier.toFixed(2)}x
+                  {t('formula.cumTotalLabel', {
+                    mult: enemyDamageSummary.totalEffectiveMultiplier.toFixed(2),
+                  })}
                 </span>
                 <span className="badge badge-dmg">{enemyDamageSummary.hitCount} Hit</span>
                 {currentFrameHits.length > 0 && (
                   <span className="badge badge-dmg-mult">
-                    当F +{currentFrameDelta.toFixed(2)}x
+                    {t('formula.cumCurrentFrameDelta', { delta: currentFrameDelta.toFixed(2) })}
                   </span>
                 )}
               </div>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
               <span className={`badge ${hasResolvedEnemyStats ? 'badge-success' : 'badge-warning'}`}>
-                {hasResolvedEnemyStats ? '推定ダメージ対応' : '防御未解析（実効倍率合算）'}
+                {hasResolvedEnemyStats
+                  ? t('formula.cumModeEstimated')
+                  : t('formula.cumModeMultiplierOnly')}
               </span>
               {allEnemyHits.length > 0 && (
                 <span className="pane-subtitle">
-                  全譜面合計: {totalTimelineMult.toFixed(2)}x ({allEnemyHits.length} Hit)
+                  {t('formula.cumTimelineTotal', {
+                    mult: totalTimelineMult.toFixed(2),
+                    hits: allEnemyHits.length,
+                  })}
                 </span>
               )}
             </div>
@@ -306,11 +307,9 @@ export function FormulaInspector({
 
           {/* 味方別ダメージ寄与バー */}
           <div className="cum-section">
-            <div className="cum-section-title">味方別ダメージ寄与</div>
+            <div className="cum-section-title">{t('formula.contribTitle')}</div>
             {enemyDamageSummary.byCaster.length === 0 ? (
-              <div className="pane-subtitle">
-                現在フレームまでの着弾ダメージはまだありません（0.00x / 0 Hit）
-              </div>
+              <div className="pane-subtitle">{t('formula.contribEmpty')}</div>
             ) : (
               <div className="contrib-list">
                 {enemyDamageSummary.byCaster.map((c) => {
@@ -327,7 +326,7 @@ export function FormulaInspector({
                       <div className="contrib-meta">
                         <span className="header-group">
                           <span className="legend-dot" style={{ background: barColor }} />
-                          <strong>{resolveActorName(sim.dataset, c.casterId)}</strong>
+                          <strong>{resolveActorName(sim.dataset, c.casterId, locale)}</strong>
                           <span className="pane-subtitle">({c.hitCount} Hit)</span>
                         </span>
                         <span className="contrib-val">
@@ -353,13 +352,16 @@ export function FormulaInspector({
           {/* ダメージ発生履歴リスト（クリックで該当フレームへ即ジャンプ） */}
           <div className="cum-section">
             <div className="cum-section-title">
-              <span>ダメージ発生履歴（クリックで即ジャンプ）</span>
+              <span>{t('formula.historyTitle')}</span>
               <span className="pane-subtitle">
-                消化 {enemyDamageSummary.hitCount}/{allEnemyHits.length} Hit
+                {t('formula.historyProgress', {
+                  done: enemyDamageSummary.hitCount,
+                  total: allEnemyHits.length,
+                })}
               </span>
             </div>
             {hitHistoryRows.length === 0 ? (
-              <div className="pane-subtitle">この敵に対するダメージ着弾イベントはありません。</div>
+              <div className="pane-subtitle">{t('formula.historyEmpty')}</div>
             ) : (
               <div className="hit-history-list">
                 {hitHistoryRows.map(({ hit, cumulativeAfter, isCurrent, isFuture }) => {
@@ -371,7 +373,8 @@ export function FormulaInspector({
                     hit.subF,
                     sim.timeLimitF,
                     sim.fps,
-                    timeDisplayMode === 'frame' ? 'remaining' : timeDisplayMode
+                    timeDisplayMode === 'frame' ? 'remaining' : timeDisplayMode,
+                    locale
                   );
                   const causal = causalIndex.byCommandId.get(hit.commandId);
                   const delayF = causal ? hit.absF - causal.castAbsF : 0;
@@ -379,26 +382,37 @@ export function FormulaInspector({
                   const isCausalLinked =
                     hoveredCommandId !== null && hoveredCommandId === hit.commandId;
 
-                  const casterName = resolveActorName(sim.dataset, hit.casterId);
-                  const actionName = resolveActionLabel(sim.dataset, hit.casterId, hit.actionId);
+                  const casterName = resolveActorName(sim.dataset, hit.casterId, locale);
+                  const actionName = resolveActionLabel(
+                    sim.dataset,
+                    hit.casterId,
+                    hit.actionId,
+                    locale
+                  );
                   const hitRowTooltipLines = [
-                    `着弾時刻: ${timeStr} (${hit.absF}F)`,
-                    `倍率: +${hit.effectiveMultiplier.toFixed(2)}x → 累積 ${cumulativeAfter.toFixed(2)}x${
-                      hit.isCoreBrokenAtHit ? ' [BREAK]' : ''
-                    }`,
+                    t('formula.historyTipTime', { time: timeStr, absF: hit.absF }),
+                    t('formula.historyTipMult', {
+                      delta: hit.effectiveMultiplier.toFixed(2),
+                      cum: cumulativeAfter.toFixed(2),
+                      broken: hit.isCoreBrokenAtHit ? ' [BREAK]' : '',
+                    }),
                   ];
                   if (causal && delayF > 0) {
                     hitRowTooltipLines.push(
-                      `発動元: ${formatCompactCausalTime(
-                        causal.castAbsF,
-                        causal.castSubF,
-                        sim.timeLimitF,
-                        sim.fps,
-                        timeDisplayMode
-                      )} (${causal.castAbsF}F / +${delayF}F)`
+                      t('formula.historyTipOrigin', {
+                        time: formatCompactCausalTime(
+                          causal.castAbsF,
+                          causal.castSubF,
+                          sim.timeLimitF,
+                          sim.fps,
+                          timeDisplayMode
+                        ),
+                        castF: causal.castAbsF,
+                        delayF,
+                      })
                     );
                   }
-                  hitRowTooltipLines.push('クリックで着弾フレームへ移動');
+                  hitRowTooltipLines.push(t('formula.historyTipClick'));
 
                   return (
                     <div
@@ -427,9 +441,10 @@ export function FormulaInspector({
                         onHoverCommand(null);
                       }}
                       {...tooltip.bind({
-                        title: `${casterName}「${actionName}${
-                          causal?.instanceLabel ? ` ${causal.instanceLabel}` : ''
-                        }」${isMultiHit ? ` seq${hit.seq}` : ''}`,
+                        title: `${t('format.actorAction', {
+                          actor: casterName,
+                          action: `${actionName}${causal?.instanceLabel ? ` ${causal.instanceLabel}` : ''}`,
+                        })}${isMultiHit ? ` seq${hit.seq}` : ''}`,
                         lines: hitRowTooltipLines,
                         badge: 'DMG',
                         accent: 'dmg',
@@ -453,8 +468,10 @@ export function FormulaInspector({
                             className="badge badge-causal-idx"
                             {...tooltip.bind(
                               {
-                                title: `同一スキルの発動通し番号 (${causal.instanceLabel})`,
-                                lines: ['同一キャラ・同一アクションの時系列順カウント'],
+                                title: t('inspector.instNumTipTitle', {
+                                  inst: causal.instanceLabel,
+                                }),
+                                lines: [t('inspector.instNumTipLine')],
                                 accent: 'cyan',
                               },
                               { stopPropagation: true, includeFocus: false }
@@ -473,36 +490,45 @@ export function FormulaInspector({
                             }}
                             {...tooltip.bind(
                               {
-                                title: '発動元フレームへ直接ジャンプ',
+                                title: t('inspector.jumpCastTipTitle'),
                                 lines: [
-                                  `発動時刻: ${formatCompactCausalTime(
-                                    causal.castAbsF,
-                                    causal.castSubF,
-                                    sim.timeLimitF,
-                                    sim.fps,
-                                    timeDisplayMode
-                                  )} (${causal.castAbsF}F)`,
-                                  `着弾までの遅延: +${delayF}F`,
+                                  t('inspector.jumpCastTipTime', {
+                                    time: formatCompactCausalTime(
+                                      causal.castAbsF,
+                                      causal.castSubF,
+                                      sim.timeLimitF,
+                                      sim.fps,
+                                      timeDisplayMode
+                                    ),
+                                    castF: causal.castAbsF,
+                                  }),
+                                  t('inspector.jumpCastTipDelay', { delayF }),
                                 ],
                                 accent: 'cyan',
                               },
                               { stopPropagation: true }
                             )}
                           >
-                            {formatCompactCausalTime(
-                              causal.castAbsF,
-                              causal.castSubF,
-                              sim.timeLimitF,
-                              sim.fps,
-                              timeDisplayMode
-                            )}
-                            発 (+{delayF}F)
+                            {t('inspector.jumpCastChip', {
+                              time: formatCompactCausalTime(
+                                causal.castAbsF,
+                                causal.castSubF,
+                                sim.timeLimitF,
+                                sim.fps,
+                                timeDisplayMode
+                              ),
+                              delayF,
+                            })}
                           </button>
                         )}
                         {hit.isCoreBrokenAtHit && (
                           <span className="badge badge-info">BREAK</span>
                         )}
-                        {isFuture && <span className="badge badge-muted">予定</span>}
+                        {isFuture && (
+                          <span className="badge badge-muted">
+                            {t('formula.historyFutureBadge')}
+                          </span>
+                        )}
                       </span>
                       <span className="hit-hist-nums">
                         <strong className="hit-hist-delta">
@@ -521,14 +547,18 @@ export function FormulaInspector({
 
       {!breakdown ? (
         <div className="pane-subtitle" style={{ padding: '16px', textAlign: 'center' }}>
-          試算可能な対象敵またはダメージアクションがありません。
+          {t('formula.noBreakdown')}
         </div>
       ) : (
         <>
           {/* 総合倍率サマリ */}
           <div className="formula-summary">
             <div>
-              <div className="pane-subtitle">総合実効倍率（基礎 {formatMultiplier(breakdown.baseMultiplier)}）</div>
+              <div className="pane-subtitle">
+                {t('formula.summaryTotalLabel', {
+                  base: formatMultiplier(breakdown.baseMultiplier),
+                })}
+              </div>
               <div className="formula-total-val">
                 {formatMultiplier(breakdown.totalEffectiveMultiplier)}
               </div>
@@ -540,11 +570,11 @@ export function FormulaInspector({
                 }`}
               >
                 {breakdown.mode === 'estimated_damage'
-                  ? '推定ダメージモード'
-                  : '実効倍率モード (防御未解析)'}
+                  ? t('formula.summaryModeEstimated')
+                  : t('formula.summaryModeMultiplierOnly')}
               </span>
               <span className="pane-subtitle">
-                {resolveActorName(sim.dataset, breakdown.casterId)} / {breakdown.actionId}
+                {resolveActorName(sim.dataset, breakdown.casterId, locale)} / {breakdown.actionId}
               </span>
             </div>
           </div>
@@ -614,10 +644,15 @@ export function FormulaInspector({
                     <div className="header-group">
                       <span style={{ color: '#94a3b8', width: '0.9rem' }}>{isOpen ? '▾' : '▸'}</span>
                       <strong className="bucket-title">{bucket.label}</strong>
-                      <span className="badge badge-muted">{COMBINE_LABELS[bucket.combine]}</span>
+                      <span className="badge badge-muted">
+                        {getCombineLabel(bucket.combine, locale)}
+                      </span>
                       {bucket.entries.length > 0 && (
                         <span className="pane-subtitle">
-                          有効 {activeEntries.length}/{bucket.entries.length}
+                          {t('formula.bucketActiveCount', {
+                            active: activeEntries.length,
+                            total: bucket.entries.length,
+                          })}
                         </span>
                       )}
                     </div>
@@ -635,7 +670,7 @@ export function FormulaInspector({
                     <div className="bucket-entries">
                       {bucket.entries.length === 0 ? (
                         <div className="pane-subtitle" style={{ padding: '2px 4px' }}>
-                          該当モディファイアなし（等倍 ×1.00）
+                          {t('formula.bucketEmpty')}
                         </div>
                       ) : (
                         bucket.entries.map((entry, idx) => {
@@ -685,13 +720,15 @@ export function FormulaInspector({
                                       {
                                         title:
                                           entry.status === 'active'
-                                            ? '採用中モディファイア'
+                                            ? t('formula.entryTipTitleActive')
                                             : entry.status === 'discarded_by_max'
-                                              ? 'MAX 参照により不採用'
-                                              : '条件未達により未発動',
+                                              ? t('formula.entryTipTitleDiscarded')
+                                              : t('formula.entryTipTitleInactive'),
                                         lines: [
                                           `${entry.label} (${formatPctSigned(entry.rawValue)})`,
-                                          ...(entry.reason ? [`理由: ${entry.reason}`] : []),
+                                          ...(entry.reason
+                                            ? [t('formula.entryTipReason', { reason: entry.reason })]
+                                            : []),
                                         ],
                                         accent:
                                           entry.status === 'active'
@@ -704,16 +741,16 @@ export function FormulaInspector({
                                     )}
                                   >
                                     {entry.status === 'active'
-                                      ? '採用'
+                                      ? t('formula.entryStatusActive')
                                       : entry.status === 'discarded_by_max'
-                                        ? 'MAX不採用'
-                                        : '未発動'}
+                                        ? t('formula.entryStatusDiscarded')
+                                        : t('formula.entryStatusInactive')}
                                   </span>
                                   <span className="entry-label" style={{ fontWeight: 600 }}>
                                     {entry.label}
                                   </span>
                                   <span className="pane-subtitle">
-                                    [{resolveActorName(sim.dataset, entry.sourceUnitId)}]
+                                    [{resolveActorName(sim.dataset, entry.sourceUnitId, locale)}]
                                   </span>
                                 </div>
                                 <div className="header-group">
@@ -727,17 +764,23 @@ export function FormulaInspector({
                                         className="entry-dilution"
                                         {...tooltip.bind(
                                           {
-                                            title: `加算希釈後の実質伸び率 (+${entry.effectiveGainPct.toFixed(2)}%)`,
+                                            title: t('formula.dilutionTipTitle', {
+                                              pct: entry.effectiveGainPct.toFixed(2),
+                                            }),
                                             lines: [
-                                              `名目値: ${formatPctSigned(entry.rawValue)}`,
-                                              '同一加算 (sum) 乗区の他バフを含めた実質的な最終ダメージ増加割合',
+                                              t('formula.dilutionTipNominal', {
+                                                nominal: formatPctSigned(entry.rawValue),
+                                              }),
+                                              t('formula.dilutionTipDesc'),
                                             ],
                                             accent: 'amber',
                                           },
                                           { stopPropagation: true, includeFocus: false }
                                         )}
                                       >
-                                        実質 +{entry.effectiveGainPct.toFixed(2)}%
+                                        {t('formula.dilutionBadge', {
+                                          pct: entry.effectiveGainPct.toFixed(2),
+                                        })}
                                       </span>
                                     )}
                                 </div>

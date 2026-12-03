@@ -2,6 +2,7 @@
 
 import yaml from 'js-yaml';
 import { loadDatasetFromRawFiles } from '../data/loader.ts';
+import type { Locale } from '../i18n/index.ts';
 import {
   DEFAULT_MAX_YAML_BYTES,
   formatSafetyIssues,
@@ -125,7 +126,8 @@ function getCategoryPrefix(category: string): string | null {
 // ローカルからドロップ／選択された YAML 群を既存ベース rawFiles へ安全に統合し、safety_guard 検証を実行する
 export function applyUploadedYamlFiles(
   baseRawFiles: Readonly<Record<string, string>>,
-  uploadedFiles: readonly UploadedYamlFile[]
+  uploadedFiles: readonly UploadedYamlFile[],
+  locale?: Locale
 ): YamlUploadMergeResult {
   const merged: Record<string, string> = {};
   for (const [k, v] of Object.entries(baseRawFiles)) {
@@ -163,7 +165,7 @@ export function applyUploadedYamlFiles(
     }
   }
 
-  const rawResult = loadDatasetFromRawFiles(merged);
+  const rawResult = loadDatasetFromRawFiles(merged, locale ? { locale } : {});
   if (!rawResult.ok) {
     // エラー表示ではユーザーが投入した実ファイル名を優先表記する
     const mappedIssues: SafetyValidationIssue[] = rawResult.issues.map((issue) => ({

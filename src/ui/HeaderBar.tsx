@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { useRef } from 'react';
+import { useLocale } from '../i18n/LocaleContext.tsx';
 import type { ChartFile } from '../schema/index.ts';
 import {
   formatClockDisplay,
@@ -87,11 +88,13 @@ export function HeaderBar({
 }: HeaderBarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const tooltip = useTooltip();
-  const clock = formatClockDisplay(absF, subF, timeLimitF, fps, timeDisplayMode);
+  const { locale, toggleLocale, t, resolveText } = useLocale();
+  const clock = formatClockDisplay(absF, subF, timeLimitF, fps, timeDisplayMode, locale);
+  const scalePercent = formatUiScalePercent(uiScale);
 
   return (
     <header className="header-bar">
-      {/* 上段: ブランド / チャート切替 / メイン時計 / ローカルYAML読込 */}
+      {/* 上段: ブランド / チャート切替 / メイン時計 / ローカルYAML読込・言語・文字倍率 */}
       <div className="header-row">
         <div className="header-group">
           <div className="brand-title">
@@ -99,16 +102,16 @@ export function HeaderBar({
             <span className="brand-version">v{APP_VERSION}</span>
           </div>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-            <span className="pane-subtitle">チャート</span>
+            <span className="pane-subtitle">{t('header.chart')}</span>
             <select
               className="ui-select"
-              aria-label="チャート選択"
+              aria-label={t('header.chartSelectAria')}
               value={selectedChartId}
               onChange={(e) => onSelectChart(e.target.value)}
             >
               {charts.map((chart) => (
                 <option key={chart.id} value={chart.id}>
-                  {chart.name} ({chart.id})
+                  {resolveText(chart.name, chart.id)} ({chart.id})
                 </option>
               ))}
             </select>
@@ -121,33 +124,35 @@ export function HeaderBar({
             className={`clock-box${clock.isTimeStop ? ' timestop' : ''}`}
             {...tooltip.bind(
               {
-                title: 'メイン時計（実機タイマー準拠）',
-                lines: ['Tキーまたは横のボタンで表記切替', '残り時間 → 経過時間 → 整数F'],
+                title: t('header.clockTipTitle'),
+                lines: [t('header.clockTipLine1'), t('header.clockTipLine2')],
                 accent: clock.isTimeStop ? 'amber' : 'cyan',
               },
               { includeFocus: false }
             )}
           >
             <span className="clock-primary">{clock.primary}</span>
-            {clock.isTimeStop && <span className="clock-timestop-tag">時停 sub:{subF}</span>}
+            {clock.isTimeStop && (
+              <span className="clock-timestop-tag">{t('header.timeStopTag', { subF })}</span>
+            )}
             {resolutionMode !== 1 && <span className="clock-secondary">{clock.secondary}</span>}
           </div>
           <button
             type="button"
             className="btn btn-sm"
             onClick={onCycleTimeDisplayMode}
-            aria-label="時間表記を切替"
+            aria-label={t('header.timeModeAria')}
             {...tooltip.bind({
-              title: '時間表記を切替',
-              lines: ['残り時間 (mm:ss.mm) → 経過時間 → 整数F', 'ショートカット: T'],
+              title: t('header.timeModeTipTitle'),
+              lines: [t('header.timeModeTipLine1'), t('header.timeModeTipLine2')],
               accent: 'cyan',
             })}
           >
-            表記: {getTimeDisplayModeLabel(timeDisplayMode)}
+            {t('header.timeModeBtn', { mode: getTimeDisplayModeLabel(timeDisplayMode, locale) })}
           </button>
         </div>
 
-        {/* ローカルYAML読込 & ヘルプ */}
+        {/* ローカルYAML読込 & 言語切替 & 文字倍率 & ヘルプ */}
         <div className="header-group">
           <input
             ref={fileInputRef}
@@ -167,15 +172,12 @@ export function HeaderBar({
             className="btn btn-sm"
             onClick={() => fileInputRef.current?.click()}
             {...tooltip.bind({
-              title: 'ローカル YAML 読込',
-              lines: [
-                'チャート / マスタ / ステージ / 編成の YAML を選択',
-                '画面への直接ドラッグ＆ドロップにも対応',
-              ],
+              title: t('header.uploadTipTitle'),
+              lines: [t('header.uploadTipLine1'), t('header.uploadTipLine2')],
               accent: 'cyan',
             })}
           >
-            YAML読込 (D&amp;D可)
+            {t('header.uploadBtn')}
           </button>
           {hasLocalOverrides && (
             <button
@@ -183,38 +185,56 @@ export function HeaderBar({
               className="btn btn-sm btn-warn"
               onClick={onResetBundledData}
               {...tooltip.bind({
-                title: 'バンドル初期データへ戻す',
-                lines: [`読込済み (${uploadedLabels.length}): ${uploadedLabels.join(', ')}`],
+                title: t('header.resetBundledTipTitle'),
+                lines: [
+                  t('header.resetBundledTipLine', {
+                    count: uploadedLabels.length,
+                    files: uploadedLabels.join(', '),
+                  }),
+                ],
                 accent: 'amber',
               })}
             >
-              初期データへ戻す ({uploadedLabels.length})
+              {t('header.resetBundledBtn', { count: uploadedLabels.length })}
             </button>
           )}
           <button
             type="button"
-            className={`btn btn-sm${uiScale > 1 ? ' btn-active' : ''}`}
-            onClick={onCycleUiScale}
-            aria-label={`UI表示倍率 ${formatUiScalePercent(uiScale)}`}
+            className={`btn btn-sm${locale !== 'ja' ? ' btn-active' : ''}`}
+            onClick={toggleLocale}
+            aria-label={t('header.langAria')}
             {...tooltip.bind({
-              title: `UI表示倍率を切替（現在 ${formatUiScalePercent(uiScale)}）`,
-              lines: ['100% → 115% → 130% → 100%', '全ペインの文字・コントロール・ツールチップが比例拡大します'],
+              title: t('header.langTipTitle'),
+              lines: [t('header.langTipLine1'), t('header.langTipLine2')],
               accent: 'cyan',
             })}
           >
-            文字 {formatUiScalePercent(uiScale)}
+            {t('header.langBtn')}
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm${uiScale > 1 ? ' btn-active' : ''}`}
+            onClick={onCycleUiScale}
+            aria-label={t('header.uiScaleAria', { percent: scalePercent })}
+            {...tooltip.bind({
+              title: t('header.uiScaleTipTitle', { percent: scalePercent }),
+              lines: [t('header.uiScaleTipLine1'), t('header.uiScaleTipLine2')],
+              accent: 'cyan',
+            })}
+          >
+            {t('header.uiScaleBtn', { percent: scalePercent })}
           </button>
           <button
             type="button"
             className="btn btn-sm"
             onClick={onOpenShortcutHelp}
             {...tooltip.bind({
-              title: '左手完結キーボードショートカット一覧',
-              lines: ['Space / A・D / Q・E / W・S / K・J / R / M / T / Z・X / 1〜3'],
+              title: t('header.shortcutTipTitle'),
+              lines: [t('header.shortcutTipLine')],
               accent: 'cyan',
             })}
           >
-            操作キー
+            {t('header.shortcutBtn')}
           </button>
         </div>
       </div>
@@ -226,10 +246,10 @@ export function HeaderBar({
             type="button"
             className="btn btn-sm"
             onClick={onResetStart}
-            aria-label="0Fへリセット"
+            aria-label={t('header.resetStartAria')}
             {...tooltip.bind({
-              title: '0Fへリセット',
-              lines: ['ショートカット: R / Home'],
+              title: t('header.resetStartTipTitle'),
+              lines: [t('header.resetStartTipLine')],
             })}
           >
             |&lt; 0F
@@ -238,22 +258,22 @@ export function HeaderBar({
             type="button"
             className="btn btn-sm"
             onClick={onSnapPrevEvent}
-            aria-label="前のイベントへスナップ"
+            aria-label={t('header.prevEvAria')}
             {...tooltip.bind({
-              title: '前のイベントへスナップ',
-              lines: ['ショートカット: W / ↑'],
+              title: t('header.prevEvTipTitle'),
+              lines: [t('header.prevEvTipLine')],
             })}
           >
-            &lt;&lt;前Ev
+            {t('header.prevEvBtn')}
           </button>
           <button
             type="button"
             className="btn btn-sm"
             onClick={onJumpBackward1s}
-            aria-label="15F(1秒)戻る"
+            aria-label={t('header.jumpBackAria')}
             {...tooltip.bind({
-              title: '15F (1秒) 戻る',
-              lines: ['ショートカット: Q / Shift+←'],
+              title: t('header.jumpBackTipTitle'),
+              lines: [t('header.jumpBackTipLine')],
             })}
           >
             -1s
@@ -262,10 +282,10 @@ export function HeaderBar({
             type="button"
             className="btn btn-sm"
             onClick={onStepBackward}
-            aria-label="1ステップ戻る"
+            aria-label={t('header.stepBackAria')}
             {...tooltip.bind({
-              title: '1ステップ戻る',
-              lines: ['通常時は 1F、時停中は sub_f 単位で戻る', 'ショートカット: A / ← / ,'],
+              title: t('header.stepBackTipTitle'),
+              lines: [t('header.stepBackTipLine1'), t('header.stepBackTipLine2')],
             })}
           >
             -1F
@@ -274,24 +294,24 @@ export function HeaderBar({
             type="button"
             className={`btn btn-sm ${isPlaying ? 'btn-warn' : 'btn-primary'}`}
             onClick={onTogglePlay}
-            aria-label={isPlaying ? '一時停止' : '再生'}
+            aria-label={isPlaying ? t('header.pauseAria') : t('header.playAria')}
             style={{ minWidth: '6.2rem' }}
             {...tooltip.bind({
-              title: isPlaying ? '再生を一時停止' : '15fps タイムラインを再生',
-              lines: ['ショートカット: Space'],
+              title: isPlaying ? t('header.pauseTipTitle') : t('header.playTipTitle'),
+              lines: [t('header.playTipLine')],
               accent: isPlaying ? 'amber' : 'cyan',
             })}
           >
-            {isPlaying ? '❚❚ 停止' : '▶ 再生'}
+            {isPlaying ? t('header.pauseBtn') : t('header.playBtn')}
           </button>
           <button
             type="button"
             className="btn btn-sm"
             onClick={onStepForward}
-            aria-label="1ステップ進む"
+            aria-label={t('header.stepFwdAria')}
             {...tooltip.bind({
-              title: '1ステップ進む',
-              lines: ['通常時は 1F、時停中は sub_f 単位で進む', 'ショートカット: D / → / .'],
+              title: t('header.stepFwdTipTitle'),
+              lines: [t('header.stepFwdTipLine1'), t('header.stepFwdTipLine2')],
             })}
           >
             +1F
@@ -300,10 +320,10 @@ export function HeaderBar({
             type="button"
             className="btn btn-sm"
             onClick={onJumpForward1s}
-            aria-label="15F(1秒)進む"
+            aria-label={t('header.jumpFwdAria')}
             {...tooltip.bind({
-              title: '15F (1秒) 進む',
-              lines: ['ショートカット: E / Shift+→'],
+              title: t('header.jumpFwdTipTitle'),
+              lines: [t('header.jumpFwdTipLine')],
             })}
           >
             +1s
@@ -312,58 +332,61 @@ export function HeaderBar({
             type="button"
             className="btn btn-sm"
             onClick={onSnapNextEvent}
-            aria-label="次のイベントへスナップ"
+            aria-label={t('header.nextEvAria')}
             {...tooltip.bind({
-              title: '次のイベントへスナップ',
-              lines: ['ショートカット: S / ↓'],
+              title: t('header.nextEvTipTitle'),
+              lines: [t('header.nextEvTipLine')],
             })}
           >
-            次Ev&gt;&gt;
+            {t('header.nextEvBtn')}
           </button>
           <button
             type="button"
             className="btn btn-sm btn-dmg"
             disabled={damageFrameCount === 0}
             onClick={onSnapPrevDamage}
-            aria-label="前のダメージ発生フレームへスナップ"
+            aria-label={t('header.prevDmgAria')}
             {...tooltip.bind({
-              title: '前のダメージ発生フレームへスナップ',
-              lines: ['ショートカット: Shift+W / Shift+↑ / K'],
+              title: t('header.prevDmgTipTitle'),
+              lines: [t('header.prevDmgTipLine')],
               accent: 'dmg',
             })}
           >
-            ◀ 前DMG
+            {t('header.prevDmgBtn')}
           </button>
           <button
             type="button"
             className="btn btn-sm btn-dmg"
             disabled={damageFrameCount === 0}
             onClick={onSnapNextDamage}
-            aria-label="次のダメージ発生フレームへスナップ"
+            aria-label={t('header.nextDmgAria')}
             {...tooltip.bind({
-              title: '次のダメージ発生フレームへスナップ',
-              lines: ['ショートカット: Shift+S / Shift+↓ / J'],
+              title: t('header.nextDmgTipTitle'),
+              lines: [t('header.nextDmgTipLine')],
               accent: 'dmg',
             })}
           >
-            次DMG ▶
+            {t('header.nextDmgBtn')}
           </button>
 
-          <div className="segmented" role="group" aria-label="再生速度">
-            {PLAYBACK_SPEEDS.map((spd) => (
-              <button
-                key={spd}
-                type="button"
-                className={`segmented-btn${playbackSpeed === spd ? ' active' : ''}`}
-                onClick={() => onSelectSpeed(spd)}
-                {...tooltip.bind({
-                  title: `再生速度 ${spd.toFixed(2).replace(/\.00$/, '.0')}x`,
-                  lines: ['ショートカット: Z / X または [ / ]'],
-                })}
-              >
-                {spd.toFixed(2).replace(/\.00$/, '.0')}x
-              </button>
-            ))}
+          <div className="segmented" role="group" aria-label={t('header.speedGroupAria')}>
+            {PLAYBACK_SPEEDS.map((spd) => {
+              const spdText = spd.toFixed(2).replace(/\.00$/, '.0');
+              return (
+                <button
+                  key={spd}
+                  type="button"
+                  className={`segmented-btn${playbackSpeed === spd ? ' active' : ''}`}
+                  onClick={() => onSelectSpeed(spd)}
+                  {...tooltip.bind({
+                    title: t('header.speedTipTitle', { speed: spdText }),
+                    lines: [t('header.speedTipLine')],
+                  })}
+                >
+                  {spdText}x
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -373,54 +396,56 @@ export function HeaderBar({
             className={`btn btn-sm${showAllMoves ? ' btn-active' : ''}`}
             onClick={onToggleShowAllMoves}
             {...tooltip.bind({
-              title: '移動ログフィルタを切替',
+              title: t('header.moveFilterTipTitle'),
               lines: [
-                '既定: モーキャン (cancel) のみ表示',
-                '全移動表示: 通常位置調整 (reposition) も含める',
-                'ショートカット: M',
+                t('header.moveFilterTipLine1'),
+                t('header.moveFilterTipLine2'),
+                t('header.moveFilterTipLine3'),
               ],
               accent: 'violet',
             })}
           >
-            移動ログ: {showAllMoves ? '全移動表示' : 'モーキャンのみ'}
+            {t('header.moveFilterBtn', {
+              mode: showAllMoves ? t('header.moveFilterAll') : t('header.moveFilterCancelOnly'),
+            })}
           </button>
 
-          <div className="segmented" role="group" aria-label="表示解像度モード">
+          <div className="segmented" role="group" aria-label={t('header.resGroupAria')}>
             <button
               type="button"
               className={`segmented-btn${resolutionMode === 1 ? ' active' : ''}`}
               onClick={() => onSelectResolutionMode(1)}
               {...tooltip.bind({
-                title: '1: かんたんフロー',
-                lines: ['初級者向けのフェーズ別手順カード・前提関係・メモを表示', 'ショートカット: 1'],
+                title: t('header.res1Label'),
+                lines: [t('header.res1TipLine1'), t('header.res1TipLine2')],
                 accent: 'cyan',
               })}
             >
-              1: かんたんフロー
+              {t('header.res1Label')}
             </button>
             <button
               type="button"
               className={`segmented-btn${resolutionMode === 2 ? ' active' : ''}`}
               onClick={() => onSelectResolutionMode(2)}
               {...tooltip.bind({
-                title: '2: バフ帯',
-                lines: ['コア露出・ブレイク・力場／バフ帯を強調して整理表示', 'ショートカット: 2'],
+                title: t('header.res2Label'),
+                lines: [t('header.res2TipLine1'), t('header.res2TipLine2')],
                 accent: 'emerald',
               })}
             >
-              2: バフ帯
+              {t('header.res2Label')}
             </button>
             <button
               type="button"
               className={`segmented-btn${resolutionMode === 3 ? ' active' : ''}`}
               onClick={() => onSelectResolutionMode(3)}
               {...tooltip.bind({
-                title: '3: 15fps詳細',
-                lines: ['全入力ロック帯・効果保証帯・全着弾ピン・リント警告を表示', 'ショートカット: 3'],
+                title: t('header.res3Label'),
+                lines: [t('header.res3TipLine1'), t('header.res3TipLine2')],
                 accent: 'cyan',
               })}
             >
-              3: 15fps詳細
+              {t('header.res3Label')}
             </button>
           </div>
         </div>

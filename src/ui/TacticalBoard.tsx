@@ -7,6 +7,8 @@ import {
   type SimulationTimeline,
   type TimelineEvent,
 } from '../engine/index.ts';
+import { resolveMarkLabel } from '../i18n/index.ts';
+import { useLocale } from '../i18n/LocaleContext.tsx';
 import type { DamageBreakdown, GridSize } from '../schema/index.ts';
 import { useTooltip } from './TooltipLayer.tsx';
 import type { BoardPopupInput, BoardRect, CommandCausalIndex, TooltipContent } from './types.ts';
@@ -19,11 +21,11 @@ import {
   getBoardActorActivitiesAt,
   getTendencyBg,
   getTendencyColor,
+  getTendencyDisplayName,
   getTendencyShort,
   layoutBoardPopups,
   resolveActionLabel,
   resolveActorName,
-  TENDENCY_META,
 } from './view_helpers.ts';
 
 export interface TacticalBoardProps {
@@ -48,14 +50,6 @@ const PAD_X = BOARD_PAD_X;
 const PAD_TOP = BOARD_PAD_TOP;
 const PAD_BOTTOM = BOARD_PAD_BOTTOM;
 
-const MARK_LABELS: Record<string, string> = {
-  freeze_mark: '凍結',
-  burn_mark: '燃焼',
-  fear_mark: '恐怖',
-  bleed_mark: '流血',
-  electro_mark: '感電',
-};
-
 function parseSize(size: GridSize): { w: number; h: number } {
   const [wStr, hStr] = size.split('x');
   return {
@@ -79,10 +73,6 @@ function enemyCenter(x: number, y: number, size: GridSize): { cx: number; cy: nu
   };
 }
 
-function formatMarkShort(tag: string): string {
-  return MARK_LABELS[tag] ?? tag.replace(/_mark$/, '');
-}
-
 export function TacticalBoard({
   sim,
   snapshot,
@@ -99,7 +89,10 @@ export function TacticalBoard({
   onHoverSource,
   onHoverCommand,
 }: TacticalBoardProps) {
+  const { locale, t, resolveText } = useLocale();
   const tooltip = useTooltip();
+  const formatMarkShort = (tag: string): string =>
+    resolveMarkLabel(tag, locale, sim.dataset.rules.mark_labels);
   const { cols, rows, blocked_tiles, spawn_tiles, chief_pos } = sim.stage.grid;
   const svgW = PAD_X * 2 + cols * CELL_SIZE;
   const svgH = PAD_TOP + rows * CELL_SIZE + PAD_BOTTOM;
@@ -159,8 +152,8 @@ export function TacticalBoard({
     const delayF = causal ? hit.abs_f - causal.castAbsF : 0;
     const isMultiHit = causal ? causal.hits.length > 1 : false;
     const instLabel = causal?.instanceLabel ?? '';
-    const actionName = resolveActionLabel(sim.dataset, hit.actor, hit.actionId);
-    const actorName = resolveActorName(sim.dataset, hit.actor);
+    const actionName = resolveActionLabel(sim.dataset, hit.actor, hit.actionId, locale);
+    const actorName = resolveActorName(sim.dataset, hit.actor, locale);
 
     const idParts = [
       instLabel,
@@ -170,29 +163,34 @@ export function TacticalBoard({
     const arrowLabel = idParts.length > 0 ? idParts.join(' ') : undefined;
     const effectLabel =
       hit.effect.type === 'dmg'
-        ? 'ダメージ着弾'
+        ? t('board.effectDmg')
         : hit.effect.type === 'core'
-          ? '破核着弾'
+          ? t('board.effectCore')
           : hit.effect.type === 'mark'
-            ? 'マーク付与'
+            ? t('board.effectMark')
             : hit.effect.type === 'field'
-              ? '力場展開'
-              : '効果着弾';
+              ? t('board.effectField')
+              : t('board.effectOther');
     const arrowTipLines: string[] = [
       causal && delayF > 0
-        ? `発動元: 残 ${formatRemainingTime(causal.castAbsF, sim.timeLimitF, sim.fps)} (${causal.castAbsF}F / +${delayF}F遅延)`
-        : '着弾種別: 即時着弾 (+0F)',
+        ? t('board.arrowOriginDelayed', {
+            time: formatRemainingTime(causal.castAbsF, sim.timeLimitF, sim.fps),
+            castF: causal.castAbsF,
+            delayF,
+          })
+        : t('board.arrowOriginInstant'),
     ];
     if (hit.targetEnemyIds.length > 0) {
       const targetNames = hit.targetEnemyIds
         .map((id) => snapshot.enemies[id]?.name ?? id)
         .join(', ');
-      arrowTipLines.push(`対象: ${targetNames}`);
+      arrowTipLines.push(t('board.arrowTargets', { targets: targetNames }));
     }
     const arrowTooltip: TooltipContent = {
-      title: `${actorName}「${actionName}${instLabel ? ` ${instLabel}` : ''}」${
-        isMultiHit ? ` seq${hit.seq}` : ''
-      }`,
+      title: `${t('format.actorAction', {
+        actor: actorName,
+        action: `${actionName}${instLabel ? ` ${instLabel}` : ''}`,
+      })}${isMultiHit ? ` seq${hit.seq}` : ''}`,
       badge: effectLabel,
       lines: arrowTipLines,
       accent:
@@ -272,9 +270,18 @@ export function TacticalBoard({
       priority: 0,
       dashed: true,
       tooltip: {
-        title: `${resolveActorName(sim.dataset, mv.actor)} — ${isCancelMove ? 'モーキャン移動' : '移動'}`,
+        title: `${resolveActorName(sim.dataset, mv.actor, locale)} — ${
+          isCancelMove ? t('board.arrowMoveCancel') : t('board.arrowMove')
+        }`,
         badge: isCancelMove ? 'CANCEL' : 'MOVE',
-        lines: [`経路: (${mv.fromPos.x}, ${mv.fromPos.y}) → (${mv.toPos.x}, ${mv.toPos.y})`],
+        lines: [
+          t('board.arrowPath', {
+            fx: mv.fromPos.x,
+            fy: mv.fromPos.y,
+            tx: mv.toPos.x,
+            ty: mv.toPos.y,
+          }),
+        ],
         accent: isCancelMove ? 'violet' : 'cyan',
       },
     });
@@ -414,9 +421,14 @@ export function TacticalBoard({
     const hitsNow = enemyDmg?.hitsAtCurrentFrame ?? [];
     const hasHitNow = hitsNow.length > 0;
 
+    const isAsciiName = /^[\x20-\x7e]+$/.test(enemy.name);
+    const nameFactor = isAsciiName ? 1.55 : 1.05;
     const nameFontSize = Math.max(
-      isLargeBox ? 9.5 : 8.8,
-      Math.min(isLargeBox ? 13.5 : 10.8, ((ew - (isLargeBox ? 10 : 6)) / Math.max(1, enemy.name.length)) * 1.05)
+      isLargeBox ? 9.5 : 8.4,
+      Math.min(
+        isLargeBox ? 13.5 : 10.6,
+        ((ew - (isLargeBox ? 10 : 6)) / Math.max(1, enemy.name.length)) * nameFactor
+      )
     );
     const nameBaselineY = ey + (isLargeBox ? 20 : enemy.hasCore ? 12 : 13.5);
 
@@ -437,7 +449,7 @@ export function TacticalBoard({
         height: 22,
       };
       if (!enemy.targetable) {
-        untargetableRect = { x: ex + ew / 2 - 26, y: ey + eh - 47, width: 52, height: 17 };
+        untargetableRect = { x: ex + ew / 2 - 28, y: ey + eh - 47, width: 56, height: 17 };
       }
       if (markList.length > 0) {
         markStripRect = { x: ex + 6, y: ey + eh - 24, width: ew - 12, height: 19 };
@@ -446,13 +458,13 @@ export function TacticalBoard({
       coreRect = { x: ex + 3, y: ey + 15, width: ew - 6, height: 15 };
       cumRect = { x: ex + 3, y: ey + 32, width: ew - 6, height: 14 };
       if (!enemy.targetable) {
-        untargetableRect = { x: ex + ew / 2 - 21, y: ey + 47, width: 42, height: 14 };
+        untargetableRect = { x: ex + ew / 2 - 23, y: ey + 47, width: 46, height: 14 };
       } else if (markList.length > 0) {
         markStripRect = { x: ex + 3, y: ey + 47, width: ew - 6, height: 14 };
       }
     } else {
       if (!enemy.targetable) {
-        untargetableRect = { x: ex + ew / 2 - 22, y: ey + 18, width: 44, height: 16 };
+        untargetableRect = { x: ex + ew / 2 - 23, y: ey + 18, width: 46, height: 16 };
         cumRect = { x: ex + 3, y: ey + 39, width: ew - 6, height: 19 };
       } else if (markList.length > 0) {
         cumRect = { x: ex + 3, y: ey + 19, width: ew - 6, height: 18 };
@@ -465,11 +477,11 @@ export function TacticalBoard({
     const cumBadgeText =
       cumHits > 0
         ? isLargeBox
-          ? `累積 ${cumMult.toFixed(2)}x (${cumHits} Hit)`
-          : `累積${cumMult.toFixed(1)}x`
+          ? t('board.enemyCumBadgeLarge', { mult: cumMult.toFixed(2), hits: cumHits })
+          : t('board.enemyCumBadgeSmall', { mult: cumMult.toFixed(1) })
         : isLargeBox
-          ? '累積 0.00x'
-          : '累積 0.0x';
+          ? t('board.enemyCumBadgeZeroLarge')
+          : t('board.enemyCumBadgeZeroSmall');
 
     // マーク数が多い場合は表示数を制限して +N バッジ＋ツールチップへ集約する
     const maxMarkSlots = isLargeBox ? 3 : 1;
@@ -554,25 +566,25 @@ export function TacticalBoard({
   });
 
   const selectedLabel = selectedEnemyId
-    ? `選択敵: ${snapshot.enemies[selectedEnemyId]?.name ?? selectedEnemyId}`
+    ? t('board.selectedEnemy', { name: snapshot.enemies[selectedEnemyId]?.name ?? selectedEnemyId })
     : selectedAllyId
-      ? `選択味方: ${resolveActorName(sim.dataset, selectedAllyId)}`
-      : 'コマをクリックで詳細＆供給ライン表示';
+      ? t('board.selectedAlly', { name: resolveActorName(sim.dataset, selectedAllyId, locale) })
+      : t('board.selectHint');
 
   return (
-    <section className="pane pane-left" aria-label="2Dタクティカル盤面">
+    <section className="pane pane-left" aria-label={t('board.aria')}>
       <div className="pane-header">
         <div className="pane-title">
-          <span>2D タクティカル盤面</span>
+          <span>{t('board.title')}</span>
           <span className="pane-subtitle">
-            {sim.stage.name} ({cols}×{rows})
+            {resolveText(sim.stage.name, sim.stage.id)} ({cols}×{rows})
           </span>
         </div>
         <div className="header-group">
           <span className="pane-subtitle">{selectedLabel}</span>
           {(selectedEnemyId || selectedAllyId) && (
             <button type="button" className="btn btn-sm" onClick={onClearSelection}>
-              選択解除
+              {t('board.clearSelection')}
             </button>
           )}
         </div>
@@ -711,7 +723,7 @@ export function TacticalBoard({
                       fontWeight="700"
                       fill="#fda4af"
                     >
-                      出怪口
+                      {t('board.spawnTile')}
                     </text>
                   )}
                   {isBlocked && (
@@ -723,7 +735,7 @@ export function TacticalBoard({
                       fontWeight="700"
                       fill="#64748b"
                     >
-                      不可
+                      {t('board.blockedTile')}
                     </text>
                   )}
                   {isChief && (
@@ -768,7 +780,7 @@ export function TacticalBoard({
                         fontWeight="700"
                         fill="#fef08a"
                       >
-                        局長
+                        {t('board.chiefLabel')}
                       </text>
                     </g>
                   )}
@@ -784,19 +796,34 @@ export function TacticalBoard({
             const fieldLabelText = `${field.label}${
               field.remainingF !== null ? ` ${(field.remainingF / sim.fps).toFixed(1)}s` : ''
             }`;
-            const labelW = Math.max(54, Math.ceil(fieldLabelText.length * 6.8 + 12));
+            const isAsciiField = /^[\x20-\x7e]+$/.test(fieldLabelText);
+            const labelW = Math.max(
+              54,
+              Math.ceil(fieldLabelText.length * (isAsciiField ? 5.6 : 6.8) + 12)
+            );
             const labelX = PAD_X + field.centerPos.x * CELL_SIZE + CELL_SIZE / 2;
             const labelY = PAD_TOP + field.centerPos.y * CELL_SIZE + CELL_SIZE - 8;
             const fieldTipLines: string[] = [
-              `発生源: ${resolveActorName(sim.dataset, field.sourceUnitId)}`,
+              t('board.fieldSource', {
+                actor: resolveActorName(sim.dataset, field.sourceUnitId, locale),
+              }),
               field.remainingF !== null
-                ? `残り時間: ${(field.remainingF / sim.fps).toFixed(2)}s (${field.remainingF}F)`
-                : '持続: 永続',
-              `範囲: ${field.tiles.length}マス (中心 ${field.centerPos.x},${field.centerPos.y})`,
+                ? t('board.fieldRemaining', {
+                    sec: (field.remainingF / sim.fps).toFixed(2),
+                    frames: field.remainingF,
+                  })
+                : t('board.fieldPermanent'),
+              t('board.fieldArea', {
+                count: field.tiles.length,
+                x: field.centerPos.x,
+                y: field.centerPos.y,
+              }),
             ];
             if (field.modifiers.length > 0) {
               fieldTipLines.push(
-                `効果: ${field.modifiers.map((m) => m.label).join(' / ')}`
+                t('board.fieldEffects', {
+                  effects: field.modifiers.map((m) => resolveText(m.label, m.id)).join(' / '),
+                })
               );
             }
             return (
@@ -823,7 +850,7 @@ export function TacticalBoard({
                   onMouseLeave={() => onHoverSource(null)}
                   {...tooltip.bind(
                     {
-                      title: `力場「${field.label}」`,
+                      title: t('board.fieldTitle', { label: field.label }),
                       badge: 'FIELD',
                       lines: fieldTipLines,
                       accent: 'violet',
@@ -916,31 +943,41 @@ export function TacticalBoard({
 
             const coreStatusLine =
               enemy.coreState === 'broken'
-                ? `コア: BREAK 残${(enemy.breakRemainingF / sim.fps).toFixed(2)}s (${enemy.breakRemainingF}F)`
+                ? t('board.enemyCoreBroken', {
+                    sec: (enemy.breakRemainingF / sim.fps).toFixed(2),
+                    frames: enemy.breakRemainingF,
+                  })
                 : enemy.coreState === 'exposed'
-                  ? `コア: 露出 残◆${enemy.currentCores} / 最大◆${enemy.maxExposedCores}`
+                  ? t('board.enemyCoreExposed', {
+                      current: enemy.currentCores,
+                      max: enemy.maxExposedCores,
+                    })
                   : enemy.hasCore
-                    ? 'コア: 未露出'
-                    : 'コア: なし';
+                    ? t('board.enemyCoreHidden')
+                    : t('board.enemyCoreNone');
 
             const enemyTipLines: string[] = [
-              `${coreStatusLine}${enemy.targetable ? '' : ' ／ 未索敵'}`,
-              `累積ダメージ: ${cumMult.toFixed(2)}x (${cumHits} Hit)`,
+              `${coreStatusLine}${enemy.targetable ? '' : t('board.enemyUntargetableSuffix')}`,
+              t('board.enemyCumDamage', { mult: cumMult.toFixed(2), hits: cumHits }),
             ];
             if (hitsNow.length > 0) {
               const nowSum = hitsNow.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
               const hitDetails = hitsNow
                 .map(
                   (h) =>
-                    `${resolveActorName(sim.dataset, h.casterId)} ×${h.effectiveMultiplier.toFixed(2)}`
+                    `${resolveActorName(sim.dataset, h.casterId, locale)} ×${h.effectiveMultiplier.toFixed(2)}`
                 )
                 .join(' / ');
-              enemyTipLines.push(`当F着弾 (+${nowSum.toFixed(2)}x): ${hitDetails}`);
+              enemyTipLines.push(
+                t('board.enemyCurrentHits', { sum: nowSum.toFixed(2), details: hitDetails })
+              );
             }
             if (markList.length > 0) {
-              enemyTipLines.push(`付与マーク (${markList.length}種): ${marksTooltip}`);
+              enemyTipLines.push(
+                t('board.enemyMarks', { count: markList.length, marks: marksTooltip })
+              );
             }
-            enemyTipLines.push('クリックで計算式タブ＆供給ライン表示');
+            enemyTipLines.push(t('board.enemyClickHint'));
 
             const enemyTooltip: TooltipContent = {
               title: `${enemy.name} (${enemy.size}${enemy.classification === 'boss' ? ' / BOSS' : ''})`,
@@ -948,7 +985,7 @@ export function TacticalBoard({
                 enemy.coreState === 'broken'
                   ? 'BREAK'
                   : enemy.coreState === 'exposed'
-                    ? `露出 ◆${enemy.currentCores}`
+                    ? t('board.enemyCoreBadgeExposedLarge', { cores: enemy.currentCores })
                     : undefined,
               lines: enemyTipLines,
               accent: hasHitNow
@@ -963,12 +1000,17 @@ export function TacticalBoard({
             const markDetailLines = markList.map((mk) => {
               const remStr =
                 mk.remainingF !== null
-                  ? `残 ${(mk.remainingF / sim.fps).toFixed(1)}s (${mk.remainingF}F)`
-                  : '永続';
-              return `• ${formatMarkShort(mk.tag)} ×${mk.stacks}（${remStr} / 発生源: ${resolveActorName(
-                sim.dataset,
-                mk.sourceUnitId
-              )}）`;
+                  ? t('board.enemyMarkRemaining', {
+                      sec: (mk.remainingF / sim.fps).toFixed(1),
+                      frames: mk.remainingF,
+                    })
+                  : t('board.enemyMarkPermanent');
+              return t('board.enemyMarkLine', {
+                mark: formatMarkShort(mk.tag),
+                stacks: mk.stacks,
+                rem: remStr,
+                source: resolveActorName(sim.dataset, mk.sourceUnitId, locale),
+              });
             });
 
             return (
@@ -1049,7 +1091,7 @@ export function TacticalBoard({
                       fontWeight="700"
                       fill="#cbd5e1"
                     >
-                      未索敵
+                      {t('board.enemyUntargetable')}
                     </text>
                   </g>
                 )}
@@ -1095,15 +1137,19 @@ export function TacticalBoard({
                     >
                       {enemy.coreState === 'broken'
                         ? isLargeBox
-                          ? `BREAK 残${(enemy.breakRemainingF / sim.fps).toFixed(1)}s`
-                          : `BRK ${(enemy.breakRemainingF / sim.fps).toFixed(0)}s`
+                          ? t('board.enemyCoreBadgeBrokenLarge', {
+                              sec: (enemy.breakRemainingF / sim.fps).toFixed(1),
+                            })
+                          : t('board.enemyCoreBadgeBrokenSmall', {
+                              sec: (enemy.breakRemainingF / sim.fps).toFixed(0),
+                            })
                         : enemy.coreState === 'exposed'
                           ? isLargeBox
-                            ? `露出 ◆${enemy.currentCores}`
+                            ? t('board.enemyCoreBadgeExposedLarge', { cores: enemy.currentCores })
                             : `◆${enemy.currentCores}`
                           : isLargeBox
-                            ? 'コア未露出'
-                            : '未露出'}
+                            ? t('board.enemyCoreBadgeHiddenLarge')
+                            : t('board.enemyCoreBadgeHiddenSmall')}
                     </text>
                   </g>
                 )}
@@ -1149,7 +1195,10 @@ export function TacticalBoard({
                   <g
                     {...tooltip.bind(
                       {
-                        title: `${enemy.name} — 付与マーク (${markList.length}種)`,
+                        title: t('board.enemyMarkHeader', {
+                          name: enemy.name,
+                          count: markList.length,
+                        }),
                         badge: 'MARKS',
                         lines: markDetailLines,
                         accent: 'cyan',
@@ -1267,7 +1316,7 @@ export function TacticalBoard({
             const convict = sim.dataset.convicts[ally.convictId];
             const color = getTendencyColor(convict?.tendency);
             const bg = getTendencyBg(convict?.tendency);
-            const emblem = getTendencyShort(convict?.tendency);
+            const emblem = getTendencyShort(convict?.tendency, locale);
             const { cx, cy } = tileCenter(ally.pos.x, ally.pos.y);
             const circleCy = cy - 6;
             const isSelected = selectedAllyId === ally.convictId;
@@ -1288,15 +1337,23 @@ export function TacticalBoard({
 
             const castBadgeText = primaryCast
               ? primaryCast.instanceLabel
-                ? `発動 ${primaryCast.instanceLabel}`
-                : '発動'
-              : '発動';
-            const castBadgeW = Math.max(36, Math.ceil(castBadgeText.length * 8.4 + 10));
+                ? t('board.allyCastBadgeInst', { inst: primaryCast.instanceLabel })
+                : t('board.allyCastBadge')
+              : t('board.allyCastBadge');
+            const isAsciiCast = /^[\x20-\x7e]+$/.test(castBadgeText);
+            const castBadgeW = Math.max(
+              36,
+              Math.ceil(castBadgeText.length * (isAsciiCast ? 6.2 : 8.4) + 10)
+            );
 
             const hitBadgeText = primaryDelayed
-              ? `着弾 (+${primaryDelayed.delayF}F)`
-              : '着弾';
-            const hitBadgeW = Math.max(58, Math.ceil(hitBadgeText.length * 6.5 + 10));
+              ? t('board.allyHitBadgeDelayed', { delayF: primaryDelayed.delayF })
+              : t('board.allyHitBadge');
+            const isAsciiHit = /^[\x20-\x7e]+$/.test(hitBadgeText);
+            const hitBadgeW = Math.max(
+              58,
+              Math.ceil(hitBadgeText.length * (isAsciiHit ? 5.6 : 6.5) + 10)
+            );
 
             // 上部バッジの縦積み位置（着弾 → 発動 → LOCK の順に重なりゼロ・y=0 上端クリップ防止を純粋算出で保証）
             const { hitBadgeY, castBadgeY, lockBadgeY } = computeAllyBadgeStackLayout({
@@ -1306,57 +1363,76 @@ export function TacticalBoard({
               hasLock: ally.inputLockRemainingF > 0,
             });
 
-            const tendencyLabel = convict ? TENDENCY_META[convict.tendency].label : '味方';
+            const tendencyLabel = convict
+              ? getTendencyDisplayName(convict.tendency, locale)
+              : t('actor.allyFallback');
             const allyTipLines: string[] = [
-              `座標: (${ally.pos.x}, ${ally.pos.y})${
-                ally.inputLockRemainingF > 0 ? ` ／ 入力ロック残 ${ally.inputLockRemainingF}F` : ''
+              `${t('board.allyTipCoords', { x: ally.pos.x, y: ally.pos.y })}${
+                ally.inputLockRemainingF > 0
+                  ? t('board.allyTipLock', { frames: ally.inputLockRemainingF })
+                  : ''
               }${
                 ally.cancelGuardRemainingF > 0
-                  ? ` ／ 効果保証残 ${ally.cancelGuardRemainingF}F`
+                  ? t('board.allyTipGuard', { frames: ally.cancelGuardRemainingF })
                   : ''
               }`,
             ];
             if (activity && activity.casts.length > 0) {
               for (const c of activity.casts) {
                 allyTipLines.push(
-                  `発動: ${c.actionName}${c.instanceLabel ? ` ${c.instanceLabel}` : ''}${
-                    c.hasInstantHit ? '（即時着弾）' : ''
-                  }`
+                  t('board.allyTipCast', {
+                    action: c.actionName,
+                    inst: c.instanceLabel ? ` ${c.instanceLabel}` : '',
+                    instant: c.hasInstantHit ? t('board.allyTipInstantHit') : '',
+                  })
                 );
               }
             }
             if (activity && activity.delayedHits.length > 0) {
               for (const h of activity.delayedHits) {
                 allyTipLines.push(
-                  `遅延着弾: ${h.actionName}${h.instanceLabel ? ` ${h.instanceLabel}` : ''}（残 ${formatRemainingTime(
-                    h.castAbsF,
-                    sim.timeLimitF,
-                    sim.fps
-                  )}発 / +${h.delayF}F）`
+                  t('board.allyTipDelayedHit', {
+                    action: h.actionName,
+                    inst: h.instanceLabel ? ` ${h.instanceLabel}` : '',
+                    time: formatRemainingTime(h.castAbsF, sim.timeLimitF, sim.fps),
+                    delayF: h.delayF,
+                  })
                 );
               }
             }
-            allyTipLines.push('クリックで対象ライン・力場を強調');
+            allyTipLines.push(t('board.allyTipClickHint'));
 
             const allyTooltip: TooltipContent = {
-              title: `${ally.name}（${tendencyLabel}）`,
+              title: t('board.allyTitle', { name: ally.name, tendency: tendencyLabel }),
               badge:
                 isResolvingHit && isCasting
-                  ? '発動＋着弾'
+                  ? t('board.allyBadgeBoth')
                   : isResolvingHit
-                    ? '遅延着弾'
+                    ? t('board.allyBadgeDelayed')
                     : isCasting
-                      ? '発動'
+                      ? t('board.allyBadgeCast')
                       : undefined,
               lines: allyTipLines,
               accent: isResolvingHit ? 'amber' : isCasting ? 'cyan' : 'emerald',
             };
 
             const nameLen = ally.name.length;
-            const nameFontSize = nameLen <= 5 ? 10 : nameLen <= 7 ? 9 : 8.2;
+            const isAsciiAlly = /^[\x20-\x7e]+$/.test(ally.name);
+            const nameFontSize = isAsciiAlly
+              ? nameLen <= 7
+                ? 9.6
+                : nameLen <= 10
+                  ? 8.8
+                  : 8.0
+              : nameLen <= 5
+                ? 10
+                : nameLen <= 7
+                  ? 9
+                  : 8.2;
+            const charWidth = isAsciiAlly ? nameFontSize * 0.66 : nameFontSize + 0.8;
             const pillW = Math.max(
               52,
-              Math.min(CELL_SIZE + 18, Math.ceil(nameLen * (nameFontSize + 0.8) + 12))
+              Math.min(CELL_SIZE + 18, Math.ceil(nameLen * charWidth + 12))
             );
             const pillH = 17;
             const pillY = cy + 12;
@@ -1417,9 +1493,9 @@ export function TacticalBoard({
                 <circle cx={cx} cy={circleCy} r={17} fill={bg} stroke={color} strokeWidth={2.2} />
                 <text
                   x={cx}
-                  y={circleCy + 4.5}
+                  y={circleCy + (emblem.length >= 3 ? 3.6 : 4.5)}
                   textAnchor="middle"
-                  fontSize="12.5"
+                  fontSize={emblem.length >= 3 ? '9.8' : '12.5'}
                   fontWeight="700"
                   fill={color}
                 >
@@ -1702,30 +1778,30 @@ export function TacticalBoard({
         <div className="header-group">
           <span className="legend-item">
             <span className="legend-dot" style={{ background: '#0284c7' }} />
-            発動
+            {t('board.legendCast')}
           </span>
           <span className="legend-item">
             <span className="legend-dot" style={{ background: '#c2410c' }} />
-            遅延着弾
+            {t('board.legendDelayedHit')}
           </span>
           <span className="legend-item">
             <span className="legend-dot" style={{ background: '#fb923c' }} />
-            コア露出 / 累積DMG
+            {t('board.legendExposeCum')}
           </span>
           <span className="legend-item">
             <span className="legend-dot" style={{ background: '#38bdf8' }} />
-            ブレイク中
+            {t('board.legendBroken')}
           </span>
           <span className="legend-item">
             <span className="legend-dot" style={{ background: '#c084fc' }} />
-            力場範囲
+            {t('board.legendField')}
           </span>
           <span className="legend-item">
             <span className="legend-dot" style={{ background: '#fb7185' }} />
-            DMG着弾フラッシュ
+            {t('board.legendDmgFlash')}
           </span>
         </div>
-        <span>敵タップ→計算式＆累積詳細 / カード・矢印ホバー→因果連動発光</span>
+        <span>{t('board.footerHint')}</span>
       </div>
     </section>
   );

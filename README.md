@@ -70,31 +70,32 @@ ptn_simulator/
 │   ├── safety/                   # 外部 YAML 境界検証・クロスリファレンス安全弁
 │   ├── data/                     # バンドル YAML ローダ（import.meta.glob）
 │   ├── engine/                   # React/DOM 非依存の純粋 TypeScript 計算エンジン
-│   │   ├── time.ts               # 15fps 時間フォーマット・厳密ソート比較
+│   │   ├── time.ts               # 15fps 整数センチ秒 mm:ss.mm 時間フォーマット・厳密ソート比較
 │   │   ├── expr.ts               # ホワイトリスト型・安全式評価器（eval 不使用）
 │   │   ├── timeline.ts           # 5層データからの 15fps 離散タイムライン展開
 │   │   ├── state.ts              # 任意 (abs_f, sub_f) の盤面・戦闘状態スナップショット
 │   │   ├── lint.ts               # 操作ロック・空切替・索敵・破核・マーク漏れリント
 │   │   ├── breakdown.ts          # 乗区合成・MAX破棄・加算希釈・根拠ツリー算出
+│   │   ├── damage_ledger.ts      # 全ダメージ着弾の事前集計台帳（DamageLedger）・敵別累積＆寄与集計
 │   │   └── index.ts              # エンジン公開 API バレル
 │   └── ui/                       # 3 ペイン Web UI コンポーネント＆純粋 UI コントローラ
 │       ├── types.ts              # UI 共通型定義
 │       ├── version.ts            # package.json バージョン自動同期ヘルパ
-│       ├── playback.ts           # 15fps / sub_f コマ送り・スナップ・時間表記フォーマット
+│       ├── playback.ts           # 15fps / sub_f コマ送り・イベント／DMGスナップ・mm:ss.mm 時計表記
 │       ├── shortcuts.ts          # 左手完結キーボードショートカット＆フォーカス保護ガード
 │       ├── yaml_upload.ts        # ローカル YAML 読込・差分統合・検証エラー整形
-│       ├── view_helpers.ts       # ログフィルタ・phase 手順カード・タイムライン帯構築
-│       ├── HeaderBar.tsx         # 上部ヘッダ（チャート切替・残り時間時計・再生・解像度・YAML読込）
-│       ├── TacticalBoard.tsx     # 左ペイン：SVG 2D タクティカル盤面・供給ライン・ホバー連動
-│       ├── InspectorPane.tsx     # 右ペイン：ログ / 警告 / 計算式タブ（かんたんフロー対応）
-│       ├── FormulaInspector.tsx  # リアルタイム DamageBreakdown 乗区カード＆希釈内訳
-│       ├── TimelinePane.tsx      # 下ペイン：15fps ズーム＆スクラブ対応タイムライン
+│       ├── view_helpers.ts       # ログフィルタ・phase 手順カード・タイムライン帯＆2段ピン配置
+│       ├── HeaderBar.tsx         # 上部ヘッダ（チャート切替・mm:ss.mm時計・再生・前/次DMG・解像度・YAML読込）
+│       ├── TacticalBoard.tsx     # 左ペイン：SVG 2D タクティカル盤面・累積DMGバッジ・ヒット強調・供給ライン
+│       ├── InspectorPane.tsx     # 右ペイン：ログ / 警告 / 計算式タブ（DMG実効倍率バッジ・かんたんフロー対応）
+│       ├── FormulaInspector.tsx  # 累積ダメージ集計・味方別寄与・履歴ジャンプ・DamageBreakdown 乗区カード
+│       ├── TimelinePane.tsx      # 下ペイン：15fps タイムライン（DMGサマリレーン・2段自動オフセット・スクラブ）
 │       ├── ErrorPanel.tsx        # 検証エラー詳細パネル＆ワンクリックコピー
 │       └── styles.css            # 100vh 3 ペイン・高コントラストダークテーマ CSS
 └── tests/                        # サブシステム別 Vitest 単体テスト
     ├── schema/                   # サンプル YAML スキーマ＆整合性検証テスト
     ├── safety/                   # 不正入力・循環参照・論理矛盾の拒絶テスト
-    ├── engine/                   # 式評価・タイムライン／状態・リント・計算根拠テスト
+    ├── engine/                   # 式評価・タイムライン／状態・リント・計算根拠・ダメージ台帳テスト
     └── ui/                       # ショートカット・再生境界値・移動フィルタ・YAML読込エラーテスト
 ```
 

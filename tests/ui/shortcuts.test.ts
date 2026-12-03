@@ -1,0 +1,102 @@
+// Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
+
+import { describe, expect, it } from 'vitest';
+import {
+  isEditableTarget,
+  resolveShortcutAction,
+  type ShortcutAction,
+} from '../../src/ui/shortcuts.ts';
+
+describe('Keyboard shortcuts controller (src/ui/shortcuts.ts)', () => {
+  it('maps all left-hand and arrow shortcuts to expected actions', () => {
+    const cases: Array<{
+      event: Parameters<typeof resolveShortcutAction>[0];
+      expected: ShortcutAction;
+      preventDefault: boolean;
+    }> = [
+      { event: { key: ' ', code: 'Space' }, expected: 'toggle_play', preventDefault: true },
+      { event: { key: 'a' }, expected: 'step_backward', preventDefault: false },
+      { event: { key: 'A' }, expected: 'step_backward', preventDefault: false },
+      { event: { key: 'ArrowLeft' }, expected: 'step_backward', preventDefault: true },
+      { event: { key: ',' }, expected: 'step_backward', preventDefault: false },
+      { event: { key: 'd' }, expected: 'step_forward', preventDefault: false },
+      { event: { key: 'D' }, expected: 'step_forward', preventDefault: false },
+      { event: { key: 'ArrowRight' }, expected: 'step_forward', preventDefault: true },
+      { event: { key: '.' }, expected: 'step_forward', preventDefault: false },
+      { event: { key: 'q' }, expected: 'jump_backward_1s', preventDefault: false },
+      { event: { key: 'Q' }, expected: 'jump_backward_1s', preventDefault: false },
+      {
+        event: { key: 'ArrowLeft', shiftKey: true },
+        expected: 'jump_backward_1s',
+        preventDefault: true,
+      },
+      { event: { key: 'e' }, expected: 'jump_forward_1s', preventDefault: false },
+      { event: { key: 'E' }, expected: 'jump_forward_1s', preventDefault: false },
+      {
+        event: { key: 'ArrowRight', shiftKey: true },
+        expected: 'jump_forward_1s',
+        preventDefault: true,
+      },
+      { event: { key: 'w' }, expected: 'snap_prev_event', preventDefault: false },
+      { event: { key: 'ArrowUp' }, expected: 'snap_prev_event', preventDefault: true },
+      { event: { key: 's' }, expected: 'snap_next_event', preventDefault: false },
+      { event: { key: 'ArrowDown' }, expected: 'snap_next_event', preventDefault: true },
+      { event: { key: 'r' }, expected: 'reset_start', preventDefault: false },
+      { event: { key: 'Home' }, expected: 'reset_start', preventDefault: true },
+      { event: { key: 'm' }, expected: 'toggle_move_filter', preventDefault: false },
+      { event: { key: 'M' }, expected: 'toggle_move_filter', preventDefault: false },
+      { event: { key: 't' }, expected: 'cycle_time_mode', preventDefault: false },
+      { event: { key: 'T' }, expected: 'cycle_time_mode', preventDefault: false },
+      { event: { key: 'z' }, expected: 'speed_down', preventDefault: false },
+      { event: { key: '[' }, expected: 'speed_down', preventDefault: false },
+      { event: { key: 'x' }, expected: 'speed_up', preventDefault: false },
+      { event: { key: ']' }, expected: 'speed_up', preventDefault: false },
+      { event: { key: '1' }, expected: 'set_resolution_1', preventDefault: false },
+      { event: { key: '2' }, expected: 'set_resolution_2', preventDefault: false },
+      { event: { key: '3' }, expected: 'set_resolution_3', preventDefault: false },
+    ];
+
+    for (const c of cases) {
+      const match = resolveShortcutAction(c.event);
+      expect(match).toEqual({
+        action: c.expected,
+        preventDefault: c.preventDefault,
+      });
+    }
+  });
+
+  it('disables all shortcuts when focus is inside input, textarea, select, or contentEditable', () => {
+    const editableTargets = [
+      { tagName: 'INPUT' },
+      { tagName: 'input' },
+      { tagName: 'TEXTAREA' },
+      { tagName: 'SELECT' },
+      { tagName: 'DIV', isContentEditable: true },
+      { tagName: 'SPAN', contentEditable: 'true' },
+      { tagName: 'DIV', contentEditable: '' },
+    ];
+
+    for (const target of editableTargets) {
+      expect(isEditableTarget(target)).toBe(true);
+      expect(resolveShortcutAction({ key: ' ', target })).toBeNull();
+      expect(resolveShortcutAction({ key: 'a', target })).toBeNull();
+      expect(resolveShortcutAction({ key: 'm', target })).toBeNull();
+      expect(resolveShortcutAction({ key: 'ArrowRight', target })).toBeNull();
+    }
+
+    expect(isEditableTarget({ tagName: 'DIV', isContentEditable: false })).toBe(false);
+    expect(isEditableTarget({ tagName: 'BUTTON' })).toBe(false);
+    expect(isEditableTarget(null)).toBe(false);
+    expect(resolveShortcutAction({ key: 'd', target: { tagName: 'BUTTON' } })).toEqual({
+      action: 'step_forward',
+      preventDefault: false,
+    });
+  });
+
+  it('ignores shortcuts when Ctrl, Meta, or Alt modifiers are held or key is unbound', () => {
+    expect(resolveShortcutAction({ key: 'r', ctrlKey: true })).toBeNull();
+    expect(resolveShortcutAction({ key: 't', metaKey: true })).toBeNull();
+    expect(resolveShortcutAction({ key: 'a', altKey: true })).toBeNull();
+    expect(resolveShortcutAction({ key: 'f' })).toBeNull();
+  });
+});

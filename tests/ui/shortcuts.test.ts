@@ -109,9 +109,45 @@ describe('Keyboard shortcuts controller (src/ui/shortcuts.ts)', () => {
     });
   });
 
+  it('maps Ctrl/Meta Undo and Redo shortcuts and disables them inside editable targets', () => {
+    expect(resolveShortcutAction({ key: 'z', ctrlKey: true })).toEqual({
+      action: 'undo_edit',
+      preventDefault: true,
+    });
+    expect(resolveShortcutAction({ key: 'z', metaKey: true })).toEqual({
+      action: 'undo_edit',
+      preventDefault: true,
+    });
+    expect(resolveShortcutAction({ key: 'y', ctrlKey: true })).toEqual({
+      action: 'redo_edit',
+      preventDefault: true,
+    });
+    expect(resolveShortcutAction({ key: 'Z', ctrlKey: true, shiftKey: true })).toEqual({
+      action: 'redo_edit',
+      preventDefault: true,
+    });
+    expect(resolveShortcutAction({ key: 'z', metaKey: true, shiftKey: true })).toEqual({
+      action: 'redo_edit',
+      preventDefault: true,
+    });
+
+    // 編集欄フォーカス時はブラウザ標準テキスト Undo/Redo を妨害しないため必ず無効化
+    for (const target of [
+      { tagName: 'INPUT' },
+      { tagName: 'TEXTAREA' },
+      { tagName: 'SELECT' },
+      { tagName: 'DIV', isContentEditable: true },
+    ]) {
+      expect(resolveShortcutAction({ key: 'z', ctrlKey: true, target })).toBeNull();
+      expect(resolveShortcutAction({ key: 'y', ctrlKey: true, target })).toBeNull();
+      expect(resolveShortcutAction({ key: 'z', metaKey: true, shiftKey: true, target })).toBeNull();
+    }
+  });
+
   it('ignores shortcuts when Ctrl, Meta, or Alt modifiers are held or key is unbound', () => {
     expect(resolveShortcutAction({ key: 'r', ctrlKey: true })).toBeNull();
     expect(resolveShortcutAction({ key: 't', metaKey: true })).toBeNull();
+    expect(resolveShortcutAction({ key: 'z', ctrlKey: true, altKey: true })).toBeNull();
     expect(resolveShortcutAction({ key: 'a', altKey: true })).toBeNull();
     expect(resolveShortcutAction({ key: 'f' })).toBeNull();
   });

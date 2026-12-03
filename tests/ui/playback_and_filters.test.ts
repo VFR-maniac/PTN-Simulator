@@ -22,6 +22,7 @@ import {
   buildLogRows,
   buildPhaseFlowGroups,
   buildTimelineLanes,
+  computeCausalMiniTimelineLayout,
   filterLogRows,
   layoutTimelinePins,
   resolveBreakdownMaxPriority,
@@ -322,7 +323,41 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
     expect(p76?.tier).not.toBe(p72?.tier);
   });
 
+  it('computes non-overlapping causal mini-timeline coordinates with safe same-frame near-miss offset', () => {
+    const layout = computeCausalMiniTimelineLayout({
+      windowStartF: 68,
+      windowEndF: 101,
+      hitAbsF: 96,
+      activeCount: 2,
+      nearMissCount: 2,
+      hasSameFrameNearMiss: true,
+      svgWidth: 640,
+      uiScale: 1.15,
+    });
+
+    expect(layout.svgWidth).toBe(640);
+    expect(layout.activeLaneYs).toHaveLength(2);
+    expect(layout.nearMissLaneYs).toHaveLength(2);
+    expect(layout.nearMissDividerY).not.toBeNull();
+    expect(layout.plotStartX).toBeGreaterThan(layout.leftLabelWidth);
+    expect(layout.plotEndX).toBeLessThan(layout.rightBadgeX);
+    expect(layout.rightBadgeX + layout.rightBadgeWidth).toBeLessThanOrEqual(layout.svgWidth);
+
+    // 着弾位置はプロット内、同Fニアミスオフセットは着弾基準線より右かつプロット内に収まること
+    expect(layout.hitX).toBeGreaterThanOrEqual(layout.plotStartX);
+    expect(layout.hitX).toBeLessThanOrEqual(layout.plotEndX);
+    expect(layout.sameFrameNearMissX).toBeGreaterThan(layout.hitX);
+    expect(layout.sameFrameNearMissX).toBeLessThanOrEqual(layout.plotEndX);
+
+    // 目盛り同士が水平衝突しないこと（最小 60px 以上）
+    for (let i = 1; i < layout.ticks.length; i += 1) {
+      const prev = layout.ticks[i - 1]!;
+      const cur = layout.ticks[i]!;
+      expect(layout.frameToX(cur) - layout.frameToX(prev)).toBeGreaterThanOrEqual(60);
+    }
+  });
+
   it('syncs APP_VERSION automatically from package.json', () => {
-    expect(APP_VERSION).toBe('0.6.1');
+    expect(APP_VERSION).toBe('0.7.0');
   });
 });

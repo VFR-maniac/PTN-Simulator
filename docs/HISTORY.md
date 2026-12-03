@@ -4,6 +4,22 @@
 
 ---
 
+## v0.6.1 — `--ui-scale` 連動ダークテーマ・カスタムツールチップ基盤への全面置換と盤面 `y = 0` 3 段バッジ上端クリップ解消
+
+- **アプリ共通カスタムツールチップ基盤（`src/ui/TooltipLayer.tsx`, `src/ui/view_helpers.ts`, `src/ui/types.ts`, `src/ui/styles.css`, `src/App.tsx`）**：
+  - ブラウザ標準 `title` 属性および SVG `<title>` による極小・白背景・遅延表示ツールチップを全廃し、React + CSS のみで実装した大型ダークテーマ・カスタムツールチップ（`TooltipProvider` / `useTooltip`）へ統一。
+  - ルート `--ui-scale`（`100% / 115% / 130%`）に完全比例する `rem` 基準（タイトル `1.02rem` 太字・本文 `0.98rem` 以上）と `pointer-events: none`・最前面 `z-index`・複数行改行・最大幅折り返しを備え、ホバーおよびキーボード `:focus-visible` で遅延なく即時表示。
+  - 純粋関数 `computeTooltipPosition` を導入し、カーソル位置またはアンカー矩形と実測ツールチップ寸法・ビューポート寸法から、右端での左反転・下端での上反転・右下隅同時反転・極端な狭ビューポートでの 4 辺クランプを保証。さらに `pointerleave`・capture 段階 `scroll`・`wheel`・`pointerdown`・ウィンドウ `blur`・`Escape` キー・アンマウント要素検出でゴースト残留を防止（全リスナーをアンマウント時 100% 解除）。
+- **全 UI コンポーネントのネイティブ `title` / SVG `<title>` 全廃と複数行整形（`src/ui/TimelinePane.tsx`, `src/ui/TacticalBoard.tsx`, `src/ui/HeaderBar.tsx`, `src/ui/InspectorPane.tsx`, `src/ui/FormulaInspector.tsx`）**：
+  - タイムライン（DMG サマリピン・コマンド／着弾ピン・入力ロック／効果保証／力場／コア露出／ブレイク帯・リントドット・ズームボタン）のツールチップを見出し＋詳細行の複数行構造へ整理し、ツールバーの 1 行切り詰めホバー帯（`.tl-tooltip`）による横幅揺れも解消。
+  - 2D 盤面の敵コマ（`1×1` の `+N` 集約分含む全付与マーク・残時間・発生源・コア詳細・累積ダメージ内訳）・味方コマ・攻撃／移動矢印・設置力場ラベル、ならびにヘッダ・ログ／発動元ジャンプチップ・計算式インスペクタのすべてをカスタムツールチップへ置換（`src/ui/` 内の視覚目的ネイティブ `title` / `<title>` 残存ゼロ）。
+- **盤面 `y = 0` 最上段の味方 3 段バッジ上端見切れ防止（`src/ui/TacticalBoard.tsx`, `src/ui/view_helpers.ts`）**：
+  - 上部パディングを `BOARD_PAD_TOP = 38` へ拡張し、純粋レイアウト関数 `computeAllyBadgeStackLayout` を新設。味方が `y = 0` 最上段マスに配置され「着弾 (+24F)」「発動」「LOCK NF」の 3 段バッジが同時表示される場合でも SVG `viewBox` 上端（`y >= 2`）を 1px も超えないことを保証。
+- **単体テスト追加・同期（`tests/ui/tooltip_layout.test.ts`, `tests/ui/board_layout.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - `computeTooltipPosition` の基本配置・右反転・上反転・右下同時反転・狭ビューポート全辺クランプ・キーボードアンカー配置・`normalizeTooltipContent`、`computeAllyBadgeStackLayout` の `y = 0` 3 段同時表示上端ガード、および `APP_VERSION` (`0.6.1`) を Vitest でロック（全 12 ファイル・58 テスト合格）。
+
+---
+
 ## v0.6.0 — スキル発動⇔着弾の 3 ペイン因果リンク可視化・盤面「発動／遅延着弾」分離・本番 `vendor` チャンク分離
 
 - **因果リンク構築＆盤面状態分離の純粋ヘルパ（`src/ui/types.ts`, `src/ui/view_helpers.ts`）**：

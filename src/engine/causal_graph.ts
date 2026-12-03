@@ -5,6 +5,12 @@
 // 「成立を支えた動的依存（グルーピング済み）」「同F優先度差／直近F遅刻のニアミス依存」
 // 「常駐効果」「未発動項目」および自動フォーカス時間窓を決定論的に構築する。
 
+import {
+  DEFAULT_LOCALE,
+  resolveMarkLabel,
+  translate,
+  type Locale,
+} from '../i18n/index.ts';
 import type {
   ActionSpec,
   BucketEntryTrace,
@@ -151,38 +157,36 @@ export interface BuildCausalTimelineOptions {
   seq?: number;
   evalMaxPriority?: number;
   nearMissHorizonF?: number;
+  locale?: Locale;
 }
 
 const DEFAULT_NEAR_MISS_HORIZON_F = 45;
 
-const MARK_SHORT_LABELS: Record<string, string> = {
-  freeze_mark: '凍結',
-  burn_mark: '燃焼',
-  fear_mark: '恐怖',
-  bleed_mark: '流血',
-  electro_mark: '感電',
-};
-
-function formatMarkShort(tag: string): string {
-  return MARK_SHORT_LABELS[tag] ?? tag.replace(/_mark$/, '');
-}
-
-function buildShortStateLabel(kind: DynamicDependencyKind, label: string, stateKey?: string): string {
+function buildShortStateLabel(
+  kind: DynamicDependencyKind,
+  label: string,
+  rules: RulesFile,
+  locale: Locale,
+  stateKey?: string
+): string {
   if (kind === 'core_break') {
-    return 'コアブレイク';
+    return translate(locale, 'engine.cg.shortCoreBreak');
   }
   if (kind === 'mark') {
     const tagPart = stateKey?.split(':').pop();
     if (tagPart) {
-      return `${formatMarkShort(tagPart)}付与`;
+      return translate(locale, 'engine.cg.shortMark', {
+        mark: resolveMarkLabel(tagPart, locale, rules.mark_labels),
+      });
     }
     return label.replace(/マーク付与$/, '付与');
   }
   if (kind === 'field') {
-    return label.replace(/^力場設置:\s*/, '力場:');
+    const stripped = label.replace(/^(力場設置|Field):\s*/i, '');
+    return translate(locale, 'engine.cg.shortField', { label: stripped });
   }
   if (kind === 'buff') {
-    return label.replace(/^(バフ付与|デバフ付与):\s*/, '');
+    return label.replace(/^(バフ付与|デバフ付与|Buff|Debuff):\s*/i, '');
   }
   return label;
 }
@@ -350,7 +354,8 @@ function findNearestFutureCoreBreak(
   hitAbsF: number,
   hitSubF: number,
   evalMaxPriority: number,
-  horizonF: number
+  horizonF: number,
+  locale: Locale
 ): CandidateFutureEvent | null {
   for (const ev of sim.events) {
     if (ev.kind !== 'core_break_start' || ev.enemyId !== targetEnemyId) {
@@ -362,18 +367,21 @@ function findNearestFutureCoreBreak(
     }
     const timingBadge =
       timingInfo.timing === 'same_frame_after_hit'
-        ? `同F pri${ev.priority} ブレイク`
-        : `+${timingInfo.deltaF}F ブレイク`;
+        ? translate(locale, 'engine.cg.nmSameFrameBreakBadge', { pri: ev.priority })
+        : translate(locale, 'engine.cg.nmUpcomingBreakBadge', { deltaF: timingInfo.deltaF });
     const detail =
       timingInfo.timing === 'same_frame_after_hit'
-        ? `同フレーム着弾直後にブレイク成立 (pri ${ev.priority})`
-        : `あと +${timingInfo.deltaF}F (${ev.abs_f}F) でコアブレイク成立`;
+        ? translate(locale, 'engine.cg.nmSameFrameBreakDetail', { pri: ev.priority })
+        : translate(locale, 'engine.cg.nmUpcomingBreakDetail', {
+            deltaF: timingInfo.deltaF,
+            absF: ev.abs_f,
+          });
 
     return {
       kind: 'core_break',
       timing: timingInfo.timing,
-      label: 'コアブレイク成立',
-      shortLabel: 'ブレイク',
+      label: translate(locale, 'engine.bd.coreBreakTriggered'),
+      shortLabel: translate(locale, 'engine.cg.nmBreakShort'),
       timingBadge,
       sourceUnitId: ev.sourceActor,
       commandId: ev.sourceCommandId,
@@ -394,6 +402,7 @@ function findNearestFutureCoreBreak(
 
 function findNearestFutureMarkForCondition(
   sim: SimulationTimeline,
+  rules: RulesFile,
   targetEnemyId: string,
   condition: string,
   baseEnv: Record<string, unknown>,
@@ -401,7 +410,8 @@ function findNearestFutureMarkForCondition(
   hitAbsF: number,
   hitSubF: number,
   evalMaxPriority: number,
-  horizonF: number
+  horizonF: number,
+  locale: Locale
 ): CandidateFutureEvent | null {
   const enemySpec = sim.stage.enemies.find((e) => e.instance_id === targetEnemyId);
   if (!enemySpec) {
@@ -463,21 +473,34 @@ function findNearestFutureMarkForCondition(
     if (!timingInfo) {
       continue;
     }
-    const shortMark = formatMarkShort(ev.effect.tag);
+    const shortMark = resolveMarkLabel(ev.effect.tag, locale, rules.mark_labels);
     const timingBadge =
       timingInfo.timing === 'same_frame_after_hit'
-        ? `同F pri${ev.priority} ${shortMark}付与`
-        : `+${timingInfo.deltaF}F ${shortMark}付与`;
+        ? translate(locale, 'engine.cg.nmSameFrameMarkBadge', {
+            pri: ev.priority,
+            mark: shortMark,
+          })
+        : translate(locale, 'engine.cg.nmUpcomingMarkBadge', {
+            deltaF: timingInfo.deltaF,
+            mark: shortMark,
+          });
     const detail =
       timingInfo.timing === 'same_frame_after_hit'
-        ? `同フレーム着弾直後に '${ev.effect.tag}' 付与 (pri ${ev.priority})`
-        : `あと +${timingInfo.deltaF}F (${ev.abs_f}F) で '${ev.effect.tag}' 付与`;
+        ? translate(locale, 'engine.cg.nmSameFrameMarkDetail', {
+            tag: ev.effect.tag,
+            pri: ev.priority,
+          })
+        : translate(locale, 'engine.cg.nmUpcomingMarkDetail', {
+            deltaF: timingInfo.deltaF,
+            absF: ev.abs_f,
+            tag: ev.effect.tag,
+          });
 
     return {
       kind: 'mark',
       timing: timingInfo.timing,
-      label: `${shortMark}マーク付与`,
-      shortLabel: `${shortMark}付与`,
+      label: translate(locale, 'engine.bd.depMark', { mark: shortMark }),
+      shortLabel: translate(locale, 'engine.cg.shortMark', { mark: shortMark }),
       timingBadge,
       sourceUnitId: ev.actor,
       commandId: ev.commandId,
@@ -505,7 +528,8 @@ function findNearestFutureLastUltForCondition(
   hitAbsF: number,
   hitSubF: number,
   evalMaxPriority: number,
-  horizonF: number
+  horizonF: number,
+  locale: Locale
 ): CandidateFutureEvent | null {
   if (!referencesCasterLastUlt(condition)) {
     return null;
@@ -537,13 +561,13 @@ function findNearestFutureLastUltForCondition(
     }
     const timingBadge =
       timingInfo.timing === 'same_frame_after_hit'
-        ? `同F pri${ev.priority} 別必殺`
-        : `+${timingInfo.deltaF}F 別必殺`;
+        ? translate(locale, 'engine.cg.nmSameFrameLastUltBadge', { pri: ev.priority })
+        : translate(locale, 'engine.cg.nmUpcomingLastUltBadge', { deltaF: timingInfo.deltaF });
     return {
       kind: 'last_ult',
       timing: timingInfo.timing,
-      label: `別必殺 (${ev.command.action_id})`,
-      shortLabel: '別必殺',
+      label: translate(locale, 'engine.cg.nmLastUltLabel', { actionId: ev.command.action_id }),
+      shortLabel: translate(locale, 'engine.cg.nmLastUltShort'),
       timingBadge,
       sourceUnitId: casterId,
       commandId: ev.command.id,
@@ -555,7 +579,11 @@ function findNearestFutureLastUltForCondition(
       effectPriority: ev.priority,
       deltaF: timingInfo.deltaF,
       stateKey: `last_ult:${casterId}:${ev.command.id}`,
-      detail: `あと +${timingInfo.deltaF}F (${ev.abs_f}F) で別必殺 (${ev.command.action_id}) を発動`,
+      detail: translate(locale, 'engine.cg.nmLastUltDetail', {
+        deltaF: timingInfo.deltaF,
+        absF: ev.abs_f,
+        actionId: ev.command.action_id,
+      }),
     };
   }
   return null;
@@ -608,6 +636,7 @@ export function buildBreakdownCausalTimeline(
   breakdown: DamageBreakdown,
   options: BuildCausalTimelineOptions = {}
 ): BreakdownCausalTimeline {
+  const locale: Locale = options.locale ?? DEFAULT_LOCALE;
   const hitAbsF = options.hitAbsF ?? breakdown.absF;
   const hitSubF = options.hitSubF ?? breakdown.subF;
   const horizonF = options.nearMissHorizonF ?? DEFAULT_NEAR_MISS_HORIZON_F;
@@ -719,7 +748,7 @@ export function buildBreakdownCausalTimeline(
             id: `dep:${groupKey}`,
             kind: dep.kind,
             label: dep.label,
-            shortLabel: buildShortStateLabel(dep.kind, dep.label, dep.stateKey),
+            shortLabel: buildShortStateLabel(dep.kind, dep.label, rules, locale, dep.stateKey),
             sourceUnitId: dep.sourceUnitId,
             commandId: dep.commandId,
             actionId: dep.actionId,
@@ -769,7 +798,7 @@ export function buildBreakdownCausalTimeline(
     b.entries.some((e) => e.status === 'inactive_condition')
   );
   const evalSnapshot = hasInactiveEntries
-    ? getStateAt(sim, hitAbsF, hitSubF, { maxPriority: evalMaxPriority })
+    ? getStateAt(sim, hitAbsF, hitSubF, { maxPriority: evalMaxPriority, locale })
     : null;
   const baseExprEnv = evalSnapshot
     ? buildBaseExprEnv(
@@ -801,11 +830,13 @@ export function buildBreakdownCausalTimeline(
           hitAbsF,
           hitSubF,
           evalMaxPriority,
-          horizonF
+          horizonF,
+          locale
         );
       } else if (entry.conditionExpr && evalSnapshot && baseExprEnv) {
         matchedFuture = findNearestFutureMarkForCondition(
           sim,
+          rules,
           breakdown.targetEnemyId,
           entry.conditionExpr,
           baseExprEnv,
@@ -813,7 +844,8 @@ export function buildBreakdownCausalTimeline(
           hitAbsF,
           hitSubF,
           evalMaxPriority,
-          horizonF
+          horizonF,
+          locale
         );
         if (!matchedFuture) {
           matchedFuture = findNearestFutureLastUltForCondition(
@@ -824,7 +856,8 @@ export function buildBreakdownCausalTimeline(
             hitAbsF,
             hitSubF,
             evalMaxPriority,
-            horizonF
+            horizonF,
+            locale
           );
         }
       }

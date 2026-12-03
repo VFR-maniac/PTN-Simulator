@@ -1,5 +1,11 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
+import {
+  DEFAULT_LOCALE,
+  resolveLocalizedText,
+  translate,
+  type Locale,
+} from '../i18n/index.ts';
 import { getFootprintTiles } from '../safety/safety_guard.ts';
 import type {
   ActionSpec,
@@ -128,6 +134,7 @@ export interface BattleSnapshot {
 export interface GetStateOptions {
   // 同一フレーム内の処理優先度上限（例: 20 を指定すると pri 30 破核・pri 40 マーク適用前の状態を復元）
   maxPriority?: number;
+  locale?: Locale;
 }
 
 interface MutableAllyState {
@@ -212,6 +219,7 @@ export function getStateAt(
   options: GetStateOptions = {}
 ): BattleSnapshot {
   const maxPriority = options.maxPriority ?? Number.MAX_SAFE_INTEGER;
+  const locale = options.locale ?? DEFAULT_LOCALE;
   const targetTime = { abs_f: absF, sub_f: subF };
 
   const allyStates = new Map<string, MutableAllyState>();
@@ -223,13 +231,13 @@ export function getStateAt(
 
     if (convict) {
       for (const passive of convict.passives) {
-        const req = checkRequires(passive.requires, entry);
+        const req = checkRequires(passive.requires, entry, locale);
         if (req.satisfied) {
           activePassives.push(passive);
         } else {
           inactivePassives.push({
             modifier: passive,
-            reason: req.reason ?? 'requires 条件未達',
+            reason: req.reason ?? translate(locale, 'engine.req.fallback'),
           });
         }
       }
@@ -237,7 +245,7 @@ export function getStateAt(
 
     allyStates.set(entry.convict_id, {
       convictId: entry.convict_id,
-      name: convict?.name ?? entry.convict_id,
+      name: resolveLocalizedText(convict?.name, locale, undefined, entry.convict_id),
       pos: { x: initPos.x, y: initPos.y },
       lastUltId: null,
       lastUlt: null,
@@ -583,7 +591,7 @@ export function getStateAt(
           activeFields.push({
             instanceId: `${eff.field_id}@${ev.id}`,
             fieldId: eff.field_id,
-            label: eff.label,
+            label: resolveLocalizedText(eff.label, locale, undefined, eff.field_id),
             sourceUnitId: ev.actor,
             centerPos: { ...ev.targetPos },
             area: eff.area,
@@ -660,7 +668,7 @@ export function getStateAt(
 
     enemies[id] = {
       instanceId: st.spec.instance_id,
-      name: st.spec.name,
+      name: resolveLocalizedText(st.spec.name, locale, undefined, st.spec.instance_id),
       classification: st.spec.classification,
       size: st.spec.size,
       appeared: absF >= st.spec.spawn.appear_f,

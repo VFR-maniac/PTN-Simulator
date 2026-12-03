@@ -2,6 +2,7 @@
 
 import yaml from 'js-yaml';
 import type { z } from 'zod';
+import { translate, type Locale } from '../i18n/index.ts';
 import type {
   ChartCommand,
   Convict,
@@ -41,6 +42,7 @@ export type SafetyResult<T> =
 export interface ParseYamlOptions {
   source: string;
   maxBytes?: number;
+  locale?: Locale;
 }
 
 export interface DatasetSourceMap {
@@ -88,6 +90,8 @@ export function parseAndValidateYaml<T extends z.ZodTypeAny>(
   options: ParseYamlOptions
 ): SafetyResult<z.infer<T>> {
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_YAML_BYTES;
+  // 既存安全弁テストの後方互換（英語既定）を維持しつつ、明示 locale 指定で日本語／英語を切替可能にする
+  const locale: Locale = options.locale ?? 'en';
   const byteLength = utf8Encoder.encode(rawYaml).byteLength;
 
   if (byteLength > maxBytes) {
@@ -98,7 +102,7 @@ export function parseAndValidateYaml<T extends z.ZodTypeAny>(
           code: 'YAML_SIZE_EXCEEDED',
           source: options.source,
           path: '(file)',
-          message: `YAML payload size (${byteLength} bytes) exceeds limit (${maxBytes} bytes).`,
+          message: translate(locale, 'safety.sizeExceeded', { bytes: byteLength, maxBytes }),
         },
       ],
     };
@@ -181,7 +185,8 @@ function checkFootprintInBounds(
   stage: Stage,
   source: string,
   path: string,
-  issues: SafetyValidationIssue[]
+  issues: SafetyValidationIssue[],
+  locale: Locale = 'en'
 ): void {
   const { cols, rows } = stage.grid;
   const tiles = getFootprintTiles(pos, size);
@@ -191,7 +196,15 @@ function checkFootprintInBounds(
         code: 'OUT_OF_BOUNDS',
         source,
         path,
-        message: `Position (${pos.x}, ${pos.y}) with size ${size} occupies out-of-bounds tile (${tile.x}, ${tile.y}) on ${cols}x${rows} grid.`,
+        message: translate(locale, 'safety.outOfBoundsFootprint', {
+          x: pos.x,
+          y: pos.y,
+          size,
+          tx: tile.x,
+          ty: tile.y,
+          cols,
+          rows,
+        }),
       });
       return;
     }
@@ -201,7 +214,8 @@ function checkFootprintInBounds(
 export function validateCoreSpecConsistency(
   coreSpec: EnemyCoreSpec,
   source: string,
-  basePath: string
+  basePath: string,
+  locale: Locale = 'en'
 ): SafetyValidationIssue[] {
   const issues: SafetyValidationIssue[] = [];
   if (!coreSpec.has_core) {
@@ -210,7 +224,7 @@ export function validateCoreSpecConsistency(
         code: 'INVALID_CORE_SPEC',
         source,
         path: `${basePath}.initial_state`,
-        message: `has_core is false, so initial_state must be 'none' (received '${coreSpec.initial_state}').`,
+        message: translate(locale, 'safety.coreFalseState', { state: coreSpec.initial_state }),
       });
     }
     if (coreSpec.initial_cores > 0) {
@@ -218,7 +232,7 @@ export function validateCoreSpecConsistency(
         code: 'INVALID_CORE_SPEC',
         source,
         path: `${basePath}.initial_cores`,
-        message: `has_core is false, so initial_cores must be 0 (received ${coreSpec.initial_cores}).`,
+        message: translate(locale, 'safety.coreFalseCount', { cores: coreSpec.initial_cores }),
       });
     }
     if (coreSpec.expose_events.length > 0) {
@@ -226,7 +240,7 @@ export function validateCoreSpecConsistency(
         code: 'INVALID_CORE_SPEC',
         source,
         path: `${basePath}.expose_events`,
-        message: 'has_core is false, so expose_events must be empty.',
+        message: translate(locale, 'safety.coreFalseExpose'),
       });
     }
   } else if (coreSpec.initial_state === 'none') {
@@ -234,7 +248,7 @@ export function validateCoreSpecConsistency(
       code: 'INVALID_CORE_SPEC',
       source,
       path: `${basePath}.initial_state`,
-      message: "has_core is true, so initial_state cannot be 'none'.",
+      message: translate(locale, 'safety.coreTrueNone'),
     });
   }
   return issues;
@@ -291,7 +305,8 @@ function collectConvictModifiers(convict: Convict): Array<{ path: string; mod: M
 // 3色 DFS で depends_on グラフの循環参照を検出する（自己参照・多段ループの両方に対応）
 export function detectDependencyCycles(
   commands: readonly ChartCommand[],
-  source: string
+  source: string,
+  locale: Locale = 'en'
 ): SafetyValidationIssue[] {
   const issues: SafetyValidationIssue[] = [];
   const cmdMap = new Map<string, ChartCommand>();
@@ -324,7 +339,7 @@ export function detectDependencyCycles(
               code: 'CIRCULAR_DEPENDENCY',
               source,
               path: `commands[${cmdId}].depends_on`,
-              message: `Circular dependency detected in chart commands: ${cyclePath}`,
+              message: translate(locale, 'safety.circularDependency', { cycle: cyclePath }),
             });
           }
         } else if (depState === 0) {
@@ -348,7 +363,8 @@ export function detectDependencyCycles(
 
 export function validateDatasetIntegrity(
   dataset: GameDataset,
-  sources: DatasetSourceMap = {}
+  sources: DatasetSourceMap = {},
+  locale: Locale = 'en'
 ): SafetyValidationIssue[] {
   const issues: SafetyValidationIssue[] = [];
   const bucketIds = new Set<string>();
@@ -361,7 +377,7 @@ export function validateDatasetIntegrity(
         code: 'DUPLICATE_ID',
         source: rulesSource,
         path: `buckets[${idx}].id`,
-        message: `Duplicate bucket id '${bucket.id}'.`,
+        message: translate(locale, 'safety.duplicateBucket', { id: bucket.id }),
       });
     } else {
       bucketIds.add(bucket.id);
@@ -374,7 +390,10 @@ export function validateDatasetIntegrity(
         code: 'MISSING_REFERENCE',
         source,
         path: `${path}.bucket`,
-        message: `Undefined damage bucket '${mod.bucket}' referenced by modifier '${mod.id}'.`,
+        message: translate(locale, 'safety.undefinedBucket', {
+          bucket: mod.bucket,
+          modId: mod.id,
+        }),
       });
     }
   };
@@ -390,7 +409,10 @@ export function validateDatasetIntegrity(
           code: 'DUPLICATE_ID',
           source,
           path: `actions[${idx}].id`,
-          message: `Duplicate action id '${action.id}' in convict '${convict.id}'.`,
+          message: translate(locale, 'safety.duplicateAction', {
+            actionId: action.id,
+            convictId: convict.id,
+          }),
         });
       } else {
         actionIds.add(action.id);
@@ -402,7 +424,10 @@ export function validateDatasetIntegrity(
         code: 'MISSING_REFERENCE',
         source,
         path: 'ecb.action_id',
-        message: `ECB action_id '${convict.ecb.action_id}' is not defined in convict '${convict.id}' actions.`,
+        message: translate(locale, 'safety.missingEcbAction', {
+          actionId: convict.ecb.action_id,
+          convictId: convict.id,
+        }),
       });
     }
 
@@ -412,7 +437,10 @@ export function validateDatasetIntegrity(
           code: 'MISSING_REFERENCE',
           source,
           path: `listeners[${idx}].emit.action_id`,
-          message: `Listener '${listener.id}' references undefined action_id '${listener.emit.action_id}'.`,
+          message: translate(locale, 'safety.missingListenerAction', {
+            listenerId: listener.id,
+            actionId: listener.emit.action_id,
+          }),
         });
       }
     });
@@ -480,7 +508,7 @@ export function validateDatasetIntegrity(
           code: 'OUT_OF_BOUNDS',
           source,
           path: `grid.blocked_tiles[${idx}]`,
-          message: `Tile (${pos.x}, ${pos.y}) is outside ${cols}x${rows} grid.`,
+          message: translate(locale, 'safety.outOfBoundsTile', { x: pos.x, y: pos.y, cols, rows }),
         });
       }
     });
@@ -491,7 +519,7 @@ export function validateDatasetIntegrity(
           code: 'OUT_OF_BOUNDS',
           source,
           path: `grid.spawn_tiles[${idx}]`,
-          message: `Spawn tile (${pos.x}, ${pos.y}) is outside ${cols}x${rows} grid.`,
+          message: translate(locale, 'safety.outOfBoundsSpawn', { x: pos.x, y: pos.y, cols, rows }),
         });
       }
     });
@@ -501,7 +529,12 @@ export function validateDatasetIntegrity(
         code: 'OUT_OF_BOUNDS',
         source,
         path: 'grid.chief_pos',
-        message: `Chief position (${stage.grid.chief_pos.x}, ${stage.grid.chief_pos.y}) is outside ${cols}x${rows} grid.`,
+        message: translate(locale, 'safety.outOfBoundsChief', {
+          x: stage.grid.chief_pos.x,
+          y: stage.grid.chief_pos.y,
+          cols,
+          rows,
+        }),
       });
     }
 
@@ -512,7 +545,10 @@ export function validateDatasetIntegrity(
           code: 'DUPLICATE_ID',
           source,
           path: `stage_modifiers[${idx}].id`,
-          message: `Duplicate stage modifier id '${mod.id}' in stage '${stage.id}'.`,
+          message: translate(locale, 'safety.duplicateStageMod', {
+            modId: mod.id,
+            stageId: stage.id,
+          }),
         });
       } else {
         stageModifierIds.add(mod.id);
@@ -527,14 +563,22 @@ export function validateDatasetIntegrity(
           code: 'DUPLICATE_ID',
           source,
           path: `enemies[${eIdx}].instance_id`,
-          message: `Duplicate enemy instance_id '${enemy.instance_id}' in stage '${stage.id}'.`,
+          message: translate(locale, 'safety.duplicateEnemy', {
+            enemyId: enemy.instance_id,
+            stageId: stage.id,
+          }),
         });
       } else {
         enemyIds.add(enemy.instance_id);
       }
 
       issues.push(
-        ...validateCoreSpecConsistency(enemy.core_spec, source, `enemies[${eIdx}].core_spec`)
+        ...validateCoreSpecConsistency(
+          enemy.core_spec,
+          source,
+          `enemies[${eIdx}].core_spec`,
+          locale
+        )
       );
 
       checkFootprintInBounds(
@@ -543,7 +587,8 @@ export function validateDatasetIntegrity(
         stage,
         source,
         `enemies[${eIdx}].spawn.pos`,
-        issues
+        issues,
+        locale
       );
 
       enemy.path.forEach((kf, pIdx) => {
@@ -553,7 +598,8 @@ export function validateDatasetIntegrity(
           stage,
           source,
           `enemies[${eIdx}].path[${pIdx}].pos`,
-          issues
+          issues,
+          locale
         );
       });
     });
@@ -570,7 +616,10 @@ export function validateDatasetIntegrity(
           code: 'DUPLICATE_ID',
           source,
           path: `entries[${idx}].convict_id`,
-          message: `Duplicate convict_id '${entry.convict_id}' in roster '${roster.id}'.`,
+          message: translate(locale, 'safety.duplicateConvict', {
+            convictId: entry.convict_id,
+            rosterId: roster.id,
+          }),
         });
       } else {
         seenConvicts.add(entry.convict_id);
@@ -582,7 +631,10 @@ export function validateDatasetIntegrity(
           code: 'MISSING_REFERENCE',
           source,
           path: `entries[${idx}].convict_id`,
-          message: `Undefined convict_id '${entry.convict_id}' in roster '${roster.id}'.`,
+          message: translate(locale, 'safety.undefinedConvict', {
+            convictId: entry.convict_id,
+            rosterId: roster.id,
+          }),
         });
         return;
       }
@@ -594,7 +646,10 @@ export function validateDatasetIntegrity(
             code: 'MISSING_REFERENCE',
             source,
             path: `entries[${idx}].reconstructions[${rIdx}]`,
-            message: `Undefined reconstruction node '${nodeId}' for convict '${entry.convict_id}'.`,
+            message: translate(locale, 'safety.undefinedReconstruction', {
+              nodeId,
+              convictId: entry.convict_id,
+            }),
           });
         }
       });
@@ -605,7 +660,10 @@ export function validateDatasetIntegrity(
             code: 'MISSING_REFERENCE',
             source,
             path: `entries[${idx}].crimebrands[${cIdx}]`,
-            message: `Undefined crimebrand '${cbId}' equipped on convict '${entry.convict_id}'.`,
+            message: translate(locale, 'safety.undefinedCrimebrand', {
+              cbId,
+              convictId: entry.convict_id,
+            }),
           });
         }
       });
@@ -623,7 +681,10 @@ export function validateDatasetIntegrity(
         code: 'MISSING_REFERENCE',
         source,
         path: 'stage_id',
-        message: `Undefined stage_id '${chart.stage_id}' referenced by chart '${chart.id}'.`,
+        message: translate(locale, 'safety.undefinedStage', {
+          stageId: chart.stage_id,
+          chartId: chart.id,
+        }),
       });
     }
 
@@ -632,7 +693,10 @@ export function validateDatasetIntegrity(
         code: 'MISSING_REFERENCE',
         source,
         path: 'roster_id',
-        message: `Undefined roster_id '${chart.roster_id}' referenced by chart '${chart.id}'.`,
+        message: translate(locale, 'safety.undefinedRoster', {
+          rosterId: chart.roster_id,
+          chartId: chart.id,
+        }),
       });
     }
 
@@ -645,7 +709,11 @@ export function validateDatasetIntegrity(
             code: 'MISSING_REFERENCE',
             source,
             path: `selected_buffs[${bIdx}]`,
-            message: `Undefined stage buff '${buffId}' referenced by chart '${chart.id}' (not found in stage '${stage.id}' stage_modifiers).`,
+            message: translate(locale, 'safety.undefinedStageBuff', {
+              buffId,
+              chartId: chart.id,
+              stageId: stage.id,
+            }),
           });
         }
       });
@@ -658,7 +726,10 @@ export function validateDatasetIntegrity(
           code: 'MISSING_REFERENCE',
           source,
           path: `selected_modules[${mIdx}]`,
-          message: `Undefined module '${modId}' referenced by chart '${chart.id}'.`,
+          message: translate(locale, 'safety.undefinedModule', {
+            modId,
+            chartId: chart.id,
+          }),
         });
       }
     });
@@ -672,14 +743,17 @@ export function validateDatasetIntegrity(
           code: 'MISSING_REFERENCE',
           source,
           path: `initial_positions.${unitId}`,
-          message: `Undefined convict_id '${unitId}' in initial_positions.`,
+          message: translate(locale, 'safety.undefinedInitialConvict', { unitId }),
         });
       } else if (roster && !rosterUnitIds.has(unitId)) {
         issues.push({
           code: 'MISSING_REFERENCE',
           source,
           path: `initial_positions.${unitId}`,
-          message: `Convict '${unitId}' in initial_positions is not included in roster '${roster.id}'.`,
+          message: translate(locale, 'safety.initialNotInRoster', {
+            unitId,
+            rosterId: roster.id,
+          }),
         });
       }
 
@@ -688,7 +762,13 @@ export function validateDatasetIntegrity(
           code: 'OUT_OF_BOUNDS',
           source,
           path: `initial_positions.${unitId}`,
-          message: `Initial position (${pos.x}, ${pos.y}) is outside ${stage.grid.cols}x${stage.grid.rows} grid of stage '${stage.id}'.`,
+          message: translate(locale, 'safety.outOfBoundsInitial', {
+            x: pos.x,
+            y: pos.y,
+            cols: stage.grid.cols,
+            rows: stage.grid.rows,
+            stageId: stage.id,
+          }),
         });
       }
     }
@@ -700,7 +780,10 @@ export function validateDatasetIntegrity(
           code: 'DUPLICATE_ID',
           source,
           path: `commands[${idx}].id`,
-          message: `Duplicate command id '${cmd.id}' in chart '${chart.id}'.`,
+          message: translate(locale, 'safety.duplicateCommand', {
+            cmdId: cmd.id,
+            chartId: chart.id,
+          }),
         });
       } else {
         commandIds.add(cmd.id);
@@ -712,7 +795,7 @@ export function validateDatasetIntegrity(
             code: 'CHIEF_DISABLED',
             source,
             path: `commands[${idx}].actor`,
-            message: `Chief commands are disabled on stage '${stage.id}'.`,
+            message: translate(locale, 'safety.chiefDisabled', { stageId: stage.id }),
           });
         }
         if (!dataset.chiefPotestas[cmd.action_id]) {
@@ -720,7 +803,7 @@ export function validateDatasetIntegrity(
             code: 'MISSING_REFERENCE',
             source,
             path: `commands[${idx}].action_id`,
-            message: `Undefined chief potestas action_id '${cmd.action_id}'.`,
+            message: translate(locale, 'safety.undefinedPotestas', { actionId: cmd.action_id }),
           });
         }
       } else {
@@ -730,7 +813,10 @@ export function validateDatasetIntegrity(
             code: 'MISSING_REFERENCE',
             source,
             path: `commands[${idx}].actor`,
-            message: `Undefined convict_id '${cmd.actor}' in command '${cmd.id}'.`,
+            message: translate(locale, 'safety.undefinedCommandConvict', {
+              actor: cmd.actor,
+              cmdId: cmd.id,
+            }),
           });
         } else {
           if (roster && !rosterUnitIds.has(cmd.actor)) {
@@ -738,7 +824,10 @@ export function validateDatasetIntegrity(
               code: 'MISSING_REFERENCE',
               source,
               path: `commands[${idx}].actor`,
-              message: `Actor '${cmd.actor}' is not present in roster '${roster.id}'.`,
+              message: translate(locale, 'safety.actorNotInRoster', {
+                actor: cmd.actor,
+                rosterId: roster.id,
+              }),
             });
           }
           if (cmd.action_id !== 'move') {
@@ -748,7 +837,10 @@ export function validateDatasetIntegrity(
                 code: 'MISSING_REFERENCE',
                 source,
                 path: `commands[${idx}].action_id`,
-                message: `Undefined action_id '${cmd.action_id}' for convict '${cmd.actor}'.`,
+                message: translate(locale, 'safety.undefinedAction', {
+                  actionId: cmd.action_id,
+                  actor: cmd.actor,
+                }),
               });
             }
           }
@@ -761,7 +853,12 @@ export function validateDatasetIntegrity(
             code: 'OUT_OF_BOUNDS',
             source,
             path: `commands[${idx}].target_pos`,
-            message: `Target position (${cmd.target_pos.x}, ${cmd.target_pos.y}) is outside ${stage.grid.cols}x${stage.grid.rows} grid.`,
+            message: translate(locale, 'safety.outOfBoundsTarget', {
+              x: cmd.target_pos.x,
+              y: cmd.target_pos.y,
+              cols: stage.grid.cols,
+              rows: stage.grid.rows,
+            }),
           });
         }
       }
@@ -774,7 +871,10 @@ export function validateDatasetIntegrity(
             code: 'MISSING_REFERENCE',
             source,
             path: `commands[${idx}].target_unit`,
-            message: `Undefined target_unit '${cmd.target_unit}' in command '${cmd.id}'.`,
+            message: translate(locale, 'safety.undefinedTargetUnit', {
+              targetUnit: cmd.target_unit,
+              cmdId: cmd.id,
+            }),
           });
         }
       }
@@ -787,13 +887,16 @@ export function validateDatasetIntegrity(
             code: 'MISSING_REFERENCE',
             source,
             path: `commands[${idx}].depends_on[${dIdx}]`,
-            message: `Command '${cmd.id}' depends on undefined command id '${depId}'.`,
+            message: translate(locale, 'safety.undefinedDependsOn', {
+              cmdId: cmd.id,
+              depId,
+            }),
           });
         }
       });
     });
 
-    issues.push(...detectDependencyCycles(chart.commands, source));
+    issues.push(...detectDependencyCycles(chart.commands, source, locale));
   }
 
   return issues;

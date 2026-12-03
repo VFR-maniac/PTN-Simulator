@@ -4,6 +4,7 @@
 // React・DOM に一切依存せず、タイムラインの (abs_f, sub_f, priority, seqOrder) 順に着弾時点 (pri<=20) の
 // DamageBreakdown を決定論的に評価・台帳化する。
 
+import { DEFAULT_LOCALE, type Locale } from '../i18n/index.ts';
 import type { DamageBreakdown, GameDataset, RulesFile } from '../schema/index.ts';
 import { evaluateDamageBreakdown } from './breakdown.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
@@ -74,7 +75,8 @@ export interface DamageSummaryAtTime {
 export function buildDamageLedger(
   sim: SimulationTimeline,
   rules: RulesFile = sim.dataset.rules,
-  dataset: GameDataset = sim.dataset
+  dataset: GameDataset = sim.dataset,
+  locale: Locale = DEFAULT_LOCALE
 ): DamageLedger {
   const sortedEvents = [...sim.events].sort(compareEventOrder);
   const snapshotCache = new Map<string, BattleSnapshot>();
@@ -90,7 +92,7 @@ export function buildDamageLedger(
     let hitSnapshot = snapshotCache.get(timeKey);
     if (!hitSnapshot) {
       // pri<=20 で着弾瞬間の状態（同F内の pri=30 破核・pri=40 マーク付与前）を厳密復元する
-      hitSnapshot = getStateAt(sim, ev.abs_f, ev.sub_f, { maxPriority: 20 });
+      hitSnapshot = getStateAt(sim, ev.abs_f, ev.sub_f, { maxPriority: 20, locale });
       snapshotCache.set(timeKey, hitSnapshot);
     }
 
@@ -119,6 +121,7 @@ export function buildDamageLedger(
           damageTagsOverride: ev.effect.damage_tags,
           defenseKindOverride: ev.effect.defense_kind,
           baseMultiplierOverride: ev.effect.mult,
+          locale,
         }
       );
 

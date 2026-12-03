@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
+import type { Locale } from '../i18n/index.ts';
 import {
   ChartFileSchema,
   ChiefPotestasFileSchema,
@@ -29,6 +30,7 @@ import {
 
 export interface LoadDatasetOptions {
   maxBytes?: number;
+  locale?: Locale;
 }
 
 function normalizeDataPath(rawPath: string): string {
@@ -67,6 +69,7 @@ export function loadDatasetFromRawFiles(
       const res = parseAndValidateYaml(rawYaml, RulesFileSchema, {
         source: path,
         maxBytes: options.maxBytes,
+        locale: options.locale,
       });
       if (!res.ok) {
         issues.push(...res.issues);
@@ -80,6 +83,7 @@ export function loadDatasetFromRawFiles(
       const res = parseAndValidateYaml(rawYaml, ConvictSchema, {
         source: path,
         maxBytes: options.maxBytes,
+        locale: options.locale,
       });
       if (!res.ok) {
         issues.push(...res.issues);
@@ -104,6 +108,7 @@ export function loadDatasetFromRawFiles(
       const res = parseAndValidateYaml(rawYaml, CrimebrandsFileSchema, {
         source: path,
         maxBytes: options.maxBytes,
+        locale: options.locale,
       });
       if (!res.ok) {
         issues.push(...res.issues);
@@ -129,6 +134,7 @@ export function loadDatasetFromRawFiles(
       const res = parseAndValidateYaml(rawYaml, ChiefPotestasFileSchema, {
         source: path,
         maxBytes: options.maxBytes,
+        locale: options.locale,
       });
       if (!res.ok) {
         issues.push(...res.issues);
@@ -154,6 +160,7 @@ export function loadDatasetFromRawFiles(
       const res = parseAndValidateYaml(rawYaml, ModulesFileSchema, {
         source: path,
         maxBytes: options.maxBytes,
+        locale: options.locale,
       });
       if (!res.ok) {
         issues.push(...res.issues);
@@ -178,6 +185,7 @@ export function loadDatasetFromRawFiles(
       const res = parseAndValidateYaml(rawYaml, StageSchema, {
         source: path,
         maxBytes: options.maxBytes,
+        locale: options.locale,
       });
       if (!res.ok) {
         issues.push(...res.issues);
@@ -201,6 +209,7 @@ export function loadDatasetFromRawFiles(
       const res = parseAndValidateYaml(rawYaml, RosterFileSchema, {
         source: path,
         maxBytes: options.maxBytes,
+        locale: options.locale,
       });
       if (!res.ok) {
         issues.push(...res.issues);
@@ -224,6 +233,7 @@ export function loadDatasetFromRawFiles(
       const res = parseAndValidateYaml(rawYaml, ChartFileSchema, {
         source: path,
         maxBytes: options.maxBytes,
+        locale: options.locale,
       });
       if (!res.ok) {
         issues.push(...res.issues);
@@ -268,7 +278,7 @@ export function loadDatasetFromRawFiles(
     charts,
   };
 
-  const integrityIssues = validateDatasetIntegrity(dataset, sources);
+  const integrityIssues = validateDatasetIntegrity(dataset, sources, options.locale);
   if (integrityIssues.length > 0) {
     return { ok: false, issues: integrityIssues };
   }

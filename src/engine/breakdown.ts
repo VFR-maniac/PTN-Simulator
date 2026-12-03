@@ -1,5 +1,12 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
+import {
+  DEFAULT_LOCALE,
+  resolveLocalizedText,
+  resolveMarkLabel,
+  translate,
+  type Locale,
+} from '../i18n/index.ts';
 import type {
   ActionSpec,
   BucketEntryTrace,
@@ -42,6 +49,7 @@ export interface DamageBreakdownOptions {
   selectedBuffs?: readonly string[];
   selectedModules?: readonly string[];
   extraModifiers?: readonly ExtraModifierInput[];
+  locale?: Locale;
 }
 
 type CandidateOriginKind =
@@ -65,24 +73,14 @@ interface CandidateModifier {
   fieldLabel?: string;
 }
 
-const MARK_DISPLAY_LABELS: Record<string, string> = {
-  freeze_mark: '凍結',
-  burn_mark: '燃焼',
-  fear_mark: '恐怖',
-  bleed_mark: '流血',
-  electro_mark: '感電',
-};
-
-function formatMarkLabel(tag: string): string {
-  return MARK_DISPLAY_LABELS[tag] ?? tag.replace(/_mark$/, '');
-}
-
 function resolveCandidateDependencies(
   cand: CandidateModifier,
   casterId: string,
   casterSnap: AllySnapshot | undefined,
   enemySnap: EnemySnapshot | undefined,
-  targetEnemyId: string
+  targetEnemyId: string,
+  rules: RulesFile,
+  locale: Locale
 ): DependencyTrace[] {
   const deps: DependencyTrace[] = [];
   const seenKeys = new Set<string>();
@@ -93,12 +91,15 @@ function resolveCandidateDependencies(
     deps.push(dep);
   };
 
+  const resolvedModLabel = resolveLocalizedText(cand.modifier.label, locale, undefined, cand.modifier.id);
+
   // 1. 設置力場由来
   if (cand.originKind === 'field' && cand.provenance) {
     const p = cand.provenance;
+    const fieldLbl = cand.fieldLabel ?? resolvedModLabel;
     pushUnique({
       kind: 'field',
-      label: `力場設置: ${cand.fieldLabel ?? cand.modifier.label}`,
+      label: translate(locale, 'engine.bd.depField', { label: fieldLbl }),
       sourceUnitId: p.sourceUnitId,
       commandId: p.commandId,
       actionId: p.actionId,
@@ -118,7 +119,11 @@ function resolveCandidateDependencies(
     const p = cand.provenance;
     pushUnique({
       kind: 'buff',
-      label: `${cand.originKind === 'debuff' ? 'デバフ付与' : 'バフ付与'}: ${cand.modifier.label}`,
+      label: translate(
+        locale,
+        cand.originKind === 'debuff' ? 'engine.bd.depDebuff' : 'engine.bd.depBuff',
+        { label: resolvedModLabel }
+      ),
       sourceUnitId: p.sourceUnitId,
       commandId: p.commandId,
       actionId: p.actionId,
@@ -144,7 +149,9 @@ function resolveCandidateDependencies(
       const p = mark.firstProvenance ?? mark.latestProvenance;
       pushUnique({
         kind: 'mark',
-        label: `${formatMarkLabel(tag)}マーク付与`,
+        label: translate(locale, 'engine.bd.depMark', {
+          mark: resolveMarkLabel(tag, locale, rules.mark_labels),
+        }),
         sourceUnitId: p?.sourceUnitId ?? mark.sourceUnitId,
         commandId: p?.commandId,
         actionId: p?.actionId,
@@ -167,7 +174,10 @@ function resolveCandidateDependencies(
       const p = mark.latestProvenance ?? mark.firstProvenance;
       pushUnique({
         kind: 'mark',
-        label: `${formatMarkLabel(tag)}マーク蓄積 (${mark.stacks}層)`,
+        label: translate(locale, 'engine.bd.depMarkStacks', {
+          mark: resolveMarkLabel(tag, locale, rules.mark_labels),
+          stacks: mark.stacks,
+        }),
         sourceUnitId: p?.sourceUnitId ?? mark.sourceUnitId,
         commandId: p?.commandId,
         actionId: p?.actionId,
@@ -187,7 +197,7 @@ function resolveCandidateDependencies(
       const lu = casterSnap.lastUlt;
       pushUnique({
         kind: 'last_ult',
-        label: `直前必殺 (${lu.actionId})`,
+        label: translate(locale, 'engine.bd.depLastUlt', { actionId: lu.actionId }),
         sourceUnitId: casterId,
         commandId: lu.commandId,
         actionId: lu.actionId,
@@ -206,7 +216,7 @@ function resolveCandidateDependencies(
       const bp = enemySnap.coreBreakProvenance;
       pushUnique({
         kind: 'core_break',
-        label: 'コアブレイク成立',
+        label: translate(locale, 'engine.bd.coreBreakTriggered'),
         sourceUnitId: bp?.sourceUnitId ?? targetEnemyId,
         commandId: bp?.commandId,
         actionId: bp?.actionId,
@@ -217,7 +227,9 @@ function resolveCandidateDependencies(
         effectPriority: bp?.effectPriority ?? 30,
         seq: bp?.seq,
         stateKey: `core_break:${targetEnemyId}`,
-        detail: `ブレイク残 ${enemySnap.breakRemainingF}F`,
+        detail: translate(locale, 'engine.bd.coreBreakRemainDetail', {
+          frames: enemySnap.breakRemainingF,
+        }),
       });
     }
   }
@@ -226,10 +238,12 @@ function resolveCandidateDependencies(
   if (deps.length === 0) {
     deps.push({
       kind: 'passive_always',
-      label: cand.modifier.label,
+      label: resolvedModLabel,
       sourceUnitId: cand.sourceUnitId,
       stateKey: `passive:${cand.sourceUnitId}:${cand.modifier.id}`,
-      detail: cand.modifier.condition ? `条件成立: ${cand.modifier.condition}` : '常駐効果',
+      detail: cand.modifier.condition
+        ? translate(locale, 'engine.bd.depPassiveCond', { cond: cand.modifier.condition })
+        : translate(locale, 'engine.bd.depPassiveAlways'),
     });
   }
 
@@ -315,14 +329,18 @@ function findActionAndDamageEffect(
 
 function formatConditionFailureReason(
   condition: string,
-  currentMarks: readonly string[]
+  currentMarks: readonly string[],
+  locale: Locale
 ): string {
   const referencedMarks = extractReferencedTargetMarks(condition);
   const missingMarks = referencedMarks.filter((m) => !currentMarks.includes(m));
   if (missingMarks.length > 0) {
-    return `条件未達: 対象に ${missingMarks.map((m) => `'${m}'`).join(', ')} が未付与 (${condition})`;
+    return translate(locale, 'engine.bd.condMissingMarks', {
+      marks: missingMarks.map((m) => `'${m}'`).join(', '),
+      cond: condition,
+    });
   }
-  return `条件未達: ${condition}`;
+  return translate(locale, 'engine.bd.condFailed', { cond: condition });
 }
 
 function collectCandidateModifiers(
@@ -503,6 +521,7 @@ export function evaluateDamageBreakdown(
   targetEnemyId: string,
   options: DamageBreakdownOptions = {}
 ): DamageBreakdown {
+  const locale: Locale = options.locale ?? DEFAULT_LOCALE;
   const caster = dataset.convicts[casterId];
   const roster = dataset.rosters[state.rosterId];
   const rosterEntry = roster?.entries.find((e) => e.convict_id === casterId);
@@ -586,24 +605,30 @@ export function evaluateDamageBreakdown(
   if (dmgEffect?.single_target_bonus !== undefined && evaluatedByBucket.has('skill_scale')) {
     const appearedCount = Object.values(state.enemies).filter((e) => e.appeared).length;
     const isSingle = options.isSingleTarget ?? appearedCount <= 1;
+    const resolvedActionName = resolveLocalizedText(action?.name, locale, undefined, actionId);
+    const singleLabel = translate(locale, 'engine.bd.singleTargetLabel', {
+      action: resolvedActionName,
+    });
     evaluatedByBucket.get('skill_scale')?.push({
       bucketId: 'skill_scale',
       trace: {
         sourceUnitId: casterId,
         sourceType: 'convict',
-        label: `${action?.name ?? actionId}（単体対象ボーナス）`,
+        label: singleLabel,
         rawValue: dmgEffect.single_target_bonus,
         status: isSingle ? 'active' : 'inactive_condition',
-        reason: isSingle ? '単体対象条件を満たしています' : `複数敵出現中（出現数: ${appearedCount}）`,
+        reason: isSingle
+          ? translate(locale, 'engine.bd.singleTargetActive')
+          : translate(locale, 'engine.bd.singleTargetInactive', { count: appearedCount }),
         modifierId: '__single_target_bonus__',
         dependencies: isSingle
           ? [
               {
                 kind: 'passive_always',
-                label: `${action?.name ?? actionId}（単体対象ボーナス）`,
+                label: singleLabel,
                 sourceUnitId: casterId,
                 stateKey: `passive:${casterId}:__single_target_bonus__`,
-                detail: '単体対象条件成立',
+                detail: translate(locale, 'engine.bd.singleTargetDetail'),
               },
             ]
           : undefined,
@@ -617,15 +642,21 @@ export function evaluateDamageBreakdown(
     const breakProv = enemySnap?.coreBreakProvenance ?? null;
     let breakReason: string;
     if (!enemySnap) {
-      breakReason = '対象敵が見つかりません';
+      breakReason = translate(locale, 'engine.bd.coreBreakNoEnemy');
     } else if (isBroken) {
-      breakReason = `コアブレイク中（残 ${enemySnap.breakRemainingF}F）`;
+      breakReason = translate(locale, 'engine.bd.coreBreakActive', {
+        frames: enemySnap.breakRemainingF,
+      });
     } else if (!enemySnap.hasCore) {
-      breakReason = 'コア非所持の対象';
+      breakReason = translate(locale, 'engine.bd.coreBreakNoCore');
     } else if (enemySnap.coreState === 'exposed') {
-      breakReason = `コア未ブレイク（露出中・残コア ${enemySnap.currentCores}）`;
+      breakReason = translate(locale, 'engine.bd.coreBreakExposed', {
+        cores: enemySnap.currentCores,
+      });
     } else {
-      breakReason = `コア未露出（残コア ${enemySnap.currentCores}）`;
+      breakReason = translate(locale, 'engine.bd.coreBreakHidden', {
+        cores: enemySnap.currentCores,
+      });
     }
 
     evaluatedByBucket.get('core_break_mul')?.push({
@@ -633,7 +664,7 @@ export function evaluateDamageBreakdown(
       trace: {
         sourceUnitId: targetEnemyId,
         sourceType: 'stage',
-        label: 'コアブレイク補正 (×1.5)',
+        label: translate(locale, 'engine.bd.coreBreakLabel'),
         rawValue: 0.5,
         status: isBroken ? 'active' : 'inactive_condition',
         reason: breakReason,
@@ -642,7 +673,7 @@ export function evaluateDamageBreakdown(
           ? [
               {
                 kind: 'core_break',
-                label: 'コアブレイク成立',
+                label: translate(locale, 'engine.bd.coreBreakTriggered'),
                 sourceUnitId: breakProv?.sourceUnitId ?? targetEnemyId,
                 commandId: breakProv?.commandId,
                 actionId: breakProv?.actionId,
@@ -668,6 +699,13 @@ export function evaluateDamageBreakdown(
       continue;
     }
 
+    const resolvedModLabel = resolveLocalizedText(
+      cand.modifier.label,
+      locale,
+      undefined,
+      cand.modifier.id
+    );
+
     // 数値解決（formula 優先、なければ value * stacks）
     let rawValue = 0;
     let formulaError: string | undefined;
@@ -690,10 +728,10 @@ export function evaluateDamageBreakdown(
         trace: {
           sourceUnitId: cand.sourceUnitId,
           sourceType: cand.sourceType,
-          label: cand.modifier.label,
+          label: resolvedModLabel,
           rawValue: 0,
           status: 'inactive_condition',
-          reason: `数式評価エラー: ${formulaError}`,
+          reason: translate(locale, 'engine.bd.formulaError', { error: formulaError }),
           conditionExpr: cand.modifier.condition,
           modifierId: cand.modifier.id,
         },
@@ -712,10 +750,10 @@ export function evaluateDamageBreakdown(
           trace: {
             sourceUnitId: cand.sourceUnitId,
             sourceType: cand.sourceType,
-            label: cand.modifier.label,
+            label: resolvedModLabel,
             rawValue,
             status: 'inactive_condition',
-            reason: `条件評価エラー: ${cRes.error}`,
+            reason: translate(locale, 'engine.bd.conditionError', { error: cRes.error }),
             conditionExpr: cand.modifier.condition,
             modifierId: cand.modifier.id,
           },
@@ -730,10 +768,10 @@ export function evaluateDamageBreakdown(
           trace: {
             sourceUnitId: cand.sourceUnitId,
             sourceType: cand.sourceType,
-            label: cand.modifier.label,
+            label: resolvedModLabel,
             rawValue,
             status: 'inactive_condition',
-            reason: formatConditionFailureReason(cand.modifier.condition, currentMarks),
+            reason: formatConditionFailureReason(cand.modifier.condition, currentMarks, locale),
             conditionExpr: cand.modifier.condition,
             modifierId: cand.modifier.id,
           },
@@ -747,7 +785,9 @@ export function evaluateDamageBreakdown(
       casterId,
       casterSnap,
       enemySnap,
-      targetEnemyId
+      targetEnemyId,
+      rules,
+      locale
     );
 
     bucketList.push({
@@ -757,7 +797,7 @@ export function evaluateDamageBreakdown(
       trace: {
         sourceUnitId: cand.sourceUnitId,
         sourceType: cand.sourceType,
-        label: cand.modifier.label,
+        label: resolvedModLabel,
         rawValue,
         status: 'active',
         dependencies,
@@ -797,7 +837,11 @@ export function evaluateDamageBreakdown(
       for (const candidate of groupItems) {
         if (candidate !== winner && winner) {
           candidate.trace.status = 'discarded_by_max';
-          candidate.trace.reason = `MAX参照（グループ '${groupName}'）により最大値に不採用（採用: ${winner.trace.label} = ${winner.trace.rawValue}）`;
+          candidate.trace.reason = translate(locale, 'engine.bd.maxGroupDiscarded', {
+            group: groupName,
+            winner: winner.trace.label,
+            value: winner.trace.rawValue,
+          });
         }
       }
     }
@@ -817,7 +861,10 @@ export function evaluateDamageBreakdown(
         for (const candidate of actives) {
           if (candidate !== winner && winner) {
             candidate.trace.status = 'discarded_by_max';
-            candidate.trace.reason = `MAX参照により最大値に不採用（採用: ${winner.trace.label} = ${winner.trace.rawValue}）`;
+            candidate.trace.reason = translate(locale, 'engine.bd.maxBucketDiscarded', {
+              winner: winner.trace.label,
+              value: winner.trace.rawValue,
+            });
           }
         }
         if (winner) {
@@ -832,7 +879,9 @@ export function evaluateDamageBreakdown(
         for (const candidate of actives) {
           if (candidate !== winner && winner) {
             candidate.trace.status = 'inactive_condition';
-            candidate.trace.reason = `置換ルール（replace）により後続 '${winner.trace.label}' で上書き`;
+            candidate.trace.reason = translate(locale, 'engine.bd.replaceOverwritten', {
+              winner: winner.trace.label,
+            });
           }
         }
         if (winner) {
@@ -868,7 +917,7 @@ export function evaluateDamageBreakdown(
     totalBucketMultiplier *= effectiveValue;
     buckets.push({
       bucketId: bucketRule.id,
-      label: bucketRule.label,
+      label: resolveLocalizedText(bucketRule.label, locale, undefined, bucketRule.id),
       combine: bucketRule.combine,
       effectiveValue,
       entries: items.map((it) => it.trace),

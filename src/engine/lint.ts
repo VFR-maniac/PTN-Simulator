@@ -1,5 +1,11 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
+import {
+  DEFAULT_LOCALE,
+  resolveLocalizedText,
+  translate,
+  type Locale,
+} from '../i18n/index.ts';
 import type { ActionSpec, ModifierSpec } from '../schema/index.ts';
 import { evaluateCondition, extractReferencedTargetMarks } from './expr.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
@@ -178,7 +184,10 @@ function buildLintExprEnv(
 }
 
 // 展開済みタイムラインおよび状態遷移から全6種の戦術リント診断を検出する
-export function lintTimeline(sim: SimulationTimeline): LintDiagnostic[] {
+export function lintTimeline(
+  sim: SimulationTimeline,
+  locale: Locale = DEFAULT_LOCALE
+): LintDiagnostic[] {
   const diagnostics: LintDiagnostic[] = [];
   const enemyById = new Map(sim.stage.enemies.map((e) => [e.instance_id, e]));
 
@@ -215,7 +224,12 @@ export function lintTimeline(sim: SimulationTimeline): LintDiagnostic[] {
           commandId: cmd.id,
           actor: cmd.actor,
           actionId: cmd.action_id,
-          message: `直前コマンド '${prevGlobalCmd.id}' (${prevGlobalCmd.input_f}F) との間隔が ${gap}F です（推奨最小間隔: ${minGlobalGapF}F）。`,
+          message: translate(locale, 'engine.lint.globalInputGap', {
+            prevId: prevGlobalCmd.id,
+            prevF: prevGlobalCmd.input_f,
+            gap,
+            minGap: minGlobalGapF,
+          }),
         });
       }
     }
@@ -232,7 +246,12 @@ export function lintTimeline(sim: SimulationTimeline): LintDiagnostic[] {
         commandId: cmd.id,
         actor: cmd.actor,
         actionId: cmd.action_id,
-        message: `'${cmd.actor}' は '${prevLock.actionId}' (${prevLock.inputF}F) の入力ロック中（${prevLock.lockEndF}F まで）のため入力できません。`,
+        message: translate(locale, 'engine.lint.inputLock', {
+          actor: cmd.actor,
+          prevAction: prevLock.actionId,
+          prevF: prevLock.inputF,
+          lockEndF: prevLock.lockEndF,
+        }),
       });
     }
 
@@ -255,7 +274,12 @@ export function lintTimeline(sim: SimulationTimeline): LintDiagnostic[] {
           commandId: cmd.id,
           actor: cmd.actor,
           actionId: cmd.action_id,
-          message: `'${cmd.actor}' の '${prevGuard.actionId}' (${prevGuard.inputF}F) は ${prevGuard.guardEndF}F まで効果保証が必要です（空切替キャンセル未挿入による不発リスク）。`,
+          message: translate(locale, 'engine.lint.cancelGuard', {
+            actor: cmd.actor,
+            prevAction: prevGuard.actionId,
+            prevF: prevGuard.inputF,
+            guardEndF: prevGuard.guardEndF,
+          }),
         });
       }
     }
@@ -296,7 +320,11 @@ export function lintTimeline(sim: SimulationTimeline): LintDiagnostic[] {
             actor: cmd.actor,
             actionId: cmd.action_id,
             targetId: targetEnemy.instance_id,
-            message: `敵 '${targetEnemy.name}' は ${targetEnemy.spawn.targetable_f}F まで索敵不可です（入力: ${cmd.input_f}F）。`,
+            message: translate(locale, 'engine.lint.targetNotTargetableLock', {
+              enemy: resolveLocalizedText(targetEnemy.name, locale, undefined, targetEnemy.instance_id),
+              targetableF: targetEnemy.spawn.targetable_f,
+              inputF: cmd.input_f,
+            }),
           });
         }
       }
@@ -362,7 +390,12 @@ export function lintTimeline(sim: SimulationTimeline): LintDiagnostic[] {
               actor: ev.actor,
               actionId: ev.actionId,
               targetId: enemyId,
-              message: `'${ev.actionId}' (seq ${ev.seq}) が索敵不可の敵 '${enemySpec.name}'（解禁 ${enemySpec.spawn.targetable_f}F）に着弾しました。`,
+              message: translate(locale, 'engine.lint.targetNotTargetableHit', {
+                action: ev.actionId,
+                seq: ev.seq,
+                enemy: resolveLocalizedText(enemySpec.name, locale, undefined, enemySpec.instance_id),
+                targetableF: enemySpec.spawn.targetable_f,
+              }),
             });
           }
         }
@@ -387,7 +420,10 @@ export function lintTimeline(sim: SimulationTimeline): LintDiagnostic[] {
             actor: ev.actor,
             actionId: ev.actionId,
             targetId: enemyId,
-            message: `コアダメージが未露出状態の敵 '${enemySpec.name}'（現在状態: ${rt?.state ?? 'none'}）に着弾しました。`,
+            message: translate(locale, 'engine.lint.coreNotExposed', {
+              enemy: resolveLocalizedText(enemySpec.name, locale, undefined, enemySpec.instance_id),
+              state: rt?.state ?? 'none',
+            }),
           });
         } else {
           rt.cores = Math.max(0, rt.cores - eff.value);
@@ -403,6 +439,7 @@ export function lintTimeline(sim: SimulationTimeline): LintDiagnostic[] {
       // pri 20 実行時点の状態（同フレームの pri 40 マーク付与は未実行）を参照
       const preHitSnapshot = getStateAt(sim, ev.abs_f, ev.sub_f, {
         maxPriority: ev.priority - 1,
+        locale,
       });
       const { tags: expandedTags, defenseKind } = expandDamageTags(
         eff.damage_tags,
@@ -458,8 +495,9 @@ export function lintTimeline(sim: SimulationTimeline): LintDiagnostic[] {
             const withMarkRes = evaluateCondition(mod.condition, envWithMark);
             if (withMarkRes.ok && withMarkRes.value) {
               const labels = missingByTag.get(markTag) ?? [];
-              if (!labels.includes(mod.label)) {
-                labels.push(mod.label);
+              const resolvedModLabel = resolveLocalizedText(mod.label, locale, undefined, mod.id);
+              if (!labels.includes(resolvedModLabel)) {
+                labels.push(resolvedModLabel);
               }
               missingByTag.set(markTag, labels);
             }
@@ -476,7 +514,13 @@ export function lintTimeline(sim: SimulationTimeline): LintDiagnostic[] {
             actor: ev.actor,
             actionId: ev.actionId,
             targetId: enemyId,
-            message: `'${ev.actionId}' (seq ${ev.seq}) 着弾時点で敵 '${enemySnap.name}' に前提マーク '${markTag}' が未付与のため未発動: ${labels.join(' / ')}`,
+            message: translate(locale, 'engine.lint.missingSynergyMark', {
+              action: ev.actionId,
+              seq: ev.seq,
+              enemy: enemySnap.name,
+              mark: markTag,
+              labels: labels.join(' / '),
+            }),
           });
         }
       }

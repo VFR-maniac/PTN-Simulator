@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
+import { DEFAULT_LOCALE, translate, type Locale } from '../i18n/index.ts';
 import { getFootprintTiles } from '../safety/safety_guard.ts';
 import type {
   ActionSpec,
@@ -10,6 +11,7 @@ import type {
   EnemyInstance,
   GameDataset,
   GridPos,
+  LocalizedText,
   ModifierSourceType,
   ModifierSpec,
   Requires,
@@ -75,7 +77,7 @@ export type TimelineEvent =
       kind: 'core_expose';
       enemyId: string;
       count: number;
-      note?: string;
+      note?: LocalizedText;
     })
   | (EventOrderKey & {
       id: string;
@@ -183,30 +185,40 @@ export interface SimulationTimeline {
 
 export function checkRequires(
   requires: Requires | undefined,
-  rosterEntry: RosterEntry | undefined
+  rosterEntry: RosterEntry | undefined,
+  locale: Locale = DEFAULT_LOCALE
 ): RequiresCheckResult {
   if (!requires) {
     return { satisfied: true };
   }
   if (!rosterEntry) {
-    return { satisfied: false, reason: '編成データが見つかりません。' };
+    return { satisfied: false, reason: translate(locale, 'engine.req.noRoster') };
   }
   if (requires.min_shackle !== undefined && rosterEntry.shackle < requires.min_shackle) {
     return {
       satisfied: false,
-      reason: `必要枷数 ${requires.min_shackle} 未満（現在 ${rosterEntry.shackle}枷）`,
+      reason: translate(locale, 'engine.req.minShackle', {
+        required: requires.min_shackle,
+        current: rosterEntry.shackle,
+      }),
     };
   }
   if (requires.max_shackle !== undefined && rosterEntry.shackle > requires.max_shackle) {
     return {
       satisfied: false,
-      reason: `上限枷数 ${requires.max_shackle} 超過（現在 ${rosterEntry.shackle}枷）`,
+      reason: translate(locale, 'engine.req.maxShackle', {
+        required: requires.max_shackle,
+        current: rosterEntry.shackle,
+      }),
     };
   }
   if (requires.min_ecb_level !== undefined && rosterEntry.ecb_level < requires.min_ecb_level) {
     return {
       satisfied: false,
-      reason: `必要専属段階 ${requires.min_ecb_level} 未満（現在 専属${rosterEntry.ecb_level}）`,
+      reason: translate(locale, 'engine.req.minEcb', {
+        required: requires.min_ecb_level,
+        current: rosterEntry.ecb_level,
+      }),
     };
   }
   if (
@@ -215,7 +227,9 @@ export function checkRequires(
   ) {
     return {
       satisfied: false,
-      reason: `再構築ノード '${requires.reconstruction_node}' 未解放`,
+      reason: translate(locale, 'engine.req.reconstruction', {
+        node: requires.reconstruction_node,
+      }),
     };
   }
   if (
@@ -224,7 +238,7 @@ export function checkRequires(
   ) {
     return {
       satisfied: false,
-      reason: `刻印 '${requires.crimebrand}' 未装備`,
+      reason: translate(locale, 'engine.req.crimebrand', { cb: requires.crimebrand }),
     };
   }
   return { satisfied: true };
@@ -472,7 +486,11 @@ function getActionForCommand(
 }
 
 // 5層検証済みデータセットと対象チャートIDから、厳密ソート済み15fpsタイムラインを構築する
-export function buildTimeline(dataset: GameDataset, chartId: string): SimulationTimeline {
+export function buildTimeline(
+  dataset: GameDataset,
+  chartId: string,
+  locale: Locale = DEFAULT_LOCALE
+): SimulationTimeline {
   const chart = dataset.charts[chartId];
   if (!chart) {
     throw new Error(`Chart '${chartId}' not found in dataset.`);
@@ -646,7 +664,7 @@ export function buildTimeline(dataset: GameDataset, chartId: string): Simulation
     }
 
     const rosterEntry = cmd.actor === 'chief' ? undefined : rosterMap.get(cmd.actor);
-    const actionReq = checkRequires(action.requires, rosterEntry);
+    const actionReq = checkRequires(action.requires, rosterEntry, locale);
 
     pendingQueue.push({
       id: allocId('cmd'),
@@ -667,7 +685,7 @@ export function buildTimeline(dataset: GameDataset, chartId: string): Simulation
         commandId: cmd.id,
         actor: cmd.actor,
         actionId: cmd.action_id,
-        reason: actionReq.reason ?? 'requires 条件未達',
+        reason: actionReq.reason ?? translate(locale, 'engine.req.fallback'),
       });
       continue;
     }
@@ -700,14 +718,14 @@ export function buildTimeline(dataset: GameDataset, chartId: string): Simulation
       : cmd.input_f;
 
     for (const step of eligibleSteps) {
-      const stepReq = checkRequires(step.requires, rosterEntry);
+      const stepReq = checkRequires(step.requires, rosterEntry, locale);
       if (!stepReq.satisfied) {
         skippedSteps.push({
           commandId: cmd.id,
           actor: cmd.actor,
           actionId: cmd.action_id,
           seq: step.seq,
-          reason: stepReq.reason ?? 'step requires 条件未達',
+          reason: stepReq.reason ?? translate(locale, 'engine.req.stepFallback'),
         });
         continue;
       }

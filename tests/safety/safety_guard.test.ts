@@ -1,0 +1,187 @@
+// Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
+
+import { describe, expect, it } from 'vitest';
+import { loadBundledDataset } from '../../src/data/loader.ts';
+import {
+  formatSafetyIssues,
+  parseAndValidateYaml,
+  validateDatasetIntegrity,
+} from '../../src/safety/safety_guard.ts';
+import { RulesFileSchema, StageSchema, type GameDataset } from '../../src/schema/index.ts';
+
+function cloneValidDataset(): GameDataset {
+  const loaded = loadBundledDataset();
+  if (!loaded.ok) {
+    throw new Error(`Bundled fixture dataset must be valid: ${formatSafetyIssues(loaded.issues)}`);
+  }
+  return structuredClone(loaded.data);
+}
+
+describe('safety_guard boundary validation', () => {
+  it('rejects malformed YAML syntax with line and column context', () => {
+    const brokenYaml = 'fps: 15\nbuckets:\n  - { id: atk_pct, label: [unclosed\n';
+    const result = parseAndValidateYaml(brokenYaml, RulesFileSchema, {
+      source: 'untrusted/broken.yaml',
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.issues[0]?.code).toBe('YAML_SYNTAX_ERROR');
+      expect(result.issues[0]?.source).toBe('untrusted/broken.yaml');
+      expect(result.issues[0]?.path).toContain('line');
+    }
+  });
+
+  it('rejects YAML payloads exceeding the configured byte size limit', () => {
+    const oversized = `fps: 15\n# ${'x'.repeat(2048)}\n`;
+    const result = parseAndValidateYaml(oversized, RulesFileSchema, {
+      source: 'untrusted/huge.yaml',
+      maxBytes: 256,
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.issues[0]?.code).toBe('YAML_SIZE_EXCEEDED');
+      expect(result.issues[0]?.message).toContain('exceeds limit');
+    }
+  });
+
+  it('formats Zod schema validation errors with human-readable paths', () => {
+    const invalidRules = 'fps: "fifteen"\nbuckets: []\n';
+    const result = parseAndValidateYaml(invalidRules, RulesFileSchema, {
+      source: 'untrusted/rules.yaml',
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.issues.every((i) => i.code === 'SCHEMA_VALIDATION_ERROR')).toBe(true);
+      const formatted = formatSafetyIssues(result.issues);
+      expect(formatted).toContain('untrusted/rules.yaml :: fps');
+      expect(formatted).toContain('untrusted/rules.yaml :: buckets');
+    }
+  });
+
+  it('rejects undefined convict_id, stage_id, roster_id, and action_id references', () => {
+    const dataset = cloneValidDataset();
+    dataset.rosters.sample_roster.entries.push({
+      convict_id: 'ghost_convict',
+      level: 90,
+      shackle: 0,
+      compliance: 100,
+      ecb_level: 1,
+      skills: [10, 10, 10, 10],
+      reconstructions: [],
+      crimebrands: [],
+    });
+    dataset.charts.yakuzo_sample.commands.push({
+      id: 'cmd_bad_action',
+      input_f: 120,
+      sub_f: 0,
+      actor: 'requiem',
+      action_id: 'nonexistent_skill',
+      purpose: 'action',
+      depends_on: [],
+      tier: 'core',
+    });
+    dataset.charts.bad_refs = {
+      id: 'bad_refs',
+      name: '参照切れチャート',
+      stage_id: 'missing_stage',
+      roster_id: 'missing_roster',
+      selected_buffs: [],
+      selected_modules: ['missing_module'],
+      initial_positions: {},
+      lint_config: { min_global_input_gap_f: 2 },
+      commands: [],
+    };
+
+    const issues = validateDatasetIntegrity(dataset);
+    const codesAndMessages = issues.map((i) => `${i.code}:${i.path}:${i.message}`);
+
+    expect(codesAndMessages.some((m) => m.includes('MISSING_REFERENCE') && m.includes('ghost_convict'))).toBe(
+      true
+    );
+    expect(
+      codesAndMessages.some((m) => m.includes('MISSING_REFERENCE') && m.includes('nonexistent_skill'))
+    ).toBe(true);
+    expect(codesAndMessages.some((m) => m.includes('MISSING_REFERENCE') && m.includes('missing_stage'))).toBe(
+      true
+    );
+    expect(codesAndMessages.some((m) => m.includes('MISSING_REFERENCE') && m.includes('missing_roster'))).toBe(
+      true
+    );
+    expect(codesAndMessages.some((m) => m.includes('MISSING_REFERENCE') && m.includes('missing_module'))).toBe(
+      true
+    );
+  });
+
+  it('rejects out-of-bounds coordinates including multi-tile enemy footprints', () => {
+    const dataset = cloneValidDataset();
+    // 8x4 盤面に対し 2x2 ボスを (7, 3) に置くと (8, 3), (7, 4), (8, 4) が盤面外となる
+    dataset.stages.black_abyss_yakuzo.enemies[0].spawn.pos = { x: 7, y: 3 };
+    dataset.charts.yakuzo_sample.initial_positions.requiem = { x: 8, y: 0 };
+    dataset.charts.yakuzo_sample.commands[0].target_pos = { x: 0, y: 4 };
+
+    const issues = validateDatasetIntegrity(dataset);
+    const outOfBounds = issues.filter((i) => i.code === 'OUT_OF_BOUNDS');
+
+    expect(outOfBounds.length).toBeGreaterThanOrEqual(3);
+    expect(outOfBounds.some((i) => i.path === 'enemies[0].spawn.pos')).toBe(true);
+    expect(outOfBounds.some((i) => i.path === 'initial_positions.requiem')).toBe(true);
+    expect(outOfBounds.some((i) => i.path === 'commands[0].target_pos')).toBe(true);
+  });
+
+  it('rejects direct and multi-hop depends_on circular references', () => {
+    const dataset = cloneValidDataset();
+    // cmd_1 -> cmd_2 -> cmd_3 -> cmd_1 の3段ループと、cmd_5 -> cmd_5 の自己ループを作成
+    dataset.charts.yakuzo_sample.commands[0].depends_on = ['cmd_3'];
+    dataset.charts.yakuzo_sample.commands[4].depends_on = ['cmd_5'];
+
+    const issues = validateDatasetIntegrity(dataset);
+    const cycles = issues.filter((i) => i.code === 'CIRCULAR_DEPENDENCY');
+
+    expect(cycles.length).toBeGreaterThanOrEqual(2);
+    expect(cycles.some((c) => c.message.includes('cmd_1 -> cmd_3 -> cmd_2 -> cmd_1'))).toBe(true);
+    expect(cycles.some((c) => c.message.includes('cmd_5 -> cmd_5'))).toBe(true);
+  });
+
+  it('rejects core_spec contradictions (has_core: false with initial_state: exposed) at both schema and integrity layers', () => {
+    const contradictoryStageYaml = `
+id: broken_core_stage
+name: コア仕様矛盾ステージ
+grid: { cols: 8, rows: 4 }
+enemies:
+  - instance_id: paradox_mob
+    name: 矛盾個体
+    classification: normal
+    size: "1x1"
+    spawn: { pos: { x: 5, y: 1 }, appear_f: 0, targetable_f: 0 }
+    core_spec:
+      has_core: false
+      initial_state: exposed
+`;
+    const parseRes = parseAndValidateYaml(contradictoryStageYaml, StageSchema, {
+      source: 'untrusted/paradox_stage.yaml',
+    });
+    expect(parseRes.ok).toBe(false);
+    if (!parseRes.ok) {
+      expect(parseRes.issues.some((i) => i.code === 'INVALID_CORE_SPEC')).toBe(true);
+    }
+
+    // インメモリ改変によるバイパスに対しても validateDatasetIntegrity が確実に棄却することを確認
+    const dataset = cloneValidDataset();
+    dataset.stages.black_abyss_yakuzo.enemies[1].core_spec = {
+      has_core: false,
+      initial_state: 'exposed',
+      initial_cores: 0,
+      break_duration_f: 150,
+      expose_events: [],
+    };
+    const integrityIssues = validateDatasetIntegrity(dataset);
+    expect(
+      integrityIssues.some(
+        (i) => i.code === 'INVALID_CORE_SPEC' && i.path === 'enemies[1].core_spec.initial_state'
+      )
+    ).toBe(true);
+  });
+});

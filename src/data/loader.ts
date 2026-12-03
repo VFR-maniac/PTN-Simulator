@@ -276,12 +276,17 @@ export function loadDatasetFromRawFiles(
   return { ok: true, data: dataset };
 }
 
-// Vite の静的 glob 展開を用いて data/ 配下の YAML 資産を安全に一括読込する（eval / new Function 不使用）
-export function loadBundledDataset(options: LoadDatasetOptions = {}): SafetyResult<GameDataset> {
+// Vite の静的 glob 展開を用いて data/ 配下の YAML 原文マップを取得する（ローカル YAML 差分マージ用）
+export function getBundledRawFiles(): Record<string, string> {
   const rawModules = import.meta.glob<string>('/data/**/*.yaml', {
     query: '?raw',
     import: 'default',
     eager: true,
   });
-  return loadDatasetFromRawFiles(rawModules, options);
+  return { ...rawModules };
+}
+
+// Vite の静的 glob 展開を用いて data/ 配下の YAML 資産を安全に一括読込する（eval / new Function 不使用）
+export function loadBundledDataset(options: LoadDatasetOptions = {}): SafetyResult<GameDataset> {
+  return loadDatasetFromRawFiles(getBundledRawFiles(), options);
 }

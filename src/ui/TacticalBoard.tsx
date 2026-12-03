@@ -7,10 +7,12 @@ import type {
   TimelineEvent,
 } from '../engine/index.ts';
 import type { DamageBreakdown, GridSize } from '../schema/index.ts';
+import type { BoardPopupInput, BoardRect } from './types.ts';
 import {
   getTendencyBg,
   getTendencyColor,
   getTendencyShort,
+  layoutBoardPopups,
   resolveActorName,
 } from './view_helpers.ts';
 
@@ -284,6 +286,172 @@ export function TacticalBoard({
       }
     }
   }
+
+  // 敵コマのレイアウト計算・重なり順整理（大サイズ背面・小サイズ前面でクリック性確保）・ポップアップ衝突回避
+  const appearedEnemies = Object.values(snapshot.enemies)
+    .filter((enemy) => enemy.appeared)
+    .sort((a, b) => {
+      const sa = parseSize(a.size);
+      const sb = parseSize(b.size);
+      const areaDiff = sb.w * sb.h - sa.w * sa.h;
+      if (areaDiff !== 0) return areaDiff;
+      return a.instanceId.localeCompare(b.instanceId);
+    });
+
+  const enemyLayouts = appearedEnemies.map((enemy) => {
+    const { w, h } = parseSize(enemy.size);
+    const ex = PAD_X + enemy.pos.x * CELL_SIZE + 5;
+    const ey = PAD_Y + enemy.pos.y * CELL_SIZE + 5;
+    const ew = w * CELL_SIZE - 10;
+    const eh = h * CELL_SIZE - 10;
+    const isLargeBox = eh > 80;
+    const isSelected = selectedEnemyId === enemy.instanceId;
+    const isHovered = hoveredSourceUnitId === enemy.instanceId;
+    const markList = Object.values(enemy.marks);
+    const enemyDmg = damageSummary.byEnemy[enemy.instanceId];
+    const cumMult = enemyDmg?.totalEffectiveMultiplier ?? 0;
+    const cumHits = enemyDmg?.hitCount ?? 0;
+    const hitsNow = enemyDmg?.hitsAtCurrentFrame ?? [];
+    const hasHitNow = hitsNow.length > 0;
+
+    const nameFontSize = Math.max(
+      isLargeBox ? 9.5 : 8.8,
+      Math.min(isLargeBox ? 13.5 : 10.8, ((ew - (isLargeBox ? 10 : 6)) / Math.max(1, enemy.name.length)) * 1.05)
+    );
+    const nameBaselineY = ey + (isLargeBox ? 20 : enemy.hasCore ? 12 : 13.5);
+
+    // 1x1 コマ内でも全バッジがコマ境界 [ey, ey + eh] 内に収まるよう密度制御する
+    let coreRect: BoardRect | null = null;
+    let untargetableRect: BoardRect | null = null;
+    let cumRect: BoardRect;
+    let markStripRect: BoardRect | null = null;
+
+    if (isLargeBox) {
+      if (enemy.hasCore) {
+        coreRect = { x: ex + 6, y: ey + 27, width: ew - 12, height: 21 };
+      }
+      cumRect = {
+        x: ex + 6,
+        y: ey + (enemy.hasCore ? 53 : 31),
+        width: ew - 12,
+        height: 22,
+      };
+      if (!enemy.targetable) {
+        untargetableRect = { x: ex + ew / 2 - 26, y: ey + eh - 47, width: 52, height: 17 };
+      }
+      if (markList.length > 0) {
+        markStripRect = { x: ex + 6, y: ey + eh - 24, width: ew - 12, height: 19 };
+      }
+    } else if (enemy.hasCore) {
+      coreRect = { x: ex + 3, y: ey + 15, width: ew - 6, height: 15 };
+      cumRect = { x: ex + 3, y: ey + 32, width: ew - 6, height: 14 };
+      if (!enemy.targetable) {
+        untargetableRect = { x: ex + ew / 2 - 21, y: ey + 47, width: 42, height: 14 };
+      } else if (markList.length > 0) {
+        markStripRect = { x: ex + 3, y: ey + 47, width: ew - 6, height: 14 };
+      }
+    } else {
+      if (!enemy.targetable) {
+        untargetableRect = { x: ex + ew / 2 - 22, y: ey + 18, width: 44, height: 16 };
+        cumRect = { x: ex + 3, y: ey + 39, width: ew - 6, height: 19 };
+      } else if (markList.length > 0) {
+        cumRect = { x: ex + 3, y: ey + 19, width: ew - 6, height: 18 };
+        markStripRect = { x: ex + 3, y: ey + 40, width: ew - 6, height: 19 };
+      } else {
+        cumRect = { x: ex + 3, y: ey + 31, width: ew - 6, height: 20 };
+      }
+    }
+
+    const cumBadgeText =
+      cumHits > 0
+        ? isLargeBox
+          ? `累積 ${cumMult.toFixed(2)}x (${cumHits} Hit)`
+          : `累積${cumMult.toFixed(1)}x`
+        : isLargeBox
+          ? '累積 0.00x'
+          : '累積 0.0x';
+
+    // マーク数が多い場合は表示数を制限して +N バッジ＋ツールチップへ集約する
+    const maxMarkSlots = isLargeBox ? 3 : 1;
+    const hasMarkOverflow = markList.length > maxMarkSlots;
+    const visibleMarks = hasMarkOverflow
+      ? markList.slice(0, Math.max(1, isLargeBox ? maxMarkSlots - 1 : 1))
+      : markList;
+    const hiddenMarkCount = Math.max(0, markList.length - visibleMarks.length);
+    const marksTooltip = markList.map((mk) => `${formatMarkShort(mk.tag)}×${mk.stacks}`).join(' / ');
+
+    return {
+      enemy,
+      ex,
+      ey,
+      ew,
+      eh,
+      sourceRect: { x: ex, y: ey, width: ew, height: eh },
+      isLargeBox,
+      isSelected,
+      isHovered,
+      markList,
+      visibleMarks,
+      hiddenMarkCount,
+      marksTooltip,
+      cumMult,
+      cumHits,
+      hitsNow,
+      hasHitNow,
+      nameFontSize,
+      nameBaselineY,
+      coreRect,
+      untargetableRect,
+      cumRect,
+      markStripRect,
+      cumBadgeText,
+    };
+  });
+
+  // ポップアップ衝突回避用の障害物矩形（全出現敵の名前・コア・累積DMG・未索敵・マーク領域）
+  const popupObstacles: BoardRect[] = [];
+  for (const layout of enemyLayouts) {
+    popupObstacles.push({
+      x: layout.ex + 2,
+      y: layout.ey + 2,
+      width: layout.ew - 4,
+      height: layout.isLargeBox ? 22 : 15,
+    });
+    if (layout.coreRect) popupObstacles.push(layout.coreRect);
+    popupObstacles.push(layout.cumRect);
+    if (layout.untargetableRect) popupObstacles.push(layout.untargetableRect);
+    if (layout.markStripRect) popupObstacles.push(layout.markStripRect);
+  }
+
+  const popupInputs: BoardPopupInput[] = [];
+  const sourceRectByPopupId = new Map<string, BoardRect>();
+  for (const layout of enemyLayouts) {
+    if (layout.hitsNow.length === 0) continue;
+    const frameSum = layout.hitsNow.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
+    const popupText =
+      layout.hitsNow.length > 1
+        ? `DMG +${frameSum.toFixed(2)}x (${layout.hitsNow.length}Hit)`
+        : `DMG +${frameSum.toFixed(2)}x`;
+    const popupW = Math.max(96, Math.ceil(popupText.length * 7.4 + 18));
+    const popupH = 22;
+    const id = `dmg-popup-${layout.enemy.instanceId}`;
+    sourceRectByPopupId.set(id, layout.sourceRect);
+    popupInputs.push({
+      id,
+      anchorX: layout.ex + layout.ew / 2,
+      anchorY: layout.ey + layout.eh / 2,
+      sourceRect: layout.sourceRect,
+      width: popupW,
+      height: popupH,
+      text: popupText,
+    });
+  }
+
+  const positionedPopups = layoutBoardPopups(popupInputs, popupObstacles, {
+    width: svgW,
+    height: svgH,
+    margin: 4,
+  });
 
   const selectedLabel = selectedEnemyId
     ? `選択敵: ${snapshot.enemies[selectedEnemyId]?.name ?? selectedEnemyId}`
@@ -565,28 +733,30 @@ export function TacticalBoard({
           })}
 
           {/* 4. 敵インスタンス（フットプリント全体・未出現非表示・未索敵半透明・コア＆累積DMG＆マークバッジ） */}
-          {Object.values(snapshot.enemies).map((enemy) => {
-            if (!enemy.appeared) {
-              return null;
-            }
-            const { w, h } = parseSize(enemy.size);
-            const ex = PAD_X + enemy.pos.x * CELL_SIZE + 5;
-            const ey = PAD_Y + enemy.pos.y * CELL_SIZE + 5;
-            const ew = w * CELL_SIZE - 10;
-            const eh = h * CELL_SIZE - 10;
-            const isSelected = selectedEnemyId === enemy.instanceId;
-            const isHovered = hoveredSourceUnitId === enemy.instanceId;
-            const markList = Object.values(enemy.marks);
-            const enemyDmg = damageSummary.byEnemy[enemy.instanceId];
-            const cumMult = enemyDmg?.totalEffectiveMultiplier ?? 0;
-            const cumHits = enemyDmg?.hitCount ?? 0;
-            const hasHitNow = (enemyDmg?.hitsAtCurrentFrame.length ?? 0) > 0;
-            const isLargeBox = eh > 80;
-
-            const nameFontSize = Math.max(
-              8.5,
-              Math.min(isLargeBox ? 12.5 : 10.5, ((ew - 8) / Math.max(1, enemy.name.length)) * 1.05)
-            );
+          {enemyLayouts.map((layout) => {
+            const {
+              enemy,
+              ex,
+              ey,
+              ew,
+              eh,
+              isLargeBox,
+              isSelected,
+              isHovered,
+              visibleMarks,
+              hiddenMarkCount,
+              marksTooltip,
+              cumMult,
+              cumHits,
+              hasHitNow,
+              nameFontSize,
+              nameBaselineY,
+              coreRect,
+              untargetableRect,
+              cumRect,
+              markStripRect,
+              cumBadgeText,
+            } = layout;
 
             const borderColor = hasHitNow
               ? '#fb7185'
@@ -599,17 +769,6 @@ export function TacticalBoard({
                     : enemy.coreState === 'exposed'
                       ? '#fb923c'
                       : '#e11d48';
-
-            const cumBadgeText =
-              cumHits > 0
-                ? isLargeBox
-                  ? `累積 ${cumMult.toFixed(2)}x (${cumHits} Hit)`
-                  : `累積 ${cumMult.toFixed(1)}x (${cumHits})`
-                : '累積 0.00x';
-
-            const cumBadgeY = isLargeBox
-              ? ey + (enemy.hasCore ? 51 : 30)
-              : ey + eh - 19;
 
             return (
               <g
@@ -625,6 +784,7 @@ export function TacticalBoard({
               >
                 <title>
                   {enemy.name} — 累積 {cumMult.toFixed(2)}x ({cumHits} Hit)
+                  {marksTooltip ? ` ／ マーク: ${marksTooltip}` : ''}
                 </title>
                 {hasHitNow && (
                   <rect
@@ -637,19 +797,6 @@ export function TacticalBoard({
                     stroke="#fb7185"
                     strokeWidth={3.2}
                     strokeOpacity={0.95}
-                  />
-                )}
-                {(isSelected || isHovered) && (
-                  <rect
-                    x={ex - 3}
-                    y={ey - 3}
-                    width={ew + 6}
-                    height={eh + 6}
-                    rx={10}
-                    fill="none"
-                    stroke={isSelected ? '#38bdf8' : '#fde047'}
-                    strokeWidth={2.2}
-                    strokeOpacity={0.88}
                   />
                 )}
                 <rect
@@ -674,7 +821,7 @@ export function TacticalBoard({
                 {/* 敵名（動的フォントサイズで文字切れ防止） */}
                 <text
                   x={ex + ew / 2}
-                  y={ey + (isLargeBox ? 19 : 15.5)}
+                  y={nameBaselineY}
                   textAnchor="middle"
                   fontSize={nameFontSize}
                   fontWeight="700"
@@ -684,23 +831,23 @@ export function TacticalBoard({
                 </text>
 
                 {/* 未索敵バッジ */}
-                {!enemy.targetable && (
+                {untargetableRect && (
                   <g>
                     <rect
-                      x={ex + ew / 2 - 22}
-                      y={isLargeBox ? ey + eh - 42 : ey + 21}
-                      width={44}
-                      height={15}
+                      x={untargetableRect.x}
+                      y={untargetableRect.y}
+                      width={untargetableRect.width}
+                      height={untargetableRect.height}
                       rx={4}
                       fill="#0f172a"
                       stroke="#94a3b8"
                       strokeWidth={1}
                     />
                     <text
-                      x={ex + ew / 2}
-                      y={isLargeBox ? ey + eh - 31.5 : ey + 31.5}
+                      x={untargetableRect.x + untargetableRect.width / 2}
+                      y={untargetableRect.y + untargetableRect.height * 0.72}
                       textAnchor="middle"
-                      fontSize="9"
+                      fontSize={isLargeBox ? '9.8' : '9'}
                       fontWeight="700"
                       fill="#cbd5e1"
                     >
@@ -710,13 +857,13 @@ export function TacticalBoard({
                 )}
 
                 {/* コア状態バッジ */}
-                {enemy.hasCore && (
+                {coreRect && (
                   <g>
                     <rect
-                      x={ex + 6}
-                      y={ey + (isLargeBox ? 27 : 22)}
-                      width={ew - 12}
-                      height={19}
+                      x={coreRect.x}
+                      y={coreRect.y}
+                      width={coreRect.width}
+                      height={coreRect.height}
                       rx={5}
                       fill={
                         enemy.coreState === 'broken'
@@ -735,10 +882,10 @@ export function TacticalBoard({
                       strokeWidth={1.2}
                     />
                     <text
-                      x={ex + ew / 2}
-                      y={ey + (isLargeBox ? 40 : 34.5)}
+                      x={coreRect.x + coreRect.width / 2}
+                      y={coreRect.y + coreRect.height * 0.7}
                       textAnchor="middle"
-                      fontSize="10"
+                      fontSize={isLargeBox ? '10.8' : '8.8'}
                       fontWeight="700"
                       fill={
                         enemy.coreState === 'broken'
@@ -749,10 +896,16 @@ export function TacticalBoard({
                       }
                     >
                       {enemy.coreState === 'broken'
-                        ? `BREAK 残${(enemy.breakRemainingF / sim.fps).toFixed(1)}s`
+                        ? isLargeBox
+                          ? `BREAK 残${(enemy.breakRemainingF / sim.fps).toFixed(1)}s`
+                          : `BRK ${(enemy.breakRemainingF / sim.fps).toFixed(0)}s`
                         : enemy.coreState === 'exposed'
-                          ? `露出 ◆${enemy.currentCores}`
-                          : 'コア未露出'}
+                          ? isLargeBox
+                            ? `露出 ◆${enemy.currentCores}`
+                            : `◆${enemy.currentCores}`
+                          : isLargeBox
+                            ? 'コア未露出'
+                            : '未露出'}
                     </text>
                   </g>
                 )}
@@ -760,82 +913,145 @@ export function TacticalBoard({
                 {/* 累積ダメージバッジ（常時表示・0 Hit時は控えめ表示） */}
                 <g>
                   <rect
-                    x={ex + (isLargeBox ? 6 : 3)}
-                    y={cumBadgeY}
-                    width={ew - (isLargeBox ? 12 : 6)}
-                    height={isLargeBox ? 21 : 16}
+                    x={cumRect.x}
+                    y={cumRect.y}
+                    width={cumRect.width}
+                    height={cumRect.height}
                     rx={4}
                     fill={
                       hasHitNow
                         ? 'rgba(249, 115, 22, 0.36)'
                         : cumHits > 0
-                          ? 'rgba(249, 115, 22, 0.2)'
-                          : 'rgba(15, 23, 42, 0.52)'
+                          ? 'rgba(249, 115, 22, 0.22)'
+                          : 'rgba(15, 23, 42, 0.56)'
                     }
                     stroke={
                       hasHitNow
                         ? '#fb923c'
                         : cumHits > 0
-                          ? 'rgba(251, 146, 60, 0.65)'
-                          : 'rgba(71, 85, 105, 0.55)'
+                          ? 'rgba(251, 146, 60, 0.68)'
+                          : 'rgba(71, 85, 105, 0.6)'
                     }
                     strokeWidth={hasHitNow ? 1.4 : 1}
                   />
                   <text
-                    x={ex + ew / 2}
-                    y={cumBadgeY + (isLargeBox ? 14 : 11)}
+                    x={cumRect.x + cumRect.width / 2}
+                    y={cumRect.y + cumRect.height * 0.7}
                     textAnchor="middle"
-                    fontSize={isLargeBox ? '10' : '8'}
+                    fontSize={isLargeBox ? '10.8' : enemy.hasCore ? '8.4' : '9'}
                     fontWeight="700"
-                    fill={cumHits > 0 ? '#ffedd5' : '#64748b'}
+                    fill={cumHits > 0 ? '#ffedd5' : '#8496b5'}
                   >
                     {cumBadgeText}
                   </text>
                 </g>
 
-                {/* 付与済みマーク（スタック数付きミニバッジ） */}
-                {markList.length > 0 && (
+                {/* 付与済みマーク（コマ境界内に必ず収め、超過時は +N バッジ＋ツールチップへ集約） */}
+                {markStripRect && visibleMarks.length > 0 && (
                   <g>
-                    {markList.slice(0, 3).map((mk, idx) => {
-                      const badgeW = Math.min(58, (ew - 12) / Math.min(markList.length, 3) - 2);
-                      const bx = ex + 6 + idx * (badgeW + 3);
-                      const by = isLargeBox ? ey + eh - 23 : ey + eh + 2;
-                      const isFreeze = mk.tag.includes('freeze');
-                      const isBurn = mk.tag.includes('burn');
-                      return (
-                        <g key={mk.tag}>
-                          <rect
-                            x={bx}
-                            y={by}
-                            width={badgeW}
-                            height={17}
-                            rx={4}
-                            fill={
-                              isFreeze
-                                ? 'rgba(56, 189, 248, 0.28)'
-                                : isBurn
-                                  ? 'rgba(251, 113, 133, 0.3)'
-                                  : 'rgba(192, 132, 252, 0.28)'
-                            }
-                            stroke={isFreeze ? '#38bdf8' : isBurn ? '#fb7185' : '#c084fc'}
-                            strokeWidth={1}
-                          />
-                          <text
-                            x={bx + badgeW / 2}
-                            y={by + 11.5}
-                            textAnchor="middle"
-                            fontSize="9"
-                            fontWeight="700"
-                            fill="#f8fafc"
-                          >
-                            {formatMarkShort(mk.tag)}×{mk.stacks}
-                          </text>
-                        </g>
+                    <title>{marksTooltip}</title>
+                    {(() => {
+                      const gap = isLargeBox ? 3 : 2;
+                      const overflowW = hiddenMarkCount > 0 ? (isLargeBox ? 28 : 20) : 0;
+                      const availW = markStripRect.width - (hiddenMarkCount > 0 ? overflowW + gap : 0);
+                      const count = visibleMarks.length;
+                      const pillW = Math.min(
+                        isLargeBox ? 64 : availW,
+                        (availW - gap * (count - 1)) / Math.max(1, count)
                       );
-                    })}
+                      const fontSize = isLargeBox ? 9.8 : enemy.hasCore ? 8.2 : 9.4;
+
+                      return (
+                        <>
+                          {visibleMarks.map((mk, idx) => {
+                            const bx = markStripRect.x + idx * (pillW + gap);
+                            const isFreeze = mk.tag.includes('freeze');
+                            const isBurn = mk.tag.includes('burn');
+                            return (
+                              <g key={mk.tag}>
+                                <rect
+                                  x={bx}
+                                  y={markStripRect.y}
+                                  width={pillW}
+                                  height={markStripRect.height}
+                                  rx={4}
+                                  fill={
+                                    isFreeze
+                                      ? 'rgba(56, 189, 248, 0.3)'
+                                      : isBurn
+                                        ? 'rgba(251, 113, 133, 0.32)'
+                                        : 'rgba(192, 132, 252, 0.3)'
+                                  }
+                                  stroke={isFreeze ? '#38bdf8' : isBurn ? '#fb7185' : '#c084fc'}
+                                  strokeWidth={1}
+                                />
+                                <text
+                                  x={bx + pillW / 2}
+                                  y={markStripRect.y + markStripRect.height * 0.7}
+                                  textAnchor="middle"
+                                  fontSize={fontSize}
+                                  fontWeight="700"
+                                  fill="#f8fafc"
+                                >
+                                  {formatMarkShort(mk.tag)}×{mk.stacks}
+                                </text>
+                              </g>
+                            );
+                          })}
+                          {hiddenMarkCount > 0 && (
+                            <g>
+                              <rect
+                                x={markStripRect.x + count * (pillW + gap)}
+                                y={markStripRect.y}
+                                width={overflowW}
+                                height={markStripRect.height}
+                                rx={4}
+                                fill="rgba(15, 23, 42, 0.9)"
+                                stroke="#94a3b8"
+                                strokeWidth={1}
+                              />
+                              <text
+                                x={markStripRect.x + count * (pillW + gap) + overflowW / 2}
+                                y={markStripRect.y + markStripRect.height * 0.7}
+                                textAnchor="middle"
+                                fontSize={isLargeBox ? 9.5 : 8.5}
+                                fontWeight="700"
+                                fill="#e2e8f0"
+                              >
+                                +{hiddenMarkCount}
+                              </text>
+                            </g>
+                          )}
+                        </>
+                      );
+                    })()}
                   </g>
                 )}
               </g>
+            );
+          })}
+
+          {/* 4.5. 選択・ホバー中の敵輪郭（敵重複時でも背面の選択対象を明確に判別できる非遮蔽リング） */}
+          {enemyLayouts.map((layout) => {
+            if (!layout.isSelected && !layout.isHovered) {
+              return null;
+            }
+            const ringColor = layout.isSelected ? '#38bdf8' : '#fde047';
+            return (
+              <rect
+                key={`enemy-outline-${layout.enemy.instanceId}`}
+                x={layout.ex - 3}
+                y={layout.ey - 3}
+                width={layout.ew + 6}
+                height={layout.eh + 6}
+                rx={10}
+                fill="none"
+                stroke={ringColor}
+                strokeWidth={layout.isSelected ? 2.8 : 2.3}
+                strokeDasharray={layout.isSelected ? undefined : '6 3'}
+                strokeOpacity={0.95}
+                style={{ pointerEvents: 'none' }}
+              />
             );
           })}
 
@@ -1003,48 +1219,70 @@ export function TacticalBoard({
             );
           })}
 
-          {/* 7. 最前面: 当フレーム発生ダメージのポップアップバッジ（他要素に隠れない最上位レイヤー） */}
-          {Object.values(snapshot.enemies).map((enemy) => {
-            if (!enemy.appeared) return null;
-            const enemyDmg = damageSummary.byEnemy[enemy.instanceId];
-            const hitsNow = enemyDmg?.hitsAtCurrentFrame ?? [];
-            if (hitsNow.length === 0) return null;
-
-            const { w } = parseSize(enemy.size);
-            const ex = PAD_X + enemy.pos.x * CELL_SIZE + 5;
-            const ey = PAD_Y + enemy.pos.y * CELL_SIZE + 5;
-            const ew = w * CELL_SIZE - 10;
-            const frameSum = hitsNow.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
-            const popupText =
-              hitsNow.length > 1
-                ? `DMG +${frameSum.toFixed(2)}x (${hitsNow.length}Hit)`
-                : `DMG +${frameSum.toFixed(2)}x`;
-            const popupW = Math.max(88, Math.ceil(popupText.length * 6.8 + 16));
-            const popupH = 20;
-            const popupX = Math.min(svgW - popupW - 4, Math.max(4, ex + ew - popupW + 8));
-            const popupY = Math.max(4, ey - 22);
+          {/* 7. 最前面: 当フレーム発生ダメージのポップアップバッジ（layoutBoardPopups で衝突回避済み） */}
+          {positionedPopups.map((popup) => {
+            const sr = sourceRectByPopupId.get(popup.id);
+            let targetX = popup.anchorX;
+            let targetY = popup.anchorY;
+            if (sr) {
+              // 引き出し線の終点を発生元敵の外周辺上へ吸着させ、コマ内の文字を横切らないようにする
+              targetX = Math.max(sr.x + 6, Math.min(sr.x + sr.width - 6, popup.leaderFromX));
+              if (popup.y >= sr.y + sr.height) {
+                targetY = sr.y + sr.height;
+              } else if (popup.y + popup.height <= sr.y) {
+                targetY = sr.y;
+              } else if (popup.x + popup.width <= sr.x) {
+                targetX = sr.x;
+                targetY = Math.max(sr.y + 6, Math.min(sr.y + sr.height - 6, popup.leaderFromY));
+              } else if (popup.x >= sr.x + sr.width) {
+                targetX = sr.x + sr.width;
+                targetY = Math.max(sr.y + 6, Math.min(sr.y + sr.height - 6, popup.leaderFromY));
+              }
+            }
 
             return (
-              <g key={`dmg-popup-${enemy.instanceId}`} style={{ pointerEvents: 'none' }}>
+              <g key={popup.id} style={{ pointerEvents: 'none' }}>
+                {popup.displaced && (
+                  <>
+                    <line
+                      x1={popup.leaderFromX}
+                      y1={popup.leaderFromY}
+                      x2={targetX}
+                      y2={targetY}
+                      stroke="#fde047"
+                      strokeWidth={1.4}
+                      strokeDasharray="3 2"
+                      strokeOpacity={0.92}
+                    />
+                    <circle
+                      cx={targetX}
+                      cy={targetY}
+                      r={3}
+                      fill="#fde047"
+                      stroke="#be123c"
+                      strokeWidth={1.2}
+                    />
+                  </>
+                )}
                 <rect
-                  x={popupX}
-                  y={popupY}
-                  width={popupW}
-                  height={popupH}
+                  x={popup.x}
+                  y={popup.y}
+                  width={popup.width}
+                  height={popup.height}
                   rx={6}
                   fill="#be123c"
                   stroke="#fde047"
                   strokeWidth={1.6}
                 />
                 <text
-                  x={popupX + popupW / 2}
-                  y={popupY + 13.5}
+                  x={popup.x + popup.width / 2}
+                  y={popup.y + popup.height * 0.68}
                   textAnchor="middle"
-                  fontSize="10.5"
+                  fontSize="11"
                   fontWeight="700"
                   fill="#fff7ed"
                 >
-                  {popupText}
+                  {popup.text}
                 </text>
               </g>
             );

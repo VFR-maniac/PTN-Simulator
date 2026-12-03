@@ -4,6 +4,26 @@
 
 ---
 
+## v0.6.0 — スキル発動⇔着弾の 3 ペイン因果リンク可視化・盤面「発動／遅延着弾」分離・本番 `vendor` チャンク分離
+
+- **因果リンク構築＆盤面状態分離の純粋ヘルパ（`src/ui/types.ts`, `src/ui/view_helpers.ts`）**：
+  - `buildCommandCausalIndex(sim, ledger?)` を新設し、同一アクター・同一 `action_id` の複数回発動へ時系列順の `#1`, `#2`... 通し番号（単発時は省略）を自動採番するとともに、各 `commandId` から全着弾ポイント（`hitAbsF`, `hitSubF`, `delayF`, `seq`, `targetEnemyIds`, `representativeMultiplier`）を O(1) で引ける索引を構築。
+  - `getBoardActorActivitiesAt(snapshot, causalIndex)` を新設し、各フレームにおける味方の状態を新規入力の `casting`（`delayF === 0` の即時着弾を統合）、遅延着弾の `resolving_hit`（`delayF > 0`）、および両者重複時の `both` へ厳密分離。
+- **タイムラインの「発動 ──→ 着弾」SVG 因果アーク＆ 3 ペイン横断ホバー連動（`src/ui/TimelinePane.tsx`, `src/App.tsx`, `src/ui/styles.css`）**：
+  - `src/App.tsx` に共有ハイライト状態 `hoveredCommandId` を追加し、タイムラインの発動ピン／着弾ピン／DMG サマリピン・盤面矢印・右ペインログ行・計算式ダメージ履歴行のいずれかにホバーした瞬間に同一 `commandId` の全要素を 3 ペイン横断で同時強調。
+  - 味方トラック内に 2 レイヤー構成の SVG 曲線アークを導入し、平常時は背景レイヤーの極薄破線で視認性を維持しつつ、ホバー中またはプレイヘッドが発動 F／着弾 F 上にある時は前面レイヤーで高コントラストの発光アーク＋遅延ピル（`+24F` / `seq1 +5F`, `seq2 +7F`）を描画し、無関係なピンを控えめに減光。複数回発動スキルの発動・着弾ピンに通し番号（例：`必殺4 #1` ⇔ `×38.6 #1`）を付記。
+- **2D 盤面での「発動」と「遅延着弾」の分離＆攻撃矢印ラベル強化（`src/ui/TacticalBoard.tsx`）**：
+  - 従来の「発動中」一括バッジを廃止し、コマンド発動フレームは青〜シアン系の **`発動`** バッジ、遅延着弾フレームは橙〜赤系の **`着弾 (+24F)`** バッジへ分離（同 F 重複時は縦積み＋ツールチップで全件保持）。
+  - 同一コマンド×同一対象の重複効果矢印を最高優先度 1 本へ集約し、中点付近へスキル識別＋遅延ピル（例：`#2 +24F` / `seq1 +5F`）とツールチップを付与して `hoveredCommandId` 一致時に発光強調。
+- **右ペイン（ログ＆計算式履歴）での発動元／着弾時刻チップとワンクリック往復（`src/ui/InspectorPane.tsx`, `src/ui/FormulaInspector.tsx`）**：
+  - `[ログ]` の遅延着弾行および `[計算式]` のダメージ履歴行へ通し番号（`#1` / `#2`）・多段識別（`seq1` / `seq2`）・クリックで発動元フレームへ即ジャンプする **`02:24.87発 (+24F)`** チップを併記し、`[ログ]` の遅延コマンド発動行へクリックで着弾フレームへ即ジャンプする **`→ 02:23.27着 (+24F)`** チップを併記。外側行を `div[role="button"]` 化してネスト `<button>` を回避しつつ `e.stopPropagation()` で親行シークと分離。
+- **本番バンドルの `vendor` チャンク分離（`vite.config.ts`）**：
+  - `build.rollupOptions.output.manualChunks` で `vendor-react` / `vendor-zod` / `vendor-yaml` / `vendor` へ依存を分離し、`base: './'` を維持したまま 500 kB 超チャンク警告を解消。
+- **単体テスト追加・同期（`tests/ui/causal_link.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - `yakuzo_sample.yaml` の `req_ult4` 2 発（`#1: 72F→96F +24F`, `#2: 77F→101F +24F`）および `fal_ecb` 2 分岐（`87F→[92F +5F seq1, 94F +7F seq2]`）、盤面 `casting` / `resolving_hit` / `both` / 即時着弾（`delayF === 0`）分離、ピンラベルおよび `APP_VERSION` (`0.6.0`) を Vitest でロック（全 11 ファイル・49 テスト合格）。
+
+---
+
 ## v0.5.0 — 全体タイポグラフィ刷新・UI 表示倍率切替（`100% / 115% / 130%`）・盤面重複ポップアップ衝突回避＆ `1×1` 境界収容
 
 - **全体タイポグラフィの抜本底上げと `--ui-scale` 比例制御（`src/ui/styles.css`, `src/ui/InspectorPane.tsx`, `src/ui/FormulaInspector.tsx`）**：

@@ -49,7 +49,7 @@ ptn_simulator/
 ├── index.html                    # SPA エントリ HTML
 ├── package.json                  # 依存関係・npm スクリプト定義
 ├── tsconfig.json                 # TypeScript strict 設定
-├── vite.config.ts                # Vite / Vitest 統合設定（base: './'）
+├── vite.config.ts                # Vite / Vitest 統合設定（base: './'、vendor チャンク分離）
 ├── data/                         # 5 層 YAML データ資産
 │   ├── rules/                    # 乗区定義・ダメージタグ継承ルール
 │   ├── master/                   # コンビクト・汎用刻印・局長権能・モジュールマスタ
@@ -84,19 +84,19 @@ ptn_simulator/
 │       ├── playback.ts           # 15fps / sub_f コマ送り・イベント／DMGスナップ・mm:ss.mm 時計表記
 │       ├── shortcuts.ts          # 左手完結キーボードショートカット＆フォーカス保護ガード
 │       ├── yaml_upload.ts        # ローカル YAML 読込・差分統合・検証エラー整形
-│       ├── view_helpers.ts       # ログフィルタ・phase 手順カード・UI倍率管理・盤面ポップアップ衝突回避・2段ピン＆目盛り配置
+│       ├── view_helpers.ts       # ログフィルタ・phase 手順カード・因果リンク索引／盤面状態分離・UI倍率管理・盤面ポップアップ衝突回避・2段ピン＆目盛り配置
 │       ├── HeaderBar.tsx         # 上部ヘッダ（チャート切替・mm:ss.mm時計・再生・前/次DMG・解像度・UI倍率切替・YAML読込）
-│       ├── TacticalBoard.tsx     # 左ペイン：SVG 2D タクティカル盤面・累積DMGバッジ・衝突回避ポップアップ・1×1境界収容・供給ライン
-│       ├── InspectorPane.tsx     # 右ペイン：ログ / 警告 / 計算式タブ（DMG実効倍率バッジ・かんたんフロー対応）
-│       ├── FormulaInspector.tsx  # 累積ダメージ集計・味方別寄与・履歴ジャンプ・DamageBreakdown 乗区カード
-│       ├── TimelinePane.tsx      # 下ペイン：15fps タイムライン（DMGサマリレーン・UI倍率連動の2段配置＆目盛り・スクラブ）
+│       ├── TacticalBoard.tsx     # 左ペイン：SVG 2D タクティカル盤面・発動/遅延着弾バッジ分離・矢印ラベル・累積DMGバッジ・衝突回避ポップアップ・1×1境界収容・供給ライン
+│       ├── InspectorPane.tsx     # 右ペイン：ログ / 警告 / 計算式タブ（DMG実効倍率バッジ・発動元/着弾往復チップ・かんたんフロー対応）
+│       ├── FormulaInspector.tsx  # 累積ダメージ集計・味方別寄与・発動元ジャンプ付き履歴・DamageBreakdown 乗区カード
+│       ├── TimelinePane.tsx      # 下ペイン：15fps タイムライン（DMGサマリレーン・発動→着弾 SVG 因果アーク・2段ピン＆目盛り・スクラブ）
 │       ├── ErrorPanel.tsx        # 検証エラー詳細パネル＆ワンクリックコピー
 │       └── styles.css            # 100vh 3 ペイン・--ui-scale 比例スケーリング高コントラストダークテーマ CSS
 └── tests/                        # サブシステム別 Vitest 単体テスト
     ├── schema/                   # サンプル YAML スキーマ＆整合性検証テスト
     ├── safety/                   # 不正入力・循環参照・論理矛盾の拒絶テスト
     ├── engine/                   # 式評価・タイムライン／状態・リント・計算根拠・ダメージ台帳テスト
-    └── ui/                       # ショートカット・再生境界値・移動フィルタ・YAML読込エラー・UI倍率／盤面＆タイムライン配置テスト
+    └── ui/                       # ショートカット・再生境界値・移動フィルタ・YAML読込エラー・因果リンク索引・UI倍率／盤面＆タイムライン配置テスト
 ```
 
 ---

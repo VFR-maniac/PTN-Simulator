@@ -4,6 +4,23 @@
 
 ---
 
+## v0.5.0 — 全体タイポグラフィ刷新・UI 表示倍率切替（`100% / 115% / 130%`）・盤面重複ポップアップ衝突回避＆ `1×1` 境界収容
+
+- **全体タイポグラフィの抜本底上げと `--ui-scale` 比例制御（`src/ui/styles.css`, `src/ui/InspectorPane.tsx`, `src/ui/FormulaInspector.tsx`）**：
+  - ルート基準を `font-size: calc(14px * var(--ui-scale))` へ刷新し、既定 `100%` 時点で本文・ログ・計算式内訳・履歴・ボタン・セレクトを `14px〜15px` 相当、補助テキスト・バッジ・タイムライン目盛り／ピンラベルを `12px〜13px` 以上（`11px` 未満の極小文字を排除）、メイン時計および実効倍率の主数値を `22px〜26px` 相当へ引き上げ。
+  - ログ列幅・ヘッダ折り返し・3 ペイン `100vh` 縦比率を `rem` / `--ui-scale` 基準へ統一し、高解像度環境（4K 等）と標準解像度（FHD 等）の双方で文字見切れやレイアウト圧迫を解消。
+- **UI 表示倍率切替コントロールの追加（`src/ui/view_helpers.ts`, `src/ui/HeaderBar.tsx`, `src/App.tsx`）**：
+  - `100%`（`1.0`）・`115%`（`1.15`）・`130%`（`1.3`）の 3 段階循環（`cycleUiScale`）および安全な `localStorage` 保存／読み込み（`loadUiScale` / `saveUiScale`：ストレージ不可・破損値・未知値でも例外なく `1.0` へフォールバック）を実装し、ヘッダの `文字 100%` ボタンから `--ui-scale` へ即時反映。
+- **2D 盤面の重複ポップアップ衝突回避と `1×1` コマ境界収容（`src/ui/TacticalBoard.tsx`, `src/ui/view_helpers.ts`）**：
+  - `layoutBoardPopups` を導入し、`2×2` ボスと `1×1` 雑魚が重なるフレームでも `DMG +XX.XXx` ポップアップ同士および他敵の重要バッジ領域（名前・コア・累積 DMG・マーク）との矩形衝突を自動回避して盤面ビューポート内へ退避配置（退避時は細い引き出し線＋アンカー点で発生元敵と視覚的に結線）。
+  - `1×1` 敵コマ内のレイアウト密度を見直し、名前・累積 DMG・マークバッジがコマ下端からはみ出さないよう境界内収容するとともに、マーク超過時は `+N` バッジ＋ホバー `<title>` ツールチップへ集約。さらに大サイズ背面／小サイズ前面の描画順と非遮蔽の前面選択・ホバー輪郭リングにより重複敵の判別性とクリック性を確保。
+- **タイムラインの 2 段ピン配置・目盛り間隔の倍率連動（`src/ui/TimelinePane.tsx`, `src/ui/view_helpers.ts`）**：
+  - `layoutTimelinePins` の推定ラベル幅（`estimatePinTextWidthPx`）・トラック高・スティッキーヘッダ幅（`getTimelineHeaderWidth`）・ルーラー目盛り間隔（`chooseTickSteps`）を拡大後フォントと `uiScale` に連動させ、全ズーム帯・全倍率で `mm:ss.mm` 目盛り接触とピン重なりを防止（UI 倍率変更時も現在のズーム位置を保持）。
+- **単体テスト追加・同期（`tests/ui/board_layout.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - UI 表示倍率循環と破損／例外ストレージフォールバック、`layoutBoardPopups` の重複敵衝突回避・ビューポートクランプ、および UI 倍率連動の `layoutTimelinePins` / `chooseTickSteps` を検証するテストを追加（全 10 ファイル・46 テスト合格）。
+
+---
+
 ## v0.4.0 — 実機準拠 `mm:ss.mm` 時刻統一・5 行盤面＆視認性改善・ダメージ台帳（`DamageLedger`）＆ 3 ペイン累積可視化
 
 - **時刻フォーマットの `mm:ss.mm` 厳密統一（`src/engine/time.ts`, 全 UI）**：

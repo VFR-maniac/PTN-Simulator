@@ -1,0 +1,37 @@
+# Local Workspace, AI Harness State & Temporary Files
+/AI_BOOTSTRAP_TEMPLATE.md
+/WEB_GEMINI_ADVISOR*.md
+/ADVISOR_PROJECT_CONTEXT.md
+/CURRENT_TASK.md
+/AGENT_REPORT*.md
+/.ai-harness*
+*.aht
+/exec_log*.txt
+/.ignore
+*.diff
+*.patch
+*.bak
+*.tmp
+*.orig
+# Node / Vite / Test Artifacts
+node_modules/
+dist/
+dist-ssr/
+.vite/
+coverage/
+*.local
+npm-debug.log*
+# Local Replay Videos
+videos/
+*.mp4
+*.mkv
+*.webm
+
+
+# OS & Editor
+*.log
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/

@@ -1,0 +1,15 @@
+fps: 15
+buckets:
+  - { id: skill_scale, label: スキル係数補正, combine: mul }
+  - { id: atk_pct, label: ATK%, combine: sum }
+  - { id: dmg_up, label: 与ダメUP, combine: sum }
+  - { id: elemental_dmg_up, label: 属性与ダメUP, combine: sum }
+  - { id: elemental_vuln, label: 属性被ダメUP, combine: sum }
+  - { id: dmg_taken_up, label: 被ダメUP, combine: sum }
+  - { id: independent_mul, label: 独立乗区, combine: mul }
+  - { id: core_break_mul, label: コアブレイク補正, combine: mul }
+
+tag_implications:
+  - { tag: burn, implies: [magic], default_defense_kind: magic }
+  - { tag: freeze, implies: [magic], default_defense_kind: magic }
+  - { tag: wind_erosion, implies: [physical], default_defense_kind: physical }

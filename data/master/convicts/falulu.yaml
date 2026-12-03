@@ -1,0 +1,75 @@
+id: falulu
+name: ファルル
+code: { raw: "MBCC-S-FAL", prefix: "MBCC", number: "FAL" }
+rarity: S
+tendency: umbra
+combat_tags: [skill_dmg, freeze]
+profile:
+  height_cm: null
+  gender: female
+
+passives:
+  - id: fal_p1_sanctuary
+    label: 1枷【幸福聖域】凍結層被ダメUP
+    scope: all_enemies
+    bucket: dmg_taken_up
+    value: 0.25
+    condition: "'freeze_mark' in target.marks"
+    requires: { min_shackle: 1 }
+  - id: fal_p2_freeze_vuln
+    label: パッシブ2（被凍結+25%）
+    scope: all_enemies
+    bucket: elemental_vuln
+    value: 0.25
+    condition: "'freeze_mark' in target.marks"
+
+actions:
+  - id: fal_ult
+    name: 必殺（地雷設置）
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 20
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: row_col
+        confidence: cn_verified
+        effects:
+          - { type: field, pri: 40, field_id: fal_mine, label: 幸福聖域, area: row_col, duration_f: 225, max_instances: 6 }
+
+  - id: fal_ecb
+    name: 専属必殺（万衆焦点）
+    category: ecb
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    reset_on_enter: false
+    uses_per_battle: 1
+    notes: "3F前揺終了、5F初爆（専属バフ非適用）、7F以降2F刻みで連鎖（専属バフ適用）。ダメ&破核→同F直後に凍結マーク。"
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 5 }
+        area: tile
+        confidence: cn_verified
+        effects:
+          - { type: dmg, pri: 20, mult: 12.0, defense_kind: magic, damage_tags: [skill, freeze], note: 専属バフ非適用 }
+          - { type: core, pri: 30, value: 2 }
+          - { type: mark, pri: 40, tag: freeze_mark, duration_f: 9999, max_stacks: 5 }
+      - seq: 2
+        timing: { mode: fixed, offset_f: 7 }
+        area: tile
+        confidence: cn_verified
+        effects:
+          - { type: dmg, pri: 20, mult: 12.0, defense_kind: magic, damage_tags: [skill, freeze, ecb_buffed] }
+          - { type: core, pri: 30, value: 2 }
+          - { type: mark, pri: 40, tag: freeze_mark, duration_f: 9999, max_stacks: 5 }
+      - seq: 3
+        timing: { mode: fixed, offset_f: 9 }
+        area: tile
+        confidence: cn_verified
+        effects:
+          - { type: dmg, pri: 20, mult: 12.0, defense_kind: magic, damage_tags: [skill, freeze, ecb_buffed] }
+          - { type: core, pri: 30, value: 2 }
+          - { type: mark, pri: 40, tag: freeze_mark, duration_f: 9999, max_stacks: 5 }

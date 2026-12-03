@@ -1,0 +1,34 @@
+id: black_abyss_yakuzo
+name: 封印崩しの厄像・黒淵
+grid:
+  cols: 8
+  rows: 4
+  spawn_tiles: [{ x: 7, y: 1 }, { x: 7, y: 2 }]
+  chief_pos: { x: 0, y: 1 }
+time_limit_f: 2250 # 150.00s
+chief_enabled: true
+enemies:
+  - instance_id: boss_yakuzo
+    name: 封印崩しの厄像
+    classification: boss
+    size: "2x2"
+    stat_grades: { hp: S, atk: S, def: B, mdf: A }
+    stats: { hp: null, def: null, mdf: null }
+    spawn: { pos: { x: 6, y: 1 }, appear_f: 0, targetable_f: 0 }
+    core_spec:
+      has_core: true
+      initial_state: hidden
+      break_duration_f: 150
+      expose_events:
+        - { clock: stage_f, at_f: 90, count: 4, note: 仮・6.00秒(残144.00s)コア露出 }
+    path:
+      - { f: 0, pos: { x: 6, y: 1 } }
+  - instance_id: mob_1
+    name: 雑魚A
+    classification: normal
+    size: "1x1"
+    spawn: { pos: { x: 7, y: 2 }, appear_f: 45, targetable_f: 52 }
+    core_spec: { has_core: false, initial_state: none }
+    path:
+      - { f: 45, pos: { x: 7, y: 2 } }
+      - { f: 105, pos: { x: 6, y: 2 } }

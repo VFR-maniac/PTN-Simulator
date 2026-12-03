@@ -1,0 +1,90 @@
+id: requiem
+name: レクイエム
+code: { raw: "MBCC-S-REQ", prefix: "MBCC", number: "REQ" }
+rarity: S
+tendency: arcane
+combat_tags: [skill_dmg, burn, freeze]
+profile:
+  height_cm: null
+  gender: female
+  birthplace: null
+  trait: null
+
+ecb:
+  name: 絶響
+  uses_per_battle: 1
+  action_id: req_ecb
+  effects_by_level:
+    1: { ult_mult_scale: 1.20, atk_buff: 0.20 }
+    2: { ult_mult_scale: 1.25, atk_buff: 0.25 }
+    3: { ult_mult_scale: 1.30, atk_buff: 0.30 }
+
+passives:
+  - id: req_p1_variation
+    label: パッシブ1（直前と別必殺）
+    scope: self
+    bucket: independent_mul
+    value: 0.15
+    condition: "caster.last_ult_id != null && caster.last_ult_id != action.id"
+  - id: req_p2_resonance_burn
+    label: パッシブ2（交錯共鳴・燃焼側）
+    scope: self
+    bucket: independent_mul
+    value: 0.15
+    condition: "'burn' in event.damage_tags && 'freeze_mark' in target.marks"
+  - id: req_s2_elem_vuln
+    label: 2枷（被凍結/被燃焼+24%）
+    scope: all_enemies
+    bucket: elemental_vuln
+    value: 0.24
+    requires: { min_shackle: 2 }
+
+actions:
+  - id: req_ult1
+    name: 必殺1（凍結）
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 24
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 4 }
+        area: global
+        confidence: assumed
+        effects:
+          - { type: dmg, pri: 20, mult: 6.0, defense_kind: magic, damage_tags: [skill, ult, freeze] }
+          - { type: mark, pri: 40, tag: freeze_mark, duration_f: 9999 }
+
+  - id: req_ult4
+    name: 必殺4（憤怒の炎）
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 24
+    cancel_mode: movement_switch_cancel
+    snapshot_mode: on_cast_tile
+    energy_cost: 24
+    notes: "2枷は発動瞬間に敵占有マスをロックし1.60秒(24F)後に着弾。連打時は楽章空切替でキャンセル必須。"
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 24 }
+        area: all_enemy_tiles
+        confidence: cn_verified
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 12.0
+            defense_kind: magic
+            damage_tags: [skill, ult, burn]
+            single_target_bonus: 0.40
+          - { type: mark, pri: 40, tag: burn_mark, duration_f: 90, max_stacks: 3 }
+
+  - id: req_switch
+    name: 楽章空切替
+    category: switch
+    input_lock_f: 0
+    cancel_guard_f: 0
+    cancel_mode: full_offhand
+    energy_cost: 0
+    events: []
+    notes: "必殺4硬直をキャンセルして不発を防ぐ操作。パッシブ1の直前必殺履歴は書き換えない。"

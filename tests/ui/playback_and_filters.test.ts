@@ -355,9 +355,22 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
       const cur = layout.ticks[i]!;
       expect(layout.frameToX(cur) - layout.frameToX(prev)).toBeGreaterThanOrEqual(60);
     }
+
+    // ★着弾ピル領域 (hitFlagRect) とルーラー目盛りテキスト行 (tickLabelTopY..BottomY) が厳密に縦分離され重ならないこと
+    expect(layout.hitFlagRect.y + layout.hitFlagRect.height).toBeLessThan(layout.tickLabelTopY);
+    expect(layout.tickLabelBottomY).toBeLessThan(layout.rulerY);
+    expect(layout.hitFlagRect.x).toBeGreaterThanOrEqual(layout.plotStartX - 6);
+    expect(layout.hitFlagRect.x + layout.hitFlagRect.width).toBeLessThanOrEqual(
+      layout.plotEndX + 6
+    );
+
+    // 複数ニアミス行の最終行でも下部ラベル (+2F / pri40) が見切れない十分な下部余白が確保されていること
+    const lastNearMissY = layout.nearMissLaneYs[layout.nearMissLaneYs.length - 1]!;
+    expect(layout.svgHeight - lastNearMissY).toBeGreaterThanOrEqual(30);
+    expect(layout.nearMissLaneYs[0]! - layout.nearMissDividerY!).toBeGreaterThanOrEqual(30);
   });
 
   it('syncs APP_VERSION automatically from package.json', () => {
-    expect(APP_VERSION).toBe('0.7.0');
+    expect(APP_VERSION).toBe('0.8.0');
   });
 });

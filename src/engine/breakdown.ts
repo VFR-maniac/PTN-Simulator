@@ -6,6 +6,7 @@ import type {
   BucketTrace,
   DamageBreakdown,
   DefenseKind,
+  DependencyTrace,
   EffectAtom,
   GameDataset,
   GridPos,
@@ -17,10 +18,13 @@ import {
   evaluateCondition,
   evaluateFormula,
   extractReferencedTargetMarks,
+  extractReferencedTargetMarkStacks,
+  referencesCasterLastUlt,
+  referencesTargetCoreState,
 } from './expr.ts';
-import type { BattleSnapshot } from './state.ts';
+import type { AllySnapshot, BattleSnapshot, EnemySnapshot } from './state.ts';
 import { roundTo } from './time.ts';
-import { checkRequires, expandDamageTags } from './timeline.ts';
+import { checkRequires, expandDamageTags, type StateProvenance } from './timeline.ts';
 
 export interface ExtraModifierInput {
   sourceUnitId: string;
@@ -40,11 +44,196 @@ export interface DamageBreakdownOptions {
   extraModifiers?: readonly ExtraModifierInput[];
 }
 
+type CandidateOriginKind =
+  | 'passive'
+  | 'crimebrand_always'
+  | 'buff'
+  | 'debuff'
+  | 'field'
+  | 'stage'
+  | 'module'
+  | 'extra';
+
 interface CandidateModifier {
   sourceUnitId: string;
   sourceType: ModifierSourceType;
   modifier: ModifierSpec;
   stacks: number;
+  originKind: CandidateOriginKind;
+  provenance?: StateProvenance;
+  stateKey?: string;
+  fieldLabel?: string;
+}
+
+const MARK_DISPLAY_LABELS: Record<string, string> = {
+  freeze_mark: '凍結',
+  burn_mark: '燃焼',
+  fear_mark: '恐怖',
+  bleed_mark: '流血',
+  electro_mark: '感電',
+};
+
+function formatMarkLabel(tag: string): string {
+  return MARK_DISPLAY_LABELS[tag] ?? tag.replace(/_mark$/, '');
+}
+
+function resolveCandidateDependencies(
+  cand: CandidateModifier,
+  casterId: string,
+  casterSnap: AllySnapshot | undefined,
+  enemySnap: EnemySnapshot | undefined,
+  targetEnemyId: string
+): DependencyTrace[] {
+  const deps: DependencyTrace[] = [];
+  const seenKeys = new Set<string>();
+  const pushUnique = (dep: DependencyTrace): void => {
+    const k = `${dep.kind}|${dep.stateKey ?? ''}|${dep.commandId ?? ''}|${dep.effectAbsF ?? ''}|${dep.effectPriority ?? ''}`;
+    if (seenKeys.has(k)) return;
+    seenKeys.add(k);
+    deps.push(dep);
+  };
+
+  // 1. 設置力場由来
+  if (cand.originKind === 'field' && cand.provenance) {
+    const p = cand.provenance;
+    pushUnique({
+      kind: 'field',
+      label: `力場設置: ${cand.fieldLabel ?? cand.modifier.label}`,
+      sourceUnitId: p.sourceUnitId,
+      commandId: p.commandId,
+      actionId: p.actionId,
+      castAbsF: p.castAbsF,
+      castSubF: p.castSubF,
+      effectAbsF: p.effectAbsF,
+      effectSubF: p.effectSubF,
+      effectPriority: p.effectPriority,
+      seq: p.seq,
+      stateKey: cand.stateKey ?? `field:${p.sourceUnitId}:${cand.modifier.id}`,
+      detail: cand.fieldLabel,
+    });
+  }
+
+  // 2. 時限バフ／デバフ由来
+  if ((cand.originKind === 'buff' || cand.originKind === 'debuff') && cand.provenance) {
+    const p = cand.provenance;
+    pushUnique({
+      kind: 'buff',
+      label: `${cand.originKind === 'debuff' ? 'デバフ付与' : 'バフ付与'}: ${cand.modifier.label}`,
+      sourceUnitId: p.sourceUnitId,
+      commandId: p.commandId,
+      actionId: p.actionId,
+      castAbsF: p.castAbsF,
+      castSubF: p.castSubF,
+      effectAbsF: p.effectAbsF,
+      effectSubF: p.effectSubF,
+      effectPriority: p.effectPriority,
+      seq: p.seq,
+      stateKey: cand.stateKey ?? `${cand.originKind}:${p.sourceUnitId}:${cand.modifier.id}`,
+    });
+  }
+
+  // 3. 条件式が参照する動的状態（マーク・直前必殺・コアブレイク）
+  if (cand.modifier.condition) {
+    const cond = cand.modifier.condition;
+
+    // 3a. `'xxx_mark' in target.marks` -> 初回付与由来を紐付け
+    const markTags = extractReferencedTargetMarks(cond);
+    for (const tag of markTags) {
+      const mark = enemySnap?.marks[tag];
+      if (!mark) continue;
+      const p = mark.firstProvenance ?? mark.latestProvenance;
+      pushUnique({
+        kind: 'mark',
+        label: `${formatMarkLabel(tag)}マーク付与`,
+        sourceUnitId: p?.sourceUnitId ?? mark.sourceUnitId,
+        commandId: p?.commandId,
+        actionId: p?.actionId,
+        castAbsF: p?.castAbsF,
+        castSubF: p?.castSubF,
+        effectAbsF: p?.effectAbsF ?? mark.appliedAtF,
+        effectSubF: p?.effectSubF ?? 0,
+        effectPriority: p?.effectPriority ?? 40,
+        seq: p?.seq,
+        stateKey: `mark:${targetEnemyId}:${tag}`,
+        detail: `${tag} (${mark.stacks}/${mark.maxStacks})`,
+      });
+    }
+
+    // 3b. `target.mark_stacks.<tag>` -> 最新スタック到達由来を紐付け
+    const stackMarkTags = extractReferencedTargetMarkStacks(cond);
+    for (const tag of stackMarkTags) {
+      const mark = enemySnap?.marks[tag];
+      if (!mark) continue;
+      const p = mark.latestProvenance ?? mark.firstProvenance;
+      pushUnique({
+        kind: 'mark',
+        label: `${formatMarkLabel(tag)}マーク蓄積 (${mark.stacks}層)`,
+        sourceUnitId: p?.sourceUnitId ?? mark.sourceUnitId,
+        commandId: p?.commandId,
+        actionId: p?.actionId,
+        castAbsF: p?.castAbsF,
+        castSubF: p?.castSubF,
+        effectAbsF: p?.effectAbsF ?? mark.appliedAtF,
+        effectSubF: p?.effectSubF ?? 0,
+        effectPriority: p?.effectPriority ?? 40,
+        seq: p?.seq,
+        stateKey: `mark:${targetEnemyId}:${tag}`,
+        detail: `${tag} (${mark.stacks}/${mark.maxStacks})`,
+      });
+    }
+
+    // 3c. `caster.last_ult_id` -> 直前必殺コマンド由来
+    if (referencesCasterLastUlt(cond) && casterSnap?.lastUlt) {
+      const lu = casterSnap.lastUlt;
+      pushUnique({
+        kind: 'last_ult',
+        label: `直前必殺 (${lu.actionId})`,
+        sourceUnitId: casterId,
+        commandId: lu.commandId,
+        actionId: lu.actionId,
+        castAbsF: lu.castAbsF,
+        castSubF: lu.castSubF,
+        effectAbsF: lu.castAbsF,
+        effectSubF: lu.castSubF,
+        effectPriority: 10,
+        stateKey: `last_ult:${casterId}:${lu.commandId}`,
+        detail: `last_ult_id = ${lu.actionId}`,
+      });
+    }
+
+    // 3d. `target.core_state` / `target.current_cores` 参照かつブレイク中 -> ブレイク由来
+    if (referencesTargetCoreState(cond) && enemySnap?.coreState === 'broken') {
+      const bp = enemySnap.coreBreakProvenance;
+      pushUnique({
+        kind: 'core_break',
+        label: 'コアブレイク成立',
+        sourceUnitId: bp?.sourceUnitId ?? targetEnemyId,
+        commandId: bp?.commandId,
+        actionId: bp?.actionId,
+        castAbsF: bp?.castAbsF,
+        castSubF: bp?.castSubF,
+        effectAbsF: bp?.effectAbsF,
+        effectSubF: bp?.effectSubF,
+        effectPriority: bp?.effectPriority ?? 30,
+        seq: bp?.seq,
+        stateKey: `core_break:${targetEnemyId}`,
+        detail: `ブレイク残 ${enemySnap.breakRemainingF}F`,
+      });
+    }
+  }
+
+  // 4. 動的コマンドに依存しない常駐パッシブ・枷・刻印・モジュール等
+  if (deps.length === 0) {
+    deps.push({
+      kind: 'passive_always',
+      label: cand.modifier.label,
+      sourceUnitId: cand.sourceUnitId,
+      stateKey: `passive:${cand.sourceUnitId}:${cand.modifier.id}`,
+      detail: cand.modifier.condition ? `条件成立: ${cand.modifier.condition}` : '常駐効果',
+    });
+  }
+
+  return deps;
 }
 
 interface EvaluatedCandidate {
@@ -165,6 +354,7 @@ function collectCandidateModifiers(
           sourceType: passive.source_type ?? 'convict',
           modifier: passive,
           stacks: 1,
+          originKind: 'passive',
         });
       }
     }
@@ -193,6 +383,7 @@ function collectCandidateModifiers(
               sourceType: mod.source_type ?? 'crimebrand',
               modifier: mod,
               stacks: 1,
+              originKind: 'crimebrand_always',
             });
           }
         }
@@ -207,6 +398,9 @@ function collectCandidateModifiers(
           sourceType: buff.sourceType,
           modifier: buff.modifier,
           stacks: buff.stacks,
+          originKind: 'buff',
+          provenance: buff.firstProvenance ?? buff.latestProvenance,
+          stateKey: `buff:${buff.sourceUnitId}:${buff.modifier.id}`,
         });
       }
     }
@@ -220,6 +414,9 @@ function collectCandidateModifiers(
         sourceType: debuff.sourceType,
         modifier: debuff.modifier,
         stacks: debuff.stacks,
+        originKind: 'debuff',
+        provenance: debuff.firstProvenance ?? debuff.latestProvenance,
+        stateKey: `debuff:${targetEnemyId}:${debuff.sourceUnitId}:${debuff.modifier.id}`,
       });
     }
   }
@@ -238,6 +435,10 @@ function collectCandidateModifiers(
           sourceType: mod.source_type ?? 'field',
           modifier: mod,
           stacks: 1,
+          originKind: 'field',
+          provenance: field.provenance,
+          stateKey: `field:${field.instanceId}`,
+          fieldLabel: field.label,
         });
       }
     }
@@ -254,6 +455,7 @@ function collectCandidateModifiers(
           sourceType: stageMod.source_type ?? 'stage',
           modifier: stageMod,
           stacks: 1,
+          originKind: 'stage',
         });
       }
     }
@@ -270,6 +472,7 @@ function collectCandidateModifiers(
         sourceType: mod.source_type ?? 'module',
         modifier: mod,
         stacks: 1,
+        originKind: 'module',
       });
     }
   }
@@ -282,6 +485,7 @@ function collectCandidateModifiers(
         sourceType: extra.sourceType,
         modifier: extra.modifier,
         stacks: extra.stacks ?? 1,
+        originKind: 'extra',
       });
     }
   }
@@ -391,6 +595,18 @@ export function evaluateDamageBreakdown(
         rawValue: dmgEffect.single_target_bonus,
         status: isSingle ? 'active' : 'inactive_condition',
         reason: isSingle ? '単体対象条件を満たしています' : `複数敵出現中（出現数: ${appearedCount}）`,
+        modifierId: '__single_target_bonus__',
+        dependencies: isSingle
+          ? [
+              {
+                kind: 'passive_always',
+                label: `${action?.name ?? actionId}（単体対象ボーナス）`,
+                sourceUnitId: casterId,
+                stateKey: `passive:${casterId}:__single_target_bonus__`,
+                detail: '単体対象条件成立',
+              },
+            ]
+          : undefined,
       },
     });
   }
@@ -398,6 +614,7 @@ export function evaluateDamageBreakdown(
   // コアブレイク補正の組み込み枠（ブレイク時は ×1.5 相当を active、未ブレイク時は残コア数等の理由付きで inactive_condition）
   if (evaluatedByBucket.has('core_break_mul')) {
     const isBroken = enemySnap?.coreState === 'broken';
+    const breakProv = enemySnap?.coreBreakProvenance ?? null;
     let breakReason: string;
     if (!enemySnap) {
       breakReason = '対象敵が見つかりません';
@@ -420,6 +637,26 @@ export function evaluateDamageBreakdown(
         rawValue: 0.5,
         status: isBroken ? 'active' : 'inactive_condition',
         reason: breakReason,
+        modifierId: '__core_break__',
+        dependencies: isBroken
+          ? [
+              {
+                kind: 'core_break',
+                label: 'コアブレイク成立',
+                sourceUnitId: breakProv?.sourceUnitId ?? targetEnemyId,
+                commandId: breakProv?.commandId,
+                actionId: breakProv?.actionId,
+                castAbsF: breakProv?.castAbsF,
+                castSubF: breakProv?.castSubF,
+                effectAbsF: breakProv?.effectAbsF,
+                effectSubF: breakProv?.effectSubF,
+                effectPriority: breakProv?.effectPriority ?? 30,
+                seq: breakProv?.seq,
+                stateKey: `core_break:${targetEnemyId}`,
+                detail: breakReason,
+              },
+            ]
+          : undefined,
       },
     });
   }
@@ -457,6 +694,8 @@ export function evaluateDamageBreakdown(
           rawValue: 0,
           status: 'inactive_condition',
           reason: `数式評価エラー: ${formulaError}`,
+          conditionExpr: cand.modifier.condition,
+          modifierId: cand.modifier.id,
         },
       });
       continue;
@@ -477,6 +716,8 @@ export function evaluateDamageBreakdown(
             rawValue,
             status: 'inactive_condition',
             reason: `条件評価エラー: ${cRes.error}`,
+            conditionExpr: cand.modifier.condition,
+            modifierId: cand.modifier.id,
           },
         });
         continue;
@@ -493,11 +734,21 @@ export function evaluateDamageBreakdown(
             rawValue,
             status: 'inactive_condition',
             reason: formatConditionFailureReason(cand.modifier.condition, currentMarks),
+            conditionExpr: cand.modifier.condition,
+            modifierId: cand.modifier.id,
           },
         });
         continue;
       }
     }
+
+    const dependencies = resolveCandidateDependencies(
+      cand,
+      casterId,
+      casterSnap,
+      enemySnap,
+      targetEnemyId
+    );
 
     bucketList.push({
       bucketId: cand.modifier.bucket,
@@ -509,6 +760,9 @@ export function evaluateDamageBreakdown(
         label: cand.modifier.label,
         rawValue,
         status: 'active',
+        dependencies,
+        conditionExpr: cand.modifier.condition,
+        modifierId: cand.modifier.id,
       },
     });
   }
@@ -635,6 +889,7 @@ export function evaluateDamageBreakdown(
   return {
     absF: state.absF,
     subF: state.subF,
+    evalMaxPriority: state.maxPriority,
     casterId,
     actionId,
     targetEnemyId,

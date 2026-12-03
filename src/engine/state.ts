@@ -16,9 +16,23 @@ import {
   PERMANENT_DURATION_F,
   toGridPos,
   type ContinuousPos,
+  type CoreDamageContribution,
   type SimulationTimeline,
+  type StateProvenance,
   type TimelineEvent,
 } from './timeline.ts';
+
+export interface LastUltProvenance {
+  actionId: string;
+  commandId: string;
+  castAbsF: number;
+  castSubF: number;
+}
+
+export interface CoreBreakProvenance extends StateProvenance {
+  breakDurationF: number;
+  contributors: CoreDamageContribution[];
+}
 
 export interface ActiveBuffInstance {
   sourceUnitId: string;
@@ -28,6 +42,8 @@ export interface ActiveBuffInstance {
   expiresAtF: number | null;
   remainingF: number | null;
   stacks: number;
+  firstProvenance?: StateProvenance;
+  latestProvenance?: StateProvenance;
 }
 
 export interface ActiveMarkInstance {
@@ -38,6 +54,8 @@ export interface ActiveMarkInstance {
   expiresAtF: number | null;
   remainingF: number | null;
   sourceUnitId: string;
+  firstProvenance?: StateProvenance;
+  latestProvenance?: StateProvenance;
 }
 
 export interface ActiveFieldInstance {
@@ -52,6 +70,7 @@ export interface ActiveFieldInstance {
   expiresAtF: number | null;
   remainingF: number | null;
   modifiers: ModifierSpec[];
+  provenance?: StateProvenance;
 }
 
 export interface AllySnapshot {
@@ -59,6 +78,7 @@ export interface AllySnapshot {
   name: string;
   pos: GridPos;
   lastUltId: string | null;
+  lastUlt?: LastUltProvenance | null;
   inputLockRemainingF: number;
   cancelGuardRemainingF: number;
   activePassives: ModifierSpec[];
@@ -81,6 +101,7 @@ export interface EnemySnapshot {
   currentCores: number;
   maxExposedCores: number;
   breakRemainingF: number;
+  coreBreakProvenance?: CoreBreakProvenance | null;
   marks: Record<string, ActiveMarkInstance>;
   debuffs: ActiveBuffInstance[];
   statGrades: EnemyInstance['stat_grades'];
@@ -114,6 +135,7 @@ interface MutableAllyState {
   name: string;
   pos: GridPos;
   lastUltId: string | null;
+  lastUlt: LastUltProvenance | null;
   inputLockEndF: number;
   cancelGuardEndF: number;
   lastCancelMode: ActionSpec['cancel_mode'];
@@ -128,6 +150,8 @@ interface MutableEnemyState {
   currentCores: number;
   maxExposedCores: number;
   breakEndF: number | null;
+  coreContributors: CoreDamageContribution[];
+  coreBreakProvenance: CoreBreakProvenance | null;
   marks: Map<string, ActiveMarkInstance>;
   debuffs: Map<string, ActiveBuffInstance>;
 }
@@ -138,7 +162,8 @@ function upsertBuff(
   sourceType: ModifierSourceType,
   modifier: ModifierSpec,
   appliedAtF: number,
-  expiresAtF: number | null
+  expiresAtF: number | null,
+  provenance?: StateProvenance
 ): void {
   const key = `${sourceUnitId}:${modifier.id}`;
   const existing = map.get(key);
@@ -151,6 +176,8 @@ function upsertBuff(
       expiresAtF,
       remainingF: null,
       stacks: 1,
+      firstProvenance: provenance ? { ...provenance } : undefined,
+      latestProvenance: provenance ? { ...provenance } : undefined,
     });
     return;
   }
@@ -172,6 +199,8 @@ function upsertBuff(
     appliedAtF,
     expiresAtF: nextExpiresAtF,
     stacks: nextStacks,
+    firstProvenance: existing.firstProvenance ?? (provenance ? { ...provenance } : undefined),
+    latestProvenance: provenance ? { ...provenance } : existing.latestProvenance,
   });
 }
 
@@ -211,6 +240,7 @@ export function getStateAt(
       name: convict?.name ?? entry.convict_id,
       pos: { x: initPos.x, y: initPos.y },
       lastUltId: null,
+      lastUlt: null,
       inputLockEndF: 0,
       cancelGuardEndF: 0,
       lastCancelMode: 'after_lock',
@@ -228,6 +258,8 @@ export function getStateAt(
       currentCores: enemy.core_spec.initial_cores,
       maxExposedCores: enemy.core_spec.initial_cores,
       breakEndF: null,
+      coreContributors: [],
+      coreBreakProvenance: null,
       marks: new Map(),
       debuffs: new Map(),
     });
@@ -259,6 +291,8 @@ export function getStateAt(
           enemy.coreState = 'exposed';
           enemy.currentCores = ev.count;
           enemy.maxExposedCores = ev.count;
+          enemy.coreContributors = [];
+          enemy.coreBreakProvenance = null;
         }
         break;
       }
@@ -269,6 +303,22 @@ export function getStateAt(
           enemy.coreState = 'broken';
           enemy.currentCores = 0;
           enemy.breakEndF = ev.abs_f + ev.breakDurationF;
+          enemy.coreBreakProvenance = {
+            commandId: ev.sourceCommandId,
+            sourceUnitId: ev.sourceActor,
+            actionId: ev.sourceActionId,
+            castAbsF: ev.sourceCastAbsF,
+            castSubF: ev.sourceCastSubF,
+            effectAbsF: ev.abs_f,
+            effectSubF: ev.sub_f,
+            effectPriority: ev.priority,
+            seq: ev.sourceSeq,
+            breakDurationF: ev.breakDurationF,
+            contributors:
+              ev.contributors !== undefined
+                ? ev.contributors.map((c) => ({ ...c }))
+                : enemy.coreContributors.map((c) => ({ ...c })),
+          };
         }
         break;
       }
@@ -279,6 +329,8 @@ export function getStateAt(
           enemy.coreState = 'hidden';
           enemy.currentCores = 0;
           enemy.breakEndF = null;
+          enemy.coreContributors = [];
+          enemy.coreBreakProvenance = null;
         }
         break;
       }
@@ -290,6 +342,12 @@ export function getStateAt(
         // 楽章空切替（category: 'switch'）や移動では直前使用必殺ID (lastUltId) を上書きしない
         if (ev.actionCategory === 'ult') {
           ally.lastUltId = ev.command.action_id;
+          ally.lastUlt = {
+            actionId: ev.command.action_id,
+            commandId: ev.command.id,
+            castAbsF: ev.abs_f,
+            castSubF: ev.sub_f,
+          };
         }
 
         // 正規の空切替／移動キャンセルで効果保証硬直を解除
@@ -324,6 +382,16 @@ export function getStateAt(
           ev.targetScope === 'enemy' ||
           ev.targetScope === 'all_enemies' ||
           ev.targetScope === 'target';
+        const buffProv: StateProvenance = {
+          commandId: ev.commandId,
+          sourceUnitId: ev.sourceUnitId,
+          actionId: ev.actionId,
+          castAbsF: ev.castAbsF,
+          castSubF: ev.castSubF,
+          effectAbsF: ev.abs_f,
+          effectSubF: ev.sub_f,
+          effectPriority: ev.priority,
+        };
         for (const targetId of ev.targetUnitIds) {
           if (isEnemyDebuff) {
             const enemy = enemyStates.get(targetId);
@@ -334,7 +402,8 @@ export function getStateAt(
                 ev.sourceType,
                 ev.modifier,
                 ev.abs_f,
-                ev.expiresAtF
+                ev.expiresAtF,
+                buffProv
               );
             }
           } else {
@@ -346,7 +415,8 @@ export function getStateAt(
                 ev.sourceType,
                 ev.modifier,
                 ev.abs_f,
-                ev.expiresAtF
+                ev.expiresAtF,
+                buffProv
               );
             }
           }
@@ -391,6 +461,17 @@ export function getStateAt(
 
       case 'effect_hit': {
         const eff = ev.effect;
+        const hitProv: StateProvenance = {
+          commandId: ev.commandId,
+          sourceUnitId: ev.actor,
+          actionId: ev.actionId,
+          castAbsF: ev.castAbsF,
+          castSubF: ev.castSubF,
+          effectAbsF: ev.abs_f,
+          effectSubF: ev.sub_f,
+          effectPriority: ev.priority,
+          seq: ev.seq,
+        };
 
         if (eff.type === 'core') {
           for (const enemyId of ev.targetEnemyIds) {
@@ -402,10 +483,22 @@ export function getStateAt(
             ) {
               continue;
             }
+            const appliedCoreDmg = Math.min(enemy.currentCores, eff.value);
             enemy.currentCores = Math.max(0, enemy.currentCores - eff.value);
+            if (appliedCoreDmg > 0) {
+              enemy.coreContributors.push({
+                ...hitProv,
+                coreDamage: appliedCoreDmg,
+              });
+            }
             if (enemy.currentCores === 0) {
               enemy.coreState = 'broken';
               enemy.breakEndF = ev.abs_f + enemy.spec.core_spec.break_duration_f;
+              enemy.coreBreakProvenance = {
+                ...hitProv,
+                breakDurationF: enemy.spec.core_spec.break_duration_f,
+                contributors: enemy.coreContributors.map((c) => ({ ...c })),
+              };
             }
           }
         } else if (eff.type === 'mark') {
@@ -420,6 +513,7 @@ export function getStateAt(
             const nextStacks = prev
               ? Math.min(eff.max_stacks, prev.stacks + 1)
               : Math.min(eff.max_stacks, 1);
+            // 初回付与由来（firstProvenance）を維持しつつ最新スタック由来（latestProvenance）を更新する
             enemy.marks.set(eff.tag, {
               tag: eff.tag,
               stacks: nextStacks,
@@ -428,6 +522,8 @@ export function getStateAt(
               expiresAtF,
               remainingF: null,
               sourceUnitId: ev.actor,
+              firstProvenance: prev?.firstProvenance ? { ...prev.firstProvenance } : { ...hitProv },
+              latestProvenance: { ...hitProv },
             });
           }
         } else if (eff.type === 'buff') {
@@ -442,29 +538,29 @@ export function getStateAt(
           if (mod.scope === 'self') {
             const ally = allyStates.get(ev.actor);
             if (ally) {
-              upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF);
+              upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
             }
           } else if (mod.scope === 'team') {
             for (const ally of allyStates.values()) {
-              upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF);
+              upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
             }
           } else if (mod.scope === 'ally') {
             const targetAllyId = ev.targetUnit ?? ev.actor;
             const ally = allyStates.get(targetAllyId);
             if (ally) {
-              upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF);
+              upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
             }
           } else if (mod.scope === 'all_enemies') {
             for (const enemy of enemyStates.values()) {
               if (ev.abs_f >= enemy.spec.spawn.targetable_f) {
-                upsertBuff(enemy.debuffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF);
+                upsertBuff(enemy.debuffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
               }
             }
           } else {
             for (const enemyId of ev.targetEnemyIds) {
               const enemy = enemyStates.get(enemyId);
               if (enemy && ev.abs_f >= enemy.spec.spawn.targetable_f) {
-                upsertBuff(enemy.debuffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF);
+                upsertBuff(enemy.debuffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
               }
             }
           }
@@ -496,6 +592,7 @@ export function getStateAt(
             expiresAtF,
             remainingF: null,
             modifiers: eff.modifiers,
+            provenance: { ...hitProv },
           });
         }
         break;
@@ -521,6 +618,7 @@ export function getStateAt(
       name: st.name,
       pos: { ...st.pos },
       lastUltId: st.lastUltId,
+      lastUlt: st.lastUlt ? { ...st.lastUlt } : null,
       inputLockRemainingF: Math.max(0, st.inputLockEndF - absF),
       cancelGuardRemainingF: Math.max(0, st.cancelGuardEndF - absF),
       activePassives: [...st.activePassives],
@@ -575,6 +673,13 @@ export function getStateAt(
       currentCores: st.currentCores,
       maxExposedCores: st.maxExposedCores,
       breakRemainingF,
+      coreBreakProvenance:
+        st.coreState === 'broken' && st.coreBreakProvenance
+          ? {
+              ...st.coreBreakProvenance,
+              contributors: st.coreBreakProvenance.contributors.map((c) => ({ ...c })),
+            }
+          : null,
       marks,
       debuffs,
       statGrades: st.spec.stat_grades,

@@ -947,3 +947,137 @@ export function extractReferencedTargetMarks(source: string): string[] {
   walk(parsed.value);
   return Array.from(marks);
 }
+
+// AST 走査により条件式内の `target.mark_stacks.<tag>` 参照タグを安全に抽出する
+export function extractReferencedTargetMarkStacks(source: string): string[] {
+  const parsed = parseExpr(source);
+  if (!parsed.ok) {
+    return [];
+  }
+  const marks = new Set<string>();
+  const walk = (node: ExprNode): void => {
+    switch (node.kind) {
+      case 'member':
+        if (
+          node.object.kind === 'member' &&
+          node.object.property === 'mark_stacks' &&
+          node.object.object.kind === 'ident' &&
+          node.object.object.name === 'target'
+        ) {
+          marks.add(node.property);
+        }
+        walk(node.object);
+        break;
+      case 'binary':
+        walk(node.left);
+        walk(node.right);
+        break;
+      case 'unary':
+        walk(node.operand);
+        break;
+      case 'call':
+        for (const arg of node.args) {
+          walk(arg);
+        }
+        break;
+      case 'arrow':
+        walk(node.body);
+        break;
+      case 'literal':
+      case 'ident':
+        break;
+    }
+  };
+  walk(parsed.value);
+  return Array.from(marks);
+}
+
+// AST 走査により条件式が `caster.last_ult_id` を参照しているかを判定する
+export function referencesCasterLastUlt(source: string): boolean {
+  const parsed = parseExpr(source);
+  if (!parsed.ok) {
+    return false;
+  }
+  let found = false;
+  const walk = (node: ExprNode): void => {
+    if (found) return;
+    switch (node.kind) {
+      case 'member':
+        if (
+          node.property === 'last_ult_id' &&
+          node.object.kind === 'ident' &&
+          node.object.name === 'caster'
+        ) {
+          found = true;
+          return;
+        }
+        walk(node.object);
+        break;
+      case 'binary':
+        walk(node.left);
+        walk(node.right);
+        break;
+      case 'unary':
+        walk(node.operand);
+        break;
+      case 'call':
+        for (const arg of node.args) {
+          walk(arg);
+        }
+        break;
+      case 'arrow':
+        walk(node.body);
+        break;
+      case 'literal':
+      case 'ident':
+        break;
+    }
+  };
+  walk(parsed.value);
+  return found;
+}
+
+// AST 走査により条件式が `target.core_state` または `target.current_cores` を参照しているかを判定する
+export function referencesTargetCoreState(source: string): boolean {
+  const parsed = parseExpr(source);
+  if (!parsed.ok) {
+    return false;
+  }
+  let found = false;
+  const walk = (node: ExprNode): void => {
+    if (found) return;
+    switch (node.kind) {
+      case 'member':
+        if (
+          (node.property === 'core_state' || node.property === 'current_cores') &&
+          node.object.kind === 'ident' &&
+          node.object.name === 'target'
+        ) {
+          found = true;
+          return;
+        }
+        walk(node.object);
+        break;
+      case 'binary':
+        walk(node.left);
+        walk(node.right);
+        break;
+      case 'unary':
+        walk(node.operand);
+        break;
+      case 'call':
+        for (const arg of node.args) {
+          walk(arg);
+        }
+        break;
+      case 'arrow':
+        walk(node.body);
+        break;
+      case 'literal':
+      case 'ident':
+        break;
+    }
+  };
+  walk(parsed.value);
+  return found;
+}

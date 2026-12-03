@@ -42,6 +42,23 @@ export interface SkippedStepRecord {
   reason: string;
 }
 
+// 動的状態（マーク・コアブレイク・力場・バフ／デバフ）の発生元メタデータ（Provenance）
+export interface StateProvenance {
+  commandId?: string;
+  sourceUnitId: string;
+  actionId?: string;
+  castAbsF?: number;
+  castSubF?: number;
+  effectAbsF: number;
+  effectSubF: number;
+  effectPriority: number;
+  seq?: number;
+}
+
+export interface CoreDamageContribution extends StateProvenance {
+  coreDamage: number;
+}
+
 export type TimelineEvent =
   | (EventOrderKey & {
       id: string;
@@ -66,6 +83,11 @@ export type TimelineEvent =
       enemyId: string;
       sourceCommandId: string;
       sourceActor: string;
+      sourceActionId?: string;
+      sourceCastAbsF?: number;
+      sourceCastSubF?: number;
+      sourceSeq?: number;
+      contributors?: CoreDamageContribution[];
       breakDurationF: number;
     })
   | (EventOrderKey & {
@@ -98,6 +120,8 @@ export type TimelineEvent =
       actor: string;
       actionId: string;
       actionCategory: ActionSpec['category'];
+      castAbsF: number;
+      castSubF: number;
       seq: number;
       area: string;
       casterPos: GridPos;
@@ -110,6 +134,10 @@ export type TimelineEvent =
   | (EventOrderKey & {
       id: string;
       kind: 'buff_apply';
+      commandId?: string;
+      actionId?: string;
+      castAbsF?: number;
+      castSubF?: number;
       sourceUnitId: string;
       sourceType: ModifierSourceType;
       targetScope: ModifierSpec['scope'];
@@ -729,6 +757,8 @@ export function buildTimeline(dataset: GameDataset, chartId: string): Simulation
           actor: cmd.actor,
           actionId: cmd.action_id,
           actionCategory: action.category,
+          castAbsF: cmd.input_f,
+          castSubF: cmd.sub_f,
           seq: step.seq,
           area: step.area,
           casterPos: { ...casterPos },
@@ -757,6 +787,7 @@ export function buildTimeline(dataset: GameDataset, chartId: string): Simulation
       currentCores: number;
       breakEndF: number | null;
       markExpiry: Map<string, number | null>;
+      coreContributors: CoreDamageContribution[];
     }
   >();
   for (const enemy of stage.enemies) {
@@ -767,6 +798,7 @@ export function buildTimeline(dataset: GameDataset, chartId: string): Simulation
       currentCores: enemy.core_spec.initial_cores,
       breakEndF: null,
       markExpiry: new Map(),
+      coreContributors: [],
     });
   }
 
@@ -799,6 +831,7 @@ export function buildTimeline(dataset: GameDataset, chartId: string): Simulation
       if (rt && rt.spec.core_spec.has_core && rt.coreState !== 'broken') {
         rt.coreState = 'exposed';
         rt.currentCores = ev.count;
+        rt.coreContributors = [];
       }
       finalEvents.push(ev);
       continue;
@@ -810,6 +843,7 @@ export function buildTimeline(dataset: GameDataset, chartId: string): Simulation
         rt.coreState = 'hidden';
         rt.currentCores = 0;
         rt.breakEndF = null;
+        rt.coreContributors = [];
         finalEvents.push(ev);
       }
       continue;
@@ -880,7 +914,22 @@ export function buildTimeline(dataset: GameDataset, chartId: string): Simulation
           if (!rt || !rt.targetable || rt.coreState !== 'exposed') {
             continue;
           }
+          const appliedCoreDmg = Math.min(rt.currentCores, eff.value);
           rt.currentCores = Math.max(0, rt.currentCores - eff.value);
+          if (appliedCoreDmg > 0) {
+            rt.coreContributors.push({
+              commandId: ev.commandId,
+              sourceUnitId: ev.actor,
+              actionId: ev.actionId,
+              castAbsF: ev.castAbsF,
+              castSubF: ev.castSubF,
+              effectAbsF: ev.abs_f,
+              effectSubF: ev.sub_f,
+              effectPriority: ev.priority,
+              seq: ev.seq,
+              coreDamage: appliedCoreDmg,
+            });
+          }
           if (rt.currentCores === 0) {
             const breakDur = rt.spec.core_spec.break_duration_f;
             rt.coreState = 'broken';
@@ -892,6 +941,11 @@ export function buildTimeline(dataset: GameDataset, chartId: string): Simulation
               enemyId,
               sourceCommandId: ev.commandId,
               sourceActor: ev.actor,
+              sourceActionId: ev.actionId,
+              sourceCastAbsF: ev.castAbsF,
+              sourceCastSubF: ev.castSubF,
+              sourceSeq: ev.seq,
+              contributors: rt.coreContributors.map((c) => ({ ...c })),
               breakDurationF: breakDur,
               abs_f: ev.abs_f,
               sub_f: ev.sub_f,

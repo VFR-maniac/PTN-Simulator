@@ -7,3 +7,4 @@ export * from './state.ts';
 export * from './lint.ts';
 export * from './breakdown.ts';
 export * from './damage_ledger.ts';
+export * from './causal_graph.ts';

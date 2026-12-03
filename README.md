@@ -1,0 +1,85 @@
+# ptn_simulator
+
+『無期迷途（Path to Nowhere）』の戦術タイムラインを **15fps 整数フレーム基準** で解析・検証・可視化・共有するための静的 Web アプリケーション（SPA）です。
+
+- **完全クライアントサイド動作**：外部 API 通信やバックエンドを必要とせず、ローカル環境および GitHub Pages 上で自己完結して動作します。
+- **計算根拠の全開示**：乗区ごとの合算・乗算・MAX 参照による破棄理由・条件未達理由・希釈後の実質伸び率を構造化して可視化する設計を採用しています。
+- **オープンデータ分離**：計算ルール・マスタ定義・ステージ・育成スナップショット・戦術チャートを 5 層の YAML ファイルに分離し、スキーマ検証と境界チェックで安全性を担保します。
+
+---
+
+## クイックスタート
+
+Node.js（LTS 推奨）および npm がインストールされた環境で以下を実行します。
+
+```bash
+# 依存パッケージのインストール
+npm install
+
+# 開発サーバの起動（Vite HMR）
+npm run dev
+
+# 単体テストの実行（Vitest）
+npm test
+
+# 型チェックおよび静的サイトの本番ビルド（dist/ 出力）
+npm run build
+```
+
+ビルド成果物（`dist/`）は `base: './'` 設定によりサブパス配信（GitHub Pages 等）に対応しています。
+
+---
+
+## ライセンスと権利表記方針
+
+- 本リポジトリのソースコードは **ISC License**（`Copyright (c) 2026 Yusuke Nakamura`）の下で提供されます。詳細は `LICENSE` を参照してください。
+- **公式ゲームアセット非同梱**：ゲーム本編の立ち絵・アイコン・スプライト・BGM・効果音などの公式画像／音声アセットは一切同梱しません。ユニット・敵・ギミックはテキスト、特化カラー、および自作 SVG 図形のみで表現します。
+- 依存パッケージはパーミッシブ系ライセンス（MIT / ISC / Apache-2.0 / BSD）のみに限定しています。
+
+---
+
+## リポジトリ構成
+
+```text
+ptn_simulator/
+├── .github/workflows/deploy.yml  # GitHub Pages 静的デプロイ用ワークフロー
+├── LICENSE                       # ISC License
+├── README.md                     # 総合案内図（本ファイル）
+├── SPEC.md                       # 全体設計憲法・コア不変条件・仕様書索引
+├── index.html                    # SPA エントリ HTML
+├── package.json                  # 依存関係・npm スクリプト定義
+├── tsconfig.json                 # TypeScript strict 設定
+├── vite.config.ts                # Vite / Vitest 統合設定（base: './'）
+├── data/                         # 5 層 YAML データ資産
+│   ├── rules/                    # 乗区定義・ダメージタグ継承ルール
+│   ├── master/                   # コンビクト・汎用刻印・局長権能・モジュールマスタ
+│   │   └── convicts/             # コンビクト個別定義 YAML
+│   ├── stages/                   # ステージ盤面・敵出現／コア露出・移動経路
+│   ├── rosters/                  # 育成スナップショット（枷・専属・刻印・ステ上書き）
+│   └── charts/                   # 15fps 戦術タイムライン譜面
+├── docs/                         # 階層化ドキュメント群
+│   ├── CODING_STYLE.md           # TypeScript/React 規約・バージョニング・Git 運用
+│   ├── HISTORY.md                # リリースマイルストーン履歴
+│   └── specs/
+│       ├── data_schema.md        # 5 層 YAML スキーマ・境界検証仕様
+│       └── engine_and_ui.md      # 計算エンジン・Web UI 仕様
+├── src/                          # アプリケーションソースコード
+│   ├── main.tsx                  # React マウントエントリ
+│   ├── App.tsx                   # ルートコンポーネント
+│   ├── schema/                   # 責務別 Zod スキーマ＆出力型契約
+│   ├── safety/                   # 外部 YAML 境界検証・クロスリファレンス安全弁
+│   └── data/                     # バンドル YAML ローダ（import.meta.glob）
+└── tests/                        # サブシステム別 Vitest 単体テスト
+    ├── schema/                   # サンプル YAML スキーマ＆整合性検証テスト
+    └── safety/                   # 不正入力・循環参照・論理矛盾の拒絶テスト
+```
+
+---
+
+## ドキュメント案内
+
+- **全体設計とコア不変条件**：`SPEC.md`
+- **データ構造と境界検証**：`docs/specs/data_schema.md`
+- **計算エンジンと 3 ペイン UI 設計**：`docs/specs/engine_and_ui.md`
+- **コーディング規約と開発フロー**：`docs/CODING_STYLE.md`
+- **変更履歴**：`docs/HISTORY.md`

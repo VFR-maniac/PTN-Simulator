@@ -297,7 +297,52 @@ export interface FormulaTargetSelection {
   casterId: string;
   actionId: string;
   seq?: number;
+  commandId?: string;
   isAutoHit: boolean;
+}
+
+export interface FormulaHoverFocus {
+  bucketId?: string;
+  entryLabel?: string;
+  sourceUnitId?: string;
+}
+
+export interface CausalNodeHoverFocus {
+  nodeId: string;
+  bucketIds: readonly string[];
+  entryLabels: readonly string[];
+}
+
+export interface CausalMiniTimelineLayoutInput {
+  windowStartF: number;
+  windowEndF: number;
+  hitAbsF: number;
+  activeCount: number;
+  nearMissCount: number;
+  hasSameFrameNearMiss?: boolean;
+  svgWidth?: number;
+  uiScale?: number;
+}
+
+export interface CausalMiniTimelineLayout {
+  svgWidth: number;
+  svgHeight: number;
+  leftLabelWidth: number;
+  plotStartX: number;
+  plotEndX: number;
+  plotWidth: number;
+  rightBadgeX: number;
+  rightBadgeWidth: number;
+  rulerY: number;
+  primaryLaneY: number;
+  laneHeight: number;
+  activeLaneYs: number[];
+  nearMissDividerY: number | null;
+  nearMissLaneYs: number[];
+  ticks: number[];
+  hitX: number;
+  sameFrameNearMissX: number;
+  frameToX: (absF: number) => number;
 }
 
 export interface UploadedYamlFile {

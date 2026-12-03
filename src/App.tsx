@@ -712,6 +712,7 @@ export function App() {
           absF={timePoint.abs_f}
           subF={timePoint.sub_f}
           timeDisplayMode={timeDisplayMode}
+          uiScale={uiScale}
           resolutionMode={resolutionMode}
           showAllMoves={showAllMoves}
           filteredLogRows={filteredLogRows}
@@ -731,6 +732,8 @@ export function App() {
           availableActions={availableDamageActions}
           activeCasterId={activeFormulaCasterId}
           activeActionId={activeFormulaActionId}
+          activeCommandId={manualFormulaAction ? undefined : autoFormulaTarget?.commandId}
+          activeSeq={manualFormulaAction ? undefined : autoFormulaTarget?.seq}
           isManualAction={manualFormulaAction !== null}
           isAutoHit={hasActiveDmgHit}
           onSelectManualAction={(casterId, actionId) =>

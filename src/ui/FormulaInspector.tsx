@@ -1,20 +1,25 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
+  buildBreakdownCausalTimeline,
   compareTimePoint,
   type BattleSnapshot,
   type EnemyDamageSummary,
   type SimulationTimeline,
 } from '../engine/index.ts';
 import type { CombineRule, DamageBreakdown } from '../schema/index.ts';
+import { BreakdownCausalTimeline } from './BreakdownCausalTimeline.tsx';
 import { formatShortTime } from './playback.ts';
 import { useTooltip } from './TooltipLayer.tsx';
 import type {
+  CausalNodeHoverFocus,
   CommandCausalIndex,
   DamageActionOption,
   EvalMomentMode,
+  FormulaHoverFocus,
   TimeDisplayMode,
+  UiScale,
 } from './types.ts';
 import {
   formatCompactCausalTime,
@@ -34,6 +39,7 @@ export interface FormulaInspectorProps {
   absF: number;
   subF: number;
   timeDisplayMode: TimeDisplayMode;
+  uiScale: UiScale;
   selectedEnemyId: string;
   onSelectEnemy: (enemyId: string) => void;
   onJumpToHit: (absF: number, subF: number, enemyId: string) => void;
@@ -41,6 +47,8 @@ export interface FormulaInspectorProps {
   availableActions: readonly DamageActionOption[];
   activeCasterId: string;
   activeActionId: string;
+  activeCommandId?: string;
+  activeSeq?: number;
   isManualAction: boolean;
   isAutoHit: boolean;
   onSelectManualAction: (casterId: string, actionId: string) => void;
@@ -70,6 +78,7 @@ export function FormulaInspector({
   absF,
   subF,
   timeDisplayMode,
+  uiScale,
   selectedEnemyId,
   onSelectEnemy,
   onJumpToHit,
@@ -77,6 +86,8 @@ export function FormulaInspector({
   availableActions,
   activeCasterId,
   activeActionId,
+  activeCommandId,
+  activeSeq,
   isManualAction,
   isAutoHit,
   onSelectManualAction,
@@ -91,7 +102,18 @@ export function FormulaInspector({
 }: FormulaInspectorProps) {
   // 空バケットは初期折りたたみ、エントリ有りバケットは初期展開（ユーザー手動切替を保持）
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
+  const [hoveredFormulaFocus, setHoveredFormulaFocus] = useState<FormulaHoverFocus | null>(null);
+  const [hoveredCausalFocus, setHoveredCausalFocus] = useState<CausalNodeHoverFocus | null>(null);
   const tooltip = useTooltip();
+
+  const causalTimeline = useMemo(() => {
+    if (!breakdown) return null;
+    return buildBreakdownCausalTimeline(sim, sim.dataset.rules, sim.dataset, breakdown, {
+      commandId: isManualAction ? undefined : activeCommandId,
+      seq: isManualAction ? undefined : activeSeq,
+      evalMaxPriority: evalSnapshot.maxPriority,
+    });
+  }, [sim, breakdown, isManualAction, activeCommandId, activeSeq, evalSnapshot.maxPriority]);
 
   const enemySnap = evalSnapshot.enemies[selectedEnemyId];
   const currentActionKey = `${activeCasterId}::${activeActionId}`;
@@ -527,6 +549,24 @@ export function FormulaInspector({
             </div>
           </div>
 
+          {/* 選択ヒット専用・依存因果ミニタイムライン（折りたたみトグル付き・既定展開） */}
+          {causalTimeline && (
+            <BreakdownCausalTimeline
+              sim={sim}
+              causalTimeline={causalTimeline}
+              causalIndex={causalIndex}
+              timeDisplayMode={timeDisplayMode}
+              uiScale={uiScale}
+              hoveredSourceUnitId={hoveredSourceUnitId}
+              hoveredCommandId={hoveredCommandId}
+              hoveredFormulaFocus={hoveredFormulaFocus}
+              onSeek={onSeek}
+              onHoverSource={onHoverSource}
+              onHoverCommand={onHoverCommand}
+              onHoverCausalFocus={setHoveredCausalFocus}
+            />
+          )}
+
           {/* 乗区カード一覧 */}
           <div className="bucket-list">
             {breakdown.buckets.map((bucket) => {
@@ -538,20 +578,32 @@ export function FormulaInspector({
 
               const primarySourceId =
                 activeEntries[0]?.sourceUnitId ?? bucket.entries[0]?.sourceUnitId ?? null;
+              const isCausalCardHit =
+                hoveredCausalFocus !== null &&
+                hoveredCausalFocus.bucketIds.includes(bucket.bucketId);
               const isCardHighlighted =
-                hoveredSourceUnitId !== null &&
-                bucket.entries.some((e) => e.sourceUnitId === hoveredSourceUnitId);
+                isCausalCardHit ||
+                (hoveredSourceUnitId !== null &&
+                  hoveredCausalFocus === null &&
+                  bucket.entries.some((e) => e.sourceUnitId === hoveredSourceUnitId));
 
               return (
                 <div
                   key={bucket.bucketId}
-                  className={`bucket-card${isCardHighlighted ? ' is-highlighted' : ''}`}
+                  className={`bucket-card${isCardHighlighted ? ' is-highlighted' : ''}${
+                    isCausalCardHit ? ' is-causal-focused' : ''
+                  }`}
                   onMouseEnter={() => {
+                    setHoveredFormulaFocus({ bucketId: bucket.bucketId });
                     if (primarySourceId) {
                       onHoverSource(primarySourceId);
                     }
                   }}
-                  onMouseLeave={() => onHoverSource(null)}
+                  onMouseLeave={() => {
+                    setHoveredFormulaFocus(null);
+                    onHoverSource(null);
+                    onHoverCommand(null);
+                  }}
                 >
                   <button
                     type="button"
@@ -586,63 +638,88 @@ export function FormulaInspector({
                           該当モディファイアなし（等倍 ×1.00）
                         </div>
                       ) : (
-                        bucket.entries.map((entry, idx) => (
-                          <div
-                            key={`${bucket.bucketId}-${entry.sourceUnitId}-${entry.label}-${idx}`}
-                            className={`entry-row status-${entry.status}`}
-                            onMouseEnter={(e) => {
-                              e.stopPropagation();
-                              onHoverSource(entry.sourceUnitId);
-                            }}
-                            onMouseLeave={() => onHoverSource(null)}
-                          >
-                            <div className="entry-top">
-                              <div className="header-group">
-                                <span
-                                  className={`badge ${
-                                    entry.status === 'active'
-                                      ? 'badge-success'
+                        bucket.entries.map((entry, idx) => {
+                          const entryDepCmdId =
+                            entry.dependencies?.find((d) => d.commandId !== undefined)?.commandId ??
+                            null;
+                          const isEntryCausalFocused =
+                            hoveredCausalFocus !== null &&
+                            hoveredCausalFocus.bucketIds.includes(bucket.bucketId) &&
+                            hoveredCausalFocus.entryLabels.includes(entry.label);
+
+                          return (
+                            <div
+                              key={`${bucket.bucketId}-${entry.sourceUnitId}-${entry.label}-${idx}`}
+                              className={`entry-row status-${entry.status}${
+                                isEntryCausalFocused ? ' is-causal-focused' : ''
+                              }`}
+                              onMouseEnter={(e) => {
+                                e.stopPropagation();
+                                setHoveredFormulaFocus({
+                                  bucketId: bucket.bucketId,
+                                  entryLabel: entry.label,
+                                  sourceUnitId: entry.sourceUnitId,
+                                });
+                                onHoverSource(entry.sourceUnitId);
+                                if (entryDepCmdId) {
+                                  onHoverCommand(entryDepCmdId);
+                                }
+                              }}
+                              onMouseLeave={() => {
+                                setHoveredFormulaFocus({ bucketId: bucket.bucketId });
+                                onHoverSource(null);
+                                onHoverCommand(null);
+                              }}
+                            >
+                              <div className="entry-top">
+                                <div className="header-group">
+                                  <span
+                                    className={`badge ${
+                                      entry.status === 'active'
+                                        ? 'badge-success'
+                                        : entry.status === 'discarded_by_max'
+                                          ? 'badge-warning'
+                                          : 'badge-muted'
+                                    }`}
+                                    {...tooltip.bind(
+                                      {
+                                        title:
+                                          entry.status === 'active'
+                                            ? '採用中モディファイア'
+                                            : entry.status === 'discarded_by_max'
+                                              ? 'MAX 参照により不採用'
+                                              : '条件未達により未発動',
+                                        lines: [
+                                          `${entry.label} (${formatPctSigned(entry.rawValue)})`,
+                                          ...(entry.reason ? [`理由: ${entry.reason}`] : []),
+                                        ],
+                                        accent:
+                                          entry.status === 'active'
+                                            ? 'emerald'
+                                            : entry.status === 'discarded_by_max'
+                                              ? 'amber'
+                                              : 'cyan',
+                                      },
+                                      { stopPropagation: true, includeFocus: false }
+                                    )}
+                                  >
+                                    {entry.status === 'active'
+                                      ? '採用'
                                       : entry.status === 'discarded_by_max'
-                                        ? 'badge-warning'
-                                        : 'badge-muted'
-                                  }`}
-                                  {...tooltip.bind(
-                                    {
-                                      title:
-                                        entry.status === 'active'
-                                          ? '採用中モディファイア'
-                                          : entry.status === 'discarded_by_max'
-                                            ? 'MAX 参照により不採用'
-                                            : '条件未達により未発動',
-                                      lines: [
-                                        `${entry.label} (${formatPctSigned(entry.rawValue)})`,
-                                        ...(entry.reason ? [`理由: ${entry.reason}`] : []),
-                                      ],
-                                      accent:
-                                        entry.status === 'active'
-                                          ? 'emerald'
-                                          : entry.status === 'discarded_by_max'
-                                            ? 'amber'
-                                            : 'cyan',
-                                    },
-                                    { stopPropagation: true, includeFocus: false }
-                                  )}
-                                >
-                                  {entry.status === 'active'
-                                    ? '採用'
-                                    : entry.status === 'discarded_by_max'
-                                      ? 'MAX不採用'
-                                      : '未発動'}
-                                </span>
-                                <span className="entry-label" style={{ fontWeight: 600 }}>
-                                  {entry.label}
-                                </span>
-                                <span className="pane-subtitle">
-                                  [{resolveActorName(sim.dataset, entry.sourceUnitId)}]
-                                </span>
-                              </div>
-                              <div className="header-group">
-                                <span className="entry-value">{formatPctSigned(entry.rawValue)}</span>
+                                        ? 'MAX不採用'
+                                        : '未発動'}
+                                  </span>
+                                  <span className="entry-label" style={{ fontWeight: 600 }}>
+                                    {entry.label}
+                                  </span>
+                                  <span className="pane-subtitle">
+                                    [{resolveActorName(sim.dataset, entry.sourceUnitId)}]
+                                  </span>
+                                </div>
+                                <div className="header-group">
+                                  <span className="entry-value">
+                                    {formatPctSigned(entry.rawValue)}
+                                  </span>
                                   {entry.status === 'active' &&
                                     hasMultipleSumActive &&
                                     entry.effectiveGainPct !== undefined && (
@@ -663,11 +740,12 @@ export function FormulaInspector({
                                         実質 +{entry.effectiveGainPct.toFixed(2)}%
                                       </span>
                                     )}
+                                </div>
                               </div>
+                              {entry.reason && <div className="entry-reason">{entry.reason}</div>}
                             </div>
-                            {entry.reason && <div className="entry-reason">{entry.reason}</div>}
-                          </div>
-                        ))
+                          );
+                        })
                       )}
                     </div>
                   )}

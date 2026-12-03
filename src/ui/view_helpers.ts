@@ -25,6 +25,8 @@ import type {
   BoardViewport,
   CausalEffectKind,
   CausalHitPoint,
+  CausalMiniTimelineLayout,
+  CausalMiniTimelineLayoutInput,
   CommandCausalEntry,
   CommandCausalIndex,
   DamageActionOption,
@@ -1649,6 +1651,7 @@ export function resolveAutoFormulaTarget(
       casterId: activeDmgHit.actor,
       actionId: activeDmgHit.actionId,
       seq: activeDmgHit.seq,
+      commandId: activeDmgHit.commandId,
       isAutoHit: true,
     };
   }
@@ -1662,6 +1665,7 @@ export function resolveAutoFormulaTarget(
       casterId: anyDmgHit.actor,
       actionId: anyDmgHit.actionId,
       seq: anyDmgHit.seq,
+      commandId: anyDmgHit.commandId,
       isAutoHit: true,
     };
   }
@@ -1864,4 +1868,123 @@ export function computeTooltipPosition(input: TooltipPositionInput): TooltipPosi
     flippedX,
     flippedY,
   };
+}
+
+// 計算式タブ内「依存因果ミニタイムライン」SVG の座標・目盛り・レーン配置を決定論的に算出する純粋関数。
+// 左列（アクター名＋種別）・中央プロット領域（発動→成立→着弾合流アーク）・右列（寄与乗区サマリバッジ）を
+// 3カラム構造で分離することで、近接フレーム（例: 92F/94F/96F）でも文字・ノード・アークの重なりを防ぐ。
+export function computeCausalMiniTimelineLayout(
+  input: CausalMiniTimelineLayoutInput
+): CausalMiniTimelineLayout {
+  const safeScale =
+    input.uiScale !== undefined && Number.isFinite(input.uiScale) && input.uiScale > 0
+      ? input.uiScale
+      : DEFAULT_UI_SCALE;
+  const svgWidth = Math.max(460, Math.round(input.svgWidth ?? 640));
+  const leftLabelWidth = Math.round(112 * Math.min(1.12, Math.sqrt(safeScale)));
+  const rightBadgeWidth = Math.round(154 * Math.min(1.12, Math.sqrt(safeScale)));
+  const plotStartX = leftLabelWidth + 14;
+  const rightBadgeX = svgWidth - rightBadgeWidth - 6;
+  const plotEndX = Math.max(plotStartX + 140, rightBadgeX - 14);
+  const plotWidth = plotEndX - plotStartX;
+
+  const startF = Math.min(input.windowStartF, input.windowEndF);
+  const endF = Math.max(startF + 1, input.windowEndF);
+  const spanF = endF - startF;
+
+  const frameToX = (absF: number): number => {
+    const clamped = Math.max(startF, Math.min(endF, absF));
+    const ratio = (clamped - startF) / spanF;
+    return Number((plotStartX + ratio * plotWidth).toFixed(2));
+  };
+
+  // 目盛りラベル同士が接触しない最小間隔（約 68px 以上）を満たす整数ステップを選択
+  const minTickPx = 68;
+  const stepCandidates = [1, 2, 3, 5, 10, 15, 30, 45, 60, 75, 150, 300];
+  let chosenStep = stepCandidates[stepCandidates.length - 1] ?? 15;
+  for (const step of stepCandidates) {
+    if ((step / spanF) * plotWidth >= minTickPx) {
+      chosenStep = step;
+      break;
+    }
+  }
+
+  const ticks: number[] = [];
+  const firstTick = Math.ceil(startF / chosenStep) * chosenStep;
+  for (let f = firstTick; f <= endF; f += chosenStep) {
+    ticks.push(f);
+  }
+  if (ticks.length === 0) {
+    ticks.push(startF, endF);
+  }
+
+  const rulerY = 26;
+  const laneHeight = 40;
+  const primaryLaneY = rulerY + 30;
+  const activeLaneYs: number[] = [];
+  for (let i = 0; i < input.activeCount; i += 1) {
+    activeLaneYs.push(primaryLaneY + (i + 1) * laneHeight);
+  }
+
+  const lastActiveOrPrimaryY =
+    activeLaneYs.length > 0 ? (activeLaneYs[activeLaneYs.length - 1] ?? primaryLaneY) : primaryLaneY;
+
+  let nearMissDividerY: number | null = null;
+  const nearMissLaneYs: number[] = [];
+  if (input.nearMissCount > 0) {
+    nearMissDividerY = lastActiveOrPrimaryY + Math.round(laneHeight * 0.62);
+    for (let j = 0; j < input.nearMissCount; j += 1) {
+      nearMissLaneYs.push(nearMissDividerY + 26 + j * laneHeight);
+    }
+  }
+
+  const lastLaneY =
+    nearMissLaneYs.length > 0
+      ? (nearMissLaneYs[nearMissLaneYs.length - 1] ?? lastActiveOrPrimaryY)
+      : lastActiveOrPrimaryY;
+  const svgHeight = lastLaneY + 26;
+
+  const hitX = frameToX(input.hitAbsF);
+  // 同F着弾直後（例: pri 20 着弾に対し同F pri 40 付与）は着弾基準線のすぐ右へオフセット表示
+  const sameFrameOffsetPx = Math.max(20, Math.min(34, plotWidth * 0.085));
+  const sameFrameNearMissX = Number(Math.min(plotEndX - 8, hitX + sameFrameOffsetPx).toFixed(2));
+
+  return {
+    svgWidth,
+    svgHeight,
+    leftLabelWidth,
+    plotStartX,
+    plotEndX,
+    plotWidth,
+    rightBadgeX,
+    rightBadgeWidth,
+    rulerY,
+    primaryLaneY,
+    laneHeight,
+    activeLaneYs,
+    nearMissDividerY,
+    nearMissLaneYs,
+    ticks,
+    hitX,
+    sameFrameNearMissX,
+    frameToX,
+  };
+}
+
+// 依存因果ミニタイムラインの寄与乗区サマリバッジ用に長いモディファイア名を簡潔化する
+export function makeCompactCausalEntryLabel(entryLabel: string): string {
+  const normalized = entryLabel
+    .replace(/^パッシブ(\d+)/, 'P$1')
+    .replace(/【([^】]+)】/g, ' $1 ')
+    .replace(/（([^）]+)）/g, ' $1')
+    .replace(/\(([^)]+)\)/g, ' $1')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (normalized.includes('交錯共鳴')) return 'P2共鳴';
+  if (normalized.includes('幸福聖域')) return '1枷聖域';
+  if (normalized.includes('被凍結') && normalized.startsWith('P2')) return '被凍結+25%';
+  if (normalized.includes('コアブレイク')) return 'ブレイク ×1.50';
+  if (normalized.length <= 10) return normalized;
+  return `${normalized.slice(0, 9)}…`;
 }

@@ -19,6 +19,7 @@ import type {
   PhaseFlowGroup,
   ResolutionMode,
   TimeDisplayMode,
+  UiScale,
 } from './types.ts';
 import {
   countLintBySeverity,
@@ -35,6 +36,7 @@ export interface InspectorPaneProps {
   absF: number;
   subF: number;
   timeDisplayMode: TimeDisplayMode;
+  uiScale: UiScale;
   resolutionMode: ResolutionMode;
   showAllMoves: boolean;
   filteredLogRows: readonly LogRow[];
@@ -50,6 +52,8 @@ export interface InspectorPaneProps {
   availableActions: readonly DamageActionOption[];
   activeCasterId: string;
   activeActionId: string;
+  activeCommandId?: string;
+  activeSeq?: number;
   isManualAction: boolean;
   isAutoHit: boolean;
   onSelectManualAction: (casterId: string, actionId: string) => void;
@@ -72,6 +76,7 @@ export function InspectorPane({
   absF,
   subF,
   timeDisplayMode,
+  uiScale,
   resolutionMode,
   showAllMoves,
   filteredLogRows,
@@ -86,6 +91,8 @@ export function InspectorPane({
   availableActions,
   activeCasterId,
   activeActionId,
+  activeCommandId,
+  activeSeq,
   isManualAction,
   isAutoHit,
   onSelectManualAction,
@@ -608,6 +615,7 @@ export function InspectorPane({
             absF={absF}
             subF={subF}
             timeDisplayMode={timeDisplayMode}
+            uiScale={uiScale}
             selectedEnemyId={selectedEnemyId}
             onSelectEnemy={onSelectEnemy}
             onJumpToHit={onJumpToHit}
@@ -615,6 +623,8 @@ export function InspectorPane({
             availableActions={availableActions}
             activeCasterId={activeCasterId}
             activeActionId={activeActionId}
+            activeCommandId={activeCommandId}
+            activeSeq={activeSeq}
             isManualAction={isManualAction}
             isAutoHit={isAutoHit}
             onSelectManualAction={onSelectManualAction}

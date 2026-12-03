@@ -11,6 +11,8 @@ export type ShortcutAction =
   | 'jump_forward_1s'
   | 'snap_prev_event'
   | 'snap_next_event'
+  | 'snap_prev_damage'
+  | 'snap_next_damage'
   | 'reset_start'
   | 'toggle_move_filter'
   | 'cycle_time_mode'
@@ -89,10 +91,16 @@ export function resolveShortcutAction(event: ShortcutKeyEventLike): ShortcutMatc
     };
   }
   if (key === 'ArrowUp') {
-    return { action: 'snap_prev_event', preventDefault: true };
+    return {
+      action: shift ? 'snap_prev_damage' : 'snap_prev_event',
+      preventDefault: true,
+    };
   }
   if (key === 'ArrowDown') {
-    return { action: 'snap_next_event', preventDefault: true };
+    return {
+      action: shift ? 'snap_next_damage' : 'snap_next_event',
+      preventDefault: true,
+    };
   }
   if (key === 'Home') {
     return { action: 'reset_start', preventDefault: true };
@@ -110,9 +118,19 @@ export function resolveShortcutAction(event: ShortcutKeyEventLike): ShortcutMatc
     case 'e':
       return { action: 'jump_forward_1s', preventDefault: false };
     case 'w':
-      return { action: 'snap_prev_event', preventDefault: false };
+      return {
+        action: shift ? 'snap_prev_damage' : 'snap_prev_event',
+        preventDefault: false,
+      };
     case 's':
-      return { action: 'snap_next_event', preventDefault: false };
+      return {
+        action: shift ? 'snap_next_damage' : 'snap_next_event',
+        preventDefault: false,
+      };
+    case 'k':
+      return { action: 'snap_prev_damage', preventDefault: false };
+    case 'j':
+      return { action: 'snap_next_damage', preventDefault: false };
     case 'r':
       return { action: 'reset_start', preventDefault: false };
     case 'm':
@@ -141,9 +159,10 @@ export const SHORTCUT_HELP_ITEMS: ReadonlyArray<{ keys: string; desc: string }> 
   { keys: 'A / D / ← / → / , / .', desc: '1ステップ（時停は sub_f）戻る / 進む' },
   { keys: 'Q / E / Shift+← / →', desc: '15F（1秒）戻る / 進む' },
   { keys: 'W / S / ↑ / ↓', desc: '前 / 次のイベントへスナップ' },
+  { keys: 'Shift+W / S / Shift+↑ / ↓ / K / J', desc: '前 / 次のダメージ発生Fへスナップ' },
   { keys: 'R / Home', desc: '0F へリセット' },
   { keys: 'M', desc: '移動ログ切替（モーキャンのみ ⇔ 全移動）' },
-  { keys: 'T', desc: '時間表記切替（残秒 → 経過 → 整数F）' },
+  { keys: 'T', desc: '時間表記切替（残り時間 mm:ss.mm → 経過 → 整数F）' },
   { keys: 'Z / X / [ / ]', desc: '再生速度（0.25x / 0.5x / 1.0x）' },
   { keys: '1 / 2 / 3', desc: '解像度切替（フロー / バフ帯 / 15fps詳細）' },
 ];

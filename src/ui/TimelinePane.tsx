@@ -9,6 +9,7 @@ import {
   getTimelineMaxFrame,
 } from './playback.ts';
 import type { ResolutionMode, TimeDisplayMode, TimelineLane } from './types.ts';
+import { layoutTimelinePins } from './view_helpers.ts';
 
 export interface TimelinePaneProps {
   sim: SimulationTimeline;
@@ -22,23 +23,25 @@ export interface TimelinePaneProps {
   onSeek: (absF: number, subF: number) => void;
   onHoverSource: (unitId: string | null) => void;
   onClickLintMarker: (absF: number, subF: number) => void;
+  onClickDamagePin: (absF: number, subF: number, targetEnemyId?: string) => void;
 }
 
-const LANE_HEADER_W = 146;
+const LANE_HEADER_W = 152;
 const MIN_PX_PER_FRAME = 0.45;
 const MAX_PX_PER_FRAME = 34;
 
 function chooseTickSteps(pxPerFrame: number): { majorStepF: number; minorStepF: number } {
-  if (pxPerFrame >= 14) {
+  // mm:ss.mm 目盛り（例: "残 02:23.87"）が重ならないよう十分な水平間隔を確保する
+  if (pxPerFrame >= 18) {
     return { majorStepF: 5, minorStepF: 1 };
   }
-  if (pxPerFrame >= 6) {
+  if (pxPerFrame >= 7.5) {
     return { majorStepF: 15, minorStepF: 5 };
   }
-  if (pxPerFrame >= 2.2) {
+  if (pxPerFrame >= 3.2) {
     return { majorStepF: 30, minorStepF: 15 };
   }
-  if (pxPerFrame >= 0.9) {
+  if (pxPerFrame >= 1.35) {
     return { majorStepF: 75, minorStepF: 15 };
   }
   return { majorStepF: 150, minorStepF: 75 };
@@ -56,6 +59,7 @@ export function TimelinePane({
   onSeek,
   onHoverSource,
   onClickLintMarker,
+  onClickDamagePin,
 }: TimelinePaneProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const rulerTrackRef = useRef<HTMLDivElement | null>(null);
@@ -261,36 +265,47 @@ export function TimelinePane({
 
               {/* リント警告マーカー */}
               {resolutionMode === 3 &&
-                diagnostics.map((d, idx) => (
-                  <button
-                    key={`lint-dot-${d.code}-${d.abs_f}-${idx}`}
-                    type="button"
-                    className="tl-lint-dot"
-                    style={{
-                      left: `${d.abs_f * pxPerFrame}px`,
-                      background:
-                        d.severity === 'error'
-                          ? '#fb7185'
-                          : d.severity === 'warning'
-                            ? '#fbbf24'
-                            : '#38bdf8',
-                    }}
-                    title={`[${d.severity.toUpperCase()}] ${d.code}: ${d.message}`}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onClickLintMarker(d.abs_f, d.sub_f);
-                    }}
-                    onMouseEnter={() => setHoverInfo(`[${d.code}] ${d.message}`)}
-                    onMouseLeave={() => setHoverInfo(null)}
-                  />
-                ))}
+                diagnostics.map((d, idx) => {
+                  const lintTime = formatShortTime(
+                    d.abs_f,
+                    d.sub_f,
+                    sim.timeLimitF,
+                    sim.fps,
+                    timeDisplayMode
+                  );
+                  const lintTip = `[${d.severity.toUpperCase()} ${lintTime}] ${d.code}: ${d.message}`;
+                  return (
+                    <button
+                      key={`lint-dot-${d.code}-${d.abs_f}-${idx}`}
+                      type="button"
+                      className="tl-lint-dot"
+                      style={{
+                        left: `${d.abs_f * pxPerFrame}px`,
+                        background:
+                          d.severity === 'error'
+                            ? '#fb7185'
+                            : d.severity === 'warning'
+                              ? '#fbbf24'
+                              : '#38bdf8',
+                      }}
+                      title={lintTip}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onClickLintMarker(d.abs_f, d.sub_f);
+                      }}
+                      onMouseEnter={() => setHoverInfo(lintTip)}
+                      onMouseLeave={() => setHoverInfo(null)}
+                    />
+                  );
+                })}
             </div>
           </div>
 
-          {/* 縦軸レーン（敵・局長・各味方） */}
+          {/* 縦軸レーン（ダメージ発生サマリ・敵・局長・各味方） */}
           {lanes.map((lane) => {
-            const isHighlighted = hoveredSourceUnitId === lane.unitId;
+            const isDamageSummaryLane = lane.kind === 'damage_summary';
+            const isHighlighted = !isDamageSummaryLane && hoveredSourceUnitId === lane.unitId;
             const visibleBands = lane.bands.filter((b) => {
               if (resolutionMode === 1) {
                 return b.kind === 'core_expose' || b.kind === 'core_break' || b.kind === 'field';
@@ -302,8 +317,16 @@ export function TimelinePane({
             });
 
             const visiblePins = lane.pins.filter((p) => {
+              if (isDamageSummaryLane) {
+                return true;
+              }
               if (resolutionMode === 1) {
-                return p.kind === 'command' || p.kind === 'cancel' || p.kind === 'chief';
+                return (
+                  p.kind === 'command' ||
+                  p.kind === 'cancel' ||
+                  p.kind === 'chief' ||
+                  p.kind === 'hit_dmg'
+                );
               }
               if (resolutionMode === 2) {
                 return p.kind !== 'move';
@@ -311,13 +334,19 @@ export function TimelinePane({
               return true;
             });
 
+            const positionedPins = layoutTimelinePins(visiblePins, pxPerFrame, lane.kind);
+
             return (
               <div
                 key={lane.id}
                 className={`timeline-lane-row${isHighlighted ? ' is-highlighted' : ''}${
-                  resolutionMode === 2 ? ' mode-buff' : ''
-                }`}
-                onMouseEnter={() => onHoverSource(lane.unitId)}
+                  isDamageSummaryLane ? ' lane-damage-summary' : ''
+                }${resolutionMode === 2 ? ' mode-buff' : ''}`}
+                onMouseEnter={() => {
+                  if (!isDamageSummaryLane) {
+                    onHoverSource(lane.unitId);
+                  }
+                }}
                 onMouseLeave={() => onHoverSource(null)}
               >
                 <div className="timeline-lane-header-sticky">
@@ -326,10 +355,11 @@ export function TimelinePane({
                     <span
                       style={{
                         fontWeight: 700,
-                        fontSize: '0.8rem',
+                        fontSize: '0.78rem',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
+                        color: isDamageSummaryLane ? '#fda4af' : undefined,
                       }}
                       title={lane.label}
                     >
@@ -369,44 +399,63 @@ export function TimelinePane({
                         onMouseEnter={() => setHoverInfo(band.tooltip)}
                         onMouseLeave={() => setHoverInfo(null)}
                       >
-                        {width >= 26 ? band.label : ''}
+                        {width >= 28 ? band.label : ''}
                       </div>
                     );
                   })}
 
-                  {visiblePins.map((pin) => {
-                    const left = pin.abs_f * pxPerFrame;
+                  {positionedPins.map(({ pin, leftPx, tier, displayText, showLabel }) => {
+                    const isDmgPin = pin.kind === 'damage_summary' || pin.kind === 'hit_dmg';
+                    const isActiveNow = pin.abs_f === absF && pin.sub_f === subF;
                     const symbol =
-                      pin.kind === 'hit_dmg'
-                        ? '▼'
-                        : pin.kind === 'hit_core'
+                      pin.kind === 'damage_summary'
+                        ? '✦'
+                        : pin.kind === 'hit_dmg'
                           ? '◆'
-                          : pin.kind === 'cancel'
-                            ? '⚡'
-                            : pin.kind === 'chief'
-                              ? '★'
-                              : pin.kind === 'move'
-                                ? '→'
-                                : '▼';
+                          : pin.kind === 'hit_core'
+                            ? '◇'
+                            : pin.kind === 'cancel'
+                              ? '⚡'
+                              : pin.kind === 'chief'
+                                ? '★'
+                                : pin.kind === 'move'
+                                  ? '→'
+                                  : pin.kind === 'command'
+                                    ? '▸'
+                                    : '●';
+
                     return (
                       <button
                         key={pin.id}
                         type="button"
-                        className={`tl-pin kind-${pin.kind}`}
-                        style={{ left: `${left}px` }}
+                        className={`tl-pin kind-${pin.kind} tier-${tier}${
+                          showLabel ? ' has-label' : ' is-compact'
+                        }${isActiveNow ? ' is-current' : ''}`}
+                        style={{ left: `${leftPx}px` }}
                         title={pin.tooltip}
                         onClick={(e) => {
                           e.stopPropagation();
-                          onSeek(pin.abs_f, pin.sub_f);
+                          if (isDmgPin) {
+                            onClickDamagePin(pin.abs_f, pin.sub_f, pin.targetEnemyId);
+                          } else {
+                            onSeek(pin.abs_f, pin.sub_f);
+                          }
                         }}
-                        onMouseEnter={() => setHoverInfo(pin.tooltip)}
-                        onMouseLeave={() => setHoverInfo(null)}
+                        onMouseEnter={() => {
+                          setHoverInfo(pin.tooltip);
+                          if (pin.sourceUnitId) {
+                            onHoverSource(pin.sourceUnitId);
+                          }
+                        }}
+                        onMouseLeave={() => {
+                          setHoverInfo(null);
+                          onHoverSource(null);
+                        }}
                       >
-                        {symbol}
-                        {pxPerFrame >= 4.2 &&
-                        (pin.kind === 'command' || pin.kind === 'cancel' || pin.kind === 'chief')
-                          ? ` ${pin.label}`
-                          : ''}
+                        <span className="tl-pin-symbol">{symbol}</span>
+                        {showLabel && displayText && (
+                          <span className="tl-pin-label">{displayText}</span>
+                        )}
                       </button>
                     );
                   })}

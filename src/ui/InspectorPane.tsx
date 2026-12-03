@@ -1,6 +1,11 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import type { BattleSnapshot, LintDiagnostic, SimulationTimeline } from '../engine/index.ts';
+import type {
+  BattleSnapshot,
+  EnemyDamageSummary,
+  LintDiagnostic,
+  SimulationTimeline,
+} from '../engine/index.ts';
 import type { DamageBreakdown } from '../schema/index.ts';
 import { FormulaInspector } from './FormulaInspector.tsx';
 import { formatShortTime } from './playback.ts';
@@ -31,8 +36,10 @@ export interface InspectorPaneProps {
   onSeek: (absF: number, subF: number) => void;
   // FormulaInspector 用
   breakdown: DamageBreakdown | null;
+  enemyDamageSummary: EnemyDamageSummary | null;
   selectedEnemyId: string;
   onSelectEnemy: (enemyId: string) => void;
+  onJumpToHit: (absF: number, subF: number, enemyId: string) => void;
   availableActions: readonly DamageActionOption[];
   activeCasterId: string;
   activeActionId: string;
@@ -62,8 +69,10 @@ export function InspectorPane({
   diagnostics,
   onSeek,
   breakdown,
+  enemyDamageSummary,
   selectedEnemyId,
   onSelectEnemy,
+  onJumpToHit,
   availableActions,
   activeCasterId,
   activeActionId,
@@ -232,7 +241,9 @@ export function InspectorPane({
                         type="button"
                         className={`log-row${isCurrent ? ' is-current' : ''}${
                           row.isCancel ? ' is-cancel' : ''
-                        }${row.kind === 'hit' ? ' is-hit' : ''}`}
+                        }${row.kind === 'hit' ? ' is-hit' : ''}${
+                          row.isDamageHit ? ' is-dmg-hit' : ''
+                        }`}
                         onClick={() => onSeek(row.abs_f, row.sub_f)}
                         onMouseEnter={() => onHoverSource(row.actorId)}
                         onMouseLeave={() => onHoverSource(null)}
@@ -251,7 +262,11 @@ export function InspectorPane({
                         </span>
                         <div className="log-detail">
                           <div className="log-action-line">
-                            <span style={{ fontWeight: row.kind === 'command' ? 700 : 500 }}>
+                            <span
+                              style={{
+                                fontWeight: row.kind === 'command' || row.isDamageHit ? 700 : 500,
+                              }}
+                            >
                               {row.actionLabel}
                             </span>
                             {row.isCancel && <span className="badge badge-cancel">モーキャン</span>}
@@ -266,11 +281,22 @@ export function InspectorPane({
                                     : row.detailBadge === 'CORE' || row.detailBadge === 'コア露出'
                                       ? 'badge-warning'
                                       : row.detailBadge === 'DMG'
-                                        ? 'badge-error'
+                                        ? 'badge-dmg'
                                         : 'badge-muted'
                                 }`}
                               >
                                 {row.detailBadge}
+                              </span>
+                            )}
+                            {row.isDamageHit && row.effectiveMultiplier !== undefined && (
+                              <span
+                                className="badge badge-dmg-mult"
+                                title="着弾時点 (pri≤20) で算出済みの実効倍率"
+                              >
+                                ×{row.effectiveMultiplier.toFixed(2)}
+                                {row.damageHitCount && row.damageHitCount > 1
+                                  ? ` (${row.damageHitCount}体)`
+                                  : ''}
                               </span>
                             )}
                             {row.targetLabel !== '—' && (
@@ -343,8 +369,13 @@ export function InspectorPane({
             sim={sim}
             evalSnapshot={evalSnapshot}
             breakdown={breakdown}
+            enemyDamageSummary={enemyDamageSummary}
+            absF={absF}
+            subF={subF}
+            timeDisplayMode={timeDisplayMode}
             selectedEnemyId={selectedEnemyId}
             onSelectEnemy={onSelectEnemy}
+            onJumpToHit={onJumpToHit}
             availableActions={availableActions}
             activeCasterId={activeCasterId}
             activeActionId={activeActionId}

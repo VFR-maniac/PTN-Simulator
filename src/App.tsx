@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getBundledRawFiles, loadDatasetFromRawFiles } from './data/loader.ts';
 import {
+  buildDamageLedger,
   buildTimeline,
   evaluateDamageBreakdown,
   getStateAt,
   lintTimeline,
+  summarizeEnemyDamageAt,
   type TimePoint,
 } from './engine/index.ts';
 import type { SafetyValidationIssue } from './safety/safety_guard.ts';
@@ -21,6 +23,7 @@ import {
   getTimelineMaxFrame,
   jumpFrames,
   resetToStart,
+  snapToAdjacentDamageFrame,
   snapToAdjacentEvent,
   stepBackward,
   stepForward,
@@ -118,10 +121,21 @@ export function App() {
   }, [dataset, effectiveChartId]);
 
   const diagnostics = useMemo(() => (sim ? lintTimeline(sim) : []), [sim]);
+  const damageLedger = useMemo(
+    () => (sim ? buildDamageLedger(sim, sim.dataset.rules, sim.dataset) : null),
+    [sim]
+  );
   const maxFrame = useMemo(() => (sim ? getTimelineMaxFrame(sim) : 0), [sim]);
   const subFrameIndex = useMemo(() => (sim ? buildSubFrameIndex(sim) : new Map<number, number[]>()), [sim]);
   const eventTimePoints = useMemo(() => (sim ? extractEventTimePoints(sim) : []), [sim]);
-  const allLogRows = useMemo(() => (sim ? buildLogRows(sim) : []), [sim]);
+  const damageFrames = useMemo(
+    () => (damageLedger ? damageLedger.damageFrames : []),
+    [damageLedger]
+  );
+  const allLogRows = useMemo(
+    () => (sim ? buildLogRows(sim, damageLedger ?? undefined) : []),
+    [sim, damageLedger]
+  );
   const filteredLogRows = useMemo(
     () => filterLogRows(allLogRows, showAllMoves, resolutionMode),
     [allLogRows, showAllMoves, resolutionMode]
@@ -131,8 +145,8 @@ export function App() {
     [sim, showAllMoves]
   );
   const timelineLanes = useMemo(
-    () => (sim ? buildTimelineLanes(sim, maxFrame) : []),
-    [sim, maxFrame]
+    () => (sim ? buildTimelineLanes(sim, maxFrame, damageLedger ?? undefined) : []),
+    [sim, maxFrame, damageLedger]
   );
   const availableDamageActions = useMemo(
     () => (sim ? getAvailableDamageActions(sim.dataset, sim.roster) : []),
@@ -154,6 +168,12 @@ export function App() {
     if (!sim) return null;
     return getStateAt(sim, timePoint.abs_f, timePoint.sub_f);
   }, [sim, timePoint.abs_f, timePoint.sub_f]);
+
+  // 現在時点までの敵別累積ダメージ集計
+  const damageSummary = useMemo(() => {
+    if (!damageLedger) return null;
+    return summarizeEnemyDamageAt(damageLedger, timePoint.abs_f, timePoint.sub_f);
+  }, [damageLedger, timePoint.abs_f, timePoint.sub_f]);
 
   // 計算式インスペクタ用の対象敵ID（未選択時は先頭の敵＝ボスを既定参照）
   const formulaTargetEnemyId = useMemo(() => {
@@ -254,6 +274,30 @@ export function App() {
     setIsPlaying(false);
     setTimePoint((prev) => snapToAdjacentEvent(prev, eventTimePoints, 'next'));
   }, [eventTimePoints]);
+
+  const handleSnapPrevDamage = useCallback(() => {
+    setIsPlaying(false);
+    setTimePoint((prev) => snapToAdjacentDamageFrame(prev, damageFrames, 'prev'));
+  }, [damageFrames]);
+
+  const handleSnapNextDamage = useCallback(() => {
+    setIsPlaying(false);
+    setTimePoint((prev) => snapToAdjacentDamageFrame(prev, damageFrames, 'next'));
+  }, [damageFrames]);
+
+  const handleClickDamagePin = useCallback(
+    (absF: number, subF: number, targetEnemyId?: string) => {
+      setIsPlaying(false);
+      setTimePoint({ abs_f: Math.max(0, Math.min(maxFrame, absF)), sub_f: Math.max(0, subF) });
+      if (targetEnemyId) {
+        setSelectedEnemyId(targetEnemyId);
+        setSelectedAllyId(null);
+      }
+      setManualFormulaAction(null);
+      setActiveTab('formula');
+    },
+    [maxFrame]
+  );
 
   const handleResetStart = useCallback(() => {
     setIsPlaying(false);
@@ -376,6 +420,12 @@ export function App() {
         case 'snap_next_event':
           handleSnapNextEvent();
           break;
+        case 'snap_prev_damage':
+          handleSnapPrevDamage();
+          break;
+        case 'snap_next_damage':
+          handleSnapNextDamage();
+          break;
         case 'reset_start':
           handleResetStart();
           break;
@@ -416,6 +466,8 @@ export function App() {
     handleJumpForward1s,
     handleSnapPrevEvent,
     handleSnapNextEvent,
+    handleSnapPrevDamage,
+    handleSnapNextDamage,
     handleResetStart,
   ]);
 
@@ -505,7 +557,7 @@ export function App() {
   }, []);
 
   // バンドル初期データそのものが破損している場合の安全フォールバック画面
-  if (!dataset || !sim || !boardSnapshot || !evalSnapshot) {
+  if (!dataset || !sim || !boardSnapshot || !evalSnapshot || !damageSummary) {
     return (
       <div style={{ padding: '20px', height: '100vh', overflow: 'auto' }}>
         <ErrorPanel
@@ -578,6 +630,9 @@ export function App() {
           onJumpForward1s={handleJumpForward1s}
           onSnapPrevEvent={handleSnapPrevEvent}
           onSnapNextEvent={handleSnapNextEvent}
+          onSnapPrevDamage={handleSnapPrevDamage}
+          onSnapNextDamage={handleSnapNextDamage}
+          damageFrameCount={damageFrames.length}
           onResetStart={handleResetStart}
           showAllMoves={showAllMoves}
           onToggleShowAllMoves={() => setShowAllMoves((prev) => !prev)}
@@ -604,6 +659,7 @@ export function App() {
         <TacticalBoard
           sim={sim}
           snapshot={boardSnapshot}
+          damageSummary={damageSummary}
           selectedEnemyId={selectedEnemyId}
           selectedAllyId={selectedAllyId}
           hoveredSourceUnitId={hoveredSourceUnitId}
@@ -629,11 +685,15 @@ export function App() {
           diagnostics={diagnostics}
           onSeek={handleSeek}
           breakdown={activeBreakdown}
+          enemyDamageSummary={
+            formulaTargetEnemyId ? (damageSummary.byEnemy[formulaTargetEnemyId] ?? null) : null
+          }
           selectedEnemyId={formulaTargetEnemyId}
           onSelectEnemy={(enemyId) => {
             setSelectedEnemyId(enemyId);
             setSelectedAllyId(null);
           }}
+          onJumpToHit={(f, sf, enemyId) => handleClickDamagePin(f, sf, enemyId)}
           availableActions={availableDamageActions}
           activeCasterId={activeFormulaCasterId}
           activeActionId={activeFormulaActionId}
@@ -667,6 +727,7 @@ export function App() {
           handleSeek(f, sf);
           setActiveTab('lint');
         }}
+        onClickDamagePin={handleClickDamagePin}
       />
 
       {/* ショートカット一覧モーダル */}

@@ -1,6 +1,15 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import type { BattleSnapshot, LintDiagnostic, SimulationTimeline, TimelineEvent } from '../engine/index.ts';
+import {
+  compareTimePoint,
+  formatRemainingTime,
+  type BattleSnapshot,
+  type DamageHitRecord,
+  type DamageLedger,
+  type LintDiagnostic,
+  type SimulationTimeline,
+  type TimelineEvent,
+} from '../engine/index.ts';
 import type { ChartCommand, GameDataset, RosterFile, Tendency } from '../schema/index.ts';
 import type {
   DamageActionOption,
@@ -9,19 +18,23 @@ import type {
   LogRow,
   PhaseFlowCard,
   PhaseFlowGroup,
+  PositionedTimelinePin,
   ResolutionMode,
   TimelineBand,
   TimelineLane,
   TimelinePin,
 } from './types.ts';
 
-export const TENDENCY_META: Record<Tendency, { label: string; color: string; bg: string }> = {
-  endura: { label: '堅忍', color: '#60a5fa', bg: '#1e3a5f' },
-  fury: { label: 'フューリー', color: '#f87171', bg: '#5c1f25' },
-  umbra: { label: 'アンブラ', color: '#c084fc', bg: '#3e215c' },
-  reticle: { label: 'レチクル', color: '#fbbf24', bg: '#543c14' },
-  arcane: { label: 'アーケイン', color: '#38bdf8', bg: '#133d54' },
-  catalyst: { label: 'カタリシス', color: '#34d399', bg: '#154736' },
+export const TENDENCY_META: Record<
+  Tendency,
+  { label: string; short: string; color: string; bg: string }
+> = {
+  endura: { label: '堅忍', short: '堅', color: '#60a5fa', bg: '#1e3a5f' },
+  fury: { label: 'フューリー', short: '狂', color: '#f87171', bg: '#5c1f25' },
+  umbra: { label: 'アンブラ', short: '暗', color: '#c084fc', bg: '#3e215c' },
+  reticle: { label: 'レチクル', short: '精', color: '#fbbf24', bg: '#543c14' },
+  arcane: { label: 'アーケイン', short: '秘', color: '#38bdf8', bg: '#133d54' },
+  catalyst: { label: 'カタリシス', short: '啓', color: '#34d399', bg: '#154736' },
 };
 
 export function getTendencyColor(tendency: Tendency | undefined): string {
@@ -30,6 +43,10 @@ export function getTendencyColor(tendency: Tendency | undefined): string {
 
 export function getTendencyBg(tendency: Tendency | undefined): string {
   return tendency ? TENDENCY_META[tendency].bg : '#273142';
+}
+
+export function getTendencyShort(tendency: Tendency | undefined): string {
+  return tendency ? TENDENCY_META[tendency].short : '●';
 }
 
 export function getShortUnitName(name: string): string {
@@ -87,9 +104,36 @@ export function formatTargetLabel(
   return parts.length > 0 ? parts.join(' ') : '—';
 }
 
+function pickPrimaryHit(
+  sim: SimulationTimeline,
+  hits: readonly DamageHitRecord[]
+): DamageHitRecord | undefined {
+  if (hits.length === 0) return undefined;
+  const bossIds = new Set(
+    sim.stage.enemies.filter((e) => e.classification === 'boss').map((e) => e.instance_id)
+  );
+  const bossHit = hits.find((h) => bossIds.has(h.targetEnemyId));
+  if (bossHit) return bossHit;
+  let best = hits[0];
+  for (const h of hits) {
+    if (best && h.effectiveMultiplier > best.effectiveMultiplier) {
+      best = h;
+    }
+  }
+  return best;
+}
+
 // タイムラインからログ行を生成する（コマンド・着弾・コア露出・ブレイク）
-export function buildLogRows(sim: SimulationTimeline): LogRow[] {
+export function buildLogRows(sim: SimulationTimeline, ledger?: DamageLedger): LogRow[] {
   const rows: LogRow[] = [];
+  const hitsByEventId = new Map<string, DamageHitRecord[]>();
+  if (ledger) {
+    for (const hit of ledger.hits) {
+      const list = hitsByEventId.get(hit.eventId) ?? [];
+      list.push(hit);
+      hitsByEventId.set(hit.eventId, list);
+    }
+  }
 
   for (const ev of sim.events) {
     if (ev.kind === 'command_input') {
@@ -186,8 +230,34 @@ export function buildLogRows(sim: SimulationTimeline): LogRow[] {
       const baseAction = resolveActionLabel(sim.dataset, ev.actor, ev.actionId);
       let detail = '';
       let badge = '';
+      let isDamageHit = false;
+      let effectiveMultiplier: number | undefined;
+      let damageHitCount: number | undefined;
+      let targetEnemyId: string | undefined;
+      let extraMemo: string | undefined;
+
       if (eff.type === 'dmg') {
-        detail = `${baseAction} 着弾 [seq${ev.seq} ×${eff.mult}]`;
+        isDamageHit = true;
+        const eventHits = hitsByEventId.get(ev.id) ?? [];
+        const primary = pickPrimaryHit(sim, eventHits);
+        if (primary) {
+          effectiveMultiplier = primary.effectiveMultiplier;
+          targetEnemyId = primary.targetEnemyId;
+          damageHitCount = eventHits.length;
+          if (eventHits.length > 1) {
+            extraMemo = eventHits
+              .map((h) => {
+                const ename =
+                  sim.stage.enemies.find((e) => e.instance_id === h.targetEnemyId)?.name ??
+                  h.targetEnemyId;
+                return `${ename} ×${h.effectiveMultiplier.toFixed(2)}`;
+              })
+              .join(' / ');
+          }
+        } else {
+          targetEnemyId = ev.targetEnemyIds[0];
+        }
+        detail = `${baseAction} 着弾 [seq${ev.seq} / 基礎×${eff.mult}]`;
         badge = 'DMG';
       } else if (eff.type === 'core') {
         detail = `${baseAction} 破核 [seq${ev.seq} -${eff.value}]`;
@@ -223,10 +293,16 @@ export function buildLogRows(sim: SimulationTimeline): LogRow[] {
         actionId: ev.actionId,
         actionLabel: detail,
         targetLabel: targetEnemies || `(${ev.targetPos.x},${ev.targetPos.y})`,
+        memo: extraMemo,
         isMove: false,
         isCancel: false,
         commandId: ev.commandId,
         detailBadge: badge,
+        isDamageHit,
+        effectiveMultiplier,
+        damageHitCount,
+        targetEnemyId,
+        seq: ev.seq,
       });
     }
   }
@@ -304,12 +380,92 @@ export function buildPhaseFlowGroups(
   }));
 }
 
-// タイムラインの各トラック（敵・局長・各味方）の帯・ピンを構築する
+// タイムラインの各トラック（ダメージサマリ・敵・局長・各味方）の帯・ピンを構築する
 export function buildTimelineLanes(
   sim: SimulationTimeline,
-  maxFrame: number
+  maxFrame: number,
+  ledger?: DamageLedger
 ): TimelineLane[] {
   const lanes: TimelineLane[] = [];
+  const fmtTipTime = (absF: number): string =>
+    `残 ${formatRemainingTime(absF, sim.timeLimitF, sim.fps)} / ${absF}F`;
+
+  const hitsByEventId = new Map<string, DamageHitRecord[]>();
+  if (ledger) {
+    for (const hit of ledger.hits) {
+      const list = hitsByEventId.get(hit.eventId) ?? [];
+      list.push(hit);
+      hitsByEventId.set(hit.eventId, list);
+    }
+  }
+
+  // 0. ダメージ発生（DMG）サマリレーン（最上段に固定配置し、着弾Fと倍率を一望できるようにする）
+  if (ledger) {
+    const hitsByTimeKey = new Map<string, DamageHitRecord[]>();
+    for (const hit of ledger.hits) {
+      const key = `${hit.absF}:${hit.subF}`;
+      const list = hitsByTimeKey.get(key) ?? [];
+      list.push(hit);
+      hitsByTimeKey.set(key, list);
+    }
+
+    const dmgSummaryPins: TimelinePin[] = [];
+    for (const pt of ledger.damageFrames) {
+      const key = `${pt.abs_f}:${pt.sub_f}`;
+      const frameHits = hitsByTimeKey.get(key) ?? [];
+      if (frameHits.length === 0) continue;
+
+      const primary = pickPrimaryHit(sim, frameHits);
+      const primaryEnemyId = primary?.targetEnemyId ?? frameHits[0]?.targetEnemyId;
+      const primaryEnemyHits = frameHits.filter((h) => h.targetEnemyId === primaryEnemyId);
+      const primaryEnemyMult = primaryEnemyHits.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
+      const uniqueTargets = new Set(frameHits.map((h) => h.targetEnemyId)).size;
+
+      const label =
+        uniqueTargets > 1
+          ? `×${primaryEnemyMult.toFixed(2)} (+${uniqueTargets - 1})`
+          : `×${primaryEnemyMult.toFixed(2)}`;
+      const shortLabel = `×${primaryEnemyMult.toFixed(1)}`;
+
+      const detailLines = frameHits.map((h) => {
+        const casterName = resolveActorName(sim.dataset, h.casterId);
+        const actionName = resolveActionLabel(sim.dataset, h.casterId, h.actionId);
+        const enemyName =
+          sim.stage.enemies.find((e) => e.instance_id === h.targetEnemyId)?.name ??
+          h.targetEnemyId;
+        return `${casterName}「${actionName}」→ ${enemyName} ×${h.effectiveMultiplier.toFixed(2)}${
+          h.isCoreBrokenAtHit ? ' [BREAK]' : ''
+        }`;
+      });
+
+      dmgSummaryPins.push({
+        id: `dmg_sum_${pt.abs_f}_${pt.sub_f}`,
+        abs_f: pt.abs_f,
+        sub_f: pt.sub_f,
+        kind: 'damage_summary',
+        label,
+        shortLabel,
+        tooltip: `[DMG ${fmtTipTime(pt.abs_f)}] ${detailLines.join(' ／ ')}`,
+        sourceUnitId: primary?.casterId,
+        targetEnemyId: primaryEnemyId,
+        actionId: primary?.actionId,
+        seq: primary?.seq,
+        effectiveMultiplier: primaryEnemyMult,
+        hitCount: frameHits.length,
+      });
+    }
+
+    lanes.push({
+      id: 'lane_damage_summary',
+      unitId: '__damage_summary__',
+      kind: 'damage_summary',
+      label: 'ダメージ発生 (DMG)',
+      sublabel: `${ledger.damageFrames.length}F / ${ledger.hits.length} Hit`,
+      accentColor: '#fb7185',
+      bands: [],
+      pins: dmgSummaryPins,
+    });
+  }
 
   // 1. 敵レーン（コア露出帯・ブレイク帯・出現／索敵ピン）
   for (const enemy of sim.stage.enemies) {
@@ -322,7 +478,7 @@ export function buildTimelineLanes(
       sub_f: 0,
       kind: 'appear',
       label: '出現',
-      tooltip: `${enemy.name} 出現 (${enemy.spawn.appear_f}F)`,
+      tooltip: `${enemy.name} 出現 (${fmtTipTime(enemy.spawn.appear_f)})`,
       sourceUnitId: enemy.instance_id,
     });
     if (enemy.spawn.targetable_f !== enemy.spawn.appear_f) {
@@ -332,7 +488,7 @@ export function buildTimelineLanes(
         sub_f: 0,
         kind: 'targetable',
         label: '索敵可',
-        tooltip: `${enemy.name} 索敵解禁 (${enemy.spawn.targetable_f}F)`,
+        tooltip: `${enemy.name} 索敵解禁 (${fmtTipTime(enemy.spawn.targetable_f)})`,
         sourceUnitId: enemy.instance_id,
       });
     }
@@ -354,7 +510,7 @@ export function buildTimelineLanes(
             startF: currentExposeStart,
             endF: ev.abs_f,
             label: `露出 ◆${currentExposeCount}`,
-            tooltip: `${enemy.name} コア露出 ◆${currentExposeCount} (${currentExposeStart}F〜${ev.abs_f}F)`,
+            tooltip: `${enemy.name} コア露出 ◆${currentExposeCount} (${fmtTipTime(currentExposeStart)} 〜 ${fmtTipTime(ev.abs_f)})`,
             sourceUnitId: enemy.instance_id,
           });
           currentExposeStart = null;
@@ -368,7 +524,7 @@ export function buildTimelineLanes(
             startF: currentBreakStart,
             endF: ev.abs_f,
             label: 'BREAK ×1.5',
-            tooltip: `${enemy.name} コアブレイク (${currentBreakStart}F〜${ev.abs_f}F)`,
+            tooltip: `${enemy.name} コアブレイク (${fmtTipTime(currentBreakStart)} 〜 ${fmtTipTime(ev.abs_f)})`,
             sourceUnitId: enemy.instance_id,
           });
           currentBreakStart = null;
@@ -383,7 +539,7 @@ export function buildTimelineLanes(
         startF: currentExposeStart,
         endF: maxFrame,
         label: `露出 ◆${currentExposeCount}`,
-        tooltip: `${enemy.name} コア露出 ◆${currentExposeCount} (${currentExposeStart}F〜)`,
+        tooltip: `${enemy.name} コア露出 ◆${currentExposeCount} (${fmtTipTime(currentExposeStart)}〜)`,
         sourceUnitId: enemy.instance_id,
       });
     }
@@ -394,7 +550,7 @@ export function buildTimelineLanes(
         startF: currentBreakStart,
         endF: maxFrame,
         label: 'BREAK ×1.5',
-        tooltip: `${enemy.name} コアブレイク (${currentBreakStart}F〜)`,
+        tooltip: `${enemy.name} コアブレイク (${fmtTipTime(currentBreakStart)}〜)`,
         sourceUnitId: enemy.instance_id,
       });
     }
@@ -425,7 +581,7 @@ export function buildTimelineLanes(
         sub_f: ev.sub_f,
         kind: 'chief',
         label: lbl,
-        tooltip: `局長権能「${lbl}」(${ev.abs_f}F)${ev.command.memo ? ` — ${ev.command.memo}` : ''}`,
+        tooltip: `局長権能「${lbl}」(${fmtTipTime(ev.abs_f)})${ev.command.memo ? ` — ${ev.command.memo}` : ''}`,
         commandId: ev.command.id,
         sourceUnitId: 'chief',
       };
@@ -464,7 +620,7 @@ export function buildTimelineLanes(
           ev.abs_f < openCancelGuard.endF
         ) {
           openCancelGuard.endF = ev.abs_f;
-          openCancelGuard.tooltip += `（${ev.abs_f}F で正規キャンセル）`;
+          openCancelGuard.tooltip += `（${fmtTipTime(ev.abs_f)} で正規キャンセル）`;
           openCancelGuard = null;
         }
 
@@ -475,7 +631,7 @@ export function buildTimelineLanes(
             startF: ev.abs_f,
             endF: ev.abs_f + ev.inputLockF,
             label: `ロック ${ev.inputLockF}F`,
-            tooltip: `${actionLabel} 入力ロック (${ev.abs_f}F〜${ev.abs_f + ev.inputLockF}F)`,
+            tooltip: `${actionLabel} 入力ロック (${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(ev.abs_f + ev.inputLockF)})`,
             sourceUnitId: entry.convict_id,
           });
         }
@@ -486,7 +642,7 @@ export function buildTimelineLanes(
             startF: ev.abs_f,
             endF: ev.abs_f + ev.cancelGuardF,
             label: `保証 ${ev.cancelGuardF}F`,
-            tooltip: `${actionLabel} 効果保証 (${ev.abs_f}F〜${ev.abs_f + ev.cancelGuardF}F)`,
+            tooltip: `${actionLabel} 効果保証 (${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(ev.abs_f + ev.cancelGuardF)})`,
             sourceUnitId: entry.convict_id,
           };
           bands.push(guardBand);
@@ -505,23 +661,34 @@ export function buildTimelineLanes(
                 ? 'move'
                 : 'command',
           label: actionLabel,
-          tooltip: `${convict?.name ?? entry.convict_id} 「${actionLabel}」(${ev.abs_f}F)${cmd.memo ? ` — ${cmd.memo}` : ''}`,
+          shortLabel: actionLabel.length > 6 ? `${actionLabel.slice(0, 6)}…` : actionLabel,
+          tooltip: `${convict?.name ?? entry.convict_id} 「${actionLabel}」(${fmtTipTime(ev.abs_f)})${cmd.memo ? ` — ${cmd.memo}` : ''}`,
           commandId: cmd.id,
           sourceUnitId: entry.convict_id,
+          actionId: cmd.action_id,
         });
       } else if (ev.kind === 'effect_hit' && ev.actor === entry.convict_id) {
         const eff = ev.effect;
         const actionLabel = resolveActionLabel(sim.dataset, ev.actor, ev.actionId);
         if (eff.type === 'dmg') {
+          const eventHits = hitsByEventId.get(ev.id) ?? [];
+          const primary = pickPrimaryHit(sim, eventHits);
+          const effMult = primary?.effectiveMultiplier;
+          const multText = effMult !== undefined ? `×${effMult.toFixed(2)}` : `基礎×${eff.mult}`;
           pins.push({
             id: ev.id,
             abs_f: ev.abs_f,
             sub_f: ev.sub_f,
             kind: 'hit_dmg',
-            label: `▼seq${ev.seq}`,
-            tooltip: `${actionLabel} ダメージ着弾 seq${ev.seq} ×${eff.mult} (${ev.abs_f}F)`,
+            label: `DMG ${multText}`,
+            shortLabel: effMult !== undefined ? `×${effMult.toFixed(1)}` : `s${ev.seq}`,
+            tooltip: `${actionLabel} ダメージ着弾 seq${ev.seq} ${multText} (${fmtTipTime(ev.abs_f)})`,
             commandId: ev.commandId,
             sourceUnitId: entry.convict_id,
+            targetEnemyId: primary?.targetEnemyId ?? ev.targetEnemyIds[0],
+            actionId: ev.actionId,
+            seq: ev.seq,
+            effectiveMultiplier: effMult,
           });
         } else if (eff.type === 'core') {
           pins.push({
@@ -529,8 +696,9 @@ export function buildTimelineLanes(
             abs_f: ev.abs_f,
             sub_f: ev.sub_f,
             kind: 'hit_core',
-            label: `◆-${eff.value}`,
-            tooltip: `${actionLabel} 破核 -${eff.value} (${ev.abs_f}F)`,
+            label: `破核-${eff.value}`,
+            shortLabel: `-${eff.value}`,
+            tooltip: `${actionLabel} 破核 -${eff.value} (${fmtTipTime(ev.abs_f)})`,
             commandId: ev.commandId,
             sourceUnitId: entry.convict_id,
           });
@@ -542,7 +710,7 @@ export function buildTimelineLanes(
             startF: ev.abs_f,
             endF,
             label: eff.label,
-            tooltip: `力場「${eff.label}」(${ev.abs_f}F〜${endF}F)`,
+            tooltip: `力場「${eff.label}」(${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(endF)})`,
             sourceUnitId: entry.convict_id,
           });
         } else if (eff.type === 'buff') {
@@ -554,7 +722,7 @@ export function buildTimelineLanes(
             startF: ev.abs_f,
             endF,
             label: eff.modifier.label,
-            tooltip: `バフ「${eff.modifier.label}」(${ev.abs_f}F〜${endF}F)`,
+            tooltip: `バフ「${eff.modifier.label}」(${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(endF)})`,
             sourceUnitId: entry.convict_id,
           });
         }
@@ -566,7 +734,7 @@ export function buildTimelineLanes(
           startF: ev.abs_f,
           endF,
           label: ev.modifier.label,
-          tooltip: `${ev.modifier.label} (${ev.abs_f}F〜${endF}F)`,
+          tooltip: `${ev.modifier.label} (${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(endF)})`,
           sourceUnitId: entry.convict_id,
         });
       }
@@ -585,6 +753,86 @@ export function buildTimelineLanes(
   }
 
   return lanes;
+}
+
+// 同一トラック内の近接ピン同士でラベルが重ならないよう、ズーム倍率と水平衝突判定に応じて
+// 上下 2 段（tier 0 / tier 1）へ自動オフセット配置し、極端な密集時はマーカー主体表示へ縮退する。
+export function layoutTimelinePins(
+  pins: readonly TimelinePin[],
+  pxPerFrame: number,
+  laneKind: TimelineLane['kind']
+): PositionedTimelinePin[] {
+  const sorted = [...pins].sort((a, b) => compareTimePoint(a, b));
+  const tierEndX: [number, number] = [-Infinity, -Infinity];
+  const positioned: PositionedTimelinePin[] = [];
+
+  for (const pin of sorted) {
+    const leftPx = pin.abs_f * pxPerFrame;
+    const isHitPin = pin.kind === 'hit_dmg' || pin.kind === 'hit_core';
+
+    // 低ズーム時はラベルを省略または短縮してマーカー主体にする
+    let wantLabel = false;
+    let candidateText = pin.label;
+
+    if (laneKind === 'damage_summary') {
+      wantLabel = pxPerFrame >= 1.8;
+      candidateText = pxPerFrame >= 5.0 ? pin.label : (pin.shortLabel ?? pin.label);
+    } else if (pin.kind === 'hit_dmg') {
+      wantLabel = pxPerFrame >= 3.2;
+      candidateText = pxPerFrame >= 7.5 ? pin.label : (pin.shortLabel ?? pin.label);
+    } else if (pin.kind === 'command' || pin.kind === 'cancel' || pin.kind === 'chief') {
+      wantLabel = pxPerFrame >= 3.0;
+      candidateText = pxPerFrame >= 8.5 ? pin.label : (pin.shortLabel ?? pin.label);
+    } else if (pin.kind === 'appear' || pin.kind === 'targetable') {
+      wantLabel = pxPerFrame >= 4.0;
+      candidateText = pin.label;
+    }
+
+    // 推定テキスト幅（日本語・英数字混在での安全余裕を含む）
+    const estWidth = wantLabel ? Math.max(36, candidateText.length * 8.2 + 24) : 18;
+    const gap = 4;
+
+    // 味方レーンではコマンド入力を上段(0)、着弾ピン(DMG/CORE)を下段(1)優先にして視認性を分離する
+    const preferredOrder: ReadonlyArray<0 | 1> =
+      laneKind === 'ally' && isHitPin ? [1, 0] : [0, 1];
+
+    let chosenTier: 0 | 1 | null = null;
+    if (wantLabel) {
+      for (const t of preferredOrder) {
+        if (leftPx >= tierEndX[t] + gap) {
+          chosenTier = t;
+          break;
+        }
+      }
+    }
+
+    if (chosenTier !== null) {
+      tierEndX[chosenTier] = leftPx + estWidth;
+      positioned.push({
+        pin,
+        leftPx,
+        tier: chosenTier,
+        displayText: candidateText,
+        showLabel: true,
+      });
+    } else {
+      // ラベル付きで 2 段とも衝突する場合、または低ズーム時はコンパクトマーカーとして空いている段へ配置
+      const fallbackTier: 0 | 1 =
+        tierEndX[preferredOrder[0]] <= tierEndX[preferredOrder[1]]
+          ? preferredOrder[0]
+          : preferredOrder[1];
+      tierEndX[fallbackTier] = Math.max(tierEndX[fallbackTier], leftPx + 16);
+      positioned.push({
+        pin,
+        leftPx,
+        tier: fallbackTier,
+        displayText: '',
+        showLabel: false,
+      });
+    }
+  }
+
+  return positioned;
 }
 
 // ドロップダウンで手動試算可能なダメージ持ちアクション一覧を抽出する

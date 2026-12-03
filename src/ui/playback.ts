@@ -156,6 +156,34 @@ export function snapToAdjacentEvent(
   return { abs_f: 0, sub_f: 0 };
 }
 
+// 前後のダメージ発生フレームへスナップ移動（前DMG / 次DMG ボタンおよび Shift+W/S, K/J 用）
+export function snapToAdjacentDamageFrame(
+  current: TimePoint,
+  damageFrames: readonly TimePoint[],
+  direction: 'prev' | 'next'
+): TimePoint {
+  if (damageFrames.length === 0) {
+    return { abs_f: current.abs_f, sub_f: current.sub_f };
+  }
+
+  if (direction === 'next') {
+    for (const pt of damageFrames) {
+      if (compareTimePoint(pt, current) > 0) {
+        return { abs_f: pt.abs_f, sub_f: pt.sub_f };
+      }
+    }
+    return { abs_f: current.abs_f, sub_f: current.sub_f };
+  }
+
+  for (let i = damageFrames.length - 1; i >= 0; i -= 1) {
+    const pt = damageFrames[i];
+    if (pt && compareTimePoint(pt, current) < 0) {
+      return { abs_f: pt.abs_f, sub_f: pt.sub_f };
+    }
+  }
+  return { abs_f: current.abs_f, sub_f: current.sub_f };
+}
+
 export function resetToStart(): TimePoint {
   return { abs_f: 0, sub_f: 0 };
 }

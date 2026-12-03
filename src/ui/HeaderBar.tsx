@@ -30,6 +30,9 @@ export interface HeaderBarProps {
   onJumpForward1s: () => void;
   onSnapPrevEvent: () => void;
   onSnapNextEvent: () => void;
+  onSnapPrevDamage: () => void;
+  onSnapNextDamage: () => void;
+  damageFrameCount: number;
   onResetStart: () => void;
   showAllMoves: boolean;
   onToggleShowAllMoves: () => void;
@@ -62,6 +65,9 @@ export function HeaderBar({
   onJumpForward1s,
   onSnapPrevEvent,
   onSnapNextEvent,
+  onSnapPrevDamage,
+  onSnapNextDamage,
+  damageFrameCount,
   onResetStart,
   showAllMoves,
   onToggleShowAllMoves,
@@ -233,6 +239,24 @@ export function HeaderBar({
             title="次のイベントへスナップ (S / ↓)"
           >
             次Ev&gt;&gt;
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-dmg"
+            disabled={damageFrameCount === 0}
+            onClick={onSnapPrevDamage}
+            title="前のダメージ発生フレームへスナップ (Shift+W / Shift+↑ / K)"
+          >
+            ◀ 前DMG
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-dmg"
+            disabled={damageFrameCount === 0}
+            onClick={onSnapNextDamage}
+            title="次のダメージ発生フレームへスナップ (Shift+S / Shift+↓ / J)"
+          >
+            次DMG ▶
           </button>
 
           <div className="segmented" role="group" aria-label="再生速度">

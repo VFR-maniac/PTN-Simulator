@@ -1,12 +1,20 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { useState } from 'react';
-import type { BattleSnapshot, SimulationTimeline } from '../engine/index.ts';
+import {
+  compareTimePoint,
+  type BattleSnapshot,
+  type EnemyDamageSummary,
+  type SimulationTimeline,
+} from '../engine/index.ts';
 import type { CombineRule, DamageBreakdown } from '../schema/index.ts';
-import type { DamageActionOption, EvalMomentMode } from './types.ts';
+import { formatShortTime } from './playback.ts';
+import type { DamageActionOption, EvalMomentMode, TimeDisplayMode } from './types.ts';
 import {
   formatMultiplier,
   formatPctSigned,
+  getTendencyColor,
+  resolveActionLabel,
   resolveActorName,
 } from './view_helpers.ts';
 
@@ -14,8 +22,13 @@ export interface FormulaInspectorProps {
   sim: SimulationTimeline;
   evalSnapshot: BattleSnapshot;
   breakdown: DamageBreakdown | null;
+  enemyDamageSummary: EnemyDamageSummary | null;
+  absF: number;
+  subF: number;
+  timeDisplayMode: TimeDisplayMode;
   selectedEnemyId: string;
   onSelectEnemy: (enemyId: string) => void;
+  onJumpToHit: (absF: number, subF: number, enemyId: string) => void;
   availableActions: readonly DamageActionOption[];
   activeCasterId: string;
   activeActionId: string;
@@ -41,8 +54,13 @@ export function FormulaInspector({
   sim,
   evalSnapshot,
   breakdown,
+  enemyDamageSummary,
+  absF,
+  subF,
+  timeDisplayMode,
   selectedEnemyId,
   onSelectEnemy,
+  onJumpToHit,
   availableActions,
   activeCasterId,
   activeActionId,
@@ -61,10 +79,32 @@ export function FormulaInspector({
 
   const enemySnap = evalSnapshot.enemies[selectedEnemyId];
   const currentActionKey = `${activeCasterId}::${activeActionId}`;
+  const currentFrameHits = enemyDamageSummary?.hitsAtCurrentFrame ?? [];
+  const currentFrameDelta = currentFrameHits.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
+  const allEnemyHits = enemyDamageSummary?.allHits ?? [];
+  const totalTimelineMult = allEnemyHits.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
+  const hasResolvedEnemyStats =
+    enemySnap?.stats !== undefined &&
+    enemySnap.stats.hp !== null &&
+    enemySnap.stats.def !== null &&
+    enemySnap.stats.mdf !== null;
 
   const toggleBucket = (bucketId: string, currentlyOpen: boolean) => {
     setCollapsedMap((prev) => ({ ...prev, [bucketId]: currentlyOpen }));
   };
+
+  // 全ヒット履歴に累積推移を付与（現在F以前は点灯、未来Fは薄字予定表示）
+  let runningMult = 0;
+  const hitHistoryRows = allEnemyHits.map((hit) => {
+    runningMult += hit.effectiveMultiplier;
+    const cmp = compareTimePoint({ abs_f: hit.absF, sub_f: hit.subF }, { abs_f: absF, sub_f: subF });
+    return {
+      hit,
+      cumulativeAfter: runningMult,
+      isCurrent: cmp === 0,
+      isFuture: cmp > 0,
+    };
+  });
 
   return (
     <div>
@@ -178,6 +218,156 @@ export function FormulaInspector({
           <span className="pane-subtitle">{evalMomentLabel}</span>
         </div>
       </div>
+
+      {/* 選択敵の累積ダメージ集計パネル */}
+      {enemyDamageSummary && (
+        <div className="cum-panel" aria-label="選択敵の累積ダメージ集計">
+          <div className="cum-header">
+            <div>
+              <div className="pane-subtitle">
+                選択敵の累積ダメージ集計（{enemySnap?.name ?? selectedEnemyId}）
+              </div>
+              <div className="cum-main-row">
+                <span className="cum-total-val">
+                  累積実効倍率: {enemyDamageSummary.totalEffectiveMultiplier.toFixed(2)}x
+                </span>
+                <span className="badge badge-dmg">{enemyDamageSummary.hitCount} Hit</span>
+                {currentFrameHits.length > 0 && (
+                  <span className="badge badge-dmg-mult">
+                    当F +{currentFrameDelta.toFixed(2)}x
+                  </span>
+                )}
+              </div>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
+              <span className={`badge ${hasResolvedEnemyStats ? 'badge-success' : 'badge-warning'}`}>
+                {hasResolvedEnemyStats ? '推定ダメージ対応' : '防御未解析（実効倍率合算）'}
+              </span>
+              {allEnemyHits.length > 0 && (
+                <span className="pane-subtitle">
+                  全譜面合計: {totalTimelineMult.toFixed(2)}x ({allEnemyHits.length} Hit)
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* 味方別ダメージ寄与バー */}
+          <div className="cum-section">
+            <div className="cum-section-title">味方別ダメージ寄与</div>
+            {enemyDamageSummary.byCaster.length === 0 ? (
+              <div className="pane-subtitle">
+                現在フレームまでの着弾ダメージはまだありません（0.00x / 0 Hit）
+              </div>
+            ) : (
+              <div className="contrib-list">
+                {enemyDamageSummary.byCaster.map((c) => {
+                  const convict = sim.dataset.convicts[c.casterId];
+                  const barColor =
+                    c.casterId === 'chief' ? '#eab308' : getTendencyColor(convict?.tendency);
+                  return (
+                    <div
+                      key={c.casterId}
+                      className={`contrib-row${hoveredSourceUnitId === c.casterId ? ' is-highlighted' : ''}`}
+                      onMouseEnter={() => onHoverSource(c.casterId)}
+                      onMouseLeave={() => onHoverSource(null)}
+                    >
+                      <div className="contrib-meta">
+                        <span className="header-group">
+                          <span className="legend-dot" style={{ background: barColor }} />
+                          <strong>{resolveActorName(sim.dataset, c.casterId)}</strong>
+                          <span className="pane-subtitle">({c.hitCount} Hit)</span>
+                        </span>
+                        <span className="contrib-val">
+                          {c.totalEffectiveMultiplier.toFixed(2)}x ({c.sharePct.toFixed(1)}%)
+                        </span>
+                      </div>
+                      <div className="contrib-bar-track">
+                        <div
+                          className="contrib-bar-fill"
+                          style={{
+                            width: `${Math.max(2, Math.min(100, c.sharePct))}%`,
+                            background: barColor,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* ダメージ発生履歴リスト（クリックで該当フレームへ即ジャンプ） */}
+          <div className="cum-section">
+            <div className="cum-section-title">
+              <span>ダメージ発生履歴（クリックで即ジャンプ）</span>
+              <span className="pane-subtitle">
+                消化 {enemyDamageSummary.hitCount}/{allEnemyHits.length} Hit
+              </span>
+            </div>
+            {hitHistoryRows.length === 0 ? (
+              <div className="pane-subtitle">この敵に対するダメージ着弾イベントはありません。</div>
+            ) : (
+              <div className="hit-history-list">
+                {hitHistoryRows.map(({ hit, cumulativeAfter, isCurrent, isFuture }) => {
+                  const convict = sim.dataset.convicts[hit.casterId];
+                  const dotColor =
+                    hit.casterId === 'chief' ? '#eab308' : getTendencyColor(convict?.tendency);
+                  const timeStr = formatShortTime(
+                    hit.absF,
+                    hit.subF,
+                    sim.timeLimitF,
+                    sim.fps,
+                    timeDisplayMode === 'frame' ? 'remaining' : timeDisplayMode
+                  );
+                  return (
+                    <button
+                      key={hit.hitId}
+                      type="button"
+                      className={`hit-history-row${isCurrent ? ' is-current' : ''}${
+                        isFuture ? ' is-future' : ''
+                      }`}
+                      onClick={() => onJumpToHit(hit.absF, hit.subF, hit.targetEnemyId)}
+                      onMouseEnter={() => onHoverSource(hit.casterId)}
+                      onMouseLeave={() => onHoverSource(null)}
+                      title={`${timeStr} (${hit.absF}F) クリックで該当フレームへ移動`}
+                    >
+                      <span className="hit-hist-time">
+                        {timeStr}
+                        <span className="hit-hist-frame"> ({hit.absF}F)</span>
+                      </span>
+                      <span className="hit-hist-actor">
+                        <span className="legend-dot" style={{ background: dotColor }} />
+                        <span>{resolveActorName(sim.dataset, hit.casterId)}</span>
+                      </span>
+                      <span className="hit-hist-skill">
+                        {resolveActionLabel(sim.dataset, hit.casterId, hit.actionId)}
+                        {hit.seq > 1 ? ` #${hit.seq}` : ''}
+                        {hit.isCoreBrokenAtHit && (
+                          <span className="badge badge-info" style={{ marginLeft: '4px' }}>
+                            BREAK
+                          </span>
+                        )}
+                        {isFuture && (
+                          <span className="badge badge-muted" style={{ marginLeft: '4px' }}>
+                            予定
+                          </span>
+                        )}
+                      </span>
+                      <span className="hit-hist-nums">
+                        <strong className="hit-hist-delta">
+                          +{hit.effectiveMultiplier.toFixed(2)}x
+                        </strong>
+                        <span className="hit-hist-cum">→ {cumulativeAfter.toFixed(2)}x</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {!breakdown ? (
         <div className="pane-subtitle" style={{ padding: '16px', textAlign: 'center' }}>

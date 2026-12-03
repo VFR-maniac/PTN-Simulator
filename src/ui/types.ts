@@ -34,6 +34,11 @@ export interface LogRow {
   actionCategory?: ActionSpec['category'] | 'move';
   commandId?: string;
   detailBadge?: string;
+  isDamageHit?: boolean;
+  effectiveMultiplier?: number;
+  damageHitCount?: number;
+  targetEnemyId?: string;
+  seq?: number;
 }
 
 export interface PhaseFlowCard {
@@ -66,17 +71,43 @@ export interface TimelinePin {
   id: string;
   abs_f: number;
   sub_f: number;
-  kind: 'command' | 'hit_dmg' | 'hit_core' | 'hit_mark' | 'hit_buff' | 'hit_field' | 'cancel' | 'move' | 'appear' | 'targetable' | 'chief';
+  kind:
+    | 'damage_summary'
+    | 'command'
+    | 'hit_dmg'
+    | 'hit_core'
+    | 'hit_mark'
+    | 'hit_buff'
+    | 'hit_field'
+    | 'cancel'
+    | 'move'
+    | 'appear'
+    | 'targetable'
+    | 'chief';
   label: string;
+  shortLabel?: string;
   tooltip: string;
   commandId?: string;
   sourceUnitId?: string;
+  targetEnemyId?: string;
+  actionId?: string;
+  seq?: number;
+  effectiveMultiplier?: number;
+  hitCount?: number;
+}
+
+export interface PositionedTimelinePin {
+  pin: TimelinePin;
+  leftPx: number;
+  tier: 0 | 1;
+  displayText: string;
+  showLabel: boolean;
 }
 
 export interface TimelineLane {
   id: string;
   unitId: string;
-  kind: 'enemy' | 'chief' | 'ally';
+  kind: 'damage_summary' | 'enemy' | 'chief' | 'ally';
   label: string;
   sublabel?: string;
   accentColor: string;

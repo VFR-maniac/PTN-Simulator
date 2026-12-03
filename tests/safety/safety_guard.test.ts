@@ -115,12 +115,16 @@ describe('safety_guard boundary validation', () => {
     );
   });
 
-  it('rejects out-of-bounds coordinates including multi-tile enemy footprints', () => {
+  it('rejects out-of-bounds coordinates including multi-tile enemy footprints on 8x5 grid', () => {
     const dataset = cloneValidDataset();
-    // 8x4 盤面に対し 2x2 ボスを (7, 3) に置くと (8, 3), (7, 4), (8, 4) が盤面外となる
-    dataset.stages.black_abyss_yakuzo.enemies[0].spawn.pos = { x: 7, y: 3 };
-    dataset.charts.yakuzo_sample.initial_positions.requiem = { x: 8, y: 0 };
+    // 8x5 盤面 (y=0..4) では y=4 は盤面内として許容されること
     dataset.charts.yakuzo_sample.commands[0].target_pos = { x: 0, y: 4 };
+    expect(validateDatasetIntegrity(dataset)).toEqual([]);
+
+    // 8x5 盤面に対し 2x2 ボスを (7, 4) に置くと (8, 4), (7, 5), (8, 5) が盤面外となる
+    dataset.stages.black_abyss_yakuzo.enemies[0].spawn.pos = { x: 7, y: 4 };
+    dataset.charts.yakuzo_sample.initial_positions.requiem = { x: 8, y: 0 };
+    dataset.charts.yakuzo_sample.commands[0].target_pos = { x: 0, y: 5 };
 
     const issues = validateDatasetIntegrity(dataset);
     const outOfBounds = issues.filter((i) => i.code === 'OUT_OF_BOUNDS');

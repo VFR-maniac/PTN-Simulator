@@ -5,6 +5,7 @@ import {
   buildTimeline,
   compareEventOrder,
   formatElapsedTime,
+  formatFramesAsClock,
   formatRemainingTime,
   getElapsedSeconds,
   getRemainingSeconds,
@@ -14,13 +15,27 @@ import {
 import { loadClonedSampleDataset } from './fixtures.ts';
 
 describe('15fps timeline resolution and state snapshots', () => {
-  it('formats remaining and elapsed seconds deterministically from 15fps integer frames', () => {
+  it('formats remaining and elapsed clocks in strict mm:ss.mm from integer centiseconds without 01:60.00 rollover bugs', () => {
     expect(getRemainingSeconds(92, 2250, 15)).toBe(143.87);
-    expect(formatRemainingTime(92, 2250, 15)).toBe('143.87s');
+    expect(formatRemainingTime(0, 2250, 15)).toBe('02:30.00');
+    expect(formatRemainingTime(92, 2250, 15)).toBe('02:23.87');
     expect(getRemainingSeconds(94, 2250, 15)).toBe(143.73);
-    expect(formatRemainingTime(94, 2250, 15)).toBe('143.73s');
+    expect(formatRemainingTime(94, 2250, 15)).toBe('02:23.73');
+    expect(formatRemainingTime(2250, 2250, 15)).toBe('00:00.00');
+    // 超過（負値）は 00:00.00 へ安全クランプ
+    expect(formatRemainingTime(2300, 2250, 15)).toBe('00:00.00');
+
     expect(getElapsedSeconds(90, 15)).toBe(6);
-    expect(formatElapsedTime(90, 15)).toBe('6.00s');
+    expect(formatElapsedTime(0, 15)).toBe('00:00.00');
+    expect(formatElapsedTime(90, 15)).toBe('00:06.00');
+    expect(formatElapsedTime(92, 15)).toBe('00:06.13');
+
+    // 繰り上がり境界テスト（59.996s が 01:60.00 にならず 02:00.00 へ繰り上がること）
+    expect(formatFramesAsClock(119996, 1000)).toBe('02:00.00');
+    expect(formatFramesAsClock(35999, 300)).toBe('02:00.00');
+    expect(formatFramesAsClock(900, 15)).toBe('01:00.00');
+    expect(formatFramesAsClock(-15, 15)).toBe('00:00.00');
+    expect(formatFramesAsClock(-15, 15, { allowNegative: true })).toBe('-00:01.00');
   });
 
   it('expands yakuzo_sample fal_ecb (max_seq=2) into 92F and 94F with strict pri 20 -> 30 -> 40 order and core transitions', () => {
@@ -35,8 +50,8 @@ describe('15fps timeline resolution and state snapshots', () => {
     // max_seq: 2 により 92F(1爆目) と 94F(2爆目) のみ展開され、96F(3爆目) は展開されない
     const hitFrames = Array.from(new Set(falEcbHits.map((e) => e.abs_f)));
     expect(hitFrames).toEqual([92, 94]);
-    expect(formatRemainingTime(92, sim.timeLimitF, sim.fps)).toBe('143.87s');
-    expect(formatRemainingTime(94, sim.timeLimitF, sim.fps)).toBe('143.73s');
+    expect(formatRemainingTime(92, sim.timeLimitF, sim.fps)).toBe('02:23.87');
+    expect(formatRemainingTime(94, sim.timeLimitF, sim.fps)).toBe('02:23.73');
     expect(falEcbHits.some((e) => e.seq === 3)).toBe(false);
 
     // 92F 内では dmg(20) -> core(30) -> mark(40) の昇順が厳密に保たれる

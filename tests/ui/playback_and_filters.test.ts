@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { getBundledRawFiles } from '../../src/data/loader.ts';
-import { buildTimeline } from '../../src/engine/index.ts';
+import { buildDamageLedger, buildTimeline } from '../../src/engine/index.ts';
 import {
   buildSubFrameIndex,
   cycleTimeDisplayMode,
@@ -11,6 +11,7 @@ import {
   formatShortTime,
   jumpFrames,
   resetToStart,
+  snapToAdjacentDamageFrame,
   snapToAdjacentEvent,
   stepBackward,
   stepForward,
@@ -20,7 +21,9 @@ import { APP_VERSION } from '../../src/ui/version.ts';
 import {
   buildLogRows,
   buildPhaseFlowGroups,
+  buildTimelineLanes,
   filterLogRows,
+  layoutTimelinePins,
   resolveBreakdownMaxPriority,
 } from '../../src/ui/view_helpers.ts';
 import { applyUploadedYamlFiles, formatUploadErrorReport } from '../../src/ui/yaml_upload.ts';
@@ -108,23 +111,61 @@ describe('Playback stepping, clamping, and event snapping (src/ui/playback.ts)',
     expect(stepPlaybackSpeed(1.0, 'up')).toBe(1.0);
   });
 
-  it('cycles time display modes and formats remaining/elapsed/frame clock labels accurately', () => {
+  it('cycles time display modes and formats remaining/elapsed/frame clock labels in mm:ss.mm', () => {
     expect(cycleTimeDisplayMode('remaining')).toBe('elapsed');
     expect(cycleTimeDisplayMode('elapsed')).toBe('frame');
     expect(cycleTimeDisplayMode('frame')).toBe('remaining');
 
     const clockRem = formatClockDisplay(92, 0, 2250, 15, 'remaining');
-    expect(clockRem.primary).toBe('残 143.87s');
-    expect(clockRem.secondary).toBe('(92F / sub:0 / 経過 6.13s)');
+    expect(clockRem.primary).toBe('残 02:23.87');
+    expect(clockRem.secondary).toBe('(92F / sub:0 / 経過 00:06.13)');
     expect(clockRem.isTimeStop).toBe(false);
+
+    const clockStart = formatClockDisplay(0, 0, 2250, 15, 'remaining');
+    expect(clockStart.primary).toBe('残 02:30.00');
+    expect(clockStart.secondary).toBe('(0F / sub:0 / 経過 00:00.00)');
 
     const clockSub = formatClockDisplay(92, 2, 2250, 15, 'frame');
     expect(clockSub.primary).toBe('92F.2');
     expect(clockSub.isTimeStop).toBe(true);
 
-    expect(formatShortTime(92, 0, 2250, 15, 'remaining')).toBe('残 143.87s');
-    expect(formatShortTime(92, 0, 2250, 15, 'elapsed')).toBe('経過 6.13s');
+    expect(formatShortTime(92, 0, 2250, 15, 'remaining')).toBe('残 02:23.87');
+    expect(formatShortTime(92, 0, 2250, 15, 'elapsed')).toBe('経過 00:06.13');
     expect(formatShortTime(92, 1, 2250, 15, 'frame')).toBe('92F.1');
+  });
+
+  it('snaps cleanly across damage-only frames with boundary preservation', () => {
+    const dmgFrames = [
+      { abs_f: 92, sub_f: 0 },
+      { abs_f: 94, sub_f: 0 },
+      { abs_f: 96, sub_f: 0 },
+      { abs_f: 101, sub_f: 0 },
+    ];
+
+    expect(snapToAdjacentDamageFrame({ abs_f: 0, sub_f: 0 }, dmgFrames, 'next')).toEqual({
+      abs_f: 92,
+      sub_f: 0,
+    });
+    expect(snapToAdjacentDamageFrame({ abs_f: 92, sub_f: 0 }, dmgFrames, 'next')).toEqual({
+      abs_f: 94,
+      sub_f: 0,
+    });
+    expect(snapToAdjacentDamageFrame({ abs_f: 101, sub_f: 0 }, dmgFrames, 'next')).toEqual({
+      abs_f: 101,
+      sub_f: 0,
+    });
+    expect(snapToAdjacentDamageFrame({ abs_f: 101, sub_f: 0 }, dmgFrames, 'prev')).toEqual({
+      abs_f: 96,
+      sub_f: 0,
+    });
+    expect(snapToAdjacentDamageFrame({ abs_f: 92, sub_f: 0 }, dmgFrames, 'prev')).toEqual({
+      abs_f: 92,
+      sub_f: 0,
+    });
+    expect(snapToAdjacentDamageFrame({ abs_f: 50, sub_f: 0 }, [], 'next')).toEqual({
+      abs_f: 50,
+      sub_f: 0,
+    });
   });
 });
 
@@ -250,7 +291,38 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
     }
   });
 
+  it('enriches DMG log rows, builds DMG summary lane, and staggers overlapping timeline pins across 2 tiers', () => {
+    const dataset = loadClonedSampleDataset();
+    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const ledger = buildDamageLedger(sim, dataset.rules, dataset);
+
+    const rows = buildLogRows(sim, ledger);
+    const dmgRows = rows.filter((r) => r.isDamageHit);
+    expect(dmgRows).toHaveLength(4);
+    expect(dmgRows[0]?.effectiveMultiplier).toBeCloseTo(14.88, 2);
+    expect(dmgRows[1]?.effectiveMultiplier).toBeCloseTo(22.35, 2);
+    expect(dmgRows[2]?.effectiveMultiplier).toBeCloseTo(38.55, 2);
+    expect(dmgRows[3]?.effectiveMultiplier).toBeCloseTo(38.55, 2);
+
+    const lanes = buildTimelineLanes(sim, sim.timeLimitF, ledger);
+    expect(lanes[0]?.kind).toBe('damage_summary');
+    expect(lanes[0]?.pins).toHaveLength(4);
+    expect(lanes[0]?.pins[0]?.tooltip).toContain('02:23.87');
+
+    // 近接する 72F / 76F / 77F のコマンドピンで 2 段自動オフセットまたはコンパクト縮退が働き重ならないこと
+    const reqLane = lanes.find((l) => l.unitId === 'requiem');
+    expect(reqLane).toBeDefined();
+    const placed = layoutTimelinePins(reqLane?.pins ?? [], 5.0, 'ally');
+    const cmdPins = placed.filter((p) => p.pin.kind === 'command' || p.pin.kind === 'cancel');
+    expect(cmdPins.length).toBeGreaterThanOrEqual(3);
+    // 72F と 76F は距離 20px (< ラベル幅) のため、同じ段でラベル重なりを起こさないこと
+    const p72 = cmdPins.find((p) => p.pin.abs_f === 72);
+    const p76 = cmdPins.find((p) => p.pin.abs_f === 76);
+    expect(p72?.showLabel).toBe(true);
+    expect(p76?.tier).not.toBe(p72?.tier);
+  });
+
   it('syncs APP_VERSION automatically from package.json', () => {
-    expect(APP_VERSION).toBe('0.3.0');
+    expect(APP_VERSION).toBe('0.4.0');
   });
 });

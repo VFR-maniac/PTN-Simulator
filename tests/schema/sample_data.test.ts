@@ -73,7 +73,7 @@ describe('Sample YAML dataset validation', () => {
     const stage = data.stages.black_abyss_yakuzo;
     expect(stage).toBeDefined();
     expect(stage.grid.cols).toBe(8);
-    expect(stage.grid.rows).toBe(4);
+    expect(stage.grid.rows).toBe(5);
     expect(stage.time_limit_f).toBe(2250);
     const boss = stage.enemies.find((e) => e.instance_id === 'boss_yakuzo');
     expect(boss?.size).toBe('2x2');

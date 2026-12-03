@@ -227,4 +227,75 @@ enemies:
       )
     ).toBe(true);
   });
+
+  it('rejects duplicate wave id/order, undefined enemy wave_id, and undefined enemy_defeats / wave_clears keys', () => {
+    const dataset = cloneValidDataset();
+    const stage = dataset.stages.black_abyss_waves_sample;
+    const chart = dataset.charts.waves_sample;
+    expect(stage).toBeDefined();
+    expect(chart).toBeDefined();
+
+    // 正常系: バンドル済み 3-Wave サンプルはエラーゼロで通過すること
+    expect(validateDatasetIntegrity(dataset)).toEqual([]);
+
+    // 異常系1: stage.waves 内の id 重複および order 重複
+    stage.waves!.push({
+      id: 'wave_1',
+      name: { ja: '重複Wave', en: 'Duplicate Wave' },
+      order: 2,
+      timeout_f: null,
+    });
+    // 異常系2: stage.enemies[*].wave_id に存在しない Wave ID を指定
+    stage.enemies[0]!.wave_id = 'nonexistent_wave';
+    // 異常系3: chart.enemy_defeats に存在しない敵 ID を指定
+    chart.enemy_defeats = {
+      ...(chart.enemy_defeats ?? {}),
+      ghost_enemy: 50,
+    };
+    // 異常系4: chart.wave_clears に存在しない Wave ID を指定
+    chart.wave_clears = {
+      ghost_wave: 60,
+    };
+
+    const issuesEn = validateDatasetIntegrity(dataset);
+    expect(
+      issuesEn.some((i) => i.code === 'DUPLICATE_ID' && i.path.includes('waves[') && i.path.endsWith('.id'))
+    ).toBe(true);
+    expect(
+      issuesEn.some((i) => i.code === 'DUPLICATE_ID' && i.path.includes('waves[') && i.path.endsWith('.order'))
+    ).toBe(true);
+    expect(
+      issuesEn.some(
+        (i) =>
+          i.code === 'MISSING_REFERENCE' &&
+          i.path === 'enemies[0].wave_id' &&
+          i.message.includes('nonexistent_wave')
+      )
+    ).toBe(true);
+    expect(
+      issuesEn.some(
+        (i) =>
+          i.code === 'MISSING_REFERENCE' &&
+          i.path === 'enemy_defeats.ghost_enemy' &&
+          i.message.includes('ghost_enemy')
+      )
+    ).toBe(true);
+    expect(
+      issuesEn.some(
+        (i) =>
+          i.code === 'MISSING_REFERENCE' &&
+          i.path === 'wave_clears.ghost_wave' &&
+          i.message.includes('ghost_wave')
+      )
+    ).toBe(true);
+
+    // 日本語ロケール指定でも正しくローカライズされること
+    const issuesJa = validateDatasetIntegrity(dataset, {}, 'ja');
+    expect(issuesJa.some((i) => i.path === 'enemy_defeats.ghost_enemy' && i.message.includes('存在しない敵'))).toBe(
+      true
+    );
+    expect(issuesJa.some((i) => i.path === 'wave_clears.ghost_wave' && i.message.includes('存在しない Wave'))).toBe(
+      true
+    );
+  });
 });

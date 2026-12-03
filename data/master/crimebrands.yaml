@@ -1,0 +1,63 @@
+crimebrands:
+  - id: advent
+    name: 降臨
+    rarity: S
+    set_size: 3
+    slots: [1, 2, 3]
+    triggers: [always]
+    modifiers:
+      - id: cb_advent_boss_dmg
+        label: 降臨（HP評価S以上の敵へ与ダメUP）
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: 0.24
+        condition: "target.stat_grades.hp == 'S' || target.stat_grades.hp == 'S+'"
+    notes: "敵の図鑑評価ランク（stat_grades.hp）を参照する汎用刻印の検証用サンプル。"
+
+  - id: mob_syndicate
+    name: 烏合の衆
+    rarity: S
+    set_size: 3
+    slots: [1, 2, 3]
+    triggers: [battle_init]
+    modifiers:
+      - id: cb_mob_syndicate_atk
+        label: 烏合の衆（シンジケート出身人数依存ATK%）
+        source_type: crimebrand
+        scope: self
+        bucket: atk_pct
+        formula: "min(0.30, 0.05 * count(team, u => u.profile.birthplace == 'syndicate'))"
+    notes: "編成メンバーの図鑑プロフィール（profile.birthplace）を参照する検証用サンプル。"
+
+  - id: belltower
+    name: 奏鳴鐘塔
+    rarity: S
+    set_size: 3
+    slots: [1, 2, 3]
+    triggers: [on_enter]
+    modifiers:
+      - id: cb_belltower_opening
+        label: 奏鳴鐘塔（登場後30秒間 与ダメUP）
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: 0.40
+        duration_f: 450
+    notes: "登場トリガー（on_enter）および 30秒=450F 持続タイマーの検証用サンプル。"
+
+  - id: embrace_of_the_dead
+    name: 亡者の抱擁
+    rarity: S
+    set_size: 3
+    slots: [1, 2, 3]
+    triggers: [always]
+    modifiers:
+      - id: cb_embrace_broken_dmg
+        label: 亡者の抱擁（コアブレイク中の敵へ与ダメUP）
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: 0.40
+        condition: "target.core_state == 'broken'"
+    notes: "コアブレイク状態条件（target.core_state == 'broken'）の検証用サンプル。"

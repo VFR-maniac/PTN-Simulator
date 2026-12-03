@@ -88,3 +88,30 @@ actions:
     energy_cost: 0
     events: []
     notes: "必殺4硬直をキャンセルして不発を防ぐ操作。パッシブ1の直前必殺履歴は書き換えない。"
+
+  - id: req_ecb
+    name: 専属必殺（絶響）
+    category: ecb
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 0
+    reset_on_enter: false
+    uses_per_battle: 1
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: self
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            modifier:
+              id: req_ecb_atk_up
+              label: 絶響（ATK強化）
+              source_type: ecb
+              scope: self
+              bucket: atk_pct
+              value: 0.30
+              duration_f: 225
+    notes: "戦闘中1回限定の専属発動。蘇生時も使用回数はリセットされない（reset_on_enter: false）。"

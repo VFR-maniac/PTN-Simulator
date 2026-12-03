@@ -8,6 +8,11 @@ profile:
   height_cm: null
   gender: female
 
+ecb:
+  name: 万衆焦点
+  uses_per_battle: 1
+  action_id: fal_ecb
+
 passives:
   - id: fal_p1_sanctuary
     label: 1枷【幸福聖域】凍結層被ダメUP

@@ -1,0 +1,59 @@
+potestas:
+  - id: empower
+    name: 賦与
+    max_charges: 3
+    cooldown_f: 0
+    energy_cost: 1
+    action:
+      id: empower
+      name: 賦与
+      category: ult
+      input_lock_f: 0
+      cancel_guard_f: 0
+      cancel_mode: full_offhand
+      events:
+        - seq: 1
+          timing: { mode: fixed, offset_f: 0 }
+          area: target_unit
+          confidence: cn_verified
+          effects:
+            - type: energy
+              pri: 50
+              kind: instant_gain
+              target: target_ally
+              amount: 15
+              scales_with_regen: false
+    notes: "対象味方のエネルギーを即時回復する局長権能。"
+
+  - id: last_stand
+    name: 背水
+    max_charges: 3
+    cooldown_f: 0
+    energy_cost: 1
+    action:
+      id: last_stand
+      name: 背水
+      category: ult
+      input_lock_f: 0
+      cancel_guard_f: 0
+      cancel_mode: full_offhand
+      events:
+        - seq: 1
+          timing: { mode: fixed, offset_f: 0 }
+          area: global
+          confidence: cn_verified
+          effects:
+            - type: buff
+              pri: 40
+              modifier:
+                id: chief_last_stand_dmg
+                label: 局長権能【背水】（味方全体与ダメUP）
+                source_type: chief
+                scope: team
+                bucket: dmg_up
+                value: 0.30
+                duration_f: 9999
+                stack:
+                  max: 3
+                  refresh_on_add: true
+    notes: "味方全体へ重複可能な与ダメUPを付与する局長権能。"

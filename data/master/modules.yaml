@@ -1,0 +1,13 @@
+modules:
+  - id: abyss_magic_surge
+    name: 黒淵・魔法与ダメ強化
+    category: stage_buff
+    modifiers:
+      - id: mod_abyss_magic_dmg
+        label: ステージ選択バフ（魔法与ダメ+20%）
+        source_type: module
+        scope: team
+        bucket: dmg_up
+        value: 0.20
+        condition: "'magic' in event.damage_tags"
+    notes: "ステージ選択バフ／モジュール用の最小検証サンプル。"

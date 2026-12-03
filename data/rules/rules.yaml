@@ -1,13 +1,20 @@
 fps: 15
 buckets:
-  - { id: skill_scale, label: スキル係数補正, combine: mul }
-  - { id: atk_pct, label: ATK%, combine: sum }
-  - { id: dmg_up, label: 与ダメUP, combine: sum }
-  - { id: elemental_dmg_up, label: 属性与ダメUP, combine: sum }
-  - { id: elemental_vuln, label: 属性被ダメUP, combine: sum }
-  - { id: dmg_taken_up, label: 被ダメUP, combine: sum }
-  - { id: independent_mul, label: 独立乗区, combine: mul }
-  - { id: core_break_mul, label: コアブレイク補正, combine: mul }
+  - { id: skill_scale, label: { ja: スキル係数補正, en: Skill Multiplier }, combine: mul }
+  - { id: atk_pct, label: { ja: ATK%, en: ATK% }, combine: sum }
+  - { id: dmg_up, label: { ja: 与ダメUP, en: DMG Up }, combine: sum }
+  - { id: elemental_dmg_up, label: { ja: 属性与ダメUP, en: Elem DMG Up }, combine: sum }
+  - { id: elemental_vuln, label: { ja: 属性被ダメUP, en: Elem Vuln }, combine: sum }
+  - { id: dmg_taken_up, label: { ja: 被ダメUP, en: DMG Taken Up }, combine: sum }
+  - { id: independent_mul, label: { ja: 独立乗区, en: Independent Mul }, combine: mul }
+  - { id: core_break_mul, label: { ja: コアブレイク補正, en: Core Break Mul }, combine: mul }
+
+mark_labels:
+  freeze_mark: { ja: 凍結, en: Freeze }
+  burn_mark: { ja: 燃焼, en: Burn }
+  fear_mark: { ja: 恐怖, en: Fear }
+  bleed_mark: { ja: 流血, en: Bleed }
+  electro_mark: { ja: 感電, en: Electro }
 
 tag_implications:
   - { tag: burn, implies: [magic], default_defense_kind: magic }

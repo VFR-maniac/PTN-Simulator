@@ -1,13 +1,17 @@
 modules:
   - id: abyss_magic_surge
-    name: 黒淵・魔法与ダメ強化
+    name: { ja: 黒淵・魔法与ダメ強化, en: Black Abyss Magic Surge }
     category: stage_buff
     modifiers:
       - id: mod_abyss_magic_dmg
-        label: ステージ選択バフ（魔法与ダメ+20%）
+        label:
+          ja: ステージ選択バフ（魔法与ダメ+20%）
+          en: Stage Buff (Magic DMG +20%)
         source_type: module
         scope: team
         bucket: dmg_up
         value: 0.20
         condition: "'magic' in event.damage_tags"
-    notes: "ステージ選択バフ／モジュール用の最小検証サンプル。"
+    notes:
+      ja: "ステージ選択バフ／モジュール用の最小検証サンプル。"
+      en: "Minimal sample for a stage buff module."

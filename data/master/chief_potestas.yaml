@@ -1,12 +1,12 @@
 potestas:
   - id: empower
-    name: 賦与
+    name: { ja: 賦与, en: Empower }
     max_charges: 3
     cooldown_f: 0
     energy_cost: 1
     action:
       id: empower
-      name: 賦与
+      name: { ja: 賦与, en: Empower }
       category: ult
       input_lock_f: 0
       cancel_guard_f: 0
@@ -23,16 +23,18 @@ potestas:
               target: target_ally
               amount: 15
               scales_with_regen: false
-    notes: "対象味方のエネルギーを即時回復する局長権能。"
+    notes:
+      ja: "対象味方のエネルギーを即時回復する局長権能。"
+      en: "Chief Potestas that immediately restores energy to a target ally."
 
   - id: last_stand
-    name: 背水
+    name: { ja: 背水, en: Last Stand }
     max_charges: 3
     cooldown_f: 0
     energy_cost: 1
     action:
       id: last_stand
-      name: 背水
+      name: { ja: 背水, en: Last Stand }
       category: ult
       input_lock_f: 0
       cancel_guard_f: 0
@@ -47,7 +49,9 @@ potestas:
               pri: 40
               modifier:
                 id: chief_last_stand_dmg
-                label: 局長権能【背水】（味方全体与ダメUP）
+                label:
+                  ja: 局長権能【背水】（味方全体与ダメUP）
+                  en: "Chief Potestas [Last Stand] (Team DMG Up)"
                 source_type: chief
                 scope: team
                 bucket: dmg_up
@@ -56,4 +60,6 @@ potestas:
                 stack:
                   max: 3
                   refresh_on_add: true
-    notes: "味方全体へ重複可能な与ダメUPを付与する局長権能。"
+    notes:
+      ja: "味方全体へ重複可能な与ダメUPを付与する局長権能。"
+      en: "Chief Potestas that grants stackable team-wide DMG Up."

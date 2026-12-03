@@ -1,5 +1,5 @@
 id: requiem
-name: レクイエム
+name: { ja: レクイエム, en: Requiem }
 code: { raw: "MBCC-S-REQ", prefix: "MBCC", number: "REQ" }
 rarity: S
 tendency: arcane
@@ -11,7 +11,7 @@ profile:
   trait: null
 
 ecb:
-  name: 絶響
+  name: { ja: 絶響, en: Final Resonance }
   uses_per_battle: 1
   action_id: req_ecb
   effects_by_level:
@@ -21,19 +21,25 @@ ecb:
 
 passives:
   - id: req_p1_variation
-    label: パッシブ1（直前と別必殺）
+    label:
+      ja: パッシブ1（直前と別必殺）
+      en: Passive 1 (Different Prev Ult)
     scope: self
     bucket: independent_mul
     value: 0.15
     condition: "caster.last_ult_id != null && caster.last_ult_id != action.id"
   - id: req_p2_resonance_burn
-    label: パッシブ2（交錯共鳴・燃焼側）
+    label:
+      ja: パッシブ2（交錯共鳴・燃焼側）
+      en: Passive 2 (Cross Resonance - Burn)
     scope: self
     bucket: independent_mul
     value: 0.15
     condition: "'burn' in event.damage_tags && 'freeze_mark' in target.marks"
   - id: req_s2_elem_vuln
-    label: 2枷（被凍結/被燃焼+24%）
+    label:
+      ja: 2枷（被凍結/被燃焼+24%）
+      en: S2 (Freeze/Burn Vuln +24%)
     scope: all_enemies
     bucket: elemental_vuln
     value: 0.24
@@ -41,7 +47,7 @@ passives:
 
 actions:
   - id: req_ult1
-    name: 必殺1（凍結）
+    name: { ja: 必殺1（凍結）, en: Ult 1 (Freeze) }
     category: ult
     input_lock_f: 3
     cancel_guard_f: 3
@@ -57,14 +63,16 @@ actions:
           - { type: mark, pri: 40, tag: freeze_mark, duration_f: 9999 }
 
   - id: req_ult4
-    name: 必殺4（憤怒の炎）
+    name: { ja: 必殺4（憤怒の炎）, en: Ult 4 (Wrath Flame) }
     category: ult
     input_lock_f: 3
     cancel_guard_f: 24
     cancel_mode: movement_switch_cancel
     snapshot_mode: on_cast_tile
     energy_cost: 24
-    notes: "2枷は発動瞬間に敵占有マスをロックし1.60秒(24F)後に着弾。連打時は楽章空切替でキャンセル必須。"
+    notes:
+      ja: "2枷は発動瞬間に敵占有マスをロックし1.60秒(24F)後に着弾。連打時は楽章空切替でキャンセル必須。"
+      en: "S2 locks occupied enemy tiles on cast and hits 1.60s (24F) later. Cancel via Movement Switch before recasting."
     events:
       - seq: 1
         timing: { mode: fixed, offset_f: 24 }
@@ -80,17 +88,19 @@ actions:
           - { type: mark, pri: 40, tag: burn_mark, duration_f: 90, max_stacks: 3 }
 
   - id: req_switch
-    name: 楽章空切替
+    name: { ja: 楽章空切替, en: Movement Switch }
     category: switch
     input_lock_f: 0
     cancel_guard_f: 0
     cancel_mode: full_offhand
     energy_cost: 0
     events: []
-    notes: "必殺4硬直をキャンセルして不発を防ぐ操作。パッシブ1の直前必殺履歴は書き換えない。"
+    notes:
+      ja: "必殺4硬直をキャンセルして不発を防ぐ操作。パッシブ1の直前必殺履歴は書き換えない。"
+      en: "Cancels Ult 4 recovery to prevent fizzle without overwriting Passive 1's last-ult history."
 
   - id: req_ecb
-    name: 専属必殺（絶響）
+    name: { ja: 専属必殺（絶響）, en: ECB (Final Resonance) }
     category: ecb
     input_lock_f: 3
     cancel_guard_f: 3
@@ -108,10 +118,12 @@ actions:
             pri: 40
             modifier:
               id: req_ecb_atk_up
-              label: 絶響（ATK強化）
+              label: { ja: 絶響（ATK強化）, en: Final Resonance (ATK Up) }
               source_type: ecb
               scope: self
               bucket: atk_pct
               value: 0.30
               duration_f: 225
-    notes: "戦闘中1回限定の専属発動。蘇生時も使用回数はリセットされない（reset_on_enter: false）。"
+    notes:
+      ja: "戦闘中1回限定の専属発動。蘇生時も使用回数はリセットされない（reset_on_enter: false）。"
+      en: "Once-per-battle ECB activation. Uses do not reset on revive (reset_on_enter: false)."

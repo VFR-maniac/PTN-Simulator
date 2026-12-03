@@ -1,5 +1,5 @@
 id: falulu
-name: ファルル
+name: { ja: ファルル, en: Falulu }
 code: { raw: "MBCC-S-FAL", prefix: "MBCC", number: "FAL" }
 rarity: S
 tendency: umbra
@@ -9,20 +9,24 @@ profile:
   gender: female
 
 ecb:
-  name: 万衆焦点
+  name: { ja: 万衆焦点, en: Center Spotlight }
   uses_per_battle: 1
   action_id: fal_ecb
 
 passives:
   - id: fal_p1_sanctuary
-    label: 1枷【幸福聖域】凍結層被ダメUP
+    label:
+      ja: 1枷【幸福聖域】凍結層被ダメUP
+      en: "S1 [Sanctuary] Freeze DMG Taken Up"
     scope: all_enemies
     bucket: dmg_taken_up
     value: 0.25
     condition: "'freeze_mark' in target.marks"
     requires: { min_shackle: 1 }
   - id: fal_p2_freeze_vuln
-    label: パッシブ2（被凍結+25%）
+    label:
+      ja: パッシブ2（被凍結+25%）
+      en: Passive 2 (Freeze Vuln +25%)
     scope: all_enemies
     bucket: elemental_vuln
     value: 0.25
@@ -30,7 +34,7 @@ passives:
 
 actions:
   - id: fal_ult
-    name: 必殺（地雷設置）
+    name: { ja: 必殺（地雷設置）, en: Ult (Place Mine) }
     category: ult
     input_lock_f: 3
     cancel_guard_f: 3
@@ -42,24 +46,37 @@ actions:
         area: row_col
         confidence: cn_verified
         effects:
-          - { type: field, pri: 40, field_id: fal_mine, label: 幸福聖域, area: row_col, duration_f: 225, max_instances: 6 }
+          - type: field
+            pri: 40
+            field_id: fal_mine
+            label: { ja: 幸福聖域, en: Bliss Sanctuary }
+            area: row_col
+            duration_f: 225
+            max_instances: 6
 
   - id: fal_ecb
-    name: 専属必殺（万衆焦点）
+    name: { ja: 専属必殺（万衆焦点）, en: ECB (Center Spotlight) }
     category: ecb
     input_lock_f: 3
     cancel_guard_f: 3
     cancel_mode: after_lock
     reset_on_enter: false
     uses_per_battle: 1
-    notes: "3F前揺終了、5F初爆（専属バフ非適用）、7F以降2F刻みで連鎖（専属バフ適用）。ダメ&破核→同F直後に凍結マーク。"
+    notes:
+      ja: "3F前揺終了、5F初爆（専属バフ非適用）、7F以降2F刻みで連鎖（専属バフ適用）。ダメ&破核→同F直後に凍結マーク。"
+      en: "3F cast lock; 5F 1st blast (no ECB buff); chains every 2F from 7F onward (ECB buffed). DMG & Core -> Freeze Mark on same frame."
     events:
       - seq: 1
         timing: { mode: fixed, offset_f: 5 }
         area: tile
         confidence: cn_verified
         effects:
-          - { type: dmg, pri: 20, mult: 12.0, defense_kind: magic, damage_tags: [skill, freeze], note: 専属バフ非適用 }
+          - type: dmg
+            pri: 20
+            mult: 12.0
+            defense_kind: magic
+            damage_tags: [skill, freeze]
+            note: { ja: 専属バフ非適用, en: ECB buff not applied }
           - { type: core, pri: 30, value: 2 }
           - { type: mark, pri: 40, tag: freeze_mark, duration_f: 9999, max_stacks: 5 }
       - seq: 2

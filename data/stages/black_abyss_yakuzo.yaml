@@ -1,5 +1,7 @@
 id: black_abyss_yakuzo
-name: 封印崩しの厄像・黒淵
+name:
+  ja: 封印崩しの厄像・黒淵
+  en: Seal-Breaker Idol (Black Abyss)
 grid:
   cols: 8
   rows: 5
@@ -9,7 +11,9 @@ time_limit_f: 2250 # 02:30.00 (150.00s)
 chief_enabled: true
 enemies:
   - instance_id: boss_yakuzo
-    name: 封印崩しの厄像
+    name:
+      ja: 封印崩しの厄像
+      en: Seal-Breaker Idol
     classification: boss
     size: "2x2"
     stat_grades: { hp: S, atk: S, def: B, mdf: A }
@@ -20,11 +24,18 @@ enemies:
       initial_state: hidden
       break_duration_f: 150
       expose_events:
-        - { clock: stage_f, at_f: 90, count: 4, note: 仮・00:06.00(残02:24.00)コア露出 }
+        - clock: stage_f
+          at_f: 90
+          count: 4
+          note:
+            ja: 仮・00:06.00(残02:24.00)コア露出
+            en: "Provisional: 00:06.00 (Rem 02:24.00) core expose"
     path:
       - { f: 0, pos: { x: 6, y: 1 } }
   - instance_id: mob_1
-    name: 雑魚A
+    name:
+      ja: 雑魚A
+      en: Mob A
     classification: normal
     size: "1x1"
     spawn: { pos: { x: 7, y: 2 }, appear_f: 45, targetable_f: 52 }

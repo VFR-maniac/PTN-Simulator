@@ -1,63 +1,79 @@
 crimebrands:
   - id: advent
-    name: 降臨
+    name: { ja: 降臨, en: Advent }
     rarity: S
     set_size: 3
     slots: [1, 2, 3]
     triggers: [always]
     modifiers:
       - id: cb_advent_boss_dmg
-        label: 降臨（HP評価S以上の敵へ与ダメUP）
+        label:
+          ja: 降臨（HP評価S以上の敵へ与ダメUP）
+          en: Advent (DMG Up vs HP Grade S+)
         source_type: crimebrand
         scope: self
         bucket: dmg_up
         value: 0.24
         condition: "target.stat_grades.hp == 'S' || target.stat_grades.hp == 'S+'"
-    notes: "敵の図鑑評価ランク（stat_grades.hp）を参照する汎用刻印の検証用サンプル。"
+    notes:
+      ja: "敵の図鑑評価ランク（stat_grades.hp）を参照する汎用刻印の検証用サンプル。"
+      en: "Sample crimebrand referencing enemy stat_grades.hp."
 
   - id: mob_syndicate
-    name: 烏合の衆
+    name: { ja: 烏合の衆, en: Syndicate Mob }
     rarity: S
     set_size: 3
     slots: [1, 2, 3]
     triggers: [battle_init]
     modifiers:
       - id: cb_mob_syndicate_atk
-        label: 烏合の衆（シンジケート出身人数依存ATK%）
+        label:
+          ja: 烏合の衆（シンジケート出身人数依存ATK%）
+          en: Syndicate Mob (ATK% by Syndicate Allies)
         source_type: crimebrand
         scope: self
         bucket: atk_pct
         formula: "min(0.30, 0.05 * count(team, u => u.profile.birthplace == 'syndicate'))"
-    notes: "編成メンバーの図鑑プロフィール（profile.birthplace）を参照する検証用サンプル。"
+    notes:
+      ja: "編成メンバーの図鑑プロフィール（profile.birthplace）を参照する検証用サンプル。"
+      en: "Sample crimebrand referencing roster profile.birthplace."
 
   - id: belltower
-    name: 奏鳴鐘塔
+    name: { ja: 奏鳴鐘塔, en: Chiming Belltower }
     rarity: S
     set_size: 3
     slots: [1, 2, 3]
     triggers: [on_enter]
     modifiers:
       - id: cb_belltower_opening
-        label: 奏鳴鐘塔（登場後30秒間 与ダメUP）
+        label:
+          ja: 奏鳴鐘塔（登場後30秒間 与ダメUP）
+          en: Chiming Belltower (DMG Up for 30s on Enter)
         source_type: crimebrand
         scope: self
         bucket: dmg_up
         value: 0.40
         duration_f: 450
-    notes: "登場トリガー（on_enter）および 30秒=450F 持続タイマーの検証用サンプル。"
+    notes:
+      ja: "登場トリガー（on_enter）および 30秒=450F 持続タイマーの検証用サンプル。"
+      en: "Sample crimebrand for on_enter trigger and 30s (450F) duration."
 
   - id: embrace_of_the_dead
-    name: 亡者の抱擁
+    name: { ja: 亡者の抱擁, en: Embrace of the Dead }
     rarity: S
     set_size: 3
     slots: [1, 2, 3]
     triggers: [always]
     modifiers:
       - id: cb_embrace_broken_dmg
-        label: 亡者の抱擁（コアブレイク中の敵へ与ダメUP）
+        label:
+          ja: 亡者の抱擁（コアブレイク中の敵へ与ダメUP）
+          en: Embrace of the Dead (DMG Up vs Broken)
         source_type: crimebrand
         scope: self
         bucket: dmg_up
         value: 0.40
         condition: "target.core_state == 'broken'"
-    notes: "コアブレイク状態条件（target.core_state == 'broken'）の検証用サンプル。"
+    notes:
+      ja: "コアブレイク状態条件（target.core_state == 'broken'）の検証用サンプル。"
+      en: "Sample crimebrand referencing target.core_state == 'broken'."

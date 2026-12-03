@@ -2382,3 +2382,330 @@ input {
 .tl-pin.kind-enemy_defeat.is-compact {
   padding: 0.12rem 0.3rem;
 }
+
+/* ============================================================================
+ * GUI タイムライン編集モード・1F ドラッグ・座標指定・コマンドエディタ
+ * ============================================================================ */
+
+.btn-edit-mode {
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+.btn-edit-mode.is-active {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.32), rgba(217, 119, 6, 0.24));
+  border-color: #fbbf24;
+  color: #fef3c7;
+  font-weight: 700;
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.45), 0 0 10px rgba(245, 158, 11, 0.24);
+}
+
+.edit-mode-dot {
+  width: 0.46rem;
+  height: 0.46rem;
+  border-radius: 50%;
+  background: #fbbf24;
+  box-shadow: 0 0 6px #fbbf24;
+}
+
+.badge-dirty {
+  background: rgba(245, 158, 11, 0.24);
+  border: 1px solid rgba(251, 191, 36, 0.72);
+  color: #fde68a;
+  font-weight: 700;
+}
+
+.header-edit-row {
+  padding-top: 0.35rem;
+  border-top: 1px dashed rgba(251, 191, 36, 0.32);
+}
+
+.tab-btn.is-edit-tab-active:not(.active) {
+  color: #fde68a;
+}
+
+/* 盤面座標指定モードバナー */
+.board-pick-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  padding: 0.42rem 0.75rem;
+  background: rgba(245, 158, 11, 0.16);
+  border-bottom: 1px solid rgba(251, 191, 36, 0.65);
+  color: #fef3c7;
+  font-size: 0.94rem;
+  flex-wrap: wrap;
+}
+
+.board-stage.is-picking-tile {
+  box-shadow: inset 0 0 0 2px rgba(251, 191, 36, 0.7);
+}
+
+/* タイムライン編集モード＆ドラッグプレビュー */
+.timeline-pane.is-edit-mode .timeline-toolbar {
+  border-bottom-color: rgba(251, 191, 36, 0.52);
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.12), var(--bg-panel-alt) 45%);
+}
+
+.timeline-pane.is-dragging-pin,
+.timeline-pane.is-dragging-pin * {
+  cursor: ew-resize !important;
+  user-select: none;
+}
+
+.tl-pin.is-draggable {
+  cursor: grab;
+  touch-action: none;
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.55);
+}
+
+.tl-pin.is-draggable:hover {
+  cursor: ew-resize;
+  box-shadow: 0 0 0 1.5px #fbbf24, 0 0 8px rgba(251, 191, 36, 0.4);
+}
+
+.tl-pin.is-edit-selected {
+  box-shadow: 0 0 0 2px #fde047, 0 0 12px rgba(250, 204, 21, 0.55);
+  z-index: 16;
+}
+
+.tl-pin.is-dragging {
+  cursor: ew-resize;
+  box-shadow: 0 0 0 2px #38bdf8, 0 0 14px rgba(56, 189, 248, 0.65);
+  z-index: 24;
+}
+
+.tl-drag-preview-pill {
+  position: absolute;
+  top: calc(2px * var(--ui-scale));
+  transform: translateX(-50%);
+  z-index: 30;
+  pointer-events: none;
+  padding: 0.18rem 0.58rem;
+  border-radius: 999px;
+  background: rgba(11, 14, 21, 0.96);
+  border: 1.5px solid #fbbf24;
+  color: #fef3c7;
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+}
+
+/* 右ペイン [編集] タブ (CommandEditorPane) */
+.editor-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 0.72rem;
+}
+
+.editor-mode-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.52rem 0.72rem;
+  border-radius: 6px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  color: #bae6fd;
+  font-size: 0.92rem;
+  flex-wrap: wrap;
+}
+
+.editor-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  padding: 0.68rem 0.78rem;
+}
+
+.editor-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.52rem;
+  flex-wrap: wrap;
+}
+
+.editor-add-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) auto;
+  gap: 0.45rem;
+  align-items: end;
+}
+
+.editor-add-btn {
+  min-height: 2.15rem;
+}
+
+.editor-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.58rem;
+}
+
+.editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  min-width: 0;
+}
+
+.editor-label {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.editor-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.editor-select {
+  width: 100%;
+  max-width: none;
+}
+
+.ui-input {
+  width: 100%;
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  padding: 0.3rem 0.55rem;
+  min-height: 2.15rem;
+  font-size: 0.98rem;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-input:focus {
+  outline: 1px solid var(--accent-cyan);
+  border-color: var(--accent-cyan);
+}
+
+.editor-row-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6.4rem;
+  gap: 0.5rem;
+  align-items: end;
+}
+
+.editor-row-2col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.editor-stepper {
+  display: flex;
+  align-items: center;
+  gap: 0.26rem;
+  flex-wrap: nowrap;
+}
+
+.editor-num-input {
+  width: 5.2rem;
+  min-width: 4.2rem;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
+.editor-subf-field .editor-num-input {
+  width: 100%;
+}
+
+.editor-pos-row {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  flex-wrap: wrap;
+}
+
+.editor-inline-num {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.26rem;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.editor-coord-input {
+  width: 4.1rem;
+  text-align: center;
+  font-family: var(--font-mono);
+}
+
+.editor-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.42rem;
+  padding-top: 0.42rem;
+  border-top: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.editor-defeat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.editor-defeat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.58rem;
+  border-radius: 5px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.editor-defeat-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+  min-width: 0;
+}
+
+.editor-defeat-name {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.95rem;
+}
+
+.editor-defeat-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.26rem;
+  flex-wrap: wrap;
+}
+
+.editor-defeat-input {
+  width: 4.8rem;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
+@media (max-width: 1180px) {
+  .editor-add-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .editor-row-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

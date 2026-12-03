@@ -22,7 +22,9 @@ export type ShortcutAction =
   | 'speed_up'
   | 'set_resolution_1'
   | 'set_resolution_2'
-  | 'set_resolution_3';
+  | 'set_resolution_3'
+  | 'undo_edit'
+  | 'redo_edit';
 
 export interface ShortcutTargetLike {
   tagName?: string;
@@ -64,10 +66,7 @@ export function isEditableTarget(target: ShortcutTargetLike | null | undefined):
 }
 
 export function resolveShortcutAction(event: ShortcutKeyEventLike): ShortcutMatch | null {
-  // ブラウザ標準ショートカット（Ctrl+C, Ctrl+R 等）および編集フィールド入力中はすべて無効化
-  if (event.ctrlKey || event.metaKey || event.altKey) {
-    return null;
-  }
+  // 編集フィールド入力中はブラウザ標準のテキスト入力・Undo/Redo を妨害しないため全ショートカットを無効化
   if (isEditableTarget(event.target)) {
     return null;
   }
@@ -75,6 +74,25 @@ export function resolveShortcutAction(event: ShortcutKeyEventLike): ShortcutMatc
   const key = event.key;
   const lower = key.length === 1 ? key.toLowerCase() : key;
   const shift = Boolean(event.shiftKey);
+  const hasCmdOrCtrl = Boolean(event.ctrlKey || event.metaKey);
+
+  // Ctrl/Cmd 修飾キー付きはチャート編集 Undo / Redo のみ受け付け、他のブラウザ標準ショートカットは透過する
+  if (hasCmdOrCtrl) {
+    if (event.altKey) {
+      return null;
+    }
+    if (lower === 'z') {
+      return { action: shift ? 'redo_edit' : 'undo_edit', preventDefault: true };
+    }
+    if (lower === 'y' && !shift) {
+      return { action: 'redo_edit', preventDefault: true };
+    }
+    return null;
+  }
+
+  if (event.altKey) {
+    return null;
+  }
 
   if (key === ' ' || key === 'Spacebar' || event.code === 'Space') {
     return { action: 'toggle_play', preventDefault: true };
@@ -167,6 +185,7 @@ const SHORTCUT_HELP_DEFS: ReadonlyArray<{ keys: string; descKey: MessageKey }> =
   { keys: 'T', descKey: 'shortcut.timeMode' },
   { keys: 'Z / X / [ / ]', descKey: 'shortcut.speed' },
   { keys: '1 / 2 / 3', descKey: 'shortcut.resolution' },
+  { keys: 'Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z', descKey: 'shortcut.undoRedo' },
 ];
 
 export function getShortcutHelpItems(

@@ -10,7 +10,9 @@ import {
   type SimulationTimeline,
 } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
-import type { DamageBreakdown } from '../schema/index.ts';
+import type { ChartFile, DamageBreakdown } from '../schema/index.ts';
+import type { AddCommandInput, CommandUpdatePatch } from './chart_editor.ts';
+import { CommandEditorPane } from './CommandEditorPane.tsx';
 import { FormulaInspector } from './FormulaInspector.tsx';
 import { formatShortTime } from './playback.ts';
 import { useTooltip } from './TooltipLayer.tsx';
@@ -75,6 +77,22 @@ export interface InspectorPaneProps {
   onHoverSource: (unitId: string | null) => void;
   hoveredCommandId: string | null;
   onHoverCommand: (commandId: string | null) => void;
+  // CommandEditorPane 用
+  draftChart: ChartFile;
+  maxFrame: number;
+  isEditMode: boolean;
+  isDirty: boolean;
+  onEnableEditMode: () => void;
+  selectedCommandId: string | null;
+  onSelectCommand: (commandId: string | null) => void;
+  onAddCommand: (input: AddCommandInput) => void;
+  onUpdateCommand: (commandId: string, patch: CommandUpdatePatch) => void;
+  onDuplicateCommand: (commandId: string) => void;
+  onDeleteCommand: (commandId: string) => void;
+  onSetEnemyDefeat: (enemyId: string, absF: number | null) => void;
+  onSetWaveClear: (waveId: string, absF: number | null) => void;
+  isPickingTile: boolean;
+  onTogglePickTile: () => void;
 }
 
 export function InspectorPane({
@@ -114,6 +132,21 @@ export function InspectorPane({
   onHoverSource,
   hoveredCommandId,
   onHoverCommand,
+  draftChart,
+  maxFrame,
+  isEditMode,
+  isDirty,
+  onEnableEditMode,
+  selectedCommandId,
+  onSelectCommand,
+  onAddCommand,
+  onUpdateCommand,
+  onDuplicateCommand,
+  onDeleteCommand,
+  onSetEnemyDefeat,
+  onSetWaveClear,
+  isPickingTile,
+  onTogglePickTile,
 }: InspectorPaneProps) {
   const tooltip = useTooltip();
   const { locale, t, resolveText } = useLocale();
@@ -171,6 +204,22 @@ export function InspectorPane({
           {breakdown && (
             <span className="badge badge-info">×{breakdown.totalEffectiveMultiplier.toFixed(2)}</span>
           )}
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'edit'}
+          className={`tab-btn${activeTab === 'edit' ? ' active' : ''}${
+            isEditMode ? ' is-edit-tab-active' : ''
+          }`}
+          onClick={() => onSelectTab('edit')}
+        >
+          <span>{t('inspector.tabEdit')}</span>
+          <span className={`badge ${isDirty ? 'badge-dirty' : 'badge-muted'}`}>
+            {draftChart.commands.length}
+            {isDirty ? '●' : ''}
+          </span>
         </button>
       </div>
 
@@ -393,7 +442,10 @@ export function InspectorPane({
                             className={`flow-card${isCurrent ? ' is-current' : ''}${
                               isCausalLinked ? ' is-causal-linked' : ''
                             }`}
-                            onClick={() => onSeek(card.command.input_f, card.command.sub_f)}
+                            onClick={() => {
+                              onSeek(card.command.input_f, card.command.sub_f);
+                              onSelectCommand(card.command.id);
+                            }}
                             onKeyDown={(e) => {
                               if (
                                 e.target === e.currentTarget &&
@@ -401,6 +453,7 @@ export function InspectorPane({
                               ) {
                                 e.preventDefault();
                                 onSeek(card.command.input_f, card.command.sub_f);
+                                onSelectCommand(card.command.id);
                               }
                             }}
                             onMouseEnter={() => {
@@ -569,7 +622,12 @@ export function InspectorPane({
                         }${row.kind === 'enemy_defeat' ? ' is-enemy-defeat' : ''}${
                           row.isDamageHit ? ' is-dmg-hit' : ''
                         }${isCausalLinked ? ' is-causal-linked' : ''}`}
-                        onClick={() => onSeek(row.abs_f, row.sub_f)}
+                        onClick={() => {
+                          onSeek(row.abs_f, row.sub_f);
+                          if (row.commandId) {
+                            onSelectCommand(row.commandId);
+                          }
+                        }}
                         onKeyDown={(e) => {
                           if (
                             e.target === e.currentTarget &&
@@ -577,6 +635,9 @@ export function InspectorPane({
                           ) {
                             e.preventDefault();
                             onSeek(row.abs_f, row.sub_f);
+                            if (row.commandId) {
+                              onSelectCommand(row.commandId);
+                            }
                           }
                         }}
                         onMouseEnter={() => {
@@ -864,6 +925,33 @@ export function InspectorPane({
             hoveredSourceUnitId={hoveredSourceUnitId}
             onHoverSource={onHoverSource}
             hoveredCommandId={hoveredCommandId}
+            onHoverCommand={onHoverCommand}
+          />
+        )}
+
+        {/* [編集] タブ */}
+        {activeTab === 'edit' && (
+          <CommandEditorPane
+            sim={sim}
+            draftChart={draftChart}
+            absF={absF}
+            subF={subF}
+            maxFrame={maxFrame}
+            timeDisplayMode={timeDisplayMode}
+            isEditMode={isEditMode}
+            onEnableEditMode={onEnableEditMode}
+            selectedCommandId={selectedCommandId}
+            onSelectCommand={onSelectCommand}
+            onAddCommand={onAddCommand}
+            onUpdateCommand={onUpdateCommand}
+            onDuplicateCommand={onDuplicateCommand}
+            onDeleteCommand={onDeleteCommand}
+            onSetEnemyDefeat={onSetEnemyDefeat}
+            onSetWaveClear={onSetWaveClear}
+            onSeek={onSeek}
+            isPickingTile={isPickingTile}
+            onTogglePickTile={onTogglePickTile}
+            onHoverSource={onHoverSource}
             onHoverCommand={onHoverCommand}
           />
         )}

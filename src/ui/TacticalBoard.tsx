@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
+import { useState } from 'react';
 import {
   formatRemainingTime,
   getCurrentWaveAt,
@@ -11,7 +12,7 @@ import {
 } from '../engine/index.ts';
 import { resolveMarkLabel } from '../i18n/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
-import type { DamageBreakdown, GridSize } from '../schema/index.ts';
+import type { DamageBreakdown, GridPos, GridSize } from '../schema/index.ts';
 import { useTooltip } from './TooltipLayer.tsx';
 import type { BoardPopupInput, BoardRect, CommandCausalIndex, TooltipContent } from './types.ts';
 import {
@@ -49,6 +50,12 @@ export interface TacticalBoardProps {
   onClearSelection: () => void;
   onHoverSource: (unitId: string | null) => void;
   onHoverCommand: (commandId: string | null) => void;
+  // GUI 編集用: 盤面クリックによる座標 (x, y) ピックアップモード
+  isPickingTile?: boolean;
+  pickingTargetLabel?: string;
+  pickedPos?: GridPos | null;
+  onPickTile?: (pos: GridPos) => void;
+  onCancelPickTile?: () => void;
 }
 
 const CELL_SIZE = BOARD_CELL_SIZE;
@@ -94,9 +101,15 @@ export function TacticalBoard({
   onClearSelection,
   onHoverSource,
   onHoverCommand,
+  isPickingTile = false,
+  pickingTargetLabel,
+  pickedPos = null,
+  onPickTile,
+  onCancelPickTile,
 }: TacticalBoardProps) {
   const { locale, t, resolveText } = useLocale();
   const tooltip = useTooltip();
+  const [hoveredPickTile, setHoveredPickTile] = useState<GridPos | null>(null);
   const formatMarkShort = (tag: string): string =>
     resolveMarkLabel(tag, locale, sim.dataset.rules.mark_labels);
   const { cols, rows, blocked_tiles, spawn_tiles, chief_pos } = sim.stage.grid;
@@ -645,7 +658,24 @@ export function TacticalBoard({
         </div>
       </div>
 
-      <div className="board-stage">
+      {/* 盤面マス座標指定モード時の案内バナー */}
+      {isPickingTile && (
+        <div className="board-pick-banner" role="status" aria-live="polite">
+          <div className="header-group">
+            <span className="badge badge-warning">{t('board.pickBannerTitle')}</span>
+            <span>
+              {t('board.pickBannerDesc', { target: pickingTargetLabel ?? 'command' })}
+            </span>
+          </div>
+          {onCancelPickTile && (
+            <button type="button" className="btn btn-sm" onClick={onCancelPickTile}>
+              {t('board.pickCancelBtn')}
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className={`board-stage${isPickingTile ? ' is-picking-tile' : ''}`}>
         <svg
           className="board-svg"
           viewBox={`0 0 ${svgW} ${svgH}`}
@@ -1848,6 +1878,91 @@ export function TacticalBoard({
               </g>
             );
           })}
+
+          {/* 8. 座標ピックアップ待機オーバーレイ（敵・味方・力場の上からも 1 クリックで任意マス指定可能） */}
+          {isPickingTile && (
+            <g
+              className="board-tile-picker-layer"
+              onMouseLeave={() => setHoveredPickTile(null)}
+            >
+              {Array.from({ length: rows }).map((_, y) =>
+                Array.from({ length: cols }).map((__, x) => {
+                  const rx = PAD_X + x * CELL_SIZE;
+                  const ry = PAD_TOP + y * CELL_SIZE;
+                  const isHovered = hoveredPickTile?.x === x && hoveredPickTile?.y === y;
+                  const isCurrentPicked = pickedPos?.x === x && pickedPos?.y === y;
+                  return (
+                    <g
+                      key={`pick-${x}-${y}`}
+                      style={{ cursor: 'crosshair' }}
+                      onMouseEnter={() => setHoveredPickTile({ x, y })}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setHoveredPickTile(null);
+                        onPickTile?.({ x, y });
+                      }}
+                      {...tooltip.bind(
+                        {
+                          title: t('board.pickTileTip', { x, y }),
+                          accent: 'amber',
+                        },
+                        { stopPropagation: true, includeFocus: false }
+                      )}
+                    >
+                      <rect
+                        x={rx + 2}
+                        y={ry + 2}
+                        width={CELL_SIZE - 4}
+                        height={CELL_SIZE - 4}
+                        rx={6}
+                        fill={
+                          isHovered
+                            ? 'rgba(56, 189, 248, 0.34)'
+                            : isCurrentPicked
+                              ? 'rgba(251, 191, 36, 0.22)'
+                              : 'rgba(15, 23, 42, 0.14)'
+                        }
+                        stroke={
+                          isHovered
+                            ? '#38bdf8'
+                            : isCurrentPicked
+                              ? '#fbbf24'
+                              : 'rgba(148, 163, 184, 0.32)'
+                        }
+                        strokeWidth={isHovered ? 2.4 : isCurrentPicked ? 2 : 1}
+                        strokeDasharray={isHovered ? undefined : '4 3'}
+                      />
+                      {(isHovered || isCurrentPicked) && (
+                        <g style={{ pointerEvents: 'none' }}>
+                          <rect
+                            x={rx + CELL_SIZE / 2 - 22}
+                            y={ry + CELL_SIZE / 2 - 10}
+                            width={44}
+                            height={20}
+                            rx={5}
+                            fill="rgba(11, 14, 21, 0.92)"
+                            stroke={isHovered ? '#38bdf8' : '#fbbf24'}
+                            strokeWidth={1.3}
+                          />
+                          <text
+                            x={rx + CELL_SIZE / 2}
+                            y={ry + CELL_SIZE / 2 + 4}
+                            textAnchor="middle"
+                            fontSize="11"
+                            fontWeight="700"
+                            fontFamily="Consolas, monospace"
+                            fill={isHovered ? '#e0f2fe' : '#fde68a'}
+                          >
+                            {x},{y}
+                          </text>
+                        </g>
+                      )}
+                    </g>
+                  );
+                })
+              )}
+            </g>
+          )}
         </svg>
       </div>
 

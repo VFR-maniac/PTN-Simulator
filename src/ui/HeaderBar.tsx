@@ -48,6 +48,18 @@ export interface HeaderBarProps {
   uploadedLabels: readonly string[];
   onResetBundledData: () => void;
   onOpenShortcutHelp: () => void;
+  // GUI 編集モード・履歴・YAML エクスポート
+  isEditMode: boolean;
+  onToggleEditMode: () => void;
+  isDirty: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  onResetEdits: () => void;
+  onCopyYaml: () => void;
+  yamlCopied: boolean;
+  onDownloadYaml: () => void;
 }
 
 export function HeaderBar({
@@ -85,6 +97,17 @@ export function HeaderBar({
   uploadedLabels,
   onResetBundledData,
   onOpenShortcutHelp,
+  isEditMode,
+  onToggleEditMode,
+  isDirty,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  onResetEdits,
+  onCopyYaml,
+  yamlCopied,
+  onDownloadYaml,
 }: HeaderBarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const tooltip = useTooltip();
@@ -116,6 +139,35 @@ export function HeaderBar({
               ))}
             </select>
           </label>
+          <button
+            type="button"
+            className={`btn btn-sm btn-edit-mode${isEditMode ? ' is-active' : ''}`}
+            aria-pressed={isEditMode}
+            onClick={onToggleEditMode}
+            {...tooltip.bind({
+              title: t('header.editModeTipTitle'),
+              lines: [t('header.editModeTipLine1'), t('header.editModeTipLine2')],
+              accent: isEditMode ? 'amber' : 'cyan',
+            })}
+          >
+            <span>{isEditMode ? '✎ ' : ''}{t('header.editModeBtn')}</span>
+            {isEditMode && <span className="edit-mode-dot" aria-hidden="true" />}
+          </button>
+          {isDirty && (
+            <span
+              className="badge badge-dirty"
+              {...tooltip.bind(
+                {
+                  title: t('header.dirtyTipTitle'),
+                  lines: [t('header.dirtyTipLine')],
+                  accent: 'amber',
+                },
+                { includeFocus: false }
+              )}
+            >
+              {t('header.dirtyBadge')}
+            </span>
+          )}
         </div>
 
         {/* メイン時計（残り時間大表示 + sub_f 時停強調） */}
@@ -450,6 +502,79 @@ export function HeaderBar({
           </div>
         </div>
       </div>
+
+      {/* 編集ツールバー（編集モード ON または未保存変更あり時のみ展開） */}
+      {(isEditMode || isDirty) && (
+        <div className="header-row header-edit-row">
+          <div className="header-group">
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!canUndo}
+              onClick={onUndo}
+              {...tooltip.bind({
+                title: t('header.undoTipTitle'),
+                lines: [t('header.undoTipLine')],
+                accent: 'cyan',
+              })}
+            >
+              {t('header.undoBtn')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!canRedo}
+              onClick={onRedo}
+              {...tooltip.bind({
+                title: t('header.redoTipTitle'),
+                lines: [t('header.redoTipLine')],
+                accent: 'cyan',
+              })}
+            >
+              {t('header.redoBtn')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-warn"
+              disabled={!isDirty}
+              onClick={onResetEdits}
+              {...tooltip.bind({
+                title: t('header.resetEditsTipTitle'),
+                lines: [t('header.resetEditsTipLine')],
+                accent: 'amber',
+              })}
+            >
+              {t('header.resetEditsBtn')}
+            </button>
+          </div>
+          <div className="header-group">
+            <button
+              type="button"
+              className={`btn btn-sm${yamlCopied ? ' btn-active' : ''}`}
+              onClick={onCopyYaml}
+              {...tooltip.bind({
+                title: t('header.copyYamlTipTitle'),
+                lines: [t('header.copyYamlTipLine')],
+                accent: 'emerald',
+              })}
+            >
+              {yamlCopied ? t('header.copiedYamlBtn') : t('header.copyYamlBtn')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={onDownloadYaml}
+              {...tooltip.bind({
+                title: t('header.saveYamlTipTitle'),
+                lines: [t('header.saveYamlTipLine', { file: `${selectedChartId || 'chart'}.yaml` })],
+                accent: 'cyan',
+              })}
+            >
+              {t('header.saveYamlBtn')}
+            </button>
+          </div>
+        </div>
+      )}
     </header>
   );
 }

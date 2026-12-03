@@ -23,7 +23,13 @@ import {
   translate,
   type Locale,
 } from '../i18n/index.ts';
-import type { ChartCommand, GameDataset, RosterFile, Tendency } from '../schema/index.ts';
+import type {
+  ChartCommand,
+  EnemyInstance,
+  GameDataset,
+  RosterFile,
+  Tendency,
+} from '../schema/index.ts';
 import type {
   AllyBadgeStackInput,
   AllyBadgeStackLayout,
@@ -2600,4 +2606,63 @@ export function makeCompactCausalEntryLabel(
   const maxLen = isAscii ? 14 : 10;
   if (normalized.length <= maxLen) return normalized;
   return `${normalized.slice(0, maxLen - 1)}…`;
+}
+
+// 対象敵ドロップダウン向けの表示ラベル（マルチ Wave 時は [W#] プレフィックスおよび未到達表記を付与）
+export function formatEnemySelectOptionLabel(
+  sim: SimulationTimeline,
+  enemy: EnemyInstance,
+  locale: Locale = DEFAULT_LOCALE
+): string {
+  const name = resolveLocalizedText(enemy.name, locale, undefined, enemy.instance_id);
+  const base = `${name} (${enemy.instance_id})`;
+  if (!sim.waveResolution.hasExplicitWaves) {
+    return base;
+  }
+  const resolved = sim.waveResolution.enemyById[enemy.instance_id];
+  const waveInfo =
+    resolved?.waveId !== undefined ? sim.waveResolution.waveById[resolved.waveId] : undefined;
+  const wavePrefix =
+    waveInfo && !waveInfo.isImplicit ? `[W${waveInfo.order}] ` : '';
+  const unreachedSuffix =
+    resolved && !resolved.reachable
+      ? translate(locale, 'formula.enemyUnreachedSuffix')
+      : '';
+  return `${wavePrefix}${base}${unreachedSuffix}`;
+}
+
+export interface ActorActionOption {
+  id: string;
+  label: string;
+  category: string;
+}
+
+// 編集エディタ向け：指定アクター（コンビクトまたは 'chief'）が実行可能なアクション一覧を返す
+export function getActorActionOptions(
+  dataset: GameDataset,
+  actorId: string,
+  locale: Locale = DEFAULT_LOCALE
+): ActorActionOption[] {
+  if (actorId === 'chief') {
+    return Object.values(dataset.chiefPotestas).map((pot) => ({
+      id: pot.id,
+      label: resolveLocalizedText(pot.name, locale, undefined, pot.id),
+      category: 'potestas',
+    }));
+  }
+  const convict = dataset.convicts[actorId];
+  if (!convict) {
+    return [];
+  }
+  const options: ActorActionOption[] = convict.actions.map((action) => ({
+    id: action.id,
+    label: resolveLocalizedText(action.name, locale, undefined, action.id),
+    category: action.category,
+  }));
+  options.push({
+    id: 'move',
+    label: translate(locale, 'actor.move'),
+    category: 'move',
+  });
+  return options;
 }

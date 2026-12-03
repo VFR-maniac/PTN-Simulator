@@ -25,6 +25,7 @@ import type {
 } from './types.ts';
 import {
   formatCompactCausalTime,
+  formatEnemySelectOptionLabel,
   formatMultiplier,
   formatPctSigned,
   getTendencyColor,
@@ -95,7 +96,7 @@ export function FormulaInspector({
   hoveredCommandId,
   onHoverCommand,
 }: FormulaInspectorProps) {
-  const { locale, t, resolveText } = useLocale();
+  const { locale, t } = useLocale();
   // 空バケットは初期折りたたみ、エントリ有りバケットは初期展開（ユーザー手動切替を保持）
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
   const [hoveredFormulaFocus, setHoveredFormulaFocus] = useState<FormulaHoverFocus | null>(null);
@@ -157,7 +158,7 @@ export function FormulaInspector({
             >
               {sim.stage.enemies.map((e) => (
                 <option key={e.instance_id} value={e.instance_id}>
-                  {resolveText(e.name, e.instance_id)} ({e.instance_id})
+                  {formatEnemySelectOptionLabel(sim, e, locale)}
                 </option>
               ))}
             </select>

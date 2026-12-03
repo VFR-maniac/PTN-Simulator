@@ -49,7 +49,30 @@ export interface TimelinePaneProps {
   onHoverCommand: (commandId: string | null) => void;
   onClickLintMarker: (absF: number, subF: number) => void;
   onClickDamagePin: (absF: number, subF: number, targetEnemyId?: string) => void;
+  // GUI 編集モード・1F ドラッグ編集
+  isEditMode: boolean;
+  onToggleEditMode: () => void;
+  selectedCommandId: string | null;
+  onSelectCommandForEdit: (commandId: string, openEditTab?: boolean) => void;
+  onDragStartEdit: () => void;
+  onDragPreviewCommand: (commandId: string, nextAbsF: number) => void;
+  onDragPreviewEnemyDefeat: (enemyId: string, nextAbsF: number) => void;
+  onDragEndEdit: () => void;
+  onDragCancelEdit: () => void;
+  datasetRevision: number;
 }
+
+interface ActivePinDrag {
+  kind: 'command' | 'enemy_defeat';
+  targetId: string;
+  laneId: string;
+  pinId: string;
+  startAbsF: number;
+  currentAbsF: number;
+  leftPx: number;
+}
+
+const DRAG_THRESHOLD_PX = 3;
 
 const MIN_PX_PER_FRAME = 0.45;
 const MAX_PX_PER_FRAME = 34;
@@ -107,22 +130,66 @@ export function TimelinePane({
   onHoverCommand,
   onClickLintMarker,
   onClickDamagePin,
+  isEditMode,
+  onToggleEditMode,
+  selectedCommandId,
+  onSelectCommandForEdit,
+  onDragStartEdit,
+  onDragPreviewCommand,
+  onDragPreviewEnemyDefeat,
+  onDragEndEdit,
+  onDragCancelEdit,
+  datasetRevision,
 }: TimelinePaneProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const rulerTrackRef = useRef<HTMLDivElement | null>(null);
   const isScrubbingRef = useRef(false);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const suppressNextClickRef = useRef(false);
+  const [activeDrag, setActiveDrag] = useState<ActivePinDrag | null>(null);
 
   const laneHeaderW = getTimelineHeaderWidth(uiScale);
   const laneHeaderWRef = useRef<number>(laneHeaderW);
   laneHeaderWRef.current = laneHeaderW;
   const maxFrame = useMemo(() => getTimelineMaxFrame(sim), [sim]);
   const activeEndFrame = useMemo(() => getRecommendedViewEndFrame(sim), [sim]);
+  const activeEndFrameRef = useRef<number>(activeEndFrame);
+  activeEndFrameRef.current = activeEndFrame;
 
   const tooltip = useTooltip();
   const { locale, t } = useLocale();
   const [pxPerFrame, setPxPerFrame] = useState<number>(4.5);
+  const pxPerFrameRef = useRef<number>(pxPerFrame);
+  pxPerFrameRef.current = pxPerFrame;
+  const maxFrameRef = useRef<number>(maxFrame);
+  maxFrameRef.current = maxFrame;
 
-  // チャート切替時はアクティブ領域がちょうど見やすく収まるズーム倍率へ自動調整（UI倍率切替では現在ズームを保持）
+  const dragCallbacksRef = useRef({
+    onSelectCommandForEdit,
+    onDragStartEdit,
+    onDragPreviewCommand,
+    onDragPreviewEnemyDefeat,
+    onDragEndEdit,
+    onDragCancelEdit,
+  });
+  dragCallbacksRef.current = {
+    onSelectCommandForEdit,
+    onDragStartEdit,
+    onDragPreviewCommand,
+    onDragPreviewEnemyDefeat,
+    onDragEndEdit,
+    onDragCancelEdit,
+  };
+
+  // アンマウント時にドラッグ用 window リスナーを 100% 解放する
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+    };
+  }, []);
+
+  // チャート切替またはローカルYAML再読込時のみズーム自動フィット（編集・ドラッグ中にズームやスクロールが飛ばないよう保護）
   const fitRange = useCallback((endFrame: number) => {
     const containerW = scrollRef.current?.clientWidth ?? 960;
     const trackW = Math.max(300, containerW - laneHeaderWRef.current - 24);
@@ -137,8 +204,121 @@ export function TimelinePane({
   }, []);
 
   useEffect(() => {
-    fitRange(activeEndFrame);
-  }, [sim.chartId, activeEndFrame, fitRange]);
+    fitRange(activeEndFrameRef.current);
+  }, [sim.chartId, datasetRevision, fitRange]);
+
+  const startPinDrag = useCallback(
+    (
+      e: React.PointerEvent<HTMLButtonElement>,
+      pin: TimelinePin,
+      lane: TimelineLane,
+      dragKind: 'command' | 'enemy_defeat',
+      targetId: string
+    ) => {
+      if (!isEditMode || e.button !== 0) {
+        return;
+      }
+      e.stopPropagation();
+
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+
+      const startClientX = e.clientX;
+      const startAbsF = pin.abs_f;
+      let hasMoved = false;
+      let lastPreviewF = startAbsF;
+
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerCancel);
+        window.removeEventListener('keydown', onKeyDown, true);
+        dragCleanupRef.current = null;
+      };
+
+      const onPointerMove = (ev: PointerEvent) => {
+        const deltaPx = ev.clientX - startClientX;
+        if (!hasMoved && Math.abs(deltaPx) < DRAG_THRESHOLD_PX) {
+          return;
+        }
+        const curPxPerF = Math.max(0.01, pxPerFrameRef.current);
+        const nextAbsF = clampFrame(
+          startAbsF + Math.round(deltaPx / curPxPerF),
+          maxFrameRef.current
+        );
+
+        if (!hasMoved) {
+          hasMoved = true;
+          tooltip.hideAll();
+          dragCallbacksRef.current.onDragStartEdit();
+          if (dragKind === 'command') {
+            dragCallbacksRef.current.onSelectCommandForEdit(targetId, false);
+          }
+          setActiveDrag({
+            kind: dragKind,
+            targetId,
+            laneId: lane.id,
+            pinId: pin.id,
+            startAbsF,
+            currentAbsF: nextAbsF,
+            leftPx: nextAbsF * curPxPerF,
+          });
+        }
+
+        if (nextAbsF !== lastPreviewF) {
+          lastPreviewF = nextAbsF;
+          if (dragKind === 'command') {
+            dragCallbacksRef.current.onDragPreviewCommand(targetId, nextAbsF);
+          } else {
+            dragCallbacksRef.current.onDragPreviewEnemyDefeat(targetId, nextAbsF);
+          }
+          setActiveDrag({
+            kind: dragKind,
+            targetId,
+            laneId: lane.id,
+            pinId: pin.id,
+            startAbsF,
+            currentAbsF: nextAbsF,
+            leftPx: nextAbsF * curPxPerF,
+          });
+        }
+      };
+
+      const finishDrag = (cancelled: boolean) => {
+        cleanup();
+        setActiveDrag(null);
+        if (hasMoved) {
+          suppressNextClickRef.current = true;
+          window.setTimeout(() => {
+            suppressNextClickRef.current = false;
+          }, 0);
+          if (cancelled) {
+            dragCallbacksRef.current.onDragCancelEdit();
+          } else {
+            dragCallbacksRef.current.onDragEndEdit();
+          }
+        }
+      };
+
+      const onPointerUp = () => finishDrag(false);
+      const onPointerCancel = () => finishDrag(true);
+
+      const onKeyDown = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          finishDrag(true);
+        }
+      };
+
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerCancel);
+      window.addEventListener('keydown', onKeyDown, true);
+      dragCleanupRef.current = cleanup;
+    },
+    [isEditMode, tooltip]
+  );
 
   // 再生・コマ送り中にプレイヘッドが画面外へ出た場合は水平スクロールを追従させる
   useEffect(() => {
@@ -243,7 +423,12 @@ export function TimelinePane({
   const hasCausalFocus = activeCausalCommandIds.size > 0;
 
   return (
-    <section className="timeline-pane" aria-label={t('timeline.aria')}>
+    <section
+      className={`timeline-pane${isEditMode ? ' is-edit-mode' : ''}${
+        activeDrag ? ' is-dragging-pin' : ''
+      }`}
+      aria-label={t('timeline.aria')}
+    >
       <div className="timeline-toolbar">
         <div className="header-group">
           <span className="pane-title">
@@ -254,11 +439,27 @@ export function TimelinePane({
                 : t('timeline.titleDetail')}
           </span>
           <span className="pane-subtitle">
-            {t('timeline.toolbarHint', { px: pxPerFrame.toFixed(1) })}
+            {isEditMode
+              ? t('timeline.toolbarEditHint', { px: pxPerFrame.toFixed(1) })
+              : t('timeline.toolbarHint', { px: pxPerFrame.toFixed(1) })}
           </span>
         </div>
 
         <div className="header-group">
+          <button
+            type="button"
+            className={`btn btn-sm btn-edit-mode${isEditMode ? ' is-active' : ''}`}
+            aria-pressed={isEditMode}
+            onClick={onToggleEditMode}
+            {...tooltip.bind({
+              title: t('header.editModeTipTitle'),
+              lines: [t('header.editModeTipLine1'), t('header.editModeTipLine2')],
+              accent: isEditMode ? 'amber' : 'cyan',
+            })}
+          >
+            <span>{isEditMode ? '✎ ' : ''}{t('timeline.editModeBtn')}</span>
+            {isEditMode && <span className="edit-mode-dot" aria-hidden="true" />}
+          </button>
           <button
             type="button"
             className="btn btn-sm"
@@ -632,6 +833,10 @@ export function TimelinePane({
                   className="timeline-lane-track"
                   style={{ width: `${trackWidthPx}px` }}
                   onClick={(e) => {
+                    if (suppressNextClickRef.current) {
+                      suppressNextClickRef.current = false;
+                      return;
+                    }
                     const rect = e.currentTarget.getBoundingClientRect();
                     const clickedF = clampFrame(
                       Math.round((e.clientX - rect.left) / pxPerFrame),
@@ -807,7 +1012,41 @@ export function TimelinePane({
                                       ? '▸'
                                       : '●';
 
+                    const isDraggableCommandPin =
+                      isEditMode &&
+                      Boolean(pin.commandId) &&
+                      (pin.kind === 'command' ||
+                        pin.kind === 'cancel' ||
+                        pin.kind === 'chief' ||
+                        pin.kind === 'move');
+                    const isDraggableDefeatPin =
+                      isEditMode &&
+                      pin.kind === 'enemy_defeat' &&
+                      Boolean(pin.sourceUnitId);
+                    const isDraggablePin = isDraggableCommandPin || isDraggableDefeatPin;
+                    const isBeingDragged =
+                      activeDrag !== null &&
+                      ((activeDrag.kind === 'command' &&
+                        isDraggableCommandPin &&
+                        activeDrag.targetId === pin.commandId) ||
+                        (activeDrag.kind === 'enemy_defeat' &&
+                          isDraggableDefeatPin &&
+                          activeDrag.targetId === pin.sourceUnitId));
+                    const isSelectedForEdit =
+                      isEditMode &&
+                      selectedCommandId !== null &&
+                      pin.commandId === selectedCommandId &&
+                      isDraggableCommandPin;
+
                     const pinTip = normalizeTooltipContent(pin.tooltip);
+                    const pinTipLines = [
+                      ...(pinTip.lines ?? []),
+                      ...(isDraggableCommandPin
+                        ? [t('timeline.pinDragHint')]
+                        : isDraggableDefeatPin
+                          ? [t('timeline.defeatDragHint')]
+                          : []),
+                    ];
                     const pinBadge =
                       pin.kind === 'damage_summary' || pin.kind === 'hit_dmg'
                         ? 'DMG'
@@ -829,15 +1068,33 @@ export function TimelinePane({
                           showLabel ? ' has-label' : ' is-compact'
                         }${isActiveNow ? ' is-current' : ''}${
                           isCausalLinked ? ' is-causal-active' : ''
-                        }${isCausalDimmed ? ' is-causal-dimmed' : ''}`}
+                        }${isCausalDimmed ? ' is-causal-dimmed' : ''}${
+                          isDraggablePin ? ' is-draggable' : ''
+                        }${isSelectedForEdit ? ' is-edit-selected' : ''}${
+                          isBeingDragged ? ' is-dragging' : ''
+                        }`}
                         style={{ left: `${leftPx}px` }}
                         aria-label={pinTip.title}
+                        onPointerDown={(e) => {
+                          if (isDraggableCommandPin && pin.commandId) {
+                            startPinDrag(e, pin, lane, 'command', pin.commandId);
+                          } else if (isDraggableDefeatPin && pin.sourceUnitId) {
+                            startPinDrag(e, pin, lane, 'enemy_defeat', pin.sourceUnitId);
+                          }
+                        }}
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (suppressNextClickRef.current) {
+                            suppressNextClickRef.current = false;
+                            return;
+                          }
                           if (isDmgPin) {
                             onClickDamagePin(pin.abs_f, pin.sub_f, pin.targetEnemyId);
                           } else {
                             onSeek(pin.abs_f, pin.sub_f);
+                            if (isEditMode && pin.commandId) {
+                              onSelectCommandForEdit(pin.commandId, true);
+                            }
                           }
                         }}
                         onMouseEnter={() => {
@@ -853,11 +1110,14 @@ export function TimelinePane({
                           onHoverCommand(null);
                         }}
                         {...tooltip.bind(
-                          {
-                            ...pinTip,
-                            badge: pinBadge,
-                            accent: getPinTooltipAccent(pin.kind),
-                          },
+                          activeDrag
+                            ? null
+                            : {
+                                ...pinTip,
+                                lines: pinTipLines,
+                                badge: pinBadge,
+                                accent: getPinTooltipAccent(pin.kind),
+                              },
                           { stopPropagation: true }
                         )}
                       >
@@ -868,6 +1128,27 @@ export function TimelinePane({
                       </button>
                     );
                   })}
+
+                  {/* ドラッグ中ライブプレビューピル（例: 70F (残 02:25.33) / -2F） */}
+                  {activeDrag && activeDrag.laneId === lane.id && (
+                    <div
+                      className="tl-drag-preview-pill"
+                      style={{ left: `${activeDrag.leftPx}px` }}
+                      aria-live="polite"
+                    >
+                      {t('timeline.dragPreviewPill', {
+                        absF: activeDrag.currentAbsF,
+                        rem: `${t('header.clockRemPrefix')} ${formatRemainingTime(
+                          activeDrag.currentAbsF,
+                          sim.timeLimitF,
+                          sim.fps
+                        )}`,
+                        delta: `${
+                          activeDrag.currentAbsF - activeDrag.startAbsF >= 0 ? '+' : ''
+                        }${activeDrag.currentAbsF - activeDrag.startAbsF}`,
+                      })}
+                    </div>
+                  )}
 
                   {/* 前面レイヤー: ホバー中／現在F関連コマンドの鮮明な発光アーク＋遅延ラベル */}
                   {activeArcs.length > 0 && (

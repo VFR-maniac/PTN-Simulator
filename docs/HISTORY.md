@@ -4,6 +4,26 @@
 
 ---
 
+## v0.10.0 — GUI タイムライン編集機能（Draft Chart・1F ドラッグライブ再シミュレーション・コマンド／撃破エディタ・盤面マス指定・Undo/Redo・YAML 出力）＆ 対象敵 Wave ラベル対応
+
+- **純粋イミュータブル編集コントローラ＆ラウンドトリップ YAML シリアライザ（`src/ui/chart_editor.ts`）**：
+  - React/DOM に依存しない純粋 TypeScript モジュールとして `ChartEditorState`（`baseChart`, `draftChart`, `past`, `future`, `isDirty`, `maxHistory`）および `createChartEditorState` / `commitChartEdit` / `previewChartEdit` / `finalizeChartDragEdit` / `undoChartEdit` / `redoChartEdit` / `resetChartEdits` を新設。ドラッグ中の高頻度プレビューで履歴を肥大化させず確定時に 1 ステップとして積み、`baseChart` との構造一致時に `isDirty` を `false` へ自動復帰させる設計を確立。
+  - ドメイン別イミュータブルヘルパ（`moveCommandFrame` の `0..maxFrame` 整数クランプ、`updateCommand` の空任意項目クリーンアップおよび方式 A `LocalizedText` マップ保護、`addCommand` の非衝突 ID 自動採番、`duplicateCommand`、`deleteCommand` による他コマンド `depends_on` 孤立参照の自動クリーンアップ、`setEnemyDefeatFrame`、`setWaveClearFrame`）を実装。
+  - `js-yaml` `CORE_SCHEMA` 準拠の `serializeChartToYaml` を実装し、`undefined` や空オブジェクトを出力せず `parseAndValidateYaml` / `loadDatasetFromRawFiles` へ再投入して 100% 検証通過・完全等価復元できることを保証。
+- **タイムライン直接 1F ドラッグ編集＆ライブ再シミュレーション（`src/ui/TimelinePane.tsx`, `src/App.tsx`, `src/ui/styles.css`）**：
+  - 観覧中の誤操作を防ぐ `[編集モード]` トグル（既定 OFF）をヘッダおよびタイムラインツールバーへ配置。ON 時に味方／局長トラックのコマンド発動ピンおよび敵トラックの撃破ピン（`✕`）の水平 1F ドラッグを有効化（`3px` 未満は通常クリック＝選択＆シークを維持）。
+  - ドラッグ中はピン近傍へライブプレビューピル（例：`70F (残 02:25.33) / -2F`）を表示し、因果アーク・ニアミス・累積ダメージ・リント警告・Wave 帯および次 Wave 全敵の出現／コア露出／生存バー・理論値ロスをリアルタイム追従。`pointerup` で 1 ステップ確定、`Escape` で開始前へ即キャンセル、`window` リスナーの確実な解放、ならびにドラッグ中のズーム・スクロール・プレイヘッド位置保護を実装。
+- **ヘッダ編集ツールバー・Undo/Redo ショートカット・右ペイン `[編集]` タブ・盤面座標指定（`src/ui/HeaderBar.tsx`, `src/ui/shortcuts.ts`, `src/ui/CommandEditorPane.tsx`, `src/ui/InspectorPane.tsx`, `src/ui/TacticalBoard.tsx`）**：
+  - ヘッダへ `[編集モード]` トグル・`変更あり` バッジ・`Undo` / `Redo` / `元に戻す` / `YAMLコピー`（完了フィードバック付き） / `YAML保存`（`URL.createObjectURL` 即時解放）を追加。`Ctrl+Z` / `Meta+Z` / `Ctrl+Y` / `Ctrl+Shift+Z` / `Meta+Shift+Z` を編集欄フォーカス保護付きで統合。
+  - 右ペインへ 4 つ目のタブ `[編集]` を新設し、現在フレームへの新規コマンド追加バー、選択コマンド詳細エディタ（`-5F / -1F / 数値 / +1F / +5F`・`sub_f`・`actor` 連動 `action_id`・`target_unit`・`target_pos`＋`[盤面でマス指定]`・任意メタ項目・ジャンプ／複製／削除）、および全敵の `enemy_defeats`・マルチ Wave の `wave_clears` 一覧エディタを実装。
+  - 2D 盤面（`TacticalBoard.tsx`）に座標ピックアップ待機オーバーレイと案内バナー（`Escape` キャンセル対応）を追加し、敵・味方の上にあるマスでも 1 クリックで `target_pos (x, y)` を指定可能にした。
+- **対象敵ドロップダウンの Wave ラベル＆未到達表記対応（`src/ui/FormulaInspector.tsx`, `src/ui/view_helpers.ts`, `src/i18n/locales/{ja,en}.ts`）**：
+  - マルチ Wave ステージ時に `[計算式]` タブ（および `[編集]` タブ）の対象敵ドロップダウンへ `[W#]` 所属 Wave プレフィックスおよび未到達 Wave 敵への未到達表記（`（未到達）` / `(Unreached)`）を併記。新規 UI 文言はすべて日英 i18n 1:1 辞書へ集約し、ネイティブ `title` / `<title>` ゼロを維持。
+- **単体テスト追加・同期（`tests/ui/chart_editor.test.ts`, `tests/ui/shortcuts.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - 編集履歴不変条件、フレームクランプ・ID 非衝突採番・削除時 `depends_on` クリーンアップ、`waves_sample.yaml` の Wave 1 撃破 `-5F` スライド統合検証、`yakuzo_sample` / `waves_sample` 編集後 YAML のラウンドトリップ検証、マルチ Wave 敵ラベル整形、`Ctrl/Meta` Undo/Redo ショートカット＆入力欄無効化ガード、日英辞書 1:1 一致、および `APP_VERSION` (`0.10.0`) を Vitest でロック。
+
+---
+
 ## v0.9.0 — Wave システム（動的 Wave 開始・全滅湧き早め／タイマー満了移行・理論最速ロス算出・敵撃破退場・3 ペイン Wave 可視化）
 
 - **5 層 Zod スキーマ拡張と安全弁検証（`src/schema/stage.ts`, `src/schema/roster_chart.ts`, `src/safety/safety_guard.ts`）**：

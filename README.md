@@ -68,10 +68,19 @@ ptn_simulator/
 │   ├── App.tsx                   # ルートコンポーネント
 │   ├── schema/                   # 責務別 Zod スキーマ＆出力型契約
 │   ├── safety/                   # 外部 YAML 境界検証・クロスリファレンス安全弁
-│   └── data/                     # バンドル YAML ローダ（import.meta.glob）
+│   ├── data/                     # バンドル YAML ローダ（import.meta.glob）
+│   └── engine/                   # React/DOM 非依存の純粋 TypeScript 計算エンジン
+│       ├── time.ts               # 15fps 時間フォーマット・厳密ソート比較
+│       ├── expr.ts               # ホワイトリスト型・安全式評価器（eval 不使用）
+│       ├── timeline.ts           # 5層データからの 15fps 離散タイムライン展開
+│       ├── state.ts              # 任意 (abs_f, sub_f) の盤面・戦闘状態スナップショット
+│       ├── lint.ts               # 操作ロック・空切替・索敵・破核・マーク漏れリント
+│       ├── breakdown.ts          # 乗区合成・MAX破棄・加算希釈・根拠ツリー算出
+│       └── index.ts              # エンジン公開 API バレル
 └── tests/                        # サブシステム別 Vitest 単体テスト
     ├── schema/                   # サンプル YAML スキーマ＆整合性検証テスト
-    └── safety/                   # 不正入力・循環参照・論理矛盾の拒絶テスト
+    ├── safety/                   # 不正入力・循環参照・論理矛盾の拒絶テスト
+    └── engine/                   # 式評価・タイムライン／状態・リント・計算根拠テスト
 ```
 
 ---

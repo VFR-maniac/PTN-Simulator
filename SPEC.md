@@ -17,7 +17,7 @@
      5. `charts`（ステージ・編成参照、初期配置、15fps コマンド列、リント設定）
    - 同梱データは `import.meta.glob('/data/**/*.yaml', { query: '?raw', import: 'default', eager: true })` で静的バンドルし、外部ドラッグ＆ドロップ YAML と同一の検証パイプラインを通過させます。
 2. **純粋 TypeScript エンジンと React UI の完全分離**
-   - 将来実装される計算エンジン（`src/engine/`）およびスキーマ・安全弁（`src/schema/`, `src/safety/`）は React・DOM・ブラウザ API に一切依存しない純粋 TypeScript とします。
+   - 計算エンジン（`src/engine/`）およびスキーマ・安全弁（`src/schema/`, `src/safety/`）は React・DOM・ブラウザ API に一切依存しない純粋 TypeScript で実装します。
    - 同一の入力データセットに対して常に同一の解析結果を返す決定論的・副作用ゼロの純粋関数設計とします。
 3. **完全クライアントサイド・外部通信遮断**
    - 外部 API 呼び出し、テレメトリ送信、外部 CDN からのスクリプト／フォント読み込みは行いません。
@@ -62,9 +62,16 @@
 | `src/schema/roster_chart.ts` | `data/rosters/*.yaml` および `data/charts/*.yaml` 用スキーマ（育成スナップショット・戦術譜面コマンド） |
 | `src/schema/breakdown.ts` | 計算エンジン出力契約（`BucketEntryTrace`, `BucketTrace`, `DamageBreakdown`） |
 | `src/schema/index.ts` | 全スキーマおよび推論 TypeScript 型の統合エクスポート（バレル） |
-| `src/safety/safety_guard.ts` | サイズ上限・YAML パース・Zod 検証フォーマット・クロスリファレンス検証・盤面境界検証・DAG 循環検出・論理矛盾検証 |
+| `src/safety/safety_guard.ts` | サイズ上限・YAML パース・Zod 検証フォーマット・クロスリファレンス検証（`selected_buffs` / `selected_modules` 含む）・盤面境界検証・DAG 循環検出・論理矛盾検証 |
 | `src/data/loader.ts` | `import.meta.glob` によるバンドル YAML 一括読込と `safety_guard` 経由の統合データセット構築 |
-| `src/App.tsx` / `src/main.tsx` | SPA エントリポイント（初期版ではデータセット検証サマリおよびエラー可視化を表示） |
+| `src/engine/time.ts` | 15fps 整数フレーム基準の残り時間／経過時間フォーマットおよび `(abs_f, sub_f, priority, seqOrder)` 厳密比較 |
+| `src/engine/expr.ts` | `eval` / `new Function` 不使用のホワイトリスト型式評価器（トークナイザ・再帰下降パーサ・安全評価器・プロトタイプ汚染遮断） |
+| `src/engine/timeline.ts` | 5層データからの 15fps 離散イベント展開（`fixed` / `axis_scan` / `distance` / `override_hit_f`、`max_seq`、`requires`、ブレイク・失効スケジュール） |
+| `src/engine/state.ts` | 任意の `(abs_f, sub_f)` および優先度上限に対する決定的スナップショット `getStateAt` 算出 |
+| `src/engine/lint.ts` | 入力ロック・効果保証（空切替キャンセル許可）・全体入力間隔・索敵・コア未露出・前提マーク未付与の 6 種リント診断 |
+| `src/engine/breakdown.ts` | 乗区合成・タグ暗黙継承・MAX 参照破棄・加算希釈伸び率・未発動理由・未解析防御フォールバックを含む `DamageBreakdown` 算出 |
+| `src/engine/index.ts` | 計算エンジン公開 API の統合エクスポート |
+| `src/App.tsx` / `src/main.tsx` | SPA エントリポイント（データセット検証サマリおよびエラー可視化を表示） |
 
 ---
 

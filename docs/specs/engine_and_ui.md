@@ -6,35 +6,40 @@
 
 ## 1. 計算エンジン仕様（Pure TypeScript）
 
-### 1.1. 15fps タイムライン展開と 3 層ソート
-- 入力データセット（`Rules`, `Convicts`, `Crimebrands`, `ChiefPotestas`, `Modules`, `Stage`, `Roster`, `Chart`）から、すべてのコマンドおよび着弾ステップを展開し、時刻イベント列を生成します。
-- 展開されたイベントは常に `(abs_f, sub_f, priority)` の昇順で厳密ソートします：
-  - `priority = 10`：座標ロック、時間停止開始／制御
+### 1.1. 15fps タイムライン展開と 3 層ソート（`src/engine/time.ts`, `src/engine/timeline.ts`, `src/engine/state.ts`）
+- 入力データセット（`Rules`, `Convicts`, `Crimebrands`, `ChiefPotestas`, `Modules`, `Stage`, `Roster`, `Chart`）から、すべてのコマンド・着弾ステップ・敵出現／索敵解禁／コア露出・ブレイク開始／終了・マーク／バフ／力場の付与および失効イベントを展開します。
+- 展開されたイベントは常に `(abs_f, sub_f, priority, seqOrder)` の昇順で厳密ソートします：
+  - `priority = 5〜9`：敵出現（5）・索敵解禁（6）・コア露出（8）・ブレイク／マーク／バフ／力場の期限失効（9）
+  - `priority = 10`：コマンド入力、移動、座標ロック、時間停止開始／制御
   - `priority = 20`：ダメージ判定
   - `priority = 30`：コアダメージ、コアブレイク発生
   - `priority = 40`：マーク付与、バフ／デバフ適用、フィールド設置
   - `priority = 50`：召喚物展開、エネルギー回復
+- 着弾フレームは `fixed`・`axis_scan`（四捨五入明示）・`distance`（`euclidean` / `manhattan` および `round` / `ceil` / `floor`）の 3 方式に対応し、チャート側 `override_hit_f` が指定された場合はそれを優先します。また `max_seq` および `requires`（枷・専属段階・再構築・刻印）によるステップ／パッシブのフィルタリングを行います。
 - 同一フレーム内で「ダメージ（20）→ 破核（30）→ マーク付与（40）」の順序が厳密に再現されるため、例としてファルル専属 1 爆目のダメージ着弾直後に凍結マークが付与され、2 爆目以降から凍結条件バフが乗る挙動を決定論的に計算できます。
-- 任意時点の状態取得 API（`getStateAt(abs_f, sub_f)`）は、ユニット座標・敵コア状態（`none | hidden | exposed | broken`）・残コア数・有効なマーク／バフ／フィールドのスナップショットを返します。
+- 任意時点の状態取得 API（`getStateAt(sim, absF, subF, { maxPriority })`）は O(イベント数) の純粋関数として動作し、味方座標・`last_ult_id`（`category: 'switch'` では上書きしない）・入力ロック／効果保証残 F・敵の線形補間座標とフットプリント・動的コア状態（`none | hidden | exposed | broken`）・残コア数・有効なマーク／バフ／フィールドおよび同フレームのアクティブイベント列を返します。
 
-### 1.2. 戦術リント規則
-チャート入力に対して以下のタイミング不整合・実行リスクを自動検出し、該当コマンド ID および発生フレーム付きで報告します。
+### 1.2. 戦術リント規則（`src/engine/lint.ts`）
+チャート入力および展開済みタイムラインに対して以下の 6 種のタイミング不整合・実行リスクを自動検出し、発生 `(abs_f, sub_f)`・重大度（`error | warning | info`）・診断コード・該当コマンド ID 付きで報告します。
 
-1. **入力ロック違反**：同一コンビクトに対し、直前アクションの `input_lock_f` 未満の間隔で次操作を入力した場合。
-2. **効果保証違反（不発リスク）**：`cancel_guard_f` 未満のタイミングで行動を上書きした場合。ただし `cancel_mode: 'movement_switch_cancel'` を持つスキル（例：レクイエム必殺 4）の直後に適切なキャンセル操作（`purpose: 'cancel'` の楽章空切替や移動キャンセル）が挿入されている場合は正規キャンセルとして許可します。
-3. **グローバル入力間隔警告**：全ユニット通算で直前操作から `lint_config.min_global_input_gap_f`（既定 2F）未満の連続入力がある場合に、実機／エミュレータ入力遅延マージン不足として警告します。
-4. **対象・状態ミスマッチ警告**：敵の `targetable_f` より前のターゲットロック、コア未露出（`hidden`）タイミングでの破核着弾、前提マーク（例：`freeze_mark`）未付与状態での着弾などを検出します。
+1. **入力ロック違反（`INPUT_LOCK_VIOLATION`）**：同一コンビクトに対し、直前アクションの `input_lock_f` 未満の間隔で次操作を入力した場合。
+2. **効果保証違反（`CANCEL_GUARD_VIOLATION`）**：`cancel_guard_f` 未満のタイミングで行動を上書きした場合。ただし `cancel_mode: 'movement_switch_cancel'` を持つスキル（例：レクイエム必殺 4）の直後に `purpose: 'cancel'` の楽章空切替（`category: 'switch'`）または移動キャンセルが挿入されている場合は正規キャンセルとして許可します。
+3. **グローバル入力間隔警告（`GLOBAL_INPUT_GAP_WARNING`）**：全ユニット通算で直前操作から `lint_config.min_global_input_gap_f`（既定 2F）未満の連続入力がある場合に、実機／エミュレータ入力遅延マージン不足として警告します。
+4. **対象・状態ミスマッチ警告**：
+   - `TARGET_NOT_TARGETABLE`：敵の `targetable_f` より前のターゲットロックまたは着弾。
+   - `CORE_NOT_EXPOSED`：コア露出状態（`exposed`）以外の敵への破核着弾。
+   - `MISSING_SYNERGY_MARK`：ダメージ着弾時点（pri 20）でパッシブ・バフ条件式の前提マーク（例：`freeze_mark`）が対象にまだ付与されていない場合の通知（反実仮想評価により当該マーク付与で条件が成立する場合のみ報告）。
 
-### 1.3. ダメージ内訳算出（`DamageBreakdown`）
-- `evaluateDamageBreakdown(state, casterId, actionId, targetEnemyId)` は、`Rules.buckets` の合成則に従って各乗区を評価します。
+### 1.3. ダメージ内訳算出（`src/engine/breakdown.ts`, `src/engine/expr.ts`）
+- `evaluateDamageBreakdown(state, rules, dataset, casterId, actionId, targetEnemyId, options?)` は、`Rules.buckets` の合成則および `Rules.tag_implications`（例：`burn -> magic`, `freeze -> magic`, `wind_erosion -> physical`）に従って各乗区を評価します。
 - **乗区合成則**：
-  - `sum`：`1 + Σ(active values)`。各有効エントリについて、その項を除いた場合に対する加算希釈後の実質伸び率（`effectiveGainPct`）を算出します。
-  - `mul`：`Π(1 + active value)` または係数乗算。
-  - `max`：同一 `max_group` 内で最大値のみを `status: 'active'` として採用し、劣後したエントリを `status: 'discarded_by_max'` および比較勝者の理由付きで保持します。
-  - `replace`：最新または最高優先度の値で上書きします。
-- **条件未達トレーシング**：条件式を満たさないバフや未ブレイク時のコアブレイク乗区は削除せず、`status: 'inactive_condition'` と未達理由（例：`対象に freeze_mark が未付与`）を返却します。
-- **未解析ステータスへの安全フォールバック**：対象敵の `stats.def / mdf / hp` が `null` の場合は防御減衰を省略し、`mode: 'multiplier_only'`（実効倍率モード）で返却します。実数値が揃っている場合は `mode: 'estimated_damage'` で推定ダメージを算出します。
-- **安全な条件評価**：条件式・数式の評価はホワイトリスト型のトークンパーサ／AST 評価器で行い、`eval()` / `new Function()` を一切使用しません。`NaN`・`Infinity`・ゼロ除算は安全にサニタイズします。
+  - `sum`：`1 + Σ(active values)`。各有効エントリについて、その項を除いた乗区合算に対する加算希釈後の実質伸び率（`effectiveGainPct`）を算出します。
+  - `mul`：`Π(1 + active value)`。
+  - `max`：乗区全体（`combine === 'max'`）または同一 `max_group`（および `combine_override === 'max'`）内で最大値のみを `status: 'active'` として採用し、劣後したエントリを `status: 'discarded_by_max'` および比較勝者の理由付きで保持します。
+  - `replace`：後続の有効値で上書きし、置換された項を理由付きで保持します。
+- **条件未達トレーシング**：条件式を満たさないバフや未ブレイク時の `core_break_mul`（ブレイク時は ×1.5 相当を `active`、未ブレイク時は残コア数等の理由付きで `inactive_condition`）を削除せず保持します。
+- **未解析ステータスへの安全フォールバック**：対象敵の `stats.def / mdf / hp` のいずれかが `null` の場合は防御減衰を省略し、`mode: 'multiplier_only'`（実効倍率モード）で返却します。実数値が揃っている場合は `mode: 'estimated_damage'` を返却します。
+- **安全な条件・数式評価（`src/engine/expr.ts`）**：トークナイザ＋再帰下降パーサ＋評価器により、`eval()` / `new Function()` を一切使用せず式を評価します。プロトタイプ汚染キー（`__proto__`, `constructor`, `prototype`）・未登録関数・ゼロ除算・`NaN`・`Infinity`・構文エラー・未知識別子はすべて型付きエラー（`{ ok: false, error }`）として安全に遮断します。
 
 ### 1.4. 将来拡張アーキテクチャ（スキーマ受け皿対応済み）
 - **Event Bus**：`BATTLE_INIT`, `ON_ENTER`, `ON_DEATH`, `ON_REVIVE`, `SKILL_CAST`, `DAMAGE_DEALT`, `CORE_DAMAGE_DEALT`, `CORE_BROKEN`, `MARK_APPLIED`, `FIELD_REMOVED`, `HP_CHANGED`, `SHIELD_CHANGED` を内部キューで配送し、`icd_f`（内部クールダウン）と最大連鎖深度ガードで無限ループを遮断します。

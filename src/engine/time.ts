@@ -33,12 +33,36 @@ export function getElapsedSeconds(absF: number, fps = DEFAULT_FPS): number {
   return roundTo(absF / safeFps, 2);
 }
 
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+// 整数センチ秒分解により実機タイマー準拠の mm:ss.mm を厳密生成する。
+// 浮動小数点丸めで 01:60.00 のような不正表記が出ないよう、先に整数センチ秒へ丸めてから分・秒・センチ秒へ分解する。
+// 負フレームは実機カウントダウン準拠で 00:00.00 にクランプする（オプションで負符号出力も可能）。
+export function formatFramesAsClock(
+  frames: number,
+  fps = DEFAULT_FPS,
+  options: { allowNegative?: boolean } = {}
+): string {
+  const safeFps = fps > 0 ? fps : DEFAULT_FPS;
+  const rawCs = Math.round(((frames / safeFps) + Math.sign(frames) * Number.EPSILON) * 100);
+  const isNegative = options.allowNegative === true && rawCs < 0;
+  const totalCs = isNegative ? Math.abs(rawCs) : Math.max(0, rawCs);
+
+  const minutes = Math.floor(totalCs / 6000);
+  const seconds = Math.floor((totalCs % 6000) / 100);
+  const centis = totalCs % 100;
+
+  return `${isNegative ? '-' : ''}${pad2(minutes)}:${pad2(seconds)}.${pad2(centis)}`;
+}
+
 export function formatRemainingTime(absF: number, timeLimitF: number, fps = DEFAULT_FPS): string {
-  return `${getRemainingSeconds(absF, timeLimitF, fps).toFixed(2)}s`;
+  return formatFramesAsClock(timeLimitF - absF, fps);
 }
 
 export function formatElapsedTime(absF: number, fps = DEFAULT_FPS): string {
-  return `${getElapsedSeconds(absF, fps).toFixed(2)}s`;
+  return formatFramesAsClock(absF, fps);
 }
 
 export function formatFrameLabel(absF: number, subF = 0): string {

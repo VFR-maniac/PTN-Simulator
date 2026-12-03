@@ -1,0 +1,313 @@
+// Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
+
+// 全ダメージ着弾イベントの事前集計エンジン（DamageLedger）および任意時点累積集計 API。
+// React・DOM に一切依存せず、タイムラインの (abs_f, sub_f, priority, seqOrder) 順に着弾時点 (pri<=20) の
+// DamageBreakdown を決定論的に評価・台帳化する。
+
+import type { DamageBreakdown, GameDataset, RulesFile } from '../schema/index.ts';
+import { evaluateDamageBreakdown } from './breakdown.ts';
+import { getStateAt, type BattleSnapshot } from './state.ts';
+import { compareEventOrder, compareTimePoint, roundTo, type TimePoint } from './time.ts';
+import { expandDamageTags, type SimulationTimeline } from './timeline.ts';
+
+export interface DamageHitRecord {
+  hitId: string;
+  eventId: string;
+  absF: number;
+  subF: number;
+  priority: number;
+  seqOrder: number;
+  commandId: string;
+  casterId: string;
+  actionId: string;
+  seq: number;
+  targetEnemyId: string;
+  effectiveMultiplier: number;
+  mode: DamageBreakdown['mode'];
+  estimatedDamage: number | null;
+  isCoreBrokenAtHit: boolean;
+  damageTags: string[];
+  breakdown: DamageBreakdown;
+}
+
+export interface DamageLedger {
+  chartId: string;
+  stageId: string;
+  fps: number;
+  timeLimitF: number;
+  hits: DamageHitRecord[];
+  damageFrames: TimePoint[];
+  enemyIds: string[];
+}
+
+export interface CasterDamageContribution {
+  casterId: string;
+  totalEffectiveMultiplier: number;
+  estimatedDamage: number | null;
+  hitCount: number;
+  sharePct: number;
+}
+
+export interface EnemyDamageSummary {
+  enemyId: string;
+  totalEffectiveMultiplier: number;
+  estimatedDamage: number | null;
+  hitCount: number;
+  byCaster: CasterDamageContribution[];
+  hitsAtCurrentFrame: DamageHitRecord[];
+  recentHits: DamageHitRecord[];
+  allHits: DamageHitRecord[];
+}
+
+export interface DamageSummaryAtTime {
+  absF: number;
+  subF: number;
+  byEnemy: Record<string, EnemyDamageSummary>;
+  totalEffectiveMultiplier: number;
+  totalEstimatedDamage: number | null;
+  totalHitCount: number;
+  hitsAtCurrentFrame: DamageHitRecord[];
+  damageFrames: TimePoint[];
+}
+
+// タイムライン上の全 dmg 着弾イベントを時系列順に評価し、ヒット台帳（DamageLedger）を事前構築する
+export function buildDamageLedger(
+  sim: SimulationTimeline,
+  rules: RulesFile = sim.dataset.rules,
+  dataset: GameDataset = sim.dataset
+): DamageLedger {
+  const sortedEvents = [...sim.events].sort(compareEventOrder);
+  const snapshotCache = new Map<string, BattleSnapshot>();
+  const hits: DamageHitRecord[] = [];
+  const damageFrameMap = new Map<string, TimePoint>();
+
+  for (const ev of sortedEvents) {
+    if (ev.kind !== 'effect_hit' || ev.effect.type !== 'dmg') {
+      continue;
+    }
+
+    const timeKey = `${ev.abs_f}:${ev.sub_f}`;
+    let hitSnapshot = snapshotCache.get(timeKey);
+    if (!hitSnapshot) {
+      // pri<=20 で着弾瞬間の状態（同F内の pri=30 破核・pri=40 マーク付与前）を厳密復元する
+      hitSnapshot = getStateAt(sim, ev.abs_f, ev.sub_f, { maxPriority: 20 });
+      snapshotCache.set(timeKey, hitSnapshot);
+    }
+
+    const { tags: expandedTags } = expandDamageTags(
+      ev.effect.damage_tags,
+      rules,
+      ev.effect.defense_kind
+    );
+
+    for (const targetEnemyId of ev.targetEnemyIds) {
+      const enemySnap = hitSnapshot.enemies[targetEnemyId];
+      // 未出現または索敵解禁前の敵には実ダメージが着弾しないため除外する（state.ts の破核・マーク規則と一致）
+      if (!enemySnap || !enemySnap.appeared || !enemySnap.targetable) {
+        continue;
+      }
+
+      const breakdown = evaluateDamageBreakdown(
+        hitSnapshot,
+        rules,
+        dataset,
+        ev.actor,
+        ev.actionId,
+        targetEnemyId,
+        {
+          seq: ev.seq,
+          damageTagsOverride: ev.effect.damage_tags,
+          defenseKindOverride: ev.effect.defense_kind,
+          baseMultiplierOverride: ev.effect.mult,
+        }
+      );
+
+      hits.push({
+        hitId: `${ev.id}::${targetEnemyId}`,
+        eventId: ev.id,
+        absF: ev.abs_f,
+        subF: ev.sub_f,
+        priority: ev.priority,
+        seqOrder: ev.seqOrder,
+        commandId: ev.commandId,
+        casterId: ev.actor,
+        actionId: ev.actionId,
+        seq: ev.seq,
+        targetEnemyId,
+        effectiveMultiplier: breakdown.totalEffectiveMultiplier,
+        mode: breakdown.mode,
+        estimatedDamage: null,
+        isCoreBrokenAtHit: enemySnap.coreState === 'broken',
+        damageTags: [...expandedTags],
+        breakdown,
+      });
+
+      if (!damageFrameMap.has(timeKey)) {
+        damageFrameMap.set(timeKey, { abs_f: ev.abs_f, sub_f: ev.sub_f });
+      }
+    }
+  }
+
+  const damageFrames = Array.from(damageFrameMap.values()).sort(compareTimePoint);
+  const enemyIds = sim.stage.enemies.map((e) => e.instance_id);
+
+  return {
+    chartId: sim.chartId,
+    stageId: sim.stageId,
+    fps: sim.fps,
+    timeLimitF: sim.timeLimitF,
+    hits,
+    damageFrames,
+    enemyIds,
+  };
+}
+
+// 指定時点 (absF, subF) 以前（<=）に発生した全ヒットから、敵ごとの累積値・味方別寄与・当Fヒット一覧を集計する
+export function summarizeEnemyDamageAt(
+  ledger: DamageLedger,
+  absF: number,
+  subF = 0
+): DamageSummaryAtTime {
+  const targetPoint: TimePoint = { abs_f: absF, sub_f: subF };
+
+  interface EnemyAccumulator {
+    totalMultiplier: number;
+    estimatedDamageSum: number;
+    hasEstimatedDamage: boolean;
+    hitCount: number;
+    casters: Map<
+      string,
+      {
+        totalMultiplier: number;
+        estimatedDamageSum: number;
+        hasEstimatedDamage: boolean;
+        hitCount: number;
+      }
+    >;
+    hitsAtCurrentFrame: DamageHitRecord[];
+    recentHits: DamageHitRecord[];
+    allHits: DamageHitRecord[];
+  }
+
+  const accumulators = new Map<string, EnemyAccumulator>();
+  const ensureEnemy = (enemyId: string): EnemyAccumulator => {
+    let acc = accumulators.get(enemyId);
+    if (!acc) {
+      acc = {
+        totalMultiplier: 0,
+        estimatedDamageSum: 0,
+        hasEstimatedDamage: false,
+        hitCount: 0,
+        casters: new Map(),
+        hitsAtCurrentFrame: [],
+        recentHits: [],
+        allHits: [],
+      };
+      accumulators.set(enemyId, acc);
+    }
+    return acc;
+  };
+
+  for (const enemyId of ledger.enemyIds) {
+    ensureEnemy(enemyId);
+  }
+
+  let totalEffectiveMultiplier = 0;
+  let totalEstimatedDamageSum = 0;
+  let hasAnyEstimatedDamage = false;
+  let totalHitCount = 0;
+  const globalHitsAtCurrentFrame: DamageHitRecord[] = [];
+
+  for (const hit of ledger.hits) {
+    const enemyAcc = ensureEnemy(hit.targetEnemyId);
+    enemyAcc.allHits.push(hit);
+
+    const cmp = compareTimePoint({ abs_f: hit.absF, sub_f: hit.subF }, targetPoint);
+    if (cmp > 0) {
+      continue;
+    }
+
+    enemyAcc.recentHits.push(hit);
+    enemyAcc.totalMultiplier += hit.effectiveMultiplier;
+    enemyAcc.hitCount += 1;
+    if (hit.estimatedDamage !== null) {
+      enemyAcc.estimatedDamageSum += hit.estimatedDamage;
+      enemyAcc.hasEstimatedDamage = true;
+    }
+
+    let casterAcc = enemyAcc.casters.get(hit.casterId);
+    if (!casterAcc) {
+      casterAcc = {
+        totalMultiplier: 0,
+        estimatedDamageSum: 0,
+        hasEstimatedDamage: false,
+        hitCount: 0,
+      };
+      enemyAcc.casters.set(hit.casterId, casterAcc);
+    }
+    casterAcc.totalMultiplier += hit.effectiveMultiplier;
+    casterAcc.hitCount += 1;
+    if (hit.estimatedDamage !== null) {
+      casterAcc.estimatedDamageSum += hit.estimatedDamage;
+      casterAcc.hasEstimatedDamage = true;
+    }
+
+    totalEffectiveMultiplier += hit.effectiveMultiplier;
+    totalHitCount += 1;
+    if (hit.estimatedDamage !== null) {
+      totalEstimatedDamageSum += hit.estimatedDamage;
+      hasAnyEstimatedDamage = true;
+    }
+
+    if (cmp === 0) {
+      enemyAcc.hitsAtCurrentFrame.push(hit);
+      globalHitsAtCurrentFrame.push(hit);
+    }
+  }
+
+  const byEnemy: Record<string, EnemyDamageSummary> = {};
+  for (const [enemyId, acc] of accumulators.entries()) {
+    const roundedEnemyTotal = roundTo(acc.totalMultiplier, 6);
+    const byCaster: CasterDamageContribution[] = Array.from(acc.casters.entries())
+      .map(([casterId, cAcc]) => {
+        const roundedCasterTotal = roundTo(cAcc.totalMultiplier, 6);
+        const sharePct =
+          roundedEnemyTotal > 0 ? roundTo((roundedCasterTotal / roundedEnemyTotal) * 100, 2) : 0;
+        return {
+          casterId,
+          totalEffectiveMultiplier: roundedCasterTotal,
+          estimatedDamage: cAcc.hasEstimatedDamage ? roundTo(cAcc.estimatedDamageSum, 2) : null,
+          hitCount: cAcc.hitCount,
+          sharePct,
+        };
+      })
+      .sort((a, b) => {
+        if (b.totalEffectiveMultiplier !== a.totalEffectiveMultiplier) {
+          return b.totalEffectiveMultiplier - a.totalEffectiveMultiplier;
+        }
+        return a.casterId.localeCompare(b.casterId);
+      });
+
+    byEnemy[enemyId] = {
+      enemyId,
+      totalEffectiveMultiplier: roundedEnemyTotal,
+      estimatedDamage: acc.hasEstimatedDamage ? roundTo(acc.estimatedDamageSum, 2) : null,
+      hitCount: acc.hitCount,
+      byCaster,
+      hitsAtCurrentFrame: acc.hitsAtCurrentFrame,
+      recentHits: acc.recentHits,
+      allHits: acc.allHits,
+    };
+  }
+
+  return {
+    absF,
+    subF,
+    byEnemy,
+    totalEffectiveMultiplier: roundTo(totalEffectiveMultiplier, 6),
+    totalEstimatedDamage: hasAnyEstimatedDamage ? roundTo(totalEstimatedDamageSum, 2) : null,
+    totalHitCount,
+    hitsAtCurrentFrame: globalHitsAtCurrentFrame,
+    damageFrames: ledger.damageFrames,
+  };
+}

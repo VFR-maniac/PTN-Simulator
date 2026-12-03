@@ -432,8 +432,8 @@ export function FormulaInspector({
                     aria-expanded={isOpen}
                   >
                     <div className="header-group">
-                      <span style={{ color: '#94a3b8', width: '12px' }}>{isOpen ? '▾' : '▸'}</span>
-                      <strong style={{ fontSize: '0.84rem' }}>{bucket.label}</strong>
+                      <span style={{ color: '#94a3b8', width: '0.9rem' }}>{isOpen ? '▾' : '▸'}</span>
+                      <strong className="bucket-title">{bucket.label}</strong>
                       <span className="badge badge-muted">{COMBINE_LABELS[bucket.combine]}</span>
                       {bucket.entries.length > 0 && (
                         <span className="pane-subtitle">
@@ -442,9 +442,8 @@ export function FormulaInspector({
                       )}
                     </div>
                     <strong
+                      className="bucket-mult"
                       style={{
-                        fontFamily: 'Consolas, monospace',
-                        fontSize: '0.92rem',
                         color: bucket.effectiveValue > 1.0 ? '#34d399' : '#94a3b8',
                       }}
                     >

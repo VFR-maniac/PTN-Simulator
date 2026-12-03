@@ -223,8 +223,8 @@ export function InspectorPane({
             ) : (
               <div>
                 <div
-                  className="header-row"
-                  style={{ marginBottom: '6px', fontSize: '0.75rem', color: '#98a9c7' }}
+                  className="header-row pane-subtitle"
+                  style={{ marginBottom: '0.45rem' }}
                 >
                   <span>
                     移動表示: {showAllMoves ? '全移動表示（reposition含む）' : 'モーキャンのみ（通常移動は非表示）'}

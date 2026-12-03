@@ -8,8 +8,12 @@ import {
   getRecommendedViewEndFrame,
   getTimelineMaxFrame,
 } from './playback.ts';
-import type { ResolutionMode, TimeDisplayMode, TimelineLane } from './types.ts';
-import { layoutTimelinePins } from './view_helpers.ts';
+import type { ResolutionMode, TimeDisplayMode, TimelineLane, UiScale } from './types.ts';
+import {
+  chooseTickSteps,
+  getTimelineHeaderWidth,
+  layoutTimelinePins,
+} from './view_helpers.ts';
 
 export interface TimelinePaneProps {
   sim: SimulationTimeline;
@@ -19,6 +23,7 @@ export interface TimelinePaneProps {
   subF: number;
   timeDisplayMode: TimeDisplayMode;
   resolutionMode: ResolutionMode;
+  uiScale: UiScale;
   hoveredSourceUnitId: string | null;
   onSeek: (absF: number, subF: number) => void;
   onHoverSource: (unitId: string | null) => void;
@@ -26,26 +31,8 @@ export interface TimelinePaneProps {
   onClickDamagePin: (absF: number, subF: number, targetEnemyId?: string) => void;
 }
 
-const LANE_HEADER_W = 152;
 const MIN_PX_PER_FRAME = 0.45;
 const MAX_PX_PER_FRAME = 34;
-
-function chooseTickSteps(pxPerFrame: number): { majorStepF: number; minorStepF: number } {
-  // mm:ss.mm 目盛り（例: "残 02:23.87"）が重ならないよう十分な水平間隔を確保する
-  if (pxPerFrame >= 18) {
-    return { majorStepF: 5, minorStepF: 1 };
-  }
-  if (pxPerFrame >= 7.5) {
-    return { majorStepF: 15, minorStepF: 5 };
-  }
-  if (pxPerFrame >= 3.2) {
-    return { majorStepF: 30, minorStepF: 15 };
-  }
-  if (pxPerFrame >= 1.35) {
-    return { majorStepF: 75, minorStepF: 15 };
-  }
-  return { majorStepF: 150, minorStepF: 75 };
-}
 
 export function TimelinePane({
   sim,
@@ -55,6 +42,7 @@ export function TimelinePane({
   subF,
   timeDisplayMode,
   resolutionMode,
+  uiScale,
   hoveredSourceUnitId,
   onSeek,
   onHoverSource,
@@ -65,17 +53,23 @@ export function TimelinePane({
   const rulerTrackRef = useRef<HTMLDivElement | null>(null);
   const isScrubbingRef = useRef(false);
 
+  const laneHeaderW = getTimelineHeaderWidth(uiScale);
+  const laneHeaderWRef = useRef<number>(laneHeaderW);
+  laneHeaderWRef.current = laneHeaderW;
   const maxFrame = useMemo(() => getTimelineMaxFrame(sim), [sim]);
   const activeEndFrame = useMemo(() => getRecommendedViewEndFrame(sim), [sim]);
 
   const [pxPerFrame, setPxPerFrame] = useState<number>(4.5);
   const [hoverInfo, setHoverInfo] = useState<string | null>(null);
 
-  // チャート切替時はアクティブ領域がちょうど見やすく収まるズーム倍率へ自動調整
+  // チャート切替時はアクティブ領域がちょうど見やすく収まるズーム倍率へ自動調整（UI倍率切替では現在ズームを保持）
   const fitRange = useCallback((endFrame: number) => {
     const containerW = scrollRef.current?.clientWidth ?? 960;
-    const trackW = Math.max(300, containerW - LANE_HEADER_W - 24);
-    const nextPx = Math.max(MIN_PX_PER_FRAME, Math.min(MAX_PX_PER_FRAME, trackW / Math.max(30, endFrame)));
+    const trackW = Math.max(300, containerW - laneHeaderWRef.current - 24);
+    const nextPx = Math.max(
+      MIN_PX_PER_FRAME,
+      Math.min(MAX_PX_PER_FRAME, trackW / Math.max(30, endFrame))
+    );
     setPxPerFrame(nextPx);
     if (scrollRef.current) {
       scrollRef.current.scrollLeft = 0;
@@ -91,16 +85,16 @@ export function TimelinePane({
     const el = scrollRef.current;
     if (!el || isScrubbingRef.current) return;
     const headX = absF * pxPerFrame;
-    const visibleW = Math.max(120, el.clientWidth - LANE_HEADER_W);
+    const visibleW = Math.max(120, el.clientWidth - laneHeaderW);
     if (headX < el.scrollLeft + 24) {
       el.scrollLeft = Math.max(0, headX - 40);
     } else if (headX > el.scrollLeft + visibleW - 40) {
       el.scrollLeft = Math.max(0, headX - visibleW + 80);
     }
-  }, [absF, pxPerFrame]);
+  }, [absF, pxPerFrame, laneHeaderW]);
 
   const trackWidthPx = Math.max(600, Math.ceil(maxFrame * pxPerFrame) + 60);
-  const { majorStepF, minorStepF } = chooseTickSteps(pxPerFrame);
+  const { majorStepF, minorStepF } = chooseTickSteps(pxPerFrame, uiScale);
 
   const ticks = useMemo(() => {
     const result: Array<{ f: number; isMajor: boolean }> = [];
@@ -164,7 +158,7 @@ export function TimelinePane({
     };
   }, [adjustZoom]);
 
-  const playheadLeftPx = LANE_HEADER_W + absF * pxPerFrame;
+  const playheadLeftPx = laneHeaderW + absF * pxPerFrame;
 
   return (
     <section className="timeline-pane" aria-label="15fps タイムライン">
@@ -220,7 +214,7 @@ export function TimelinePane({
       </div>
 
       <div ref={scrollRef} className="timeline-scroll">
-        <div className="timeline-canvas" style={{ width: `${LANE_HEADER_W + trackWidthPx}px` }}>
+        <div className="timeline-canvas" style={{ width: `${laneHeaderW + trackWidthPx}px` }}>
           {/* プレイヘッド縦線 */}
           <div
             className={`tl-playhead${subF > 0 ? ' timestop' : ''}`}
@@ -230,9 +224,7 @@ export function TimelinePane({
           {/* 上部ルーラー（ドラッグスクラブ対応） */}
           <div className="timeline-ruler-row">
             <div className="timeline-lane-header-sticky">
-              <span style={{ fontSize: '0.73rem', fontWeight: 700, color: '#94a3b8' }}>
-                トラック / 時刻軸
-              </span>
+              <span className="tl-ruler-heading">トラック / 時刻軸</span>
             </div>
             <div
               ref={rulerTrackRef}
@@ -334,7 +326,7 @@ export function TimelinePane({
               return true;
             });
 
-            const positionedPins = layoutTimelinePins(visiblePins, pxPerFrame, lane.kind);
+            const positionedPins = layoutTimelinePins(visiblePins, pxPerFrame, lane.kind, uiScale);
 
             return (
               <div
@@ -350,15 +342,11 @@ export function TimelinePane({
                 onMouseLeave={() => onHoverSource(null)}
               >
                 <div className="timeline-lane-header-sticky">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
                     <span className="legend-dot" style={{ background: lane.accentColor }} />
                     <span
+                      className="tl-lane-name"
                       style={{
-                        fontWeight: 700,
-                        fontSize: '0.78rem',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
                         color: isDamageSummaryLane ? '#fda4af' : undefined,
                       }}
                       title={lane.label}
@@ -366,9 +354,7 @@ export function TimelinePane({
                       {lane.label}
                     </span>
                   </div>
-                  {lane.sublabel && (
-                    <span style={{ fontSize: '0.68rem', color: '#8ea0c0' }}>{lane.sublabel}</span>
-                  )}
+                  {lane.sublabel && <span className="tl-lane-sub">{lane.sublabel}</span>}
                 </div>
 
                 <div
@@ -386,6 +372,7 @@ export function TimelinePane({
                   {visibleBands.map((band) => {
                     const left = band.startF * pxPerFrame;
                     const width = Math.max(4, (band.endF - band.startF) * pxPerFrame);
+                    const minBandLabelW = Math.round(42 * uiScale);
                     return (
                       <div
                         key={band.id}
@@ -399,7 +386,7 @@ export function TimelinePane({
                         onMouseEnter={() => setHoverInfo(band.tooltip)}
                         onMouseLeave={() => setHoverInfo(null)}
                       >
-                        {width >= 28 ? band.label : ''}
+                        {width >= minBandLabelW ? band.label : ''}
                       </div>
                     );
                   })}

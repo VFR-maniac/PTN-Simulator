@@ -38,16 +38,20 @@ import type {
   PlaybackSpeed,
   ResolutionMode,
   TimeDisplayMode,
+  UiScale,
   UploadedYamlFile,
 } from './ui/types.ts';
 import {
   buildLogRows,
   buildPhaseFlowGroups,
   buildTimelineLanes,
+  cycleUiScale,
   filterLogRows,
   getAvailableDamageActions,
+  loadUiScale,
   resolveAutoFormulaTarget,
   resolveBreakdownMaxPriority,
+  saveUiScale,
 } from './ui/view_helpers.ts';
 import { applyUploadedYamlFiles } from './ui/yaml_upload.ts';
 
@@ -86,6 +90,17 @@ export function App() {
   const [timeDisplayMode, setTimeDisplayMode] = useState<TimeDisplayMode>('remaining');
   const [showAllMoves, setShowAllMoves] = useState<boolean>(false);
   const [resolutionMode, setResolutionMode] = useState<ResolutionMode>(3);
+  const [uiScale, setUiScale] = useState<UiScale>(() => loadUiScale());
+
+  // UI表示倍率 (100% / 115% / 130%) をルートCSS変数 --ui-scale へ即時反映し安全に永続化する
+  useEffect(() => {
+    document.documentElement.style.setProperty('--ui-scale', String(uiScale));
+    saveUiScale(uiScale);
+  }, [uiScale]);
+
+  const handleCycleUiScale = useCallback(() => {
+    setUiScale((prev) => cycleUiScale(prev));
+  }, []);
 
   // ペイン間連動状態
   const [activeTab, setActiveTab] = useState<InspectorTab>('log');
@@ -620,6 +635,8 @@ export function App() {
           fps={sim.fps}
           timeDisplayMode={timeDisplayMode}
           onCycleTimeDisplayMode={() => setTimeDisplayMode((prev) => cycleTimeDisplayMode(prev))}
+          uiScale={uiScale}
+          onCycleUiScale={handleCycleUiScale}
           isPlaying={isPlaying}
           onTogglePlay={handleTogglePlay}
           playbackSpeed={playbackSpeed}
@@ -720,6 +737,7 @@ export function App() {
         subF={timePoint.sub_f}
         timeDisplayMode={timeDisplayMode}
         resolutionMode={resolutionMode}
+        uiScale={uiScale}
         hoveredSourceUnitId={hoveredSourceUnitId}
         onSeek={handleSeek}
         onHoverSource={setHoveredSourceUnitId}
@@ -741,7 +759,7 @@ export function App() {
         >
           <div className="shortcut-modal" onClick={(e) => e.stopPropagation()}>
             <div className="header-row">
-              <h2 style={{ margin: 0, fontSize: '1rem', color: '#bae6fd' }}>
+              <h2 style={{ margin: 0, fontSize: '1.15rem', color: '#bae6fd' }}>
                 左手完結キーボードショートカット
               </h2>
               <button

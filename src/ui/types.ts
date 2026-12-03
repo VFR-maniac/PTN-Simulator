@@ -7,6 +7,44 @@ export type ResolutionMode = 1 | 2 | 3;
 export type InspectorTab = 'log' | 'lint' | 'formula';
 export type PlaybackSpeed = 0.25 | 0.5 | 1.0;
 export type EvalMomentMode = 'auto' | 'hit_pri20' | 'frame_end';
+export type UiScale = 1.0 | 1.15 | 1.3;
+
+export interface BoardRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface BoardPopupInput {
+  id: string;
+  anchorX: number;
+  anchorY: number;
+  sourceRect: BoardRect;
+  width: number;
+  height: number;
+  text: string;
+}
+
+export interface PositionedBoardPopup {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  anchorX: number;
+  anchorY: number;
+  displaced: boolean;
+  leaderFromX: number;
+  leaderFromY: number;
+}
+
+export interface BoardViewport {
+  width: number;
+  height: number;
+  margin?: number;
+}
 
 export interface ClockDisplayParts {
   primary: string;

@@ -12,18 +12,106 @@ import {
 } from '../engine/index.ts';
 import type { ChartCommand, GameDataset, RosterFile, Tendency } from '../schema/index.ts';
 import type {
+  BoardPopupInput,
+  BoardRect,
+  BoardViewport,
   DamageActionOption,
   EvalMomentMode,
   FormulaTargetSelection,
   LogRow,
   PhaseFlowCard,
   PhaseFlowGroup,
+  PositionedBoardPopup,
   PositionedTimelinePin,
   ResolutionMode,
   TimelineBand,
   TimelineLane,
   TimelinePin,
+  UiScale,
 } from './types.ts';
+
+export const UI_SCALE_PRESETS: readonly UiScale[] = [1.0, 1.15, 1.3];
+export const DEFAULT_UI_SCALE: UiScale = 1.0;
+export const UI_SCALE_STORAGE_KEY = 'ptn_simulator:ui_scale';
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+// 未知の値・破損文字列・非数値が渡されても例外を投げず既定値 1.0 へ安全フォールバックする
+export function normalizeUiScale(raw: unknown): UiScale {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const matched = UI_SCALE_PRESETS.find((preset) => Math.abs(preset - raw) < 1e-6);
+    return matched ?? DEFAULT_UI_SCALE;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) {
+      return DEFAULT_UI_SCALE;
+    }
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed)) {
+      const matched = UI_SCALE_PRESETS.find((preset) => Math.abs(preset - parsed) < 1e-6);
+      return matched ?? DEFAULT_UI_SCALE;
+    }
+  }
+  return DEFAULT_UI_SCALE;
+}
+
+export function cycleUiScale(current: UiScale): UiScale {
+  const idx = UI_SCALE_PRESETS.indexOf(current);
+  if (idx < 0) {
+    return DEFAULT_UI_SCALE;
+  }
+  return UI_SCALE_PRESETS[(idx + 1) % UI_SCALE_PRESETS.length] ?? DEFAULT_UI_SCALE;
+}
+
+export function formatUiScalePercent(scale: UiScale): string {
+  return `${Math.round(scale * 100)}%`;
+}
+
+function getDefaultStorage(): StorageLike | null {
+  try {
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
+      return (globalThis as { localStorage?: StorageLike }).localStorage ?? null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function loadUiScale(storage?: StorageLike | null): UiScale {
+  const target = storage === undefined ? getDefaultStorage() : storage;
+  if (!target) {
+    return DEFAULT_UI_SCALE;
+  }
+  try {
+    const raw = target.getItem(UI_SCALE_STORAGE_KEY);
+    return normalizeUiScale(raw);
+  } catch {
+    return DEFAULT_UI_SCALE;
+  }
+}
+
+export function saveUiScale(scale: UiScale, storage?: StorageLike | null): boolean {
+  const target = storage === undefined ? getDefaultStorage() : storage;
+  if (!target) {
+    return false;
+  }
+  try {
+    target.setItem(UI_SCALE_STORAGE_KEY, String(normalizeUiScale(scale)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getTimelineHeaderWidth(uiScale: number = 1.0): number {
+  const safeScale = Number.isFinite(uiScale) && uiScale > 0 ? uiScale : DEFAULT_UI_SCALE;
+  return Math.round(176 * safeScale);
+}
 
 export const TENDENCY_META: Record<
   Tendency,
@@ -755,13 +843,51 @@ export function buildTimelineLanes(
   return lanes;
 }
 
-// 同一トラック内の近接ピン同士でラベルが重ならないよう、ズーム倍率と水平衝突判定に応じて
+// 拡大後フォント（既定 100% で 12px〜13px 相当）と UI 表示倍率に応じた推定ピンラベル幅（px）を算出する。
+export function estimatePinTextWidthPx(text: string, uiScale: number = 1.0): number {
+  const safeScale = Number.isFinite(uiScale) && uiScale > 0 ? uiScale : DEFAULT_UI_SCALE;
+  let units = 0;
+  for (const ch of text) {
+    units += ch.charCodeAt(0) > 0x7f ? 12.8 : 7.8;
+  }
+  // アイコン記号＋左右パディング＋枠線分の安全余裕（32px）を加算して実倍率でスケーリング
+  return Math.ceil(Math.max(48, units + 32) * safeScale);
+}
+
+// 拡大フォントおよび UI 表示倍率に連動して、mm:ss.mm 目盛り同士が接触しないルーラー間隔を選択する。
+export function chooseTickSteps(
+  pxPerFrame: number,
+  uiScale: number = 1.0
+): { majorStepF: number; minorStepF: number } {
+  const safeScale = Number.isFinite(uiScale) && uiScale > 0 ? uiScale : DEFAULT_UI_SCALE;
+  // "残 02:23.87" の実測幅＋余白を保証する最小主目盛り間隔（100%で 108px、130%で 140.4px）
+  const minMajorPx = 108 * safeScale;
+  const candidates: ReadonlyArray<{ majorStepF: number; minorStepF: number }> = [
+    { majorStepF: 5, minorStepF: 1 },
+    { majorStepF: 15, minorStepF: 5 },
+    { majorStepF: 30, minorStepF: 15 },
+    { majorStepF: 75, minorStepF: 15 },
+    { majorStepF: 150, minorStepF: 75 },
+    { majorStepF: 300, minorStepF: 75 },
+    { majorStepF: 450, minorStepF: 150 },
+  ];
+  for (const step of candidates) {
+    if (step.majorStepF * pxPerFrame >= minMajorPx) {
+      return step;
+    }
+  }
+  return { majorStepF: 450, minorStepF: 150 };
+}
+
+// 同一トラック内の近接ピン同士でラベルが重ならないよう、ズーム倍率・UI表示倍率と水平衝突判定に応じて
 // 上下 2 段（tier 0 / tier 1）へ自動オフセット配置し、極端な密集時はマーカー主体表示へ縮退する。
 export function layoutTimelinePins(
   pins: readonly TimelinePin[],
   pxPerFrame: number,
-  laneKind: TimelineLane['kind']
+  laneKind: TimelineLane['kind'],
+  uiScale: number = 1.0
 ): PositionedTimelinePin[] {
+  const safeScale = Number.isFinite(uiScale) && uiScale > 0 ? uiScale : DEFAULT_UI_SCALE;
   const sorted = [...pins].sort((a, b) => compareTimePoint(a, b));
   const tierEndX: [number, number] = [-Infinity, -Infinity];
   const positioned: PositionedTimelinePin[] = [];
@@ -770,27 +896,29 @@ export function layoutTimelinePins(
     const leftPx = pin.abs_f * pxPerFrame;
     const isHitPin = pin.kind === 'hit_dmg' || pin.kind === 'hit_core';
 
-    // 低ズーム時はラベルを省略または短縮してマーカー主体にする
+    // 低ズーム時はラベルを省略または短縮してマーカー主体にする（UI倍率拡大時はフル表記閾値も比例調整）
     let wantLabel = false;
     let candidateText = pin.label;
 
     if (laneKind === 'damage_summary') {
-      wantLabel = pxPerFrame >= 1.8;
-      candidateText = pxPerFrame >= 5.0 ? pin.label : (pin.shortLabel ?? pin.label);
+      wantLabel = pxPerFrame >= 1.8 * Math.sqrt(safeScale);
+      candidateText = pxPerFrame >= 5.5 * safeScale ? pin.label : (pin.shortLabel ?? pin.label);
     } else if (pin.kind === 'hit_dmg') {
-      wantLabel = pxPerFrame >= 3.2;
-      candidateText = pxPerFrame >= 7.5 ? pin.label : (pin.shortLabel ?? pin.label);
+      wantLabel = pxPerFrame >= 3.2 * Math.sqrt(safeScale);
+      candidateText = pxPerFrame >= 8.0 * safeScale ? pin.label : (pin.shortLabel ?? pin.label);
     } else if (pin.kind === 'command' || pin.kind === 'cancel' || pin.kind === 'chief') {
-      wantLabel = pxPerFrame >= 3.0;
-      candidateText = pxPerFrame >= 8.5 ? pin.label : (pin.shortLabel ?? pin.label);
+      wantLabel = pxPerFrame >= 3.0 * Math.sqrt(safeScale);
+      candidateText = pxPerFrame >= 9.2 * safeScale ? pin.label : (pin.shortLabel ?? pin.label);
     } else if (pin.kind === 'appear' || pin.kind === 'targetable') {
-      wantLabel = pxPerFrame >= 4.0;
+      wantLabel = pxPerFrame >= 4.0 * Math.sqrt(safeScale);
       candidateText = pin.label;
     }
 
-    // 推定テキスト幅（日本語・英数字混在での安全余裕を含む）
-    const estWidth = wantLabel ? Math.max(36, candidateText.length * 8.2 + 24) : 18;
-    const gap = 4;
+    const estWidth = wantLabel
+      ? estimatePinTextWidthPx(candidateText, safeScale)
+      : Math.ceil(24 * safeScale);
+    const gap = Math.ceil(6 * safeScale);
+    const compactWidth = Math.ceil(22 * safeScale);
 
     // 味方レーンではコマンド入力を上段(0)、着弾ピン(DMG/CORE)を下段(1)優先にして視認性を分離する
     const preferredOrder: ReadonlyArray<0 | 1> =
@@ -821,7 +949,7 @@ export function layoutTimelinePins(
         tierEndX[preferredOrder[0]] <= tierEndX[preferredOrder[1]]
           ? preferredOrder[0]
           : preferredOrder[1];
-      tierEndX[fallbackTier] = Math.max(tierEndX[fallbackTier], leftPx + 16);
+      tierEndX[fallbackTier] = Math.max(tierEndX[fallbackTier], leftPx + compactWidth);
       positioned.push({
         pin,
         leftPx,
@@ -833,6 +961,189 @@ export function layoutTimelinePins(
   }
 
   return positioned;
+}
+
+export function rectsOverlap(a: BoardRect, b: BoardRect, pad: number = 0): boolean {
+  return (
+    a.x < b.x + b.width + pad &&
+    a.x + a.width + pad > b.x &&
+    a.y < b.y + b.height + pad &&
+    a.y + a.height + pad > b.y
+  );
+}
+
+function rectIntersectionArea(a: BoardRect, b: BoardRect, pad: number = 0): number {
+  const ox = Math.min(a.x + a.width + pad, b.x + b.width + pad) - Math.max(a.x - pad, b.x - pad);
+  if (ox <= 0) return 0;
+  const oy = Math.min(a.y + a.height + pad, b.y + b.height + pad) - Math.max(a.y - pad, b.y - pad);
+  if (oy <= 0) return 0;
+  return ox * oy;
+}
+
+function clampPopupToViewport(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  viewport: BoardViewport
+): BoardRect {
+  const margin = viewport.margin ?? 4;
+  const maxX = Math.max(margin, viewport.width - width - margin);
+  const maxY = Math.max(margin, viewport.height - height - margin);
+  return {
+    x: Math.max(margin, Math.min(maxX, x)),
+    y: Math.max(margin, Math.min(maxY, y)),
+    width,
+    height,
+  };
+}
+
+function computeLeaderStart(rect: BoardRect, anchorX: number, anchorY: number): { x: number; y: number } {
+  const clampedX = Math.max(rect.x + 6, Math.min(rect.x + rect.width - 6, anchorX));
+  if (anchorY <= rect.y) {
+    return { x: clampedX, y: rect.y };
+  }
+  if (anchorY >= rect.y + rect.height) {
+    return { x: clampedX, y: rect.y + rect.height };
+  }
+  const clampedY = Math.max(rect.y + 4, Math.min(rect.y + rect.height - 4, anchorY));
+  if (anchorX < rect.x) {
+    return { x: rect.x, y: clampedY };
+  }
+  return { x: rect.x + rect.width, y: clampedY };
+}
+
+// 盤面上のダメージポップアップ同士および他敵の重要バッジ領域との矩形衝突を回避し、
+// 盤面ビューポート内に収まる最適位置へ自動オフセット配置する純粋レイアウト関数。
+export function layoutBoardPopups(
+  popups: readonly BoardPopupInput[],
+  obstacles: readonly BoardRect[],
+  viewport: BoardViewport
+): PositionedBoardPopup[] {
+  if (popups.length === 0) {
+    return [];
+  }
+
+  // 上側・左側の発生元から決定論的に配置し、返却時に元の入力順へ復元する
+  const indexed = popups.map((popup, index) => ({ popup, index }));
+  indexed.sort((a, b) => {
+    if (a.popup.sourceRect.y !== b.popup.sourceRect.y) {
+      return a.popup.sourceRect.y - b.popup.sourceRect.y;
+    }
+    if (a.popup.sourceRect.x !== b.popup.sourceRect.x) {
+      return a.popup.sourceRect.x - b.popup.sourceRect.x;
+    }
+    return a.popup.id.localeCompare(b.popup.id);
+  });
+
+  const placedRects: BoardRect[] = [];
+  const resultsByIndex: Array<PositionedBoardPopup | undefined> = new Array(popups.length);
+  const gap = 5;
+  const popupPad = 3;
+  const obstaclePad = 2;
+
+  for (const { popup, index } of indexed) {
+    const sr = popup.sourceRect;
+    const w = popup.width;
+    const h = popup.height;
+
+    const preferredRect = clampPopupToViewport(
+      sr.x + (sr.width - w) / 2,
+      sr.y - h - gap,
+      w,
+      h,
+      viewport
+    );
+
+    const rawCandidates: Array<{ x: number; y: number; rank: number }> = [
+      // 1. 発生元の直上（中央・右寄せ・左寄せ）
+      { x: sr.x + (sr.width - w) / 2, y: sr.y - h - gap, rank: 0 },
+      { x: sr.x + sr.width - w + 4, y: sr.y - h - gap, rank: 1 },
+      { x: sr.x - 4, y: sr.y - h - gap, rank: 2 },
+      // 2. 発生元の直下（重複敵の背面バッジ回避時の自然な退避先）
+      { x: sr.x + (sr.width - w) / 2, y: sr.y + sr.height + gap, rank: 3 },
+      { x: sr.x + sr.width - w + 4, y: sr.y + sr.height + gap, rank: 4 },
+      { x: sr.x - 4, y: sr.y + sr.height + gap, rank: 5 },
+      // 3. 発生元の左側・右側
+      { x: sr.x - w - gap, y: sr.y + (sr.height - h) / 2, rank: 6 },
+      { x: sr.x - w - gap, y: sr.y, rank: 7 },
+      { x: sr.x - w - gap, y: sr.y + sr.height - h, rank: 8 },
+      { x: sr.x + sr.width + gap, y: sr.y + (sr.height - h) / 2, rank: 9 },
+      { x: sr.x + sr.width + gap, y: sr.y, rank: 10 },
+      { x: sr.x + sr.width + gap, y: sr.y + sr.height - h, rank: 11 },
+      // 4. 上下 2 段目・斜め退避
+      { x: sr.x + (sr.width - w) / 2, y: sr.y - (h + gap) * 2, rank: 12 },
+      { x: sr.x + (sr.width - w) / 2, y: sr.y + sr.height + h + gap * 2, rank: 13 },
+      { x: sr.x - w - gap, y: sr.y - h - gap, rank: 14 },
+      { x: sr.x + sr.width + gap, y: sr.y - h - gap, rank: 15 },
+      { x: sr.x - w - gap, y: sr.y + sr.height + gap, rank: 16 },
+      { x: sr.x + sr.width + gap, y: sr.y + sr.height + gap, rank: 17 },
+    ];
+
+    // 密集時の最終安全網として、ビューポート内の格子候補も追加探索する
+    const margin = viewport.margin ?? 4;
+    const stepX = Math.max(24, Math.floor(w * 0.5));
+    const stepY = Math.max(20, h + 4);
+    let sweepRank = 20;
+    for (let cy = margin; cy <= Math.max(margin, viewport.height - h - margin); cy += stepY) {
+      for (let cx = margin; cx <= Math.max(margin, viewport.width - w - margin); cx += stepX) {
+        rawCandidates.push({ x: cx, y: cy, rank: sweepRank });
+        sweepRank += 1;
+      }
+    }
+
+    let bestRect = preferredRect;
+    let bestScore = Infinity;
+
+    for (const cand of rawCandidates) {
+      const rect = clampPopupToViewport(cand.x, cand.y, w, h, viewport);
+      let popupOverlap = 0;
+      for (const existing of placedRects) {
+        popupOverlap += rectIntersectionArea(rect, existing, popupPad);
+      }
+
+      let obstacleOverlap = 0;
+      for (const obs of obstacles) {
+        obstacleOverlap += rectIntersectionArea(rect, obs, obstaclePad);
+      }
+
+      const cx = rect.x + rect.width / 2;
+      const cy = rect.y + rect.height / 2;
+      const dist = Math.hypot(cx - popup.anchorX, cy - popup.anchorY);
+
+      // 衝突ゼロを絶対優先し、同条件なら発生元に近く優先順位の高い候補を採用
+      const score = popupOverlap * 1_000_000 + obstacleOverlap * 10_000 + dist + cand.rank * 3;
+      if (score < bestScore) {
+        bestScore = score;
+        bestRect = rect;
+        if (popupOverlap === 0 && obstacleOverlap === 0 && cand.rank <= 2) {
+          break;
+        }
+      }
+    }
+
+    placedRects.push(bestRect);
+
+    const movedDist = Math.hypot(bestRect.x - preferredRect.x, bestRect.y - preferredRect.y);
+    const displaced = movedDist > 8;
+    const leaderStart = computeLeaderStart(bestRect, popup.anchorX, popup.anchorY);
+
+    resultsByIndex[index] = {
+      id: popup.id,
+      x: bestRect.x,
+      y: bestRect.y,
+      width: bestRect.width,
+      height: bestRect.height,
+      text: popup.text,
+      anchorX: popup.anchorX,
+      anchorY: popup.anchorY,
+      displaced,
+      leaderFromX: leaderStart.x,
+      leaderFromY: leaderStart.y,
+    };
+  }
+
+  return resultsByIndex.filter((item): item is PositionedBoardPopup => item !== undefined);
 }
 
 // ドロップダウンで手動試算可能なダメージ持ちアクション一覧を抽出する

@@ -7,8 +7,9 @@ import {
   getTimeDisplayModeLabel,
   PLAYBACK_SPEEDS,
 } from './playback.ts';
-import type { PlaybackSpeed, ResolutionMode, TimeDisplayMode } from './types.ts';
+import type { PlaybackSpeed, ResolutionMode, TimeDisplayMode, UiScale } from './types.ts';
 import { APP_VERSION } from './version.ts';
+import { formatUiScalePercent } from './view_helpers.ts';
 
 export interface HeaderBarProps {
   charts: readonly ChartFile[];
@@ -20,6 +21,8 @@ export interface HeaderBarProps {
   fps: number;
   timeDisplayMode: TimeDisplayMode;
   onCycleTimeDisplayMode: () => void;
+  uiScale: UiScale;
+  onCycleUiScale: () => void;
   isPlaying: boolean;
   onTogglePlay: () => void;
   playbackSpeed: PlaybackSpeed;
@@ -55,6 +58,8 @@ export function HeaderBar({
   fps,
   timeDisplayMode,
   onCycleTimeDisplayMode,
+  uiScale,
+  onCycleUiScale,
   isPlaying,
   onTogglePlay,
   playbackSpeed,
@@ -163,6 +168,15 @@ export function HeaderBar({
           )}
           <button
             type="button"
+            className={`btn btn-sm${uiScale > 1 ? ' btn-active' : ''}`}
+            onClick={onCycleUiScale}
+            title="UI表示倍率を切替（100% → 115% → 130% → 100%）"
+            aria-label={`UI表示倍率 ${formatUiScalePercent(uiScale)}`}
+          >
+            文字 {formatUiScalePercent(uiScale)}
+          </button>
+          <button
+            type="button"
             className="btn btn-sm"
             onClick={onOpenShortcutHelp}
             title="左手完結キーボードショートカット一覧"
@@ -212,7 +226,7 @@ export function HeaderBar({
             className={`btn btn-sm ${isPlaying ? 'btn-warn' : 'btn-primary'}`}
             onClick={onTogglePlay}
             title="再生 / 一時停止 (Space)"
-            style={{ minWidth: '72px' }}
+            style={{ minWidth: '6.2rem' }}
           >
             {isPlaying ? '❚❚ 停止' : '▶ 再生'}
           </button>

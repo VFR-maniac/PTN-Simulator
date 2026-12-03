@@ -15,6 +15,8 @@ import {
 } from '../engine/index.ts';
 import type { ChartCommand, GameDataset, RosterFile, Tendency } from '../schema/index.ts';
 import type {
+  AllyBadgeStackInput,
+  AllyBadgeStackLayout,
   BoardActorActivityState,
   BoardActorCastActivity,
   BoardActorDelayedHitActivity,
@@ -38,6 +40,10 @@ import type {
   TimelineBand,
   TimelineLane,
   TimelinePin,
+  TooltipContent,
+  TooltipInput,
+  TooltipPositionInput,
+  TooltipPositionResult,
   UiScale,
 } from './types.ts';
 
@@ -855,11 +861,11 @@ export function buildTimelineLanes(
         const delayF = hitCausal ? h.absF - hitCausal.castAbsF : 0;
         const delayInfo =
           hitCausal && delayF > 0
-            ? ` [${formatRemainingTime(hitCausal.castAbsF, sim.timeLimitF, sim.fps)}発 +${delayF}F]`
-            : '';
-        return `${casterName}「${actionName}${instSuffix}」→ ${enemyName} ×${h.effectiveMultiplier.toFixed(2)}${delayInfo}${
+            ? `（${formatRemainingTime(hitCausal.castAbsF, sim.timeLimitF, sim.fps)}発 +${delayF}F）`
+            : '（即時着弾）';
+        return `• ${casterName}「${actionName}${instSuffix}」→ ${enemyName}  ×${h.effectiveMultiplier.toFixed(2)}${
           h.isCoreBrokenAtHit ? ' [BREAK]' : ''
-        }`;
+        } ${delayInfo}`;
       });
 
       dmgSummaryPins.push({
@@ -869,7 +875,11 @@ export function buildTimelineLanes(
         kind: 'damage_summary',
         label,
         shortLabel,
-        tooltip: `[DMG ${fmtTipTime(pt.abs_f)}] ${detailLines.join(' ／ ')}`,
+        tooltip: [
+          `DMG 着弾サマリ — ${fmtTipTime(pt.abs_f)}`,
+          ...detailLines,
+          'クリックで計算式タブへフォーカス',
+        ].join('\n'),
         commandId: primary?.commandId,
         commandIds,
         sourceUnitId: primary?.casterId,
@@ -907,7 +917,7 @@ export function buildTimelineLanes(
       sub_f: 0,
       kind: 'appear',
       label: '出現',
-      tooltip: `${enemy.name} 出現 (${fmtTipTime(enemy.spawn.appear_f)})`,
+      tooltip: [`${enemy.name} — 出現`, `時刻: ${fmtTipTime(enemy.spawn.appear_f)}`].join('\n'),
       sourceUnitId: enemy.instance_id,
     });
     if (enemy.spawn.targetable_f !== enemy.spawn.appear_f) {
@@ -917,7 +927,7 @@ export function buildTimelineLanes(
         sub_f: 0,
         kind: 'targetable',
         label: '索敵可',
-        tooltip: `${enemy.name} 索敵解禁 (${fmtTipTime(enemy.spawn.targetable_f)})`,
+        tooltip: [`${enemy.name} — 索敵解禁`, `時刻: ${fmtTipTime(enemy.spawn.targetable_f)}`].join('\n'),
         sourceUnitId: enemy.instance_id,
       });
     }
@@ -939,7 +949,11 @@ export function buildTimelineLanes(
             startF: currentExposeStart,
             endF: ev.abs_f,
             label: `露出 ◆${currentExposeCount}`,
-            tooltip: `${enemy.name} コア露出 ◆${currentExposeCount} (${fmtTipTime(currentExposeStart)} 〜 ${fmtTipTime(ev.abs_f)})`,
+            tooltip: [
+              `${enemy.name} — コア露出 ◆${currentExposeCount}`,
+              `期間: ${fmtTipTime(currentExposeStart)} 〜 ${fmtTipTime(ev.abs_f)}`,
+              `持続: ${ev.abs_f - currentExposeStart}F`,
+            ].join('\n'),
             sourceUnitId: enemy.instance_id,
           });
           currentExposeStart = null;
@@ -953,7 +967,11 @@ export function buildTimelineLanes(
             startF: currentBreakStart,
             endF: ev.abs_f,
             label: 'BREAK ×1.5',
-            tooltip: `${enemy.name} コアブレイク (${fmtTipTime(currentBreakStart)} 〜 ${fmtTipTime(ev.abs_f)})`,
+            tooltip: [
+              `${enemy.name} — コアブレイク (×1.5)`,
+              `期間: ${fmtTipTime(currentBreakStart)} 〜 ${fmtTipTime(ev.abs_f)}`,
+              `持続: ${ev.abs_f - currentBreakStart}F`,
+            ].join('\n'),
             sourceUnitId: enemy.instance_id,
           });
           currentBreakStart = null;
@@ -968,7 +986,10 @@ export function buildTimelineLanes(
         startF: currentExposeStart,
         endF: maxFrame,
         label: `露出 ◆${currentExposeCount}`,
-        tooltip: `${enemy.name} コア露出 ◆${currentExposeCount} (${fmtTipTime(currentExposeStart)}〜)`,
+        tooltip: [
+          `${enemy.name} — コア露出 ◆${currentExposeCount}`,
+          `開始: ${fmtTipTime(currentExposeStart)}〜（終端まで）`,
+        ].join('\n'),
         sourceUnitId: enemy.instance_id,
       });
     }
@@ -979,7 +1000,10 @@ export function buildTimelineLanes(
         startF: currentBreakStart,
         endF: maxFrame,
         label: 'BREAK ×1.5',
-        tooltip: `${enemy.name} コアブレイク (${fmtTipTime(currentBreakStart)}〜)`,
+        tooltip: [
+          `${enemy.name} — コアブレイク (×1.5)`,
+          `開始: ${fmtTipTime(currentBreakStart)}〜（終端まで）`,
+        ].join('\n'),
         sourceUnitId: enemy.instance_id,
       });
     }
@@ -1006,6 +1030,13 @@ export function buildTimelineLanes(
       const lbl = resolveActionLabel(sim.dataset, 'chief', ev.command.action_id);
       const causal = resolvedCausal.byCommandId.get(ev.command.id);
       const instSuffix = causal?.instanceLabel ? ` ${causal.instanceLabel}` : '';
+      const tipLines = [
+        `局長権能「${lbl}${instSuffix}」`,
+        `発動時刻: ${fmtTipTime(ev.abs_f)}`,
+      ];
+      if (ev.command.memo) {
+        tipLines.push(`メモ: ${ev.command.memo}`);
+      }
       return {
         id: ev.id,
         abs_f: ev.abs_f,
@@ -1013,7 +1044,7 @@ export function buildTimelineLanes(
         kind: 'chief',
         label: `${lbl}${instSuffix}`,
         shortLabel: `${makeCompactActionName(lbl)}${instSuffix}`,
-        tooltip: `局長権能「${lbl}${instSuffix}」(${fmtTipTime(ev.abs_f)})${ev.command.memo ? ` — ${ev.command.memo}` : ''}`,
+        tooltip: tipLines.join('\n'),
         commandId: ev.command.id,
         sourceUnitId: 'chief',
         actionId: ev.command.action_id,
@@ -1056,7 +1087,7 @@ export function buildTimelineLanes(
           ev.abs_f < openCancelGuard.endF
         ) {
           openCancelGuard.endF = ev.abs_f;
-          openCancelGuard.tooltip += `（${fmtTipTime(ev.abs_f)} で正規キャンセル）`;
+          openCancelGuard.tooltip += `\n状態: ${fmtTipTime(ev.abs_f)} で正規キャンセル`;
           openCancelGuard = null;
         }
 
@@ -1067,7 +1098,10 @@ export function buildTimelineLanes(
             startF: ev.abs_f,
             endF: ev.abs_f + ev.inputLockF,
             label: `ロック ${ev.inputLockF}F`,
-            tooltip: `${actionLabel} 入力ロック (${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(ev.abs_f + ev.inputLockF)})`,
+            tooltip: [
+              `${actionLabel} — 入力ロック (${ev.inputLockF}F)`,
+              `期間: ${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(ev.abs_f + ev.inputLockF)}`,
+            ].join('\n'),
             sourceUnitId: entry.convict_id,
           });
         }
@@ -1078,7 +1112,10 @@ export function buildTimelineLanes(
             startF: ev.abs_f,
             endF: ev.abs_f + ev.cancelGuardF,
             label: `保証 ${ev.cancelGuardF}F`,
-            tooltip: `${actionLabel} 効果保証 (${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(ev.abs_f + ev.cancelGuardF)})`,
+            tooltip: [
+              `${actionLabel} — 効果保証 (${ev.cancelGuardF}F)`,
+              `期間: ${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(ev.abs_f + ev.cancelGuardF)}`,
+            ].join('\n'),
             sourceUnitId: entry.convict_id,
           };
           bands.push(guardBand);
@@ -1089,13 +1126,24 @@ export function buildTimelineLanes(
         const causal = resolvedCausal.byCommandId.get(cmd.id);
         const instSuffix = causal?.instanceLabel ? ` ${causal.instanceLabel}` : '';
         const compactAction = makeCompactActionName(actionLabel);
-        const delayedHitSummary =
-          causal && causal.hasDelayedHit
-            ? ` ／ 着弾: ${causal.hits
-                .filter((h) => h.delayF > 0)
-                .map((h) => `${fmtTipTime(h.hitAbsF)} (+${h.delayF}F)`)
-                .join(', ')}`
-            : '';
+        const cmdTipLines: string[] = [
+          `${convict?.name ?? entry.convict_id}「${actionLabel}${instSuffix}」`,
+          `発動時刻: ${fmtTipTime(ev.abs_f)}`,
+        ];
+        if (causal && causal.hasDelayedHit) {
+          const delayedHits = causal.hits.filter((h) => h.delayF > 0);
+          for (const h of delayedHits) {
+            const multStr =
+              h.representativeMultiplier !== undefined
+                ? ` / ×${h.representativeMultiplier.toFixed(2)}`
+                : '';
+            const seqStr = delayedHits.length > 1 ? `seq${h.seq} ` : '';
+            cmdTipLines.push(`着弾 (${seqStr}+${h.delayF}F): ${fmtTipTime(h.hitAbsF)}${multStr}`);
+          }
+        }
+        if (cmd.memo) {
+          cmdTipLines.push(`メモ: ${cmd.memo}`);
+        }
 
         pins.push({
           id: ev.id,
@@ -1109,7 +1157,7 @@ export function buildTimelineLanes(
                 : 'command',
           label: `${actionLabel}${instSuffix}`,
           shortLabel: `${compactAction}${instSuffix}`,
-          tooltip: `${convict?.name ?? entry.convict_id} 「${actionLabel}${instSuffix}」(${fmtTipTime(ev.abs_f)})${delayedHitSummary}${cmd.memo ? ` — ${cmd.memo}` : ''}`,
+          tooltip: cmdTipLines.join('\n'),
           commandId: cmd.id,
           sourceUnitId: entry.convict_id,
           actionId: cmd.action_id,
@@ -1125,10 +1173,6 @@ export function buildTimelineLanes(
         const instSuffix = instLabel ? ` ${instLabel}` : '';
         const isMultiHit = causal ? causal.hits.length > 1 : false;
         const delayF = causal ? ev.abs_f - causal.castAbsF : 0;
-        const castTipSuffix =
-          causal && delayF > 0
-            ? ` [発動元: ${fmtTipTime(causal.castAbsF)} / +${delayF}F]`
-            : '';
 
         if (eff.type === 'dmg') {
           const eventHits = hitsByEventId.get(ev.id) ?? [];
@@ -1138,6 +1182,19 @@ export function buildTimelineLanes(
           const shortBase = effMult !== undefined ? `×${effMult.toFixed(1)}` : `s${ev.seq}`;
           const fullTag = [instLabel, isMultiHit ? `seq${ev.seq}` : ''].filter(Boolean).join(' ');
           const shortTag = [instLabel, isMultiHit ? `s${ev.seq}` : ''].filter(Boolean).join(' ');
+          const targetNames = ev.targetEnemyIds
+            .map((id) => sim.stage.enemies.find((e) => e.instance_id === id)?.name ?? id)
+            .join(', ');
+          const dmgTipLines: string[] = [
+            `${convict?.name ?? entry.convict_id}「${actionLabel}${instSuffix}」ダメージ着弾 (seq${ev.seq})`,
+            `着弾時刻: ${fmtTipTime(ev.abs_f)}`,
+            `実効倍率: ${multText}${targetNames ? ` → ${targetNames}` : ''}`,
+          ];
+          if (causal && delayF > 0) {
+            dmgTipLines.push(`発動元: ${fmtTipTime(causal.castAbsF)} (+${delayF}F)`);
+          }
+          dmgTipLines.push('クリックで計算式タブへフォーカス');
+
           pins.push({
             id: ev.id,
             abs_f: ev.abs_f,
@@ -1145,7 +1202,7 @@ export function buildTimelineLanes(
             kind: 'hit_dmg',
             label: fullTag ? `DMG ${multText} ${fullTag}` : `DMG ${multText}`,
             shortLabel: shortTag ? `${shortBase} ${shortTag}` : shortBase,
-            tooltip: `${actionLabel}${instSuffix} ダメージ着弾 seq${ev.seq} ${multText} (${fmtTipTime(ev.abs_f)})${castTipSuffix}`,
+            tooltip: dmgTipLines.join('\n'),
             commandId: ev.commandId,
             sourceUnitId: entry.convict_id,
             targetEnemyId: primary?.targetEnemyId ?? ev.targetEnemyIds[0],
@@ -1157,6 +1214,13 @@ export function buildTimelineLanes(
             effectiveMultiplier: effMult,
           });
         } else if (eff.type === 'core') {
+          const coreTipLines: string[] = [
+            `${convict?.name ?? entry.convict_id}「${actionLabel}${instSuffix}」破核 (-${eff.value})`,
+            `着弾時刻: ${fmtTipTime(ev.abs_f)}`,
+          ];
+          if (causal && delayF > 0) {
+            coreTipLines.push(`発動元: ${fmtTipTime(causal.castAbsF)} (+${delayF}F)`);
+          }
           pins.push({
             id: ev.id,
             abs_f: ev.abs_f,
@@ -1164,7 +1228,7 @@ export function buildTimelineLanes(
             kind: 'hit_core',
             label: instSuffix ? `破核-${eff.value}${instSuffix}` : `破核-${eff.value}`,
             shortLabel: `-${eff.value}`,
-            tooltip: `${actionLabel}${instSuffix} 破核 -${eff.value} (${fmtTipTime(ev.abs_f)})${castTipSuffix}`,
+            tooltip: coreTipLines.join('\n'),
             commandId: ev.commandId,
             sourceUnitId: entry.convict_id,
             actionId: ev.actionId,
@@ -1181,7 +1245,11 @@ export function buildTimelineLanes(
             startF: ev.abs_f,
             endF,
             label: eff.label,
-            tooltip: `力場「${eff.label}」(${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(endF)})`,
+            tooltip: [
+              `力場「${eff.label}」`,
+              `期間: ${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(endF)}`,
+              `持続: ${endF - ev.abs_f}F`,
+            ].join('\n'),
             sourceUnitId: entry.convict_id,
           });
         } else if (eff.type === 'buff') {
@@ -1193,7 +1261,11 @@ export function buildTimelineLanes(
             startF: ev.abs_f,
             endF,
             label: eff.modifier.label,
-            tooltip: `バフ「${eff.modifier.label}」(${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(endF)})`,
+            tooltip: [
+              `バフ「${eff.modifier.label}」`,
+              `期間: ${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(endF)}`,
+              `持続: ${endF - ev.abs_f}F`,
+            ].join('\n'),
             sourceUnitId: entry.convict_id,
           });
         }
@@ -1205,7 +1277,11 @@ export function buildTimelineLanes(
           startF: ev.abs_f,
           endF,
           label: ev.modifier.label,
-          tooltip: `${ev.modifier.label} (${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(endF)})`,
+          tooltip: [
+            `バフ「${ev.modifier.label}」`,
+            `期間: ${fmtTipTime(ev.abs_f)} 〜 ${fmtTipTime(endF)}`,
+            `持続: ${endF - ev.abs_f}F`,
+          ].join('\n'),
           sourceUnitId: entry.convict_id,
         });
       }
@@ -1643,4 +1719,149 @@ export function countLintBySeverity(diagnostics: readonly LintDiagnostic[]): {
     else info += 1;
   }
   return { error, warning, info };
+}
+
+// 盤面 SVG 座標定数（y = 0 最上段で味方3段バッジが同時表示されても上端クリップしない余白を正本化）
+export const BOARD_CELL_SIZE = 74;
+export const BOARD_PAD_X = 30;
+export const BOARD_PAD_TOP = 38;
+export const BOARD_PAD_BOTTOM = 30;
+export const BOARD_ALLY_MIN_TOP_Y = 2;
+
+// 味方コマ上部の3段バッジ（遅延着弾・新規発動・LOCK）の縦積み位置を純粋算出する。
+// y = 0 最上段マスで3段が同時表示される場合でも SVG 上端（minTopY >= 2）を1pxも突き抜けないことを保証する。
+export function computeAllyBadgeStackLayout(input: AllyBadgeStackInput): AllyBadgeStackLayout {
+  const cellSize = input.cellSize ?? BOARD_CELL_SIZE;
+  const padTop = input.padTop ?? BOARD_PAD_TOP;
+  const minTopY = input.minTopY ?? BOARD_ALLY_MIN_TOP_Y;
+
+  const cy = padTop + (input.tileY + 0.5) * cellSize;
+  const circleCy = cy - 6;
+  const stepY = 16;
+
+  let nextY = circleCy - 30;
+  let hitBadgeY: number | null = null;
+  let castBadgeY: number | null = null;
+  let lockBadgeY: number | null = null;
+
+  if (input.hasDelayedHit) {
+    hitBadgeY = nextY;
+    nextY -= stepY;
+  }
+  if (input.hasCast) {
+    castBadgeY = nextY;
+    nextY -= stepY;
+  }
+  if (input.hasLock) {
+    lockBadgeY = nextY;
+  }
+
+  // 安全退避: 呼び出し側の padTop が狭い構成でも、最上段バッジが minTopY 未満へはみ出す場合は
+  // バッジ群の相対順序と非重複を保ったまま minTopY ラインまで下方シフトする。
+  const ys = [hitBadgeY, castBadgeY, lockBadgeY].filter((v): v is number => v !== null);
+  let topmostY = ys.length > 0 ? Math.min(...ys) : null;
+  if (topmostY !== null && topmostY < minTopY) {
+    const shift = minTopY - topmostY;
+    if (hitBadgeY !== null) hitBadgeY += shift;
+    if (castBadgeY !== null) castBadgeY += shift;
+    if (lockBadgeY !== null) lockBadgeY += shift;
+    topmostY = minTopY;
+  }
+
+  return {
+    hitBadgeY,
+    castBadgeY,
+    lockBadgeY,
+    topmostY,
+  };
+}
+
+// 文字列（\n 区切り）または構造化 TooltipContent を共通表示フォーマットへ正規化する
+export function normalizeTooltipContent(input: TooltipInput): TooltipContent {
+  if (typeof input !== 'string') {
+    const cleanLines = (input.lines ?? []).map((l) => l.trim()).filter((l) => l.length > 0);
+    return {
+      title: input.title,
+      lines: cleanLines.length > 0 ? cleanLines : undefined,
+      badge: input.badge,
+      accent: input.accent,
+    };
+  }
+
+  const rawLines = input
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+
+  if (rawLines.length === 0) {
+    return { title: '' };
+  }
+  if (rawLines.length === 1) {
+    return { title: rawLines[0] ?? '' };
+  }
+  return {
+    title: rawLines[0] ?? '',
+    lines: rawLines.slice(1),
+  };
+}
+
+// カーソル位置（またはキーボードフォーカス時のアンカー矩形）とツールチップ実測寸法・ビューポート寸法から、
+// 4辺のいずれからも1ピクセルもはみ出さない (left, top) を決定論的に算出する純粋関数。
+// 基本はカーソル右下へオフセット配置し、右端到達時は左反転、下端到達時は上反転、狭画面時は全辺クランプする。
+export function computeTooltipPosition(input: TooltipPositionInput): TooltipPositionResult {
+  const safeW = Math.max(0, Number.isFinite(input.tooltipWidth) ? input.tooltipWidth : 0);
+  const safeH = Math.max(0, Number.isFinite(input.tooltipHeight) ? input.tooltipHeight : 0);
+  const safeVpW = Math.max(0, Number.isFinite(input.viewportW) ? input.viewportW : 0);
+  const safeVpH = Math.max(0, Number.isFinite(input.viewportH) ? input.viewportH : 0);
+  const offsetX = input.offsetX ?? 14;
+  const offsetY = input.offsetY ?? 16;
+  const rawMargin = Math.max(0, input.margin ?? 10);
+
+  // 狭ビューポート時は安全余白を自動で縮め、safeW <= safeVpW の限り 0 <= left && left + safeW <= safeVpW を絶対保証する
+  const effMarginX = Math.floor(Math.min(rawMargin, Math.max(0, (safeVpW - safeW) / 2)));
+  const effMarginY = Math.floor(Math.min(rawMargin, Math.max(0, (safeVpH - safeH) / 2)));
+  const maxLeft = Math.max(0, Math.floor(safeVpW - safeW - effMarginX));
+  const minLeft = Math.min(effMarginX, maxLeft);
+  const maxTop = Math.max(0, Math.floor(safeVpH - safeH - effMarginY));
+  const minTop = Math.min(effMarginY, maxTop);
+
+  let candidateLeft: number;
+  let candidateTop: number;
+  let flippedX = false;
+  let flippedY = false;
+
+  if (input.anchorRect) {
+    const anchor = input.anchorRect;
+    candidateLeft = anchor.left;
+    if (candidateLeft + safeW > safeVpW - effMarginX) {
+      candidateLeft = anchor.right - safeW;
+      flippedX = true;
+    }
+    candidateTop = anchor.bottom + 8;
+    if (candidateTop + safeH > safeVpH - effMarginY) {
+      candidateTop = anchor.top - 8 - safeH;
+      flippedY = true;
+    }
+  } else {
+    candidateLeft = input.pointerX + offsetX;
+    if (candidateLeft + safeW > safeVpW - effMarginX) {
+      candidateLeft = input.pointerX - offsetX - safeW;
+      flippedX = true;
+    }
+    candidateTop = input.pointerY + offsetY;
+    if (candidateTop + safeH > safeVpH - effMarginY) {
+      candidateTop = input.pointerY - offsetY - safeH;
+      flippedY = true;
+    }
+  }
+
+  const left = Math.max(minLeft, Math.min(maxLeft, Math.round(candidateLeft)));
+  const top = Math.max(minTop, Math.min(maxTop, Math.round(candidateTop)));
+
+  return {
+    left,
+    top,
+    flippedX,
+    flippedY,
+  };
 }

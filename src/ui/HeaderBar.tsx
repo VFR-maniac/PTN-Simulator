@@ -7,6 +7,7 @@ import {
   getTimeDisplayModeLabel,
   PLAYBACK_SPEEDS,
 } from './playback.ts';
+import { useTooltip } from './TooltipLayer.tsx';
 import type { PlaybackSpeed, ResolutionMode, TimeDisplayMode, UiScale } from './types.ts';
 import { APP_VERSION } from './version.ts';
 import { formatUiScalePercent } from './view_helpers.ts';
@@ -85,6 +86,7 @@ export function HeaderBar({
   onOpenShortcutHelp,
 }: HeaderBarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const tooltip = useTooltip();
   const clock = formatClockDisplay(absF, subF, timeLimitF, fps, timeDisplayMode);
 
   return (
@@ -117,7 +119,14 @@ export function HeaderBar({
         <div className="header-group">
           <div
             className={`clock-box${clock.isTimeStop ? ' timestop' : ''}`}
-            title="メイン時計（Tキーまたは横のボタンで表記切替）"
+            {...tooltip.bind(
+              {
+                title: 'メイン時計（実機タイマー準拠）',
+                lines: ['Tキーまたは横のボタンで表記切替', '残り時間 → 経過時間 → 整数F'],
+                accent: clock.isTimeStop ? 'amber' : 'cyan',
+              },
+              { includeFocus: false }
+            )}
           >
             <span className="clock-primary">{clock.primary}</span>
             {clock.isTimeStop && <span className="clock-timestop-tag">時停 sub:{subF}</span>}
@@ -127,7 +136,12 @@ export function HeaderBar({
             type="button"
             className="btn btn-sm"
             onClick={onCycleTimeDisplayMode}
-            title="時間表記を切替（Tキー）: 残り時間 → 経過時間 → 整数F"
+            aria-label="時間表記を切替"
+            {...tooltip.bind({
+              title: '時間表記を切替',
+              lines: ['残り時間 (mm:ss.mm) → 経過時間 → 整数F', 'ショートカット: T'],
+              accent: 'cyan',
+            })}
           >
             表記: {getTimeDisplayModeLabel(timeDisplayMode)}
           </button>
@@ -152,7 +166,14 @@ export function HeaderBar({
             type="button"
             className="btn btn-sm"
             onClick={() => fileInputRef.current?.click()}
-            title="ローカルのチャート／マスタ／ステージ YAML を選択または画面へドラッグ＆ドロップ"
+            {...tooltip.bind({
+              title: 'ローカル YAML 読込',
+              lines: [
+                'チャート / マスタ / ステージ / 編成の YAML を選択',
+                '画面への直接ドラッグ＆ドロップにも対応',
+              ],
+              accent: 'cyan',
+            })}
           >
             YAML読込 (D&amp;D可)
           </button>
@@ -161,7 +182,11 @@ export function HeaderBar({
               type="button"
               className="btn btn-sm btn-warn"
               onClick={onResetBundledData}
-              title={`読込済み: ${uploadedLabels.join(', ')}`}
+              {...tooltip.bind({
+                title: 'バンドル初期データへ戻す',
+                lines: [`読込済み (${uploadedLabels.length}): ${uploadedLabels.join(', ')}`],
+                accent: 'amber',
+              })}
             >
               初期データへ戻す ({uploadedLabels.length})
             </button>
@@ -170,8 +195,12 @@ export function HeaderBar({
             type="button"
             className={`btn btn-sm${uiScale > 1 ? ' btn-active' : ''}`}
             onClick={onCycleUiScale}
-            title="UI表示倍率を切替（100% → 115% → 130% → 100%）"
             aria-label={`UI表示倍率 ${formatUiScalePercent(uiScale)}`}
+            {...tooltip.bind({
+              title: `UI表示倍率を切替（現在 ${formatUiScalePercent(uiScale)}）`,
+              lines: ['100% → 115% → 130% → 100%', '全ペインの文字・コントロール・ツールチップが比例拡大します'],
+              accent: 'cyan',
+            })}
           >
             文字 {formatUiScalePercent(uiScale)}
           </button>
@@ -179,7 +208,11 @@ export function HeaderBar({
             type="button"
             className="btn btn-sm"
             onClick={onOpenShortcutHelp}
-            title="左手完結キーボードショートカット一覧"
+            {...tooltip.bind({
+              title: '左手完結キーボードショートカット一覧',
+              lines: ['Space / A・D / Q・E / W・S / K・J / R / M / T / Z・X / 1〜3'],
+              accent: 'cyan',
+            })}
           >
             操作キー
           </button>
@@ -193,7 +226,11 @@ export function HeaderBar({
             type="button"
             className="btn btn-sm"
             onClick={onResetStart}
-            title="0Fへリセット (R / Home)"
+            aria-label="0Fへリセット"
+            {...tooltip.bind({
+              title: '0Fへリセット',
+              lines: ['ショートカット: R / Home'],
+            })}
           >
             |&lt; 0F
           </button>
@@ -201,7 +238,11 @@ export function HeaderBar({
             type="button"
             className="btn btn-sm"
             onClick={onSnapPrevEvent}
-            title="前のイベントへスナップ (W / ↑)"
+            aria-label="前のイベントへスナップ"
+            {...tooltip.bind({
+              title: '前のイベントへスナップ',
+              lines: ['ショートカット: W / ↑'],
+            })}
           >
             &lt;&lt;前Ev
           </button>
@@ -209,7 +250,11 @@ export function HeaderBar({
             type="button"
             className="btn btn-sm"
             onClick={onJumpBackward1s}
-            title="15F(1秒)戻る (Q / Shift+←)"
+            aria-label="15F(1秒)戻る"
+            {...tooltip.bind({
+              title: '15F (1秒) 戻る',
+              lines: ['ショートカット: Q / Shift+←'],
+            })}
           >
             -1s
           </button>
@@ -217,7 +262,11 @@ export function HeaderBar({
             type="button"
             className="btn btn-sm"
             onClick={onStepBackward}
-            title="1ステップ戻る (A / ← / ,)"
+            aria-label="1ステップ戻る"
+            {...tooltip.bind({
+              title: '1ステップ戻る',
+              lines: ['通常時は 1F、時停中は sub_f 単位で戻る', 'ショートカット: A / ← / ,'],
+            })}
           >
             -1F
           </button>
@@ -225,8 +274,13 @@ export function HeaderBar({
             type="button"
             className={`btn btn-sm ${isPlaying ? 'btn-warn' : 'btn-primary'}`}
             onClick={onTogglePlay}
-            title="再生 / 一時停止 (Space)"
+            aria-label={isPlaying ? '一時停止' : '再生'}
             style={{ minWidth: '6.2rem' }}
+            {...tooltip.bind({
+              title: isPlaying ? '再生を一時停止' : '15fps タイムラインを再生',
+              lines: ['ショートカット: Space'],
+              accent: isPlaying ? 'amber' : 'cyan',
+            })}
           >
             {isPlaying ? '❚❚ 停止' : '▶ 再生'}
           </button>
@@ -234,7 +288,11 @@ export function HeaderBar({
             type="button"
             className="btn btn-sm"
             onClick={onStepForward}
-            title="1ステップ進む (D / → / .)"
+            aria-label="1ステップ進む"
+            {...tooltip.bind({
+              title: '1ステップ進む',
+              lines: ['通常時は 1F、時停中は sub_f 単位で進む', 'ショートカット: D / → / .'],
+            })}
           >
             +1F
           </button>
@@ -242,7 +300,11 @@ export function HeaderBar({
             type="button"
             className="btn btn-sm"
             onClick={onJumpForward1s}
-            title="15F(1秒)進む (E / Shift+→)"
+            aria-label="15F(1秒)進む"
+            {...tooltip.bind({
+              title: '15F (1秒) 進む',
+              lines: ['ショートカット: E / Shift+→'],
+            })}
           >
             +1s
           </button>
@@ -250,7 +312,11 @@ export function HeaderBar({
             type="button"
             className="btn btn-sm"
             onClick={onSnapNextEvent}
-            title="次のイベントへスナップ (S / ↓)"
+            aria-label="次のイベントへスナップ"
+            {...tooltip.bind({
+              title: '次のイベントへスナップ',
+              lines: ['ショートカット: S / ↓'],
+            })}
           >
             次Ev&gt;&gt;
           </button>
@@ -259,7 +325,12 @@ export function HeaderBar({
             className="btn btn-sm btn-dmg"
             disabled={damageFrameCount === 0}
             onClick={onSnapPrevDamage}
-            title="前のダメージ発生フレームへスナップ (Shift+W / Shift+↑ / K)"
+            aria-label="前のダメージ発生フレームへスナップ"
+            {...tooltip.bind({
+              title: '前のダメージ発生フレームへスナップ',
+              lines: ['ショートカット: Shift+W / Shift+↑ / K'],
+              accent: 'dmg',
+            })}
           >
             ◀ 前DMG
           </button>
@@ -268,7 +339,12 @@ export function HeaderBar({
             className="btn btn-sm btn-dmg"
             disabled={damageFrameCount === 0}
             onClick={onSnapNextDamage}
-            title="次のダメージ発生フレームへスナップ (Shift+S / Shift+↓ / J)"
+            aria-label="次のダメージ発生フレームへスナップ"
+            {...tooltip.bind({
+              title: '次のダメージ発生フレームへスナップ',
+              lines: ['ショートカット: Shift+S / Shift+↓ / J'],
+              accent: 'dmg',
+            })}
           >
             次DMG ▶
           </button>
@@ -280,7 +356,10 @@ export function HeaderBar({
                 type="button"
                 className={`segmented-btn${playbackSpeed === spd ? ' active' : ''}`}
                 onClick={() => onSelectSpeed(spd)}
-                title="再生速度切替 (Z / X または [ / ])"
+                {...tooltip.bind({
+                  title: `再生速度 ${spd.toFixed(2).replace(/\.00$/, '.0')}x`,
+                  lines: ['ショートカット: Z / X または [ / ]'],
+                })}
               >
                 {spd.toFixed(2).replace(/\.00$/, '.0')}x
               </button>
@@ -293,7 +372,15 @@ export function HeaderBar({
             type="button"
             className={`btn btn-sm${showAllMoves ? ' btn-active' : ''}`}
             onClick={onToggleShowAllMoves}
-            title="移動ログフィルタ切替 (Mキー)"
+            {...tooltip.bind({
+              title: '移動ログフィルタを切替',
+              lines: [
+                '既定: モーキャン (cancel) のみ表示',
+                '全移動表示: 通常位置調整 (reposition) も含める',
+                'ショートカット: M',
+              ],
+              accent: 'violet',
+            })}
           >
             移動ログ: {showAllMoves ? '全移動表示' : 'モーキャンのみ'}
           </button>
@@ -303,7 +390,11 @@ export function HeaderBar({
               type="button"
               className={`segmented-btn${resolutionMode === 1 ? ' active' : ''}`}
               onClick={() => onSelectResolutionMode(1)}
-              title="初級者向け手順カード表示 (1キー)"
+              {...tooltip.bind({
+                title: '1: かんたんフロー',
+                lines: ['初級者向けのフェーズ別手順カード・前提関係・メモを表示', 'ショートカット: 1'],
+                accent: 'cyan',
+              })}
             >
               1: かんたんフロー
             </button>
@@ -311,7 +402,11 @@ export function HeaderBar({
               type="button"
               className={`segmented-btn${resolutionMode === 2 ? ' active' : ''}`}
               onClick={() => onSelectResolutionMode(2)}
-              title="コア露出・ブレイク・バフ帯を強調 (2キー)"
+              {...tooltip.bind({
+                title: '2: バフ帯',
+                lines: ['コア露出・ブレイク・力場／バフ帯を強調して整理表示', 'ショートカット: 2'],
+                accent: 'emerald',
+              })}
             >
               2: バフ帯
             </button>
@@ -319,7 +414,11 @@ export function HeaderBar({
               type="button"
               className={`segmented-btn${resolutionMode === 3 ? ' active' : ''}`}
               onClick={() => onSelectResolutionMode(3)}
-              title="全15fps情報・ロック帯・詳細ログを表示 (3キー)"
+              {...tooltip.bind({
+                title: '3: 15fps詳細',
+                lines: ['全入力ロック帯・効果保証帯・全着弾ピン・リント警告を表示', 'ショートカット: 3'],
+                accent: 'cyan',
+              })}
             >
               3: 15fps詳細
             </button>

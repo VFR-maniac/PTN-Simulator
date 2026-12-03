@@ -8,8 +8,14 @@ import {
   type TimelineEvent,
 } from '../engine/index.ts';
 import type { DamageBreakdown, GridSize } from '../schema/index.ts';
-import type { BoardPopupInput, BoardRect, CommandCausalIndex } from './types.ts';
+import { useTooltip } from './TooltipLayer.tsx';
+import type { BoardPopupInput, BoardRect, CommandCausalIndex, TooltipContent } from './types.ts';
 import {
+  BOARD_CELL_SIZE,
+  BOARD_PAD_BOTTOM,
+  BOARD_PAD_TOP,
+  BOARD_PAD_X,
+  computeAllyBadgeStackLayout,
   getBoardActorActivitiesAt,
   getTendencyBg,
   getTendencyColor,
@@ -17,6 +23,7 @@ import {
   layoutBoardPopups,
   resolveActionLabel,
   resolveActorName,
+  TENDENCY_META,
 } from './view_helpers.ts';
 
 export interface TacticalBoardProps {
@@ -36,9 +43,10 @@ export interface TacticalBoardProps {
   onHoverCommand: (commandId: string | null) => void;
 }
 
-const CELL_SIZE = 74;
-const PAD_X = 30;
-const PAD_Y = 30;
+const CELL_SIZE = BOARD_CELL_SIZE;
+const PAD_X = BOARD_PAD_X;
+const PAD_TOP = BOARD_PAD_TOP;
+const PAD_BOTTOM = BOARD_PAD_BOTTOM;
 
 const MARK_LABELS: Record<string, string> = {
   freeze_mark: '凍結',
@@ -59,7 +67,7 @@ function parseSize(size: GridSize): { w: number; h: number } {
 function tileCenter(x: number, y: number): { cx: number; cy: number } {
   return {
     cx: PAD_X + (x + 0.5) * CELL_SIZE,
-    cy: PAD_Y + (y + 0.5) * CELL_SIZE,
+    cy: PAD_TOP + (y + 0.5) * CELL_SIZE,
   };
 }
 
@@ -67,7 +75,7 @@ function enemyCenter(x: number, y: number, size: GridSize): { cx: number; cy: nu
   const { w, h } = parseSize(size);
   return {
     cx: PAD_X + (x + w * 0.5) * CELL_SIZE,
-    cy: PAD_Y + (y + h * 0.5) * CELL_SIZE,
+    cy: PAD_TOP + (y + h * 0.5) * CELL_SIZE,
   };
 }
 
@@ -91,9 +99,10 @@ export function TacticalBoard({
   onHoverSource,
   onHoverCommand,
 }: TacticalBoardProps) {
+  const tooltip = useTooltip();
   const { cols, rows, blocked_tiles, spawn_tiles, chief_pos } = sim.stage.grid;
   const svgW = PAD_X * 2 + cols * CELL_SIZE;
-  const svgH = PAD_Y * 2 + rows * CELL_SIZE;
+  const svgH = PAD_TOP + rows * CELL_SIZE + PAD_BOTTOM;
 
   const blockedSet = new Set(blocked_tiles.map((t) => `${t.x},${t.y}`));
   const spawnSet = new Set(spawn_tiles.map((t) => `${t.x},${t.y}`));
@@ -136,7 +145,7 @@ export function TacticalBoard({
       priority: number;
       dashed?: boolean;
       label?: string;
-      tooltip?: string;
+      tooltip?: TooltipContent;
     }
   >();
 
@@ -159,13 +168,42 @@ export function TacticalBoard({
       delayF > 0 ? `+${delayF}F` : '',
     ].filter(Boolean);
     const arrowLabel = idParts.length > 0 ? idParts.join(' ') : undefined;
-    const castInfo =
+    const effectLabel =
+      hit.effect.type === 'dmg'
+        ? 'ダメージ着弾'
+        : hit.effect.type === 'core'
+          ? '破核着弾'
+          : hit.effect.type === 'mark'
+            ? 'マーク付与'
+            : hit.effect.type === 'field'
+              ? '力場展開'
+              : '効果着弾';
+    const arrowTipLines: string[] = [
       causal && delayF > 0
-        ? `（${formatRemainingTime(causal.castAbsF, sim.timeLimitF, sim.fps)}発 / +${delayF}F遅延）`
-        : '（即時着弾）';
-    const arrowTooltip = `${actorName}「${actionName}${instLabel ? ` ${instLabel}` : ''}」${
-      isMultiHit ? ` seq${hit.seq}` : ''
-    }${castInfo}`;
+        ? `発動元: 残 ${formatRemainingTime(causal.castAbsF, sim.timeLimitF, sim.fps)} (${causal.castAbsF}F / +${delayF}F遅延)`
+        : '着弾種別: 即時着弾 (+0F)',
+    ];
+    if (hit.targetEnemyIds.length > 0) {
+      const targetNames = hit.targetEnemyIds
+        .map((id) => snapshot.enemies[id]?.name ?? id)
+        .join(', ');
+      arrowTipLines.push(`対象: ${targetNames}`);
+    }
+    const arrowTooltip: TooltipContent = {
+      title: `${actorName}「${actionName}${instLabel ? ` ${instLabel}` : ''}」${
+        isMultiHit ? ` seq${hit.seq}` : ''
+      }`,
+      badge: effectLabel,
+      lines: arrowTipLines,
+      accent:
+        hit.effect.type === 'dmg'
+          ? 'dmg'
+          : hit.effect.type === 'core'
+            ? 'amber'
+            : hit.effect.type === 'field'
+              ? 'violet'
+              : 'cyan',
+    };
 
     const pri = effectPriority(hit.effect.type);
     const color =
@@ -223,18 +261,22 @@ export function TacticalBoard({
   for (const mv of activeMoves) {
     const fromPt = tileCenter(mv.fromPos.x, mv.fromPos.y);
     const toPt = tileCenter(mv.toPos.x, mv.toPos.y);
+    const isCancelMove = mv.purpose === 'cancel';
     actionArrows.push({
       key: `move:${mv.id}`,
       commandId: mv.commandId,
       sourceUnitId: mv.actor,
       from: fromPt,
       to: toPt,
-      color: mv.purpose === 'cancel' ? '#c084fc' : '#94a3b8',
+      color: isCancelMove ? '#c084fc' : '#94a3b8',
       priority: 0,
       dashed: true,
-      tooltip: `${resolveActorName(sim.dataset, mv.actor)} ${
-        mv.purpose === 'cancel' ? 'モーキャン移動' : '移動'
-      }`,
+      tooltip: {
+        title: `${resolveActorName(sim.dataset, mv.actor)} — ${isCancelMove ? 'モーキャン移動' : '移動'}`,
+        badge: isCancelMove ? 'CANCEL' : 'MOVE',
+        lines: [`経路: (${mv.fromPos.x}, ${mv.fromPos.y}) → (${mv.toPos.x}, ${mv.toPos.y})`],
+        accent: isCancelMove ? 'violet' : 'cyan',
+      },
     });
   }
 
@@ -359,7 +401,7 @@ export function TacticalBoard({
   const enemyLayouts = appearedEnemies.map((enemy) => {
     const { w, h } = parseSize(enemy.size);
     const ex = PAD_X + enemy.pos.x * CELL_SIZE + 5;
-    const ey = PAD_Y + enemy.pos.y * CELL_SIZE + 5;
+    const ey = PAD_TOP + enemy.pos.y * CELL_SIZE + 5;
     const ew = w * CELL_SIZE - 10;
     const eh = h * CELL_SIZE - 10;
     const isLargeBox = eh > 80;
@@ -612,7 +654,7 @@ export function TacticalBoard({
               const isChief = chief_pos?.x === x && chief_pos?.y === y;
               const isHitTile = hitTileSet.has(key);
               const rx = PAD_X + x * CELL_SIZE;
-              const ry = PAD_Y + y * CELL_SIZE;
+              const ry = PAD_TOP + y * CELL_SIZE;
 
               let fill = '#131a29';
               let stroke = '#253149';
@@ -739,13 +781,31 @@ export function TacticalBoard({
           {snapshot.fields.map((field) => {
             const isHighlighted =
               hoveredSourceUnitId === field.sourceUnitId || selectedAllyId === field.sourceUnitId;
+            const fieldLabelText = `${field.label}${
+              field.remainingF !== null ? ` ${(field.remainingF / sim.fps).toFixed(1)}s` : ''
+            }`;
+            const labelW = Math.max(54, Math.ceil(fieldLabelText.length * 6.8 + 12));
+            const labelX = PAD_X + field.centerPos.x * CELL_SIZE + CELL_SIZE / 2;
+            const labelY = PAD_TOP + field.centerPos.y * CELL_SIZE + CELL_SIZE - 8;
+            const fieldTipLines: string[] = [
+              `発生源: ${resolveActorName(sim.dataset, field.sourceUnitId)}`,
+              field.remainingF !== null
+                ? `残り時間: ${(field.remainingF / sim.fps).toFixed(2)}s (${field.remainingF}F)`
+                : '持続: 永続',
+              `範囲: ${field.tiles.length}マス (中心 ${field.centerPos.x},${field.centerPos.y})`,
+            ];
+            if (field.modifiers.length > 0) {
+              fieldTipLines.push(
+                `効果: ${field.modifiers.map((m) => m.label).join(' / ')}`
+              );
+            }
             return (
               <g key={field.instanceId} style={{ pointerEvents: 'none' }}>
                 {field.tiles.map((t) => (
                   <rect
                     key={`${field.instanceId}-${t.x}-${t.y}`}
                     x={PAD_X + t.x * CELL_SIZE + 4}
-                    y={PAD_Y + t.y * CELL_SIZE + 4}
+                    y={PAD_TOP + t.y * CELL_SIZE + 4}
                     width={CELL_SIZE - 8}
                     height={CELL_SIZE - 8}
                     rx={5}
@@ -757,17 +817,41 @@ export function TacticalBoard({
                     strokeDasharray="4 3"
                   />
                 ))}
-                <text
-                  x={PAD_X + field.centerPos.x * CELL_SIZE + CELL_SIZE / 2}
-                  y={PAD_Y + field.centerPos.y * CELL_SIZE + CELL_SIZE - 8}
-                  textAnchor="middle"
-                  fontSize="9.5"
-                  fontWeight="700"
-                  fill="#e9d5ff"
+                <g
+                  style={{ pointerEvents: 'auto', cursor: 'help' }}
+                  onMouseEnter={() => onHoverSource(field.sourceUnitId)}
+                  onMouseLeave={() => onHoverSource(null)}
+                  {...tooltip.bind(
+                    {
+                      title: `力場「${field.label}」`,
+                      badge: 'FIELD',
+                      lines: fieldTipLines,
+                      accent: 'violet',
+                    },
+                    { stopPropagation: true, includeFocus: false }
+                  )}
                 >
-                  {field.label}
-                  {field.remainingF !== null ? ` ${(field.remainingF / sim.fps).toFixed(1)}s` : ''}
-                </text>
+                  <rect
+                    x={labelX - labelW / 2}
+                    y={labelY - 10.5}
+                    width={labelW}
+                    height={14}
+                    rx={4}
+                    fill="rgba(18, 12, 32, 0.86)"
+                    stroke={isHighlighted ? '#e9d5ff' : 'rgba(192, 132, 252, 0.65)'}
+                    strokeWidth={1}
+                  />
+                  <text
+                    x={labelX}
+                    y={labelY}
+                    textAnchor="middle"
+                    fontSize="9.2"
+                    fontWeight="700"
+                    fill="#f3e8ff"
+                  >
+                    {fieldLabelText}
+                  </text>
+                </g>
               </g>
             );
           })}
@@ -801,11 +885,13 @@ export function TacticalBoard({
               isLargeBox,
               isSelected,
               isHovered,
+              markList,
               visibleMarks,
               hiddenMarkCount,
               marksTooltip,
               cumMult,
               cumHits,
+              hitsNow,
               hasHitNow,
               nameFontSize,
               nameBaselineY,
@@ -828,6 +914,63 @@ export function TacticalBoard({
                       ? '#fb923c'
                       : '#e11d48';
 
+            const coreStatusLine =
+              enemy.coreState === 'broken'
+                ? `コア: BREAK 残${(enemy.breakRemainingF / sim.fps).toFixed(2)}s (${enemy.breakRemainingF}F)`
+                : enemy.coreState === 'exposed'
+                  ? `コア: 露出 残◆${enemy.currentCores} / 最大◆${enemy.maxExposedCores}`
+                  : enemy.hasCore
+                    ? 'コア: 未露出'
+                    : 'コア: なし';
+
+            const enemyTipLines: string[] = [
+              `${coreStatusLine}${enemy.targetable ? '' : ' ／ 未索敵'}`,
+              `累積ダメージ: ${cumMult.toFixed(2)}x (${cumHits} Hit)`,
+            ];
+            if (hitsNow.length > 0) {
+              const nowSum = hitsNow.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
+              const hitDetails = hitsNow
+                .map(
+                  (h) =>
+                    `${resolveActorName(sim.dataset, h.casterId)} ×${h.effectiveMultiplier.toFixed(2)}`
+                )
+                .join(' / ');
+              enemyTipLines.push(`当F着弾 (+${nowSum.toFixed(2)}x): ${hitDetails}`);
+            }
+            if (markList.length > 0) {
+              enemyTipLines.push(`付与マーク (${markList.length}種): ${marksTooltip}`);
+            }
+            enemyTipLines.push('クリックで計算式タブ＆供給ライン表示');
+
+            const enemyTooltip: TooltipContent = {
+              title: `${enemy.name} (${enemy.size}${enemy.classification === 'boss' ? ' / BOSS' : ''})`,
+              badge:
+                enemy.coreState === 'broken'
+                  ? 'BREAK'
+                  : enemy.coreState === 'exposed'
+                    ? `露出 ◆${enemy.currentCores}`
+                    : undefined,
+              lines: enemyTipLines,
+              accent: hasHitNow
+                ? 'dmg'
+                : enemy.coreState === 'broken'
+                  ? 'cyan'
+                  : enemy.coreState === 'exposed'
+                    ? 'amber'
+                    : 'dmg',
+            };
+
+            const markDetailLines = markList.map((mk) => {
+              const remStr =
+                mk.remainingF !== null
+                  ? `残 ${(mk.remainingF / sim.fps).toFixed(1)}s (${mk.remainingF}F)`
+                  : '永続';
+              return `• ${formatMarkShort(mk.tag)} ×${mk.stacks}（${remStr} / 発生源: ${resolveActorName(
+                sim.dataset,
+                mk.sourceUnitId
+              )}）`;
+            });
+
             return (
               <g
                 key={enemy.instanceId}
@@ -839,11 +982,8 @@ export function TacticalBoard({
                 }}
                 onMouseEnter={() => onHoverSource(enemy.instanceId)}
                 onMouseLeave={() => onHoverSource(null)}
+                {...tooltip.bind(enemyTooltip, { includeFocus: false })}
               >
-                <title>
-                  {enemy.name} — 累積 {cumMult.toFixed(2)}x ({cumHits} Hit)
-                  {marksTooltip ? ` ／ マーク: ${marksTooltip}` : ''}
-                </title>
                 {hasHitNow && (
                   <rect
                     x={ex - 5}
@@ -1004,10 +1144,19 @@ export function TacticalBoard({
                   </text>
                 </g>
 
-                {/* 付与済みマーク（コマ境界内に必ず収め、超過時は +N バッジ＋ツールチップへ集約） */}
+                {/* 付与済みマーク（コマ境界内に必ず収め、超過時は +N バッジ＋カスタムツールチップへ集約） */}
                 {markStripRect && visibleMarks.length > 0 && (
-                  <g>
-                    <title>{marksTooltip}</title>
+                  <g
+                    {...tooltip.bind(
+                      {
+                        title: `${enemy.name} — 付与マーク (${markList.length}種)`,
+                        badge: 'MARKS',
+                        lines: markDetailLines,
+                        accent: 'cyan',
+                      },
+                      { stopPropagation: true, includeFocus: false }
+                    )}
+                  >
                     {(() => {
                       const gap = isLargeBox ? 3 : 2;
                       const overflowW = hiddenMarkCount > 0 ? (isLargeBox ? 28 : 20) : 0;
@@ -1149,39 +1298,59 @@ export function TacticalBoard({
               : '着弾';
             const hitBadgeW = Math.max(58, Math.ceil(hitBadgeText.length * 6.5 + 10));
 
-            // 上部バッジの縦積み位置（着弾 → 発動 → LOCK の順に重なりゼロで積み上げ）
-            let nextBadgeY = circleCy - 30;
-            const hitBadgeY = isResolvingHit ? nextBadgeY : null;
-            if (isResolvingHit) nextBadgeY -= 16;
-            const castBadgeY = isCasting ? nextBadgeY : null;
-            if (isCasting) nextBadgeY -= 16;
-            const lockBadgeY = ally.inputLockRemainingF > 0 ? nextBadgeY : null;
+            // 上部バッジの縦積み位置（着弾 → 発動 → LOCK の順に重なりゼロ・y=0 上端クリップ防止を純粋算出で保証）
+            const { hitBadgeY, castBadgeY, lockBadgeY } = computeAllyBadgeStackLayout({
+              tileY: ally.pos.y,
+              hasDelayedHit: isResolvingHit,
+              hasCast: isCasting,
+              hasLock: ally.inputLockRemainingF > 0,
+            });
 
-            const tooltipParts: string[] = [ally.name];
+            const tendencyLabel = convict ? TENDENCY_META[convict.tendency].label : '味方';
+            const allyTipLines: string[] = [
+              `座標: (${ally.pos.x}, ${ally.pos.y})${
+                ally.inputLockRemainingF > 0 ? ` ／ 入力ロック残 ${ally.inputLockRemainingF}F` : ''
+              }${
+                ally.cancelGuardRemainingF > 0
+                  ? ` ／ 効果保証残 ${ally.cancelGuardRemainingF}F`
+                  : ''
+              }`,
+            ];
             if (activity && activity.casts.length > 0) {
-              const castDesc = activity.casts
-                .map(
-                  (c) =>
-                    `${c.actionName}${c.instanceLabel ? ` ${c.instanceLabel}` : ''}${
-                      c.hasInstantHit ? '（即時着弾）' : ''
-                    }`
-                )
-                .join(' / ');
-              tooltipParts.push(`発動: ${castDesc}`);
+              for (const c of activity.casts) {
+                allyTipLines.push(
+                  `発動: ${c.actionName}${c.instanceLabel ? ` ${c.instanceLabel}` : ''}${
+                    c.hasInstantHit ? '（即時着弾）' : ''
+                  }`
+                );
+              }
             }
             if (activity && activity.delayedHits.length > 0) {
-              const hitDesc = activity.delayedHits
-                .map(
-                  (h) =>
-                    `${h.actionName}${h.instanceLabel ? ` ${h.instanceLabel}` : ''} (${formatRemainingTime(
-                      h.castAbsF,
-                      sim.timeLimitF,
-                      sim.fps
-                    )}発 +${h.delayF}F)`
-                )
-                .join(' / ');
-              tooltipParts.push(`遅延着弾: ${hitDesc}`);
+              for (const h of activity.delayedHits) {
+                allyTipLines.push(
+                  `遅延着弾: ${h.actionName}${h.instanceLabel ? ` ${h.instanceLabel}` : ''}（残 ${formatRemainingTime(
+                    h.castAbsF,
+                    sim.timeLimitF,
+                    sim.fps
+                  )}発 / +${h.delayF}F）`
+                );
+              }
             }
+            allyTipLines.push('クリックで対象ライン・力場を強調');
+
+            const allyTooltip: TooltipContent = {
+              title: `${ally.name}（${tendencyLabel}）`,
+              badge:
+                isResolvingHit && isCasting
+                  ? '発動＋着弾'
+                  : isResolvingHit
+                    ? '遅延着弾'
+                    : isCasting
+                      ? '発動'
+                      : undefined,
+              lines: allyTipLines,
+              accent: isResolvingHit ? 'amber' : isCasting ? 'cyan' : 'emerald',
+            };
 
             const nameLen = ally.name.length;
             const nameFontSize = nameLen <= 5 ? 10 : nameLen <= 7 ? 9 : 8.2;
@@ -1211,8 +1380,8 @@ export function TacticalBoard({
                   onHoverSource(null);
                   onHoverCommand(null);
                 }}
+                {...tooltip.bind(allyTooltip, { includeFocus: false })}
               >
-                <title>{tooltipParts.join(' ／ ')}</title>
                 {(isHovered || isSelected) && (
                   <circle
                     cx={cx}
@@ -1403,8 +1572,8 @@ export function TacticalBoard({
                   onHoverCommand(null);
                   onHoverSource(null);
                 }}
+                {...tooltip.bind(arrow.tooltip, { stopPropagation: true, includeFocus: false })}
               >
-                {arrow.tooltip && <title>{arrow.tooltip}</title>}
                 {isCmdHighlighted && (
                   <line
                     x1={arrow.from.cx}

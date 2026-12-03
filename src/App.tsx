@@ -32,6 +32,7 @@ import {
 import { resolveShortcutAction, SHORTCUT_HELP_ITEMS } from './ui/shortcuts.ts';
 import { TacticalBoard } from './ui/TacticalBoard.tsx';
 import { TimelinePane } from './ui/TimelinePane.tsx';
+import { TooltipProvider } from './ui/TooltipLayer.tsx';
 import type {
   EvalMomentMode,
   InspectorTab,
@@ -608,8 +609,9 @@ export function App() {
   }
 
   return (
-    <div
-      className={`app-shell${isDraggingOver ? ' is-dragging' : ''}`}
+    <TooltipProvider>
+      <div
+        className={`app-shell${isDraggingOver ? ' is-dragging' : ''}`}
       onDragEnter={(e) => {
         e.preventDefault();
         dragDepthRef.current += 1;
@@ -808,7 +810,8 @@ export function App() {
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </TooltipProvider>
   );
 }
 

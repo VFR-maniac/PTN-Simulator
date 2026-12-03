@@ -9,6 +9,7 @@ import {
 } from '../engine/index.ts';
 import type { CombineRule, DamageBreakdown } from '../schema/index.ts';
 import { formatShortTime } from './playback.ts';
+import { useTooltip } from './TooltipLayer.tsx';
 import type {
   CommandCausalIndex,
   DamageActionOption,
@@ -90,6 +91,7 @@ export function FormulaInspector({
 }: FormulaInspectorProps) {
   // 空バケットは初期折りたたみ、エントリ有りバケットは初期展開（ユーザー手動切替を保持）
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
+  const tooltip = useTooltip();
 
   const enemySnap = evalSnapshot.enemies[selectedEnemyId];
   const currentActionKey = `${activeCasterId}::${activeActionId}`;
@@ -208,7 +210,14 @@ export function FormulaInspector({
               type="button"
               className={`segmented-btn${evalMomentMode === 'auto' ? ' active' : ''}`}
               onClick={() => onChangeEvalMomentMode('auto')}
-              title="着弾フレームは pri≤20（破核・マーク適用前）、非着弾フレームは F終了時を参照"
+              {...tooltip.bind({
+                title: '評価時点: 自動',
+                lines: [
+                  'ダメージ着弾フレームでは pri≤20（破核・マーク適用前）を参照',
+                  '非着弾フレームではフレーム終了時の全効果反映状態を参照',
+                ],
+                accent: 'cyan',
+              })}
             >
               自動
             </button>
@@ -216,7 +225,11 @@ export function FormulaInspector({
               type="button"
               className={`segmented-btn${evalMomentMode === 'hit_pri20' ? ' active' : ''}`}
               onClick={() => onChangeEvalMomentMode('hit_pri20')}
-              title="常に pri≤20（ダメージ着弾瞬間）の状態で試算"
+              {...tooltip.bind({
+                title: '評価時点: 着弾時点 (pri≤20)',
+                lines: ['常に pri≤20（ダメージ着弾瞬間・同F破核/マーク適用前）で試算'],
+                accent: 'amber',
+              })}
             >
               着弾時点 (pri≤20)
             </button>
@@ -224,7 +237,11 @@ export function FormulaInspector({
               type="button"
               className={`segmented-btn${evalMomentMode === 'frame_end' ? ' active' : ''}`}
               onClick={() => onChangeEvalMomentMode('frame_end')}
-              title="同フレームの破核・マーク・バフ適用後の状態で試算"
+              {...tooltip.bind({
+                title: '評価時点: F終了時 (全pri)',
+                lines: ['同フレームの破核・マーク・バフ適用完了後の状態で試算'],
+                accent: 'emerald',
+              })}
             >
               F終了時 (全pri)
             </button>
@@ -340,6 +357,27 @@ export function FormulaInspector({
                   const isCausalLinked =
                     hoveredCommandId !== null && hoveredCommandId === hit.commandId;
 
+                  const casterName = resolveActorName(sim.dataset, hit.casterId);
+                  const actionName = resolveActionLabel(sim.dataset, hit.casterId, hit.actionId);
+                  const hitRowTooltipLines = [
+                    `着弾時刻: ${timeStr} (${hit.absF}F)`,
+                    `倍率: +${hit.effectiveMultiplier.toFixed(2)}x → 累積 ${cumulativeAfter.toFixed(2)}x${
+                      hit.isCoreBrokenAtHit ? ' [BREAK]' : ''
+                    }`,
+                  ];
+                  if (causal && delayF > 0) {
+                    hitRowTooltipLines.push(
+                      `発動元: ${formatCompactCausalTime(
+                        causal.castAbsF,
+                        causal.castSubF,
+                        sim.timeLimitF,
+                        sim.fps,
+                        timeDisplayMode
+                      )} (${causal.castAbsF}F / +${delayF}F)`
+                    );
+                  }
+                  hitRowTooltipLines.push('クリックで着弾フレームへ移動');
+
                   return (
                     <div
                       key={hit.hitId}
@@ -366,7 +404,14 @@ export function FormulaInspector({
                         onHoverSource(null);
                         onHoverCommand(null);
                       }}
-                      title={`${timeStr} (${hit.absF}F) クリックで着弾フレームへ移動`}
+                      {...tooltip.bind({
+                        title: `${casterName}「${actionName}${
+                          causal?.instanceLabel ? ` ${causal.instanceLabel}` : ''
+                        }」${isMultiHit ? ` seq${hit.seq}` : ''}`,
+                        lines: hitRowTooltipLines,
+                        badge: 'DMG',
+                        accent: 'dmg',
+                      })}
                     >
                       <span className="hit-hist-time">
                         {timeStr}
@@ -374,17 +419,24 @@ export function FormulaInspector({
                       </span>
                       <span className="hit-hist-actor">
                         <span className="legend-dot" style={{ background: dotColor }} />
-                        <span>{resolveActorName(sim.dataset, hit.casterId)}</span>
+                        <span>{casterName}</span>
                       </span>
                       <span className="hit-hist-skill">
                         <span className="hit-hist-skill-name">
-                          {resolveActionLabel(sim.dataset, hit.casterId, hit.actionId)}
+                          {actionName}
                           {isMultiHit ? ` seq${hit.seq}` : ''}
                         </span>
                         {causal?.instanceLabel && (
                           <span
                             className="badge badge-causal-idx"
-                            title="同一スキルの発動通し番号"
+                            {...tooltip.bind(
+                              {
+                                title: `同一スキルの発動通し番号 (${causal.instanceLabel})`,
+                                lines: ['同一キャラ・同一アクションの時系列順カウント'],
+                                accent: 'cyan',
+                              },
+                              { stopPropagation: true, includeFocus: false }
+                            )}
                           >
                             {causal.instanceLabel}
                           </span>
@@ -393,11 +445,27 @@ export function FormulaInspector({
                           <button
                             type="button"
                             className="causal-jump-chip is-cast-source"
-                            title={`発動元フレーム (${causal.castAbsF}F) へ直接ジャンプ`}
                             onClick={(e) => {
                               e.stopPropagation();
                               onSeek(causal.castAbsF, causal.castSubF);
                             }}
+                            {...tooltip.bind(
+                              {
+                                title: '発動元フレームへ直接ジャンプ',
+                                lines: [
+                                  `発動時刻: ${formatCompactCausalTime(
+                                    causal.castAbsF,
+                                    causal.castSubF,
+                                    sim.timeLimitF,
+                                    sim.fps,
+                                    timeDisplayMode
+                                  )} (${causal.castAbsF}F)`,
+                                  `着弾までの遅延: +${delayF}F`,
+                                ],
+                                accent: 'cyan',
+                              },
+                              { stopPropagation: true }
+                            )}
                           >
                             {formatCompactCausalTime(
                               causal.castAbsF,
@@ -538,6 +606,27 @@ export function FormulaInspector({
                                         ? 'badge-warning'
                                         : 'badge-muted'
                                   }`}
+                                  {...tooltip.bind(
+                                    {
+                                      title:
+                                        entry.status === 'active'
+                                          ? '採用中モディファイア'
+                                          : entry.status === 'discarded_by_max'
+                                            ? 'MAX 参照により不採用'
+                                            : '条件未達により未発動',
+                                      lines: [
+                                        `${entry.label} (${formatPctSigned(entry.rawValue)})`,
+                                        ...(entry.reason ? [`理由: ${entry.reason}`] : []),
+                                      ],
+                                      accent:
+                                        entry.status === 'active'
+                                          ? 'emerald'
+                                          : entry.status === 'discarded_by_max'
+                                            ? 'amber'
+                                            : 'cyan',
+                                    },
+                                    { stopPropagation: true, includeFocus: false }
+                                  )}
                                 >
                                   {entry.status === 'active'
                                     ? '採用'
@@ -554,16 +643,26 @@ export function FormulaInspector({
                               </div>
                               <div className="header-group">
                                 <span className="entry-value">{formatPctSigned(entry.rawValue)}</span>
-                                {entry.status === 'active' &&
-                                  hasMultipleSumActive &&
-                                  entry.effectiveGainPct !== undefined && (
-                                    <span
-                                      className="entry-dilution"
-                                      title="同一加算乗区での加算希釈後の実質ダメージ伸び率"
-                                    >
-                                      実質 +{entry.effectiveGainPct.toFixed(2)}%
-                                    </span>
-                                  )}
+                                  {entry.status === 'active' &&
+                                    hasMultipleSumActive &&
+                                    entry.effectiveGainPct !== undefined && (
+                                      <span
+                                        className="entry-dilution"
+                                        {...tooltip.bind(
+                                          {
+                                            title: `加算希釈後の実質伸び率 (+${entry.effectiveGainPct.toFixed(2)}%)`,
+                                            lines: [
+                                              `名目値: ${formatPctSigned(entry.rawValue)}`,
+                                              '同一加算 (sum) 乗区の他バフを含めた実質的な最終ダメージ増加割合',
+                                            ],
+                                            accent: 'amber',
+                                          },
+                                          { stopPropagation: true, includeFocus: false }
+                                        )}
+                                      >
+                                        実質 +{entry.effectiveGainPct.toFixed(2)}%
+                                      </span>
+                                    )}
                               </div>
                             </div>
                             {entry.reason && <div className="entry-reason">{entry.reason}</div>}

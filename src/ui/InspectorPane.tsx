@@ -9,6 +9,7 @@ import type {
 import type { DamageBreakdown } from '../schema/index.ts';
 import { FormulaInspector } from './FormulaInspector.tsx';
 import { formatShortTime } from './playback.ts';
+import { useTooltip } from './TooltipLayer.tsx';
 import type {
   CommandCausalIndex,
   DamageActionOption,
@@ -97,6 +98,7 @@ export function InspectorPane({
   hoveredCommandId,
   onHoverCommand,
 }: InspectorPaneProps) {
+  const tooltip = useTooltip();
   const lintCounts = countLintBySeverity(diagnostics);
   const lintBadgeClass =
     lintCounts.error > 0
@@ -241,11 +243,29 @@ export function InspectorPane({
                                 <button
                                   type="button"
                                   className="causal-jump-chip is-hit-target"
-                                  title={`着弾フレーム (${firstDelayed.hitAbsF}F) へ直接ジャンプ`}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     onSeek(firstDelayed.hitAbsF, firstDelayed.hitSubF);
                                   }}
+                                  {...tooltip.bind(
+                                    {
+                                      title: '着弾フレームへ直接ジャンプ',
+                                      lines: delayedHits.map(
+                                        (h) =>
+                                          `seq${h.seq}: ${formatCompactCausalTime(
+                                            h.hitAbsF,
+                                            h.hitSubF,
+                                            sim.timeLimitF,
+                                            sim.fps,
+                                            timeDisplayMode === 'frame'
+                                              ? 'remaining'
+                                              : timeDisplayMode
+                                          )} (+${h.delayF}F / ${h.hitAbsF}F)`
+                                      ),
+                                      accent: 'amber',
+                                    },
+                                    { stopPropagation: true }
+                                  )}
                                 >
                                   →{' '}
                                   {formatCompactCausalTime(
@@ -317,18 +337,16 @@ export function InspectorPane({
                         ? causal.hits.filter((h) => h.delayF > 0)
                         : [];
                     const firstDelayedHit = delayedHitsForCommand[0];
-                    const delayedHitsTooltip = delayedHitsForCommand
-                      .map(
-                        (h) =>
-                          `seq${h.seq}: ${formatCompactCausalTime(
-                            h.hitAbsF,
-                            h.hitSubF,
-                            sim.timeLimitF,
-                            sim.fps,
-                            timeDisplayMode
-                          )} (+${h.delayF}F / ${h.hitAbsF}F)`
-                      )
-                      .join(' ／ ');
+                    const delayedHitTooltipLines = delayedHitsForCommand.map(
+                      (h) =>
+                        `seq${h.seq}: ${formatCompactCausalTime(
+                          h.hitAbsF,
+                          h.hitSubF,
+                          sim.timeLimitF,
+                          sim.fps,
+                          timeDisplayMode
+                        )} (+${h.delayF}F / ${h.hitAbsF}F)`
+                    );
 
                     return (
                       <div
@@ -368,7 +386,13 @@ export function InspectorPane({
                             timeDisplayMode
                           )}
                         </span>
-                        <span className="log-actor" title={row.actorName}>
+                        <span
+                          className="log-actor"
+                          {...tooltip.bind(
+                            { title: row.actorName, lines: [`ID: ${row.actorId}`] },
+                            { stopPropagation: true, includeFocus: false }
+                          )}
+                        >
                           {row.actorName}
                         </span>
                         <div className="log-detail">
@@ -383,7 +407,14 @@ export function InspectorPane({
                             {row.instanceLabel && (
                               <span
                                 className="badge badge-causal-idx"
-                                title="同一スキルの発動通し番号"
+                                {...tooltip.bind(
+                                  {
+                                    title: `同一スキルの発動通し番号 (${row.instanceLabel})`,
+                                    lines: ['同一キャラ・同一アクションの時系列順カウント'],
+                                    accent: 'cyan',
+                                  },
+                                  { stopPropagation: true, includeFocus: false }
+                                )}
                               >
                                 {row.instanceLabel}
                               </span>
@@ -410,7 +441,17 @@ export function InspectorPane({
                             {row.isDamageHit && row.effectiveMultiplier !== undefined && (
                               <span
                                 className="badge badge-dmg-mult"
-                                title="着弾時点 (pri≤20) で算出済みの実効倍率"
+                                {...tooltip.bind(
+                                  {
+                                    title: `実効倍率 ×${row.effectiveMultiplier.toFixed(2)}`,
+                                    lines: [
+                                      '着弾時点 (pri≤20) のスナップショットで事前算出済み',
+                                      '行クリックで該当フレームへ移動します',
+                                    ],
+                                    accent: 'dmg',
+                                  },
+                                  { stopPropagation: true, includeFocus: false }
+                                )}
                               >
                                 ×{row.effectiveMultiplier.toFixed(2)}
                                 {row.damageHitCount && row.damageHitCount > 1
@@ -423,11 +464,27 @@ export function InspectorPane({
                               <button
                                 type="button"
                                 className="causal-jump-chip is-cast-source"
-                                title={`発動元フレーム (${causal.castAbsF}F) へ直接ジャンプ`}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   onSeek(causal.castAbsF, causal.castSubF);
                                 }}
+                                {...tooltip.bind(
+                                  {
+                                    title: '発動元フレームへ直接ジャンプ',
+                                    lines: [
+                                      `発動時刻: ${formatCompactCausalTime(
+                                        causal.castAbsF,
+                                        causal.castSubF,
+                                        sim.timeLimitF,
+                                        sim.fps,
+                                        timeDisplayMode
+                                      )} (${causal.castAbsF}F)`,
+                                      `着弾までの遅延: +${rowDelayF}F`,
+                                    ],
+                                    accent: 'cyan',
+                                  },
+                                  { stopPropagation: true }
+                                )}
                               >
                                 {formatCompactCausalTime(
                                   causal.castAbsF,
@@ -444,11 +501,18 @@ export function InspectorPane({
                               <button
                                 type="button"
                                 className="causal-jump-chip is-hit-target"
-                                title={`着弾フレームへ直接ジャンプ — ${delayedHitsTooltip}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   onSeek(firstDelayedHit.hitAbsF, firstDelayedHit.hitSubF);
                                 }}
+                                {...tooltip.bind(
+                                  {
+                                    title: '着弾フレームへ直接ジャンプ',
+                                    lines: delayedHitTooltipLines,
+                                    accent: 'amber',
+                                  },
+                                  { stopPropagation: true }
+                                )}
                               >
                                 →{' '}
                                 {formatCompactCausalTime(

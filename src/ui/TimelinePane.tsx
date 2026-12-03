@@ -8,17 +8,22 @@ import {
   getRecommendedViewEndFrame,
   getTimelineMaxFrame,
 } from './playback.ts';
+import { useTooltip } from './TooltipLayer.tsx';
 import type {
   CommandCausalIndex,
   ResolutionMode,
   TimeDisplayMode,
+  TimelineBand,
   TimelineLane,
+  TimelinePin,
+  TooltipAccent,
   UiScale,
 } from './types.ts';
 import {
   chooseTickSteps,
   getTimelineHeaderWidth,
   layoutTimelinePins,
+  normalizeTooltipContent,
 } from './view_helpers.ts';
 
 export interface TimelinePaneProps {
@@ -42,6 +47,39 @@ export interface TimelinePaneProps {
 
 const MIN_PX_PER_FRAME = 0.45;
 const MAX_PX_PER_FRAME = 34;
+
+function getBandTooltipAccent(kind: TimelineBand['kind']): TooltipAccent {
+  switch (kind) {
+    case 'core_break':
+      return 'cyan';
+    case 'core_expose':
+    case 'cancel_guard':
+      return 'amber';
+    case 'field':
+      return 'violet';
+    case 'buff':
+      return 'emerald';
+    case 'input_lock':
+      return 'dmg';
+  }
+}
+
+function getPinTooltipAccent(kind: TimelinePin['kind']): TooltipAccent {
+  switch (kind) {
+    case 'damage_summary':
+    case 'hit_dmg':
+      return 'dmg';
+    case 'hit_core':
+    case 'chief':
+    case 'appear':
+    case 'targetable':
+      return 'amber';
+    case 'cancel':
+      return 'violet';
+    default:
+      return 'cyan';
+  }
+}
 
 export function TimelinePane({
   sim,
@@ -71,8 +109,8 @@ export function TimelinePane({
   const maxFrame = useMemo(() => getTimelineMaxFrame(sim), [sim]);
   const activeEndFrame = useMemo(() => getRecommendedViewEndFrame(sim), [sim]);
 
+  const tooltip = useTooltip();
   const [pxPerFrame, setPxPerFrame] = useState<number>(4.5);
-  const [hoverInfo, setHoverInfo] = useState<string | null>(null);
 
   // チャート切替時はアクティブ領域がちょうど見やすく収まるズーム倍率へ自動調整（UI倍率切替では現在ズームを保持）
   const fitRange = useCallback((endFrame: number) => {
@@ -211,12 +249,14 @@ export function TimelinePane({
         </div>
 
         <div className="header-group">
-          {hoverInfo && <div className="tl-tooltip">{hoverInfo}</div>}
           <button
             type="button"
             className="btn btn-sm"
             onClick={() => adjustZoom(1 / 1.35)}
-            title="タイムラインを縮小"
+            {...tooltip.bind({
+              title: 'タイムラインを縮小',
+              lines: ['タイムライン上のホイール下スクロールでも縮小可能'],
+            })}
           >
             − 縮小
           </button>
@@ -224,7 +264,11 @@ export function TimelinePane({
             type="button"
             className="btn btn-sm"
             onClick={() => adjustZoom(1.35)}
-            title="タイムラインを拡大（1F単位まで確認可）"
+            {...tooltip.bind({
+              title: 'タイムラインを拡大',
+              lines: ['1F 単位の精密確認まで拡大可能（ホイール上スクロール対応）'],
+              accent: 'cyan',
+            })}
           >
             ＋ 拡大
           </button>
@@ -232,7 +276,10 @@ export function TimelinePane({
             type="button"
             className="btn btn-sm"
             onClick={() => fitRange(activeEndFrame)}
-            title="アクティブ範囲にフィット"
+            {...tooltip.bind({
+              title: 'アクティブ範囲にフィット',
+              lines: [`コマンド・着弾のある区間 (0F〜${activeEndFrame}F) を画面幅へ最適化`],
+            })}
           >
             アクティブ域
           </button>
@@ -240,7 +287,10 @@ export function TimelinePane({
             type="button"
             className="btn btn-sm"
             onClick={() => fitRange(maxFrame)}
-            title="制限時間全体を表示"
+            {...tooltip.bind({
+              title: '制限時間全体を表示',
+              lines: [`全タイムライン (0F〜${maxFrame}F) を一望表示`],
+            })}
           >
             全体 ({maxFrame}F)
           </button>
@@ -299,12 +349,18 @@ export function TimelinePane({
                     sim.fps,
                     timeDisplayMode
                   );
-                  const lintTip = `[${d.severity.toUpperCase()} ${lintTime}] ${d.code}: ${d.message}`;
+                  const lintAccent: TooltipAccent =
+                    d.severity === 'error'
+                      ? 'dmg'
+                      : d.severity === 'warning'
+                        ? 'amber'
+                        : 'cyan';
                   return (
                     <button
                       key={`lint-dot-${d.code}-${d.abs_f}-${idx}`}
                       type="button"
                       className="tl-lint-dot"
+                      aria-label={`${d.severity.toUpperCase()} ${d.code} ${lintTime}`}
                       style={{
                         left: `${d.abs_f * pxPerFrame}px`,
                         background:
@@ -314,14 +370,20 @@ export function TimelinePane({
                               ? '#fbbf24'
                               : '#38bdf8',
                       }}
-                      title={lintTip}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
                         onClickLintMarker(d.abs_f, d.sub_f);
                       }}
-                      onMouseEnter={() => setHoverInfo(lintTip)}
-                      onMouseLeave={() => setHoverInfo(null)}
+                      {...tooltip.bind(
+                        {
+                          title: d.code,
+                          badge: d.severity.toUpperCase(),
+                          lines: [`時刻: ${lintTime} (${d.abs_f}F)`, d.message, 'クリックで警告タブへ移動'],
+                          accent: lintAccent,
+                        },
+                        { stopPropagation: true }
+                      )}
                     />
                   );
                 })}
@@ -508,7 +570,14 @@ export function TimelinePane({
                       style={{
                         color: isDamageSummaryLane ? '#fda4af' : undefined,
                       }}
-                      title={lane.label}
+                      {...tooltip.bind(
+                        {
+                          title: lane.label,
+                          lines: lane.sublabel ? [lane.sublabel] : undefined,
+                          accent: isDamageSummaryLane ? 'dmg' : 'cyan',
+                        },
+                        { includeFocus: false }
+                      )}
                     >
                       {lane.label}
                     </span>
@@ -532,18 +601,23 @@ export function TimelinePane({
                     const left = band.startF * pxPerFrame;
                     const width = Math.max(4, (band.endF - band.startF) * pxPerFrame);
                     const minBandLabelW = Math.round(42 * uiScale);
+                    const bandTip = normalizeTooltipContent(band.tooltip);
                     return (
                       <div
                         key={band.id}
                         className={`tl-band kind-${band.kind}`}
                         style={{ left: `${left}px`, width: `${width}px` }}
-                        title={band.tooltip}
                         onClick={(e) => {
                           e.stopPropagation();
                           onSeek(band.startF, 0);
                         }}
-                        onMouseEnter={() => setHoverInfo(band.tooltip)}
-                        onMouseLeave={() => setHoverInfo(null)}
+                        {...tooltip.bind(
+                          {
+                            ...bandTip,
+                            accent: getBandTooltipAccent(band.kind),
+                          },
+                          { stopPropagation: true, includeFocus: false }
+                        )}
                       >
                         {width >= minBandLabelW ? band.label : ''}
                       </div>
@@ -615,6 +689,18 @@ export function TimelinePane({
                                     ? '▸'
                                     : '●';
 
+                    const pinTip = normalizeTooltipContent(pin.tooltip);
+                    const pinBadge =
+                      pin.kind === 'damage_summary' || pin.kind === 'hit_dmg'
+                        ? 'DMG'
+                        : pin.kind === 'hit_core'
+                          ? 'CORE'
+                          : pin.kind === 'cancel'
+                            ? 'CANCEL'
+                            : pin.kind === 'chief'
+                              ? '局長'
+                              : undefined;
+
                     return (
                       <button
                         key={pin.id}
@@ -625,7 +711,7 @@ export function TimelinePane({
                           isCausalLinked ? ' is-causal-active' : ''
                         }${isCausalDimmed ? ' is-causal-dimmed' : ''}`}
                         style={{ left: `${leftPx}px` }}
-                        title={pin.tooltip}
+                        aria-label={pinTip.title}
                         onClick={(e) => {
                           e.stopPropagation();
                           if (isDmgPin) {
@@ -635,7 +721,6 @@ export function TimelinePane({
                           }
                         }}
                         onMouseEnter={() => {
-                          setHoverInfo(pin.tooltip);
                           if (pin.sourceUnitId) {
                             onHoverSource(pin.sourceUnitId);
                           }
@@ -644,10 +729,17 @@ export function TimelinePane({
                           }
                         }}
                         onMouseLeave={() => {
-                          setHoverInfo(null);
                           onHoverSource(null);
                           onHoverCommand(null);
                         }}
+                        {...tooltip.bind(
+                          {
+                            ...pinTip,
+                            badge: pinBadge,
+                            accent: getPinTooltipAccent(pin.kind),
+                          },
+                          { stopPropagation: true }
+                        )}
                       >
                         <span className="tl-pin-symbol">{symbol}</span>
                         {showLabel && displayText && (

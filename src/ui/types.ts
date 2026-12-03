@@ -46,6 +46,61 @@ export interface BoardViewport {
   margin?: number;
 }
 
+export type TooltipAccent = 'cyan' | 'dmg' | 'amber' | 'violet' | 'emerald';
+
+export interface TooltipContent {
+  title: string;
+  lines?: readonly string[];
+  badge?: string;
+  accent?: TooltipAccent;
+}
+
+export type TooltipInput = string | TooltipContent;
+
+export interface TooltipAnchorRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface TooltipPositionInput {
+  pointerX: number;
+  pointerY: number;
+  tooltipWidth: number;
+  tooltipHeight: number;
+  viewportW: number;
+  viewportH: number;
+  offsetX?: number;
+  offsetY?: number;
+  margin?: number;
+  anchorRect?: TooltipAnchorRect;
+}
+
+export interface TooltipPositionResult {
+  left: number;
+  top: number;
+  flippedX: boolean;
+  flippedY: boolean;
+}
+
+export interface AllyBadgeStackInput {
+  tileY: number;
+  hasDelayedHit: boolean;
+  hasCast: boolean;
+  hasLock: boolean;
+  cellSize?: number;
+  padTop?: number;
+  minTopY?: number;
+}
+
+export interface AllyBadgeStackLayout {
+  hitBadgeY: number | null;
+  castBadgeY: number | null;
+  lockBadgeY: number | null;
+  topmostY: number | null;
+}
+
 export interface ClockDisplayParts {
   primary: string;
   secondary: string;

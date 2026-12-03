@@ -1,190 +1,713 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { loadBundledDataset } from './data/loader.ts';
-import { formatSafetyIssues } from './safety/safety_guard.ts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getBundledRawFiles, loadDatasetFromRawFiles } from './data/loader.ts';
+import {
+  buildTimeline,
+  evaluateDamageBreakdown,
+  getStateAt,
+  lintTimeline,
+  type TimePoint,
+} from './engine/index.ts';
+import type { SafetyValidationIssue } from './safety/safety_guard.ts';
+import type { GameDataset } from './schema/index.ts';
+import { ErrorPanel } from './ui/ErrorPanel.tsx';
+import { HeaderBar } from './ui/HeaderBar.tsx';
+import { InspectorPane } from './ui/InspectorPane.tsx';
+import {
+  buildSubFrameIndex,
+  cycleTimeDisplayMode,
+  extractEventTimePoints,
+  getTimelineMaxFrame,
+  jumpFrames,
+  resetToStart,
+  snapToAdjacentEvent,
+  stepBackward,
+  stepForward,
+  stepPlaybackSpeed,
+} from './ui/playback.ts';
+import { resolveShortcutAction, SHORTCUT_HELP_ITEMS } from './ui/shortcuts.ts';
+import { TacticalBoard } from './ui/TacticalBoard.tsx';
+import { TimelinePane } from './ui/TimelinePane.tsx';
+import type {
+  EvalMomentMode,
+  InspectorTab,
+  PlaybackSpeed,
+  ResolutionMode,
+  TimeDisplayMode,
+  UploadedYamlFile,
+} from './ui/types.ts';
+import {
+  buildLogRows,
+  buildPhaseFlowGroups,
+  buildTimelineLanes,
+  filterLogRows,
+  getAvailableDamageActions,
+  resolveAutoFormulaTarget,
+  resolveBreakdownMaxPriority,
+} from './ui/view_helpers.ts';
+import { applyUploadedYamlFiles } from './ui/yaml_upload.ts';
+
+function pickInitialChartId(dataset: GameDataset): string {
+  if (dataset.charts.yakuzo_sample) {
+    return 'yakuzo_sample';
+  }
+  return Object.keys(dataset.charts)[0] ?? '';
+}
 
 export function App() {
-  const datasetResult = useMemo(() => loadBundledDataset(), []);
-  const [copied, setCopied] = useState(false);
-  const copyTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-    };
+  const initialBundled = useMemo(() => {
+    const raw = getBundledRawFiles();
+    const res = loadDatasetFromRawFiles(raw);
+    return { raw, res };
   }, []);
 
-  const handleCopyErrors = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        setCopied(false);
-        copyTimerRef.current = null;
-      }, 2000);
-    } catch {
-      setCopied(false);
+  const [rawFiles, setRawFiles] = useState<Record<string, string>>(initialBundled.raw);
+  const [dataset, setDataset] = useState<GameDataset | null>(
+    initialBundled.res.ok ? initialBundled.res.data : null
+  );
+  const [fatalIssues, setFatalIssues] = useState<SafetyValidationIssue[]>(
+    initialBundled.res.ok ? [] : initialBundled.res.issues
+  );
+  const [uploadErrors, setUploadErrors] = useState<SafetyValidationIssue[]>([]);
+  const [uploadedLabels, setUploadedLabels] = useState<string[]>([]);
+
+  const [selectedChartId, setSelectedChartId] = useState<string>(() =>
+    initialBundled.res.ok ? pickInitialChartId(initialBundled.res.data) : ''
+  );
+
+  // 再生・時刻・表示モード状態
+  const [timePoint, setTimePoint] = useState<TimePoint>({ abs_f: 0, sub_f: 0 });
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState<PlaybackSpeed>(1.0);
+  const [timeDisplayMode, setTimeDisplayMode] = useState<TimeDisplayMode>('remaining');
+  const [showAllMoves, setShowAllMoves] = useState<boolean>(false);
+  const [resolutionMode, setResolutionMode] = useState<ResolutionMode>(3);
+
+  // ペイン間連動状態
+  const [activeTab, setActiveTab] = useState<InspectorTab>('log');
+  const [selectedEnemyId, setSelectedEnemyId] = useState<string | null>(null);
+  const [selectedAllyId, setSelectedAllyId] = useState<string | null>(null);
+  const [hoveredSourceUnitId, setHoveredSourceUnitId] = useState<string | null>(null);
+  const [manualFormulaAction, setManualFormulaAction] = useState<{
+    casterId: string;
+    actionId: string;
+  } | null>(null);
+  const [evalMomentMode, setEvalMomentMode] = useState<EvalMomentMode>('auto');
+  const [isDraggingOver, setIsDraggingOver] = useState<boolean>(false);
+  const [showShortcutHelp, setShowShortcutHelp] = useState<boolean>(false);
+  const dragDepthRef = useRef<number>(0);
+
+  const charts = useMemo(() => (dataset ? Object.values(dataset.charts) : []), [dataset]);
+
+  const effectiveChartId = useMemo(() => {
+    if (!dataset) return '';
+    if (selectedChartId && dataset.charts[selectedChartId]) {
+      return selectedChartId;
     }
-  };
+    return pickInitialChartId(dataset);
+  }, [dataset, selectedChartId]);
+
+  const sim = useMemo(() => {
+    if (!dataset || !effectiveChartId) return null;
+    try {
+      return buildTimeline(dataset, effectiveChartId);
+    } catch {
+      return null;
+    }
+  }, [dataset, effectiveChartId]);
+
+  const diagnostics = useMemo(() => (sim ? lintTimeline(sim) : []), [sim]);
+  const maxFrame = useMemo(() => (sim ? getTimelineMaxFrame(sim) : 0), [sim]);
+  const subFrameIndex = useMemo(() => (sim ? buildSubFrameIndex(sim) : new Map<number, number[]>()), [sim]);
+  const eventTimePoints = useMemo(() => (sim ? extractEventTimePoints(sim) : []), [sim]);
+  const allLogRows = useMemo(() => (sim ? buildLogRows(sim) : []), [sim]);
+  const filteredLogRows = useMemo(
+    () => filterLogRows(allLogRows, showAllMoves, resolutionMode),
+    [allLogRows, showAllMoves, resolutionMode]
+  );
+  const phaseFlowGroups = useMemo(
+    () => (sim ? buildPhaseFlowGroups(sim, showAllMoves) : []),
+    [sim, showAllMoves]
+  );
+  const timelineLanes = useMemo(
+    () => (sim ? buildTimelineLanes(sim, maxFrame) : []),
+    [sim, maxFrame]
+  );
+  const availableDamageActions = useMemo(
+    () => (sim ? getAvailableDamageActions(sim.dataset, sim.roster) : []),
+    [sim]
+  );
+
+  // チャート切替時の安全な状態リセット
+  const handleSelectChart = useCallback((chartId: string) => {
+    setSelectedChartId(chartId);
+    setIsPlaying(false);
+    setTimePoint({ abs_f: 0, sub_f: 0 });
+    setSelectedEnemyId(null);
+    setSelectedAllyId(null);
+    setManualFormulaAction(null);
+  }, []);
+
+  // 盤面描画用スナップショット（フレーム終了時点の全イベント反映状態）
+  const boardSnapshot = useMemo(() => {
+    if (!sim) return null;
+    return getStateAt(sim, timePoint.abs_f, timePoint.sub_f);
+  }, [sim, timePoint.abs_f, timePoint.sub_f]);
+
+  // 計算式インスペクタ用の対象敵ID（未選択時は先頭の敵＝ボスを既定参照）
+  const formulaTargetEnemyId = useMemo(() => {
+    if (!sim) return '';
+    if (selectedEnemyId && sim.stage.enemies.some((e) => e.instance_id === selectedEnemyId)) {
+      return selectedEnemyId;
+    }
+    const boss = sim.stage.enemies.find((e) => e.classification === 'boss');
+    return boss?.instance_id ?? sim.stage.enemies[0]?.instance_id ?? '';
+  }, [sim, selectedEnemyId]);
+
+  const autoFormulaTarget = useMemo(() => {
+    if (!boardSnapshot || !formulaTargetEnemyId) return null;
+    return resolveAutoFormulaTarget(boardSnapshot, formulaTargetEnemyId, availableDamageActions);
+  }, [boardSnapshot, formulaTargetEnemyId, availableDamageActions]);
+
+  const activeFormulaCasterId =
+    manualFormulaAction?.casterId ?? autoFormulaTarget?.casterId ?? '';
+  const activeFormulaActionId =
+    manualFormulaAction?.actionId ?? autoFormulaTarget?.actionId ?? '';
+
+  const hasActiveDmgHit = Boolean(autoFormulaTarget?.isAutoHit);
+  const evalMoment = useMemo(
+    () => resolveBreakdownMaxPriority(evalMomentMode, hasActiveDmgHit),
+    [evalMomentMode, hasActiveDmgHit]
+  );
+
+  // 計算式評価用スナップショット（着弾Fでは pri≤20 相当で 92F未凍結→94F凍結＆ブレイク変化を観測可能にする）
+  const evalSnapshot = useMemo(() => {
+    if (!sim) return null;
+    return getStateAt(
+      sim,
+      timePoint.abs_f,
+      timePoint.sub_f,
+      evalMoment.maxPriority !== undefined ? { maxPriority: evalMoment.maxPriority } : {}
+    );
+  }, [sim, timePoint.abs_f, timePoint.sub_f, evalMoment.maxPriority]);
+
+  const activeBreakdown = useMemo(() => {
+    if (!sim || !evalSnapshot || !formulaTargetEnemyId || !activeFormulaCasterId || !activeFormulaActionId) {
+      return null;
+    }
+    return evaluateDamageBreakdown(
+      evalSnapshot,
+      sim.dataset.rules,
+      sim.dataset,
+      activeFormulaCasterId,
+      activeFormulaActionId,
+      formulaTargetEnemyId,
+      !manualFormulaAction && autoFormulaTarget?.seq !== undefined
+        ? { seq: autoFormulaTarget.seq }
+        : {}
+    );
+  }, [
+    sim,
+    evalSnapshot,
+    formulaTargetEnemyId,
+    activeFormulaCasterId,
+    activeFormulaActionId,
+    manualFormulaAction,
+    autoFormulaTarget,
+  ]);
+
+  // シーク・コマ送りハンドラ群
+  const handleSeek = useCallback((absF: number, subF: number) => {
+    setIsPlaying(false);
+    setTimePoint({ abs_f: Math.max(0, Math.min(maxFrame, absF)), sub_f: Math.max(0, subF) });
+  }, [maxFrame]);
+
+  const handleStepForward = useCallback(() => {
+    setIsPlaying(false);
+    setTimePoint((prev) => stepForward(prev, maxFrame, subFrameIndex));
+  }, [maxFrame, subFrameIndex]);
+
+  const handleStepBackward = useCallback(() => {
+    setIsPlaying(false);
+    setTimePoint((prev) => stepBackward(prev, subFrameIndex));
+  }, [subFrameIndex]);
+
+  const handleJumpBackward1s = useCallback(() => {
+    setIsPlaying(false);
+    const step1s = sim ? sim.fps : 15;
+    setTimePoint((prev) => jumpFrames(prev, -step1s, maxFrame));
+  }, [sim, maxFrame]);
+
+  const handleJumpForward1s = useCallback(() => {
+    setIsPlaying(false);
+    const step1s = sim ? sim.fps : 15;
+    setTimePoint((prev) => jumpFrames(prev, step1s, maxFrame));
+  }, [sim, maxFrame]);
+
+  const handleSnapPrevEvent = useCallback(() => {
+    setIsPlaying(false);
+    setTimePoint((prev) => snapToAdjacentEvent(prev, eventTimePoints, 'prev'));
+  }, [eventTimePoints]);
+
+  const handleSnapNextEvent = useCallback(() => {
+    setIsPlaying(false);
+    setTimePoint((prev) => snapToAdjacentEvent(prev, eventTimePoints, 'next'));
+  }, [eventTimePoints]);
+
+  const handleResetStart = useCallback(() => {
+    setIsPlaying(false);
+    setTimePoint(resetToStart());
+  }, []);
+
+  const handleTogglePlay = useCallback(() => {
+    setIsPlaying((prev) => {
+      if (!prev && timePoint.abs_f >= maxFrame) {
+        setTimePoint({ abs_f: 0, sub_f: 0 });
+      }
+      return !prev;
+    });
+  }, [timePoint.abs_f, maxFrame]);
+
+  // 15fps requestAnimationFrame 再生ループ（アンマウント・停止時に100%解放）
+  const timePointRef = useRef<TimePoint>(timePoint);
+  timePointRef.current = timePoint;
+
+  useEffect(() => {
+    if (!isPlaying || !sim) {
+      return;
+    }
+
+    let rafId = 0;
+    let lastTs: number | null = null;
+    let accMs = 0;
+    const stepIntervalMs = 1000 / Math.max(1, sim.fps);
+
+    const tick = (now: number) => {
+      if (lastTs !== null) {
+        const deltaMs = Math.min(250, now - lastTs);
+        accMs += deltaMs * playbackSpeed;
+
+        if (accMs >= stepIntervalMs) {
+          const steps = Math.floor(accMs / stepIntervalMs);
+          accMs -= steps * stepIntervalMs;
+
+          let next = timePointRef.current;
+          let reachedEnd = false;
+          for (let i = 0; i < steps; i += 1) {
+            const candidate = stepForward(next, maxFrame, subFrameIndex);
+            if (candidate.abs_f === next.abs_f && candidate.sub_f === next.sub_f) {
+              reachedEnd = true;
+              break;
+            }
+            next = candidate;
+          }
+
+          timePointRef.current = next;
+          setTimePoint(next);
+
+          if (reachedEnd) {
+            setIsPlaying(false);
+            return;
+          }
+        }
+      }
+      lastTs = now;
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, sim, playbackSpeed, maxFrame, subFrameIndex]);
+
+  // 左手完結キーボードショートカット（input/textarea/select/contentEditable フォーカス時は無効化）
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && showShortcutHelp) {
+        setShowShortcutHelp(false);
+        return;
+      }
+
+      const target = event.target as HTMLElement | null;
+      const match = resolveShortcutAction({
+        key: event.key,
+        code: event.code,
+        shiftKey: event.shiftKey,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        altKey: event.altKey,
+        target: target
+          ? {
+              tagName: target.tagName,
+              isContentEditable: target.isContentEditable,
+              contentEditable: target.contentEditable,
+            }
+          : null,
+      });
+
+      if (!match) {
+        return;
+      }
+      if (match.preventDefault) {
+        event.preventDefault();
+      }
+
+      switch (match.action) {
+        case 'toggle_play':
+          handleTogglePlay();
+          break;
+        case 'step_backward':
+          handleStepBackward();
+          break;
+        case 'step_forward':
+          handleStepForward();
+          break;
+        case 'jump_backward_1s':
+          handleJumpBackward1s();
+          break;
+        case 'jump_forward_1s':
+          handleJumpForward1s();
+          break;
+        case 'snap_prev_event':
+          handleSnapPrevEvent();
+          break;
+        case 'snap_next_event':
+          handleSnapNextEvent();
+          break;
+        case 'reset_start':
+          handleResetStart();
+          break;
+        case 'toggle_move_filter':
+          setShowAllMoves((prev) => !prev);
+          break;
+        case 'cycle_time_mode':
+          setTimeDisplayMode((prev) => cycleTimeDisplayMode(prev));
+          break;
+        case 'speed_down':
+          setPlaybackSpeed((prev) => stepPlaybackSpeed(prev, 'down'));
+          break;
+        case 'speed_up':
+          setPlaybackSpeed((prev) => stepPlaybackSpeed(prev, 'up'));
+          break;
+        case 'set_resolution_1':
+          setResolutionMode(1);
+          break;
+        case 'set_resolution_2':
+          setResolutionMode(2);
+          break;
+        case 'set_resolution_3':
+          setResolutionMode(3);
+          break;
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [
+    showShortcutHelp,
+    handleTogglePlay,
+    handleStepBackward,
+    handleStepForward,
+    handleJumpBackward1s,
+    handleJumpForward1s,
+    handleSnapPrevEvent,
+    handleSnapNextEvent,
+    handleResetStart,
+  ]);
+
+  // ローカル YAML 読込（ファイル選択・ドラッグ＆ドロップ共通）
+  const handleUploadFiles = useCallback(
+    async (fileList: FileList | File[]) => {
+      const files = Array.from(fileList);
+      if (files.length === 0) return;
+
+      const uploaded: UploadedYamlFile[] = [];
+      for (const file of files) {
+        try {
+          const content = await file.text();
+          uploaded.push({ name: file.name, content });
+        } catch (err: unknown) {
+          setUploadErrors([
+            {
+              code: 'YAML_SYNTAX_ERROR',
+              source: file.name,
+              path: '(file)',
+              message: err instanceof Error ? err.message : 'ファイルの読み取りに失敗しました。',
+            },
+          ]);
+          return;
+        }
+      }
+
+      const mergeOutcome = applyUploadedYamlFiles(rawFiles, uploaded);
+      if (!mergeOutcome.result.ok) {
+        setUploadErrors(mergeOutcome.result.issues);
+        return;
+      }
+
+      setUploadErrors([]);
+      setFatalIssues([]);
+      setRawFiles(mergeOutcome.mergedRawFiles);
+      setDataset(mergeOutcome.result.data);
+      setUploadedLabels((prev) => {
+        const next = new Set(prev);
+        for (const lbl of mergeOutcome.appliedLabels) {
+          next.add(lbl);
+        }
+        return Array.from(next);
+      });
+
+      if (
+        mergeOutcome.preferredChartId &&
+        mergeOutcome.result.data.charts[mergeOutcome.preferredChartId]
+      ) {
+        handleSelectChart(mergeOutcome.preferredChartId);
+      }
+    },
+    [rawFiles, handleSelectChart]
+  );
+
+  const handleResetBundledData = useCallback(() => {
+    const freshRaw = getBundledRawFiles();
+    const res = loadDatasetFromRawFiles(freshRaw);
+    setUploadErrors([]);
+    setUploadedLabels([]);
+    setRawFiles(freshRaw);
+    if (res.ok) {
+      setFatalIssues([]);
+      setDataset(res.data);
+      handleSelectChart(pickInitialChartId(res.data));
+    } else {
+      setDataset(null);
+      setFatalIssues(res.issues);
+    }
+  }, [handleSelectChart]);
+
+  // 盤面ユニット選択連動
+  const handleSelectEnemyFromBoard = useCallback((enemyId: string) => {
+    setSelectedEnemyId(enemyId);
+    setSelectedAllyId(null);
+    setActiveTab('formula');
+  }, []);
+
+  const handleSelectAllyFromBoard = useCallback((allyId: string) => {
+    setSelectedAllyId((prev) => (prev === allyId ? null : allyId));
+    setSelectedEnemyId(null);
+  }, []);
+
+  const handleClearSelection = useCallback(() => {
+    setSelectedEnemyId(null);
+    setSelectedAllyId(null);
+  }, []);
+
+  // バンドル初期データそのものが破損している場合の安全フォールバック画面
+  if (!dataset || !sim || !boardSnapshot || !evalSnapshot) {
+    return (
+      <div style={{ padding: '20px', height: '100vh', overflow: 'auto' }}>
+        <ErrorPanel
+          variant="full"
+          title="YAML データセット検証エラー"
+          issues={
+            fatalIssues.length > 0
+              ? fatalIssues
+              : [
+                  {
+                    code: 'MISSING_REFERENCE',
+                    source: 'dataset',
+                    path: '(root)',
+                    message: '表示可能なチャートがデータセット内に見つかりません。',
+                  },
+                ]
+          }
+          onResetBundled={handleResetBundledData}
+        />
+      </div>
+    );
+  }
 
   return (
     <div
-      style={{
-        minHeight: '100vh',
-        backgroundColor: '#0f1117',
-        color: '#e6eaf2',
-        fontFamily: '"BIZ UDPGothic", "Meiryo UI", "Yu Gothic UI", sans-serif',
-        padding: '24px',
-        boxSizing: 'border-box',
+      className={`app-shell${isDraggingOver ? ' is-dragging' : ''}`}
+      onDragEnter={(e) => {
+        e.preventDefault();
+        dragDepthRef.current += 1;
+        setIsDraggingOver(true);
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+      }}
+      onDragLeave={(e) => {
+        e.preventDefault();
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) {
+          setIsDraggingOver(false);
+        }
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        dragDepthRef.current = 0;
+        setIsDraggingOver(false);
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          void handleUploadFiles(e.dataTransfer.files);
+        }
       }}
     >
-      <header
-        style={{
-          borderBottom: '1px solid #2b3242',
-          paddingBottom: '12px',
-          marginBottom: '20px',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'baseline',
-          flexWrap: 'wrap',
-          gap: '8px',
-        }}
-      >
-        <h1 style={{ margin: 0, fontSize: '1.35rem', letterSpacing: '0.02em' }}>
-          ptn_simulator <span style={{ fontSize: '0.85rem', color: '#8ea0c0' }}>v0.1.0</span>
-        </h1>
-        <span style={{ fontSize: '0.85rem', color: '#9fb0cc' }}>
-          15fps Tactical Timeline Foundation — Static SPA
-        </span>
-      </header>
+      {/* 上部ヘッダ ＋ ローカルYAML検証エラーバナー（発生時のみ） */}
+      <div>
+        <HeaderBar
+          charts={charts}
+          selectedChartId={effectiveChartId}
+          onSelectChart={handleSelectChart}
+          absF={timePoint.abs_f}
+          subF={timePoint.sub_f}
+          timeLimitF={sim.timeLimitF}
+          fps={sim.fps}
+          timeDisplayMode={timeDisplayMode}
+          onCycleTimeDisplayMode={() => setTimeDisplayMode((prev) => cycleTimeDisplayMode(prev))}
+          isPlaying={isPlaying}
+          onTogglePlay={handleTogglePlay}
+          playbackSpeed={playbackSpeed}
+          onSelectSpeed={setPlaybackSpeed}
+          onStepBackward={handleStepBackward}
+          onStepForward={handleStepForward}
+          onJumpBackward1s={handleJumpBackward1s}
+          onJumpForward1s={handleJumpForward1s}
+          onSnapPrevEvent={handleSnapPrevEvent}
+          onSnapNextEvent={handleSnapNextEvent}
+          onResetStart={handleResetStart}
+          showAllMoves={showAllMoves}
+          onToggleShowAllMoves={() => setShowAllMoves((prev) => !prev)}
+          resolutionMode={resolutionMode}
+          onSelectResolutionMode={setResolutionMode}
+          onUploadFiles={(files) => void handleUploadFiles(files)}
+          hasLocalOverrides={uploadedLabels.length > 0}
+          uploadedLabels={uploadedLabels}
+          onResetBundledData={handleResetBundledData}
+          onOpenShortcutHelp={() => setShowShortcutHelp(true)}
+        />
+        {uploadErrors.length > 0 && (
+          <ErrorPanel
+            title="ローカル YAML 読込・検証エラー"
+            issues={uploadErrors}
+            onDismiss={() => setUploadErrors([])}
+            onResetBundled={uploadedLabels.length > 0 ? handleResetBundledData : undefined}
+          />
+        )}
+      </div>
 
-      {!datasetResult.ok ? (
-        <section
-          role="alert"
-          style={{
-            backgroundColor: '#25151a',
-            border: '1px solid #8c2f39',
-            borderRadius: '8px',
-            padding: '16px',
+      {/* 中段: 左 2Dタクティカル盤面 / 右 ログ・警告・計算式インスペクタ */}
+      <main className="middle-panes">
+        <TacticalBoard
+          sim={sim}
+          snapshot={boardSnapshot}
+          selectedEnemyId={selectedEnemyId}
+          selectedAllyId={selectedAllyId}
+          hoveredSourceUnitId={hoveredSourceUnitId}
+          activeBreakdown={activeBreakdown}
+          onSelectEnemy={handleSelectEnemyFromBoard}
+          onSelectAlly={handleSelectAllyFromBoard}
+          onClearSelection={handleClearSelection}
+          onHoverSource={setHoveredSourceUnitId}
+        />
+
+        <InspectorPane
+          sim={sim}
+          evalSnapshot={evalSnapshot}
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          absF={timePoint.abs_f}
+          subF={timePoint.sub_f}
+          timeDisplayMode={timeDisplayMode}
+          resolutionMode={resolutionMode}
+          showAllMoves={showAllMoves}
+          filteredLogRows={filteredLogRows}
+          phaseFlowGroups={phaseFlowGroups}
+          diagnostics={diagnostics}
+          onSeek={handleSeek}
+          breakdown={activeBreakdown}
+          selectedEnemyId={formulaTargetEnemyId}
+          onSelectEnemy={(enemyId) => {
+            setSelectedEnemyId(enemyId);
+            setSelectedAllyId(null);
           }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: '12px',
-            }}
-          >
-            <h2 style={{ margin: 0, fontSize: '1.05rem', color: '#ffb3ba' }}>
-              YAML 検証エラー ({datasetResult.issues.length} 件)
-            </h2>
-            <button
-              type="button"
-              onClick={() => void handleCopyErrors(formatSafetyIssues(datasetResult.issues))}
-              style={{
-                backgroundColor: '#3a2026',
-                color: '#ffe3e6',
-                border: '1px solid #8c2f39',
-                borderRadius: '4px',
-                padding: '6px 12px',
-                cursor: 'pointer',
-              }}
-            >
-              {copied ? 'コピー済み' : 'エラー詳細をコピー'}
-            </button>
-          </div>
-          <pre
-            style={{
-              margin: 0,
-              whiteSpace: 'pre-wrap',
-              wordBreak: 'break-word',
-              fontSize: '0.85rem',
-              lineHeight: 1.5,
-            }}
-          >
-            {formatSafetyIssues(datasetResult.issues)}
-          </pre>
-        </section>
-      ) : (
-        <main style={{ display: 'grid', gap: '16px', maxWidth: '960px' }}>
-          <section
-            style={{
-              backgroundColor: '#161b24',
-              border: '1px solid #2b3242',
-              borderRadius: '8px',
-              padding: '16px',
-            }}
-          >
-            <h2 style={{ margin: '0 0 12px', fontSize: '1.05rem', color: '#9ad1ff' }}>
-              バンドル YAML データ検証サマリ（全検査合格）
-            </h2>
-            <dl
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-                gap: '12px',
-                margin: 0,
-              }}
-            >
-              <div>
-                <dt style={{ fontSize: '0.8rem', color: '#8ea0c0' }}>基準 FPS / 乗区数</dt>
-                <dd style={{ margin: '4px 0 0', fontSize: '1.1rem', fontWeight: 700 }}>
-                  {datasetResult.data.rules.fps} fps / {datasetResult.data.rules.buckets.length}
-                </dd>
-              </div>
-              <div>
-                <dt style={{ fontSize: '0.8rem', color: '#8ea0c0' }}>コンビクト</dt>
-                <dd style={{ margin: '4px 0 0', fontSize: '1.1rem', fontWeight: 700 }}>
-                  {Object.keys(datasetResult.data.convicts).length}
-                </dd>
-              </div>
-              <div>
-                <dt style={{ fontSize: '0.8rem', color: '#8ea0c0' }}>汎用刻印 / 局長権能</dt>
-                <dd style={{ margin: '4px 0 0', fontSize: '1.1rem', fontWeight: 700 }}>
-                  {Object.keys(datasetResult.data.crimebrands).length} /{' '}
-                  {Object.keys(datasetResult.data.chiefPotestas).length}
-                </dd>
-              </div>
-              <div>
-                <dt style={{ fontSize: '0.8rem', color: '#8ea0c0' }}>ステージ / 編成 / チャート</dt>
-                <dd style={{ margin: '4px 0 0', fontSize: '1.1rem', fontWeight: 700 }}>
-                  {Object.keys(datasetResult.data.stages).length} /{' '}
-                  {Object.keys(datasetResult.data.rosters).length} /{' '}
-                  {Object.keys(datasetResult.data.charts).length}
-                </dd>
-              </div>
-            </dl>
-          </section>
+          availableActions={availableDamageActions}
+          activeCasterId={activeFormulaCasterId}
+          activeActionId={activeFormulaActionId}
+          isManualAction={manualFormulaAction !== null}
+          isAutoHit={hasActiveDmgHit}
+          onSelectManualAction={(casterId, actionId) =>
+            setManualFormulaAction({ casterId, actionId })
+          }
+          onResetAutoAction={() => setManualFormulaAction(null)}
+          evalMomentMode={evalMomentMode}
+          evalMomentLabel={evalMoment.label}
+          onChangeEvalMomentMode={setEvalMomentMode}
+          hoveredSourceUnitId={hoveredSourceUnitId}
+          onHoverSource={setHoveredSourceUnitId}
+        />
+      </main>
 
-          <section
-            style={{
-              backgroundColor: '#161b24',
-              border: '1px solid #2b3242',
-              borderRadius: '8px',
-              padding: '16px',
-            }}
-          >
-            <h2 style={{ margin: '0 0 10px', fontSize: '1rem', color: '#9ad1ff' }}>
-              読み込み済みチャート一覧
-            </h2>
-            <ul style={{ margin: 0, paddingLeft: '20px', lineHeight: 1.7 }}>
-              {Object.values(datasetResult.data.charts).map((chart) => (
-                <li key={chart.id}>
-                  <strong>{chart.name}</strong> (<code>{chart.id}</code>) — stage:{' '}
-                  <code>{chart.stage_id}</code> / roster: <code>{chart.roster_id}</code> / commands:{' '}
-                  {chart.commands.length}
-                </li>
-              ))}
-            </ul>
-          </section>
-        </main>
+      {/* 下段: 15fps インタラクティブ・タイムライン */}
+      <TimelinePane
+        sim={sim}
+        lanes={timelineLanes}
+        diagnostics={diagnostics}
+        absF={timePoint.abs_f}
+        subF={timePoint.sub_f}
+        timeDisplayMode={timeDisplayMode}
+        resolutionMode={resolutionMode}
+        hoveredSourceUnitId={hoveredSourceUnitId}
+        onSeek={handleSeek}
+        onHoverSource={setHoveredSourceUnitId}
+        onClickLintMarker={(f, sf) => {
+          handleSeek(f, sf);
+          setActiveTab('lint');
+        }}
+      />
+
+      {/* ショートカット一覧モーダル */}
+      {showShortcutHelp && (
+        <div
+          className="shortcut-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="キーボードショートカット一覧"
+          onClick={() => setShowShortcutHelp(false)}
+        >
+          <div className="shortcut-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="header-row">
+              <h2 style={{ margin: 0, fontSize: '1rem', color: '#bae6fd' }}>
+                左手完結キーボードショートカット
+              </h2>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setShowShortcutHelp(false)}
+              >
+                閉じる (Esc)
+              </button>
+            </div>
+            <p className="pane-subtitle" style={{ margin: '6px 0 4px' }}>
+              ※ 入力欄・プルダウン選択中は自動で無効化されます。
+            </p>
+            <table className="shortcut-table">
+              <tbody>
+                {SHORTCUT_HELP_ITEMS.map((item) => (
+                  <tr key={item.keys}>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <span className="kbd">{item.keys}</span>
+                    </td>
+                    <td>{item.desc}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
     </div>
   );

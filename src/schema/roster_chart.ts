@@ -67,6 +67,9 @@ export const ChartFileSchema = z.object({
   selected_modules: z.array(z.string().min(1)).default([]),
   initial_positions: z.record(z.string(), GridPosSchema),
   lint_config: ChartLintConfigSchema.default({ min_global_input_gap_f: 2 }),
+  // HP 未解析でも実戦の撃破退場・湧き早めを検証するための絶対フレーム宣言（任意）
+  enemy_defeats: z.record(z.string().min(1), z.number().int().min(0)).optional(),
+  wave_clears: z.record(z.string().min(1), z.number().int().min(0)).optional(),
   commands: z.array(ChartCommandSchema),
 });
 

@@ -556,6 +556,37 @@ export function validateDatasetIntegrity(
       validateModifierBucket(mod, source, `stage_modifiers[${idx}]`);
     });
 
+    const waveIds = new Set<string>();
+    const waveOrders = new Set<number>();
+    (stage.waves ?? []).forEach((wave, wIdx) => {
+      if (waveIds.has(wave.id)) {
+        issues.push({
+          code: 'DUPLICATE_ID',
+          source,
+          path: `waves[${wIdx}].id`,
+          message: translate(locale, 'safety.duplicateWaveId', {
+            waveId: wave.id,
+            stageId: stage.id,
+          }),
+        });
+      } else {
+        waveIds.add(wave.id);
+      }
+      if (waveOrders.has(wave.order)) {
+        issues.push({
+          code: 'DUPLICATE_ID',
+          source,
+          path: `waves[${wIdx}].order`,
+          message: translate(locale, 'safety.duplicateWaveOrder', {
+            order: wave.order,
+            stageId: stage.id,
+          }),
+        });
+      } else {
+        waveOrders.add(wave.order);
+      }
+    });
+
     const enemyIds = new Set<string>();
     stage.enemies.forEach((enemy, eIdx) => {
       if (enemyIds.has(enemy.instance_id)) {
@@ -570,6 +601,18 @@ export function validateDatasetIntegrity(
         });
       } else {
         enemyIds.add(enemy.instance_id);
+      }
+
+      if (enemy.wave_id !== undefined && !waveIds.has(enemy.wave_id)) {
+        issues.push({
+          code: 'MISSING_REFERENCE',
+          source,
+          path: `enemies[${eIdx}].wave_id`,
+          message: translate(locale, 'safety.undefinedEnemyWave', {
+            enemyId: enemy.instance_id,
+            waveId: enemy.wave_id,
+          }),
+        });
       }
 
       issues.push(
@@ -736,6 +779,42 @@ export function validateDatasetIntegrity(
 
     const rosterUnitIds = new Set(roster ? roster.entries.map((e) => e.convict_id) : []);
     const stageEnemyIds = new Set(stage ? stage.enemies.map((e) => e.instance_id) : []);
+    const stageWaveIds = new Set(stage?.waves ? stage.waves.map((w) => w.id) : []);
+
+    // enemy_defeats / wave_clears の参照先敵ID・Wave ID の実在性を検証する
+    if (stage && chart.enemy_defeats) {
+      for (const enemyId of Object.keys(chart.enemy_defeats)) {
+        if (!stageEnemyIds.has(enemyId)) {
+          issues.push({
+            code: 'MISSING_REFERENCE',
+            source,
+            path: `enemy_defeats.${enemyId}`,
+            message: translate(locale, 'safety.undefinedDefeatEnemy', {
+              chartId: chart.id,
+              stageId: stage.id,
+              enemyId,
+            }),
+          });
+        }
+      }
+    }
+
+    if (stage && chart.wave_clears) {
+      for (const waveId of Object.keys(chart.wave_clears)) {
+        if (!stageWaveIds.has(waveId)) {
+          issues.push({
+            code: 'MISSING_REFERENCE',
+            source,
+            path: `wave_clears.${waveId}`,
+            message: translate(locale, 'safety.undefinedClearWave', {
+              chartId: chart.id,
+              stageId: stage.id,
+              waveId,
+            }),
+          });
+        }
+      }
+    }
 
     for (const [unitId, pos] of Object.entries(chart.initial_positions)) {
       if (!dataset.convicts[unitId]) {

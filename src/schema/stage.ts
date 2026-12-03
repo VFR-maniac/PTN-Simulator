@@ -59,11 +59,22 @@ export const EnemyCoreSpecSchema = z
     }
   });
 
+export const StageWaveSchema = z.object({
+  id: z.string().min(1),
+  name: LocalizedTextSchema.optional(),
+  order: z.number().int().min(1),
+  initial_delay_f: z.number().int().min(0).optional(),
+  timeout_f: z.number().int().min(0).nullable().optional(),
+  next_wave_delay_f: z.number().int().min(0).optional(),
+});
+
 export const EnemyInstanceSchema = z.object({
   instance_id: z.string().min(1),
   name: LocalizedTextSchema,
   classification: z.enum(['normal', 'elite', 'boss', 'summon']),
   size: GridSizeSchema,
+  // 所属 Wave ID（指定時、appear_f / targetable_f / path[*].f / expose_events[*] は所属 Wave 実開始フレームからの相対Fとして解釈）
+  wave_id: z.string().min(1).optional(),
   stat_grades: z
     .object({
       hp: StatGradeSchema.optional(),
@@ -111,10 +122,12 @@ export const StageSchema = z.object({
   grid: StageGridSchema,
   time_limit_f: z.number().int().min(1).default(2250), // 既定 150s = 2250F
   chief_enabled: z.boolean().default(true),
+  waves: z.array(StageWaveSchema).optional(),
   stage_modifiers: z.array(ModifierSpecSchema).default([]),
   enemies: z.array(EnemyInstanceSchema),
 });
 
+export type StageWave = z.infer<typeof StageWaveSchema>;
 export type EnemyExposeEvent = z.infer<typeof EnemyExposeEventSchema>;
 export type EnemyCoreSpec = z.infer<typeof EnemyCoreSpecSchema>;
 export type EnemyInstance = z.infer<typeof EnemyInstanceSchema>;

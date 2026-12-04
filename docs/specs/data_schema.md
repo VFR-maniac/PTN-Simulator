@@ -96,7 +96,7 @@
   - `path`：移動キーフレーム配列（`{ f, pos }`）。
 
 ### 3.5. Rosters & Charts（`src/schema/roster_chart.ts`）
-- `RosterFile`：`id`, `name: LocalizedText`, `description?: LocalizedText`, `entries`（`convict_id`, `level`, `shackle`, `compliance`, `ecb_level`, `skills` 4 要素タプル, `reconstructions`, `crimebrands`, `stat_override`）。
+- `RosterFile`：`id`, `name: LocalizedText`, `description?: LocalizedText`, `chief_potestas?: string`（編成が装備している 1 戦闘 1 種類の局長権能 ID。未指定時はマスタ先頭の局長権能を既定選択とし、既存編成 YAML と 100% 後方互換を維持）, `entries`（`convict_id`, `level`, `shackle`, `compliance`, `ecb_level`, `skills` 4 要素タプル, `reconstructions`, `crimebrands`, `stat_override`）。
 - `ChartFile`：`id`, `name: LocalizedText`, `description?: LocalizedText`, `stage_id`, `roster_id`, `selected_buffs`, `selected_modules`, `initial_positions`, `lint_config`（`min_global_input_gap_f` 既定 `2`）, `enemy_defeats?: Record<string, number>`（敵インスタンス ID → 撃破／退場絶対フレーム）, `wave_clears?: Record<string, number>`（Wave ID → Wave 全滅確定絶対フレームの簡易指定）, `commands`（`id`, `input_f`, `sub_f`, `actor`, `action_id`, `purpose: 'action' | 'reposition' | 'cancel'`, `target_pos`, `target_unit`, `max_seq`, `override_hit_f`, `phase?: LocalizedText`, `depends_on`, `tier: 'core' | 'optimize' | 'frame_perfect'`, `memo?: LocalizedText`）。
 
 ### 3.6. エンジン出力契約（`src/schema/breakdown.ts`）
@@ -122,6 +122,7 @@
 5. **クロスリファレンス整合性チェック**：
    - `Chart.stage_id` がロード済みステージに存在すること。
    - `Chart.roster_id` がロード済み編成に存在すること。
+   - `Roster.chief_potestas`（任意）：指定されている場合、マスタ `chief_potestas.yaml` に実在すること（未定義 ID は `MISSING_REFERENCE` で日英ローカライズ棄却、無指定時は通過）。
    - `Roster.entries[*].convict_id` および装備 `crimebrands` / `reconstructions` がマスタに存在すること。
    - `Chart.selected_buffs` の各 ID が参照先 `Stage.stage_modifiers[*].id` に実在すること（未定義 ID は即時棄却）。
    - `Chart.selected_modules` の各 ID がマスタ `modules.yaml` に実在すること（未定義 ID は即時棄却）。

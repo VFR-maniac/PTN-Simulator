@@ -4,6 +4,25 @@
 
 ---
 
+## v0.12.0 — 盤面ダイレクト編集 UX 仕上げ改修（編成 `chief_potestas`・レイアウト不変オーバーレイ・大型丸型局長権能・キャラ横ポップアップ／下ドック切替・アクティブ化起点オートホールド）
+
+- **編成スキーマ＆安全弁の 1 戦闘 1 種類 `chief_potestas` 対応（`src/schema/roster_chart.ts`, `src/safety/safety_guard.ts`, `src/ui/view_helpers.ts`）**：
+  - `RosterFileSchema` へ後方互換のオプショナル項目 `chief_potestas?: string` を追加し、未指定の既存編成 YAML ではマスタ先頭の局長権能を既定選択とする `resolveDefaultPotestasId` を実装。
+  - `validateDatasetIntegrity` へ `roster.chief_potestas` のマスタ実在性クロスリファレンス検査（日英ローカライズ対応、無指定時 `'en'` 既定互換維持）を追加。
+- **盤面レイアウトシフト完全解消 ＆ 右下・大型丸型局長権能オーバーレイ（`src/ui/TacticalBoard.tsx`, `src/ui/CommandEditorPane.tsx`, `src/ui/InspectorPane.tsx`, `src/ui/styles.css`）**：
+  - 盤面ラッパー（`.board-canvas-wrap`）を `position: relative` とし、上部フローティング案内ピル（盤面マス指定中・ターゲティング待機中・操作中ポーズ）、キャラ横スキルポップアップ、および右下固定の大型丸型局長権能ボタンをすべて `position: absolute` オーバーレイ層へ分離。状態遷移による 2D 盤面 SVG の縮小・移動を完全解消。
+  - 盤面右下へ `--ui-scale` 連動の大型正円アイコンボタン（`60px × var(--ui-scale)`・象徴文字＋短縮ラベル＋下端 `[F]` バッジ・待機時発光パルス・共通 `useTooltip`）を現在装備中の 1 種類のみ配置し、複数権能横並びを廃止。装備権能の切替は右ペイン `[編集]` タブ上部のコンパクトな「装備中の局長権能」セレクトへ集約。
+- **コンビクト・スキルパレット 2 方式切替 ＆ 永続化（`src/ui/types.ts`, `src/ui/view_helpers.ts`, `src/ui/HeaderBar.tsx`, `src/ui/TacticalBoard.tsx`, `src/ui/BoardActionDock.tsx`, `src/App.tsx`）**：
+  - `SkillPaletteMode = 'popup' | 'dock'`（既定 `'popup'`）と例外安全な `localStorage` 永続化ヘルパ（`normalizeSkillPaletteMode` / `cycleSkillPaletteMode` / `loadSkillPaletteMode` / `saveSkillPaletteMode`）、およびヘッダ編集サブ行のワンクリック切替トグルを追加。
+  - 既定の「キャラ横ポップアップ」では全非移動アクション（必殺・専属・楽章切替・自己バフ等）を純粋配置ヘルパ `computeBoardUnitPopupPosition`（右基本配置・右端自動左反転・上下クランプ・右下丸型権能ボタン領域との非衝突回避）で描画し、D&D 開始またはターゲティング待機突入の瞬間に即非表示にして盤面視認性を保護。ドラッグリスナーは親 `TacticalBoard` 側で保持しアンマウント競合を排除。
+  - 切替選択時の「盤面下ドック」では局長権能重複を撤去し、固定高さ（`52px × var(--ui-scale)`）でキャラ選択有無による盤面ガタつきを防止。
+- **キャラアクティブ化起点オートホールド＆一貫自動再開（`src/ui/chart_editor.ts`, `src/ui/useChartEditor.ts`, `src/App.tsx`, `src/i18n/locales/{ja,en}.ts`）**：
+  - 再生中のキャラアクティブ化（盤面タップ／ドックチップ）・コマ D&D・スキル／権能 D&D・ターゲティング開始を統合する純粋状態遷移ヘルパ `transitionLiveAutoHold` を新設。別キャラ直接切替やドラッグキャンセルでも元の再生記憶を保持し、発動完了または解除（再タップ・空きマス・`Escape`・編集モード OFF）時に自動で非アクティブ化および再生再開を実行。一時停止起点時は非再開を維持し、ユーザーの明示的な再生操作（`[再生]` / `Space` / シーク）でオートホールド記憶をクリーンにクリア。
+- **単体テスト追加・同期（`tests/safety/safety_guard.test.ts`, `tests/ui/board_layout.test.ts`, `tests/ui/chart_editor.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - `roster.chief_potestas` の有効／未定義（英日）／省略互換、`computeBoardUnitPopupPosition` の基本配置・右端左反転・上下クランプ・右下権能ボタン非衝突、`SkillPaletteMode` 永続化と破損／例外ストレージフォールバック、`resolveDefaultPotestasId`、`transitionLiveAutoHold` の全ライフサイクル遷移、日英辞書 1:1 一致、および `APP_VERSION` (`0.12.0`) を Vitest でロック（全 16 ファイル・94 テスト合格）。
+
+---
+
 ## v0.11.0 — 2D 盤面ダイレクト操作（直接 D&D 移動・アクションドック・右下常設局長権能＆`F` 高速付与・再生中オートホールド）・`useChartEditor` 抽出 ＆ `[編集]` タブスリム化
 
 - **盤面ダイレクト操作用の純粋編集関数群（`src/ui/chart_editor.ts`）**：

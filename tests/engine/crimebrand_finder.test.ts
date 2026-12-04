@@ -1352,4 +1352,94 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
       finderNoSlots.rankings[0]!.estimatedDamage!
     );
   });
+
+  it('ranks Murky Cavern + Oasis at the top for Lichen in high-MDF 6-unit team_total & target_ally (Requiem) search with exact manual parity and < 500ms speed', () => {
+    const dataset = loadClonedSampleDataset();
+    const roster = dataset.rosters.yakuzo_requiem6_roster!;
+    const chart = dataset.charts.yakuzo_requiem6_sample!;
+
+    // 1. team_total（MDF=800 高防御環境で離塵の最適刻印を全104刻印から探索）
+    const t0 = performance.now();
+    const teamRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'lichen',
+      mode: 'chart_total',
+      evaluationScope: 'team_total',
+      scoreMetric: 'estimated_damage',
+      includeCrimebrandSlotStats: true,
+      enemyMdfOverride: 800,
+      topN: 12,
+    });
+    const teamElapsed = performance.now() - t0;
+
+    expect(teamElapsed).toBeLessThan(500);
+    expect(teamRes.baseline.estimatedDamage).not.toBeNull();
+    // 暗濁の洞窟 + オアシスの組み合わせが上位ランキング（Top 5 以内）に必ず浮上すること
+    const teamComboRank = teamRes.rankings.findIndex(
+      (r) =>
+        !r.isCopyLimitBlocked &&
+        r.crimebrandIds.includes('murky_cavern') &&
+        r.crimebrandIds.includes('oasis')
+    );
+    expect(teamComboRank).toBeGreaterThanOrEqual(0);
+    expect(teamComboRank).toBeLessThan(5);
+    const teamCombo = teamRes.rankings[teamComboRank]!;
+    expect(teamCombo.score).toBeGreaterThan(teamRes.baseline.score);
+    // 効果理由リストへ減防（オアシス）と装備者MDF連動（暗濁の洞窟）が表示されること
+    expect(teamCombo.activeHighlights.some((h) => h.includes('オアシス') && h.includes('敵MDF'))).toBe(
+      true
+    );
+    expect(teamCombo.activeHighlights.some((h) => h.includes('暗濁の洞窟'))).toBe(true);
+
+    // 上位 3 件＋暗濁＆オアシス候補が手動フル再シミュレーション結果と小数点以下まで完全一致すること
+    const toVerify = Array.from(new Set([...teamRes.rankings.slice(0, 3), teamCombo]));
+    for (const cand of toVerify) {
+      const manualDs = loadClonedSampleDataset();
+      manualDs.rosters.yakuzo_requiem6_roster!.entries.find(
+        (e) => e.convict_id === 'lichen'
+      )!.crimebrands = [...cand.crimebrandIds];
+      const manualSim = buildTimeline(manualDs, 'yakuzo_requiem6_sample', 'ja');
+      const manualLedger = buildDamageLedger(manualSim, manualDs.rules, manualDs, 'ja', {
+        includeCrimebrandSlotStats: true,
+        enemyMdfOverride: 800,
+      });
+      const expectedDmg = manualLedger.hits.reduce((acc, h) => acc + (h.estimatedDamage ?? 0), 0);
+      const expectedMult = manualLedger.hits.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
+      expect(cand.estimatedDamage).toBeCloseTo(expectedDmg, 1);
+      expect(cand.score).toBeCloseTo(expectedDmg, 1);
+      expect(cand.multiplierScore).toBeCloseTo(expectedMult, 4);
+    }
+
+    // 2. target_ally = レクイエム（高防御 MDF=800 で離塵の支援刻印を探索）
+    const t1 = performance.now();
+    const targetRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'lichen',
+      mode: 'chart_total',
+      evaluationScope: 'target_ally',
+      targetAllyId: 'requiem',
+      scoreMetric: 'estimated_damage',
+      includeCrimebrandSlotStats: true,
+      enemyMdfOverride: 800,
+      topN: 12,
+    });
+    const targetElapsed = performance.now() - t1;
+
+    expect(targetElapsed).toBeLessThan(500);
+    const targetComboRank = targetRes.rankings.findIndex(
+      (r) =>
+        !r.isCopyLimitBlocked &&
+        r.crimebrandIds.includes('murky_cavern') &&
+        r.crimebrandIds.includes('oasis')
+    );
+    expect(targetComboRank).toBeGreaterThanOrEqual(0);
+    expect(targetComboRank).toBeLessThan(5);
+    expect(targetRes.rankings[targetComboRank]!.score).toBeGreaterThan(targetRes.baseline.score);
+  });
 });

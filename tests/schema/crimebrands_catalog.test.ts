@@ -193,4 +193,87 @@ describe('Bundled Global Crimebrands Master Catalog (data/master/crimebrands.yam
       expect(cbs[id]?.max_copies, `crimebrand '${id}' should not set max_copies`).toBeUndefined();
     }
   });
+
+  it('connects DEF/MDF shred, penetration, flat ATK, and bearer stat crimebrands cleanly through schema and safety_guard', () => {
+    const bundled = loadBundledDataset();
+    expect(bundled.ok).toBe(true);
+    if (!bundled.ok) return;
+
+    const cbs = bundled.data.crimebrands;
+
+    // 暗濁の洞窟: 開幕 DEF-150 / MDF+150 ＋ 必殺後20秒(300F) MDF+150 (CT 300F)
+    expect(cbs.murky_cavern?.modifiers.some((m) => m.bucket === 'mdf_flat' && m.value === 150)).toBe(true);
+    expect(cbs.murky_cavern?.modifiers.some((m) => m.bucket === 'def_flat' && m.value === -150)).toBe(true);
+    expect(
+      cbs.murky_cavern?.triggers.some(
+        (t) =>
+          typeof t === 'object' &&
+          t.event === 'on_ult' &&
+          t.duration_f === 300 &&
+          t.cooldown_f === 300 &&
+          t.modifiers.some((m) => m.bucket === 'mdf_flat' && m.value === 150)
+      )
+    ).toBe(true);
+
+    // オアシス: 唯一・周囲菱形敵の MDF を装備者 MDF の 12% 低下
+    expect(cbs.oasis?.unique_in_team).toBe(true);
+    expect(
+      cbs.oasis?.modifiers.some(
+        (m) =>
+          m.bucket === 'mdf_pen_flat' &&
+          m.formula?.includes('bearer.effective_mdf') &&
+          m.condition === 'enemy_in_bearer_diamond'
+      )
+    ).toBe(true);
+
+    // 魂の亀裂: 通常攻撃命中時 DEF-4% × 5秒(75F) 最大3層
+    expect(
+      cbs.soul_rift?.triggers.some(
+        (t) =>
+          typeof t === 'object' &&
+          t.event === 'on_normal_attack' &&
+          t.duration_f === 75 &&
+          t.max_stacks === 3 &&
+          t.modifiers.some((m) => m.bucket === 'def_down_pct' && m.value === 0.04)
+      )
+    ).toBe(true);
+
+    // 虚顔の下: 常駐 物理貫通+100 ＋ 必殺後10秒(150F) 物理貫通+125
+    expect(cbs.beneath_the_false_face?.modifiers.some((m) => m.bucket === 'def_pen_flat' && m.value === 100)).toBe(true);
+    expect(
+      cbs.beneath_the_false_face?.triggers.some(
+        (t) =>
+          typeof t === 'object' &&
+          t.event === 'on_ult' &&
+          t.duration_f === 150 &&
+          t.modifiers.some((m) => m.bucket === 'def_pen_flat' && m.value === 125)
+      )
+    ).toBe(true);
+
+    // 至暗の光: 3秒毎+1層 & 必殺後+5層 (CT 45F)・1層 魔法貫通+14・上限210
+    expect(cbs.darkest_light?.modifiers.some((m) => m.bucket === 'mdf_pen_flat' && m.formula?.includes('210'))).toBe(true);
+    expect(
+      cbs.darkest_light?.triggers.some(
+        (t) =>
+          typeof t === 'object' &&
+          t.event === 'on_ult' &&
+          t.cooldown_f === 45 &&
+          t.modifiers.some((m) => m.bucket === 'mdf_pen_flat' && m.value === 14)
+      )
+    ).toBe(true);
+
+    // 存在しない都市: 権能連動 全体魔法貫通+1.5%/層（最大8層）
+    expect(
+      cbs.city_of_nonexistence?.triggers.some(
+        (t) =>
+          typeof t === 'object' &&
+          t.event === 'on_potestas' &&
+          t.modifiers.some((m) => m.bucket === 'magic_pen_pct' && m.value === 0.015)
+      )
+    ).toBe(true);
+
+    // 灰寂に咲く: 固定ATK+100 ＋ 防御無視ダメ+20%
+    expect(cbs.bloom_in_ashes?.modifiers.some((m) => m.bucket === 'atk_flat' && m.value === 100)).toBe(true);
+    expect(cbs.bloom_in_ashes?.modifiers.some((m) => m.bucket === 'dmg_up' && m.value === 0.2)).toBe(true);
+  });
 });

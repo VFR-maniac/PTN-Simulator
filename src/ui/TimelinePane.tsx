@@ -102,6 +102,7 @@ function getPinTooltipAccent(kind: TimelinePin['kind']): TooltipAccent {
     case 'enemy_defeat':
       return 'dmg';
     case 'hit_core':
+    case 'hit_energy':
     case 'chief':
     case 'appear':
     case 'targetable':
@@ -651,7 +652,8 @@ export function TimelinePane({
                   p.kind === 'command' ||
                   p.kind === 'cancel' ||
                   p.kind === 'chief' ||
-                  p.kind === 'hit_dmg'
+                  p.kind === 'hit_dmg' ||
+                  p.kind === 'hit_energy'
                 );
               }
               if (resolutionMode === 2) {
@@ -703,6 +705,7 @@ export function TimelinePane({
                   if (hit.delayF <= 0) continue;
                   const shouldShowArc =
                     hit.hasDamage ||
+                    hit.effectTypes.includes('energy') ||
                     (resolutionMode >= 2 &&
                       hit.effectTypes.some(
                         (t) => t === 'core' || t === 'field' || t === 'buff' || t === 'mark'
@@ -720,7 +723,9 @@ export function TimelinePane({
                       (pp) =>
                         pp.pin.commandId === entry.commandId &&
                         pp.pin.abs_f === hit.hitAbsF &&
-                        pp.pin.kind === 'hit_core'
+                        (pp.pin.kind === 'hit_core' ||
+                          pp.pin.kind === 'hit_energy' ||
+                          pp.pin.kind === 'hit_buff')
                     );
 
                   const x2 = hitPositioned ? hitPositioned.leftPx : hit.hitAbsF * pxPerFrame;
@@ -1052,7 +1057,9 @@ export function TimelinePane({
                         ? 'DMG'
                         : pin.kind === 'hit_core'
                           ? 'CORE'
-                          : pin.kind === 'enemy_defeat'
+                          : pin.kind === 'hit_energy'
+                            ? 'EN'
+                            : pin.kind === 'enemy_defeat'
                             ? t('timeline.pinBadgeDefeat')
                             : pin.kind === 'cancel'
                               ? 'CANCEL'

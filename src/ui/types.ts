@@ -319,6 +319,7 @@ export interface TimelinePin {
     | 'hit_mark'
     | 'hit_buff'
     | 'hit_field'
+    | 'hit_energy'
     | 'cancel'
     | 'move'
     | 'appear'

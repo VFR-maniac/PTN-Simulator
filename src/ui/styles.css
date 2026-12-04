@@ -1613,6 +1613,12 @@ input {
   border-color: rgba(251, 191, 36, 0.7);
 }
 
+.tl-pin.kind-hit_energy {
+  color: #fef3c7;
+  background: rgba(180, 83, 9, 0.78);
+  border-color: rgba(251, 191, 36, 0.85);
+}
+
 .tl-pin.kind-cancel {
   color: #f3e8ff;
   background: rgba(107, 33, 168, 0.72);

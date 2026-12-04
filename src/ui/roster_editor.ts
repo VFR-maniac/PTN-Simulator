@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import yaml from 'js-yaml';
-import type {
-  Crimebrand,
-  LocalizedText,
-  RosterEntry,
-  RosterFile,
+import {
+  getStructuredCrimebrandTriggers,
+  type Crimebrand,
+  type LocalizedText,
+  type RosterEntry,
+  type RosterFile,
 } from '../schema/index.ts';
 
 // React / DOM に一切依存しない純粋 TypeScript の編成（Roster）編集コントローラ。
@@ -561,7 +562,21 @@ export function extractCrimebrandTags(cb: Crimebrand): Exclude<CrimebrandCategor
     tags.add('core');
   }
 
-  for (const mod of cb.modifiers) {
+  const allModifiers = [...cb.modifiers];
+  for (const trig of getStructuredCrimebrandTriggers(cb)) {
+    if (trig.event === 'on_core_break') {
+      tags.add('core');
+    }
+    if (trig.energy_gain !== undefined && trig.energy_gain > 0) {
+      tags.add('energy');
+    }
+    if (trig.condition) {
+      tags.add('conditional');
+    }
+    allModifiers.push(...trig.modifiers);
+  }
+
+  for (const mod of allModifiers) {
     if (DAMAGE_BUCKETS.has(mod.bucket)) {
       tags.add('damage');
     }

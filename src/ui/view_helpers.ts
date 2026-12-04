@@ -956,11 +956,38 @@ export function buildLogRows(
         });
         badge = 'BUFF';
       } else if (eff.type === 'energy') {
-        detail = translate(locale, 'inspector.logHitEnergy', {
-          action: baseAction,
-          amount: eff.amount,
-        });
-        badge = 'EN';
+        if (ev.lockedPos && ev.potestasOutcome === 'missed') {
+          detail = translate(locale, 'inspector.logHitEnergyMissed', {
+            action: baseAction,
+          });
+          badge = 'MISS';
+        } else if (ev.lockedPos && ev.potestasOutcome === 'retargeted' && ev.resolvedAllyId) {
+          const actualName = resolveActorName(sim.dataset, ev.resolvedAllyId, locale);
+          const intendedName = ev.intendedTargetUnit
+            ? resolveActorName(sim.dataset, ev.intendedTargetUnit, locale)
+            : '—';
+          detail = translate(locale, 'inspector.logHitEnergyRetargeted', {
+            action: baseAction,
+            actual: actualName,
+            intended: intendedName,
+            amount: eff.amount,
+          });
+          badge = 'MISFIRE';
+        } else if (ev.lockedPos && ev.resolvedAllyId) {
+          const resolvedName = resolveActorName(sim.dataset, ev.resolvedAllyId, locale);
+          detail = translate(locale, 'inspector.logHitEnergyTarget', {
+            action: baseAction,
+            target: resolvedName,
+            amount: eff.amount,
+          });
+          badge = 'EN';
+        } else {
+          detail = translate(locale, 'inspector.logHitEnergy', {
+            action: baseAction,
+            amount: eff.amount,
+          });
+          badge = 'EN';
+        }
       } else {
         continue;
       }
@@ -972,6 +999,11 @@ export function buildLogRows(
         })
         .join(', ');
       const causal = resolvedCausal.byCommandId.get(ev.commandId);
+      const resolvedTargetLabel = ev.lockedPos
+        ? ev.resolvedAllyId
+          ? `${resolveActorName(sim.dataset, ev.resolvedAllyId, locale)} (${ev.lockedPos.x},${ev.lockedPos.y})`
+          : `(${ev.lockedPos.x},${ev.lockedPos.y})`
+        : targetEnemies || `(${ev.targetPos.x},${ev.targetPos.y})`;
 
       rows.push({
         id: ev.id,
@@ -983,7 +1015,7 @@ export function buildLogRows(
         actorName: resolveActorName(sim.dataset, ev.actor, locale),
         actionId: ev.actionId,
         actionLabel: detail,
-        targetLabel: targetEnemies || `(${ev.targetPos.x},${ev.targetPos.y})`,
+        targetLabel: resolvedTargetLabel,
         memo: extraMemo,
         isMove: false,
         isCancel: false,
@@ -999,6 +1031,40 @@ export function buildLogRows(
         castSubF: causal?.castSubF,
         delayF: causal ? ev.abs_f - causal.castAbsF : undefined,
         isMultiHit: causal ? causal.hits.length > 1 : false,
+      });
+    }
+
+    if (ev.kind === 'energy_gain') {
+      const cbName = resolveLocalizedText(
+        ev.label ?? (ev.crimebrandId ? sim.dataset.crimebrands[ev.crimebrandId]?.name : undefined),
+        locale,
+        undefined,
+        ev.crimebrandId ?? ev.sourceUnitId
+      );
+      const targetsText = ev.targetUnitIds
+        .map((tid) => resolveActorName(sim.dataset, tid, locale))
+        .join(', ');
+      rows.push({
+        id: ev.id,
+        abs_f: ev.abs_f,
+        sub_f: ev.sub_f,
+        priority: ev.priority,
+        kind: 'hit',
+        actorId: ev.sourceUnitId,
+        actorName: resolveActorName(sim.dataset, ev.sourceUnitId, locale),
+        actionId: ev.actionId ?? ev.crimebrandId ?? 'energy_gain',
+        actionLabel: translate(locale, 'inspector.logCbEnergyGain', {
+          cb: cbName,
+          amount: ev.amount,
+        }),
+        targetLabel: targetsText || resolveActorName(sim.dataset, ev.sourceUnitId, locale),
+        isMove: false,
+        isCancel: false,
+        commandId: ev.commandId,
+        detailBadge: 'EN',
+        castAbsF: ev.castAbsF,
+        castSubF: ev.castSubF,
+        delayF: ev.castAbsF !== undefined ? ev.abs_f - ev.castAbsF : 0,
       });
     }
   }
@@ -1606,6 +1672,18 @@ export function buildTimelineLanes(
         translate(locale, 'timeline.laneChiefTip', { action: `${lbl}${instSuffix}` }),
         translate(locale, 'timeline.laneCastTime', { time: fmtTipTime(ev.abs_f) }),
       ];
+      if (causal && causal.hasDelayedHit) {
+        for (const h of causal.hits.filter((x) => x.delayF > 0)) {
+          tipLines.push(
+            translate(locale, 'timeline.laneHitLine', {
+              seq: '',
+              delayF: h.delayF,
+              time: fmtTipTime(h.hitAbsF),
+              mult: '',
+            })
+          );
+        }
+      }
       const resolvedMemo = resolveLocalizedText(ev.command.memo, locale);
       if (resolvedMemo) {
         tipLines.push(translate(locale, 'timeline.laneMemo', { memo: resolvedMemo }));
@@ -1626,6 +1704,90 @@ export function buildTimelineLanes(
         delayF: 0,
       };
     });
+
+    // 局長権能の遅延着弾ピン（例: 賦与 +3F 座標ロック着弾・空振り・誤爆）
+    const chiefDelayedHits = sim.events.filter(
+      (ev): ev is Extract<TimelineEvent, { kind: 'effect_hit' }> =>
+        ev.kind === 'effect_hit' && ev.actor === 'chief' && ev.abs_f > ev.castAbsF
+    );
+    const seenChiefHitKey = new Set<string>();
+    for (const ev of chiefDelayedHits) {
+      const hitKey = `${ev.commandId}:${ev.seq}:${ev.abs_f}`;
+      if (seenChiefHitKey.has(hitKey)) continue;
+      seenChiefHitKey.add(hitKey);
+
+      const lbl = resolveActionLabel(sim.dataset, 'chief', ev.actionId, locale);
+      const causal = resolvedCausal.byCommandId.get(ev.commandId);
+      const delayF = ev.abs_f - ev.castAbsF;
+      const tipLines = [
+        translate(locale, 'timeline.laneChiefHitTip', { action: lbl }),
+        translate(locale, 'timeline.laneHitTime', { time: fmtTipTime(ev.abs_f) }),
+        translate(locale, 'timeline.laneOrigin', { time: fmtTipTime(ev.castAbsF), delayF }),
+      ];
+
+      let pinLabel: string;
+      let shortLabel: string;
+      if (ev.lockedPos) {
+        tipLines.push(
+          translate(locale, 'timeline.laneChiefHitLockedPos', {
+            x: ev.lockedPos.x,
+            y: ev.lockedPos.y,
+          })
+        );
+        if (ev.potestasOutcome === 'missed') {
+          pinLabel = translate(locale, 'timeline.laneChiefHitMissedLabel');
+          shortLabel = pinLabel;
+          tipLines.push(translate(locale, 'timeline.laneChiefHitResultMissed'));
+        } else if (ev.potestasOutcome === 'retargeted' && ev.resolvedAllyId) {
+          const actualName = resolveActorName(sim.dataset, ev.resolvedAllyId, locale);
+          const intendedName = ev.intendedTargetUnit
+            ? resolveActorName(sim.dataset, ev.intendedTargetUnit, locale)
+            : '—';
+          pinLabel = translate(locale, 'timeline.laneChiefHitRetargetedLabel', {
+            actual: actualName,
+          });
+          shortLabel = translate(locale, 'timeline.laneChiefHitRetargetedLabel', {
+            actual: getShortUnitName(actualName),
+          });
+          tipLines.push(
+            translate(locale, 'timeline.laneChiefHitResultRetargeted', {
+              actual: actualName,
+              intended: intendedName,
+            })
+          );
+        } else {
+          const targetName = ev.resolvedAllyId
+            ? resolveActorName(sim.dataset, ev.resolvedAllyId, locale)
+            : `(${ev.lockedPos.x},${ev.lockedPos.y})`;
+          pinLabel = translate(locale, 'timeline.laneChiefHitLabel', { target: targetName });
+          shortLabel = translate(locale, 'timeline.laneChiefHitLabel', {
+            target: getShortUnitName(targetName),
+          });
+          tipLines.push(translate(locale, 'timeline.laneChiefHitResultOk', { target: targetName }));
+        }
+      } else {
+        pinLabel = `${lbl} +${delayF}F`;
+        shortLabel = `+${delayF}F`;
+      }
+
+      chiefPins.push({
+        id: ev.id,
+        abs_f: ev.abs_f,
+        sub_f: ev.sub_f,
+        kind: ev.effect.type === 'energy' ? 'hit_energy' : 'hit_buff',
+        label: pinLabel,
+        shortLabel,
+        tooltip: tipLines.join('\n'),
+        commandId: ev.commandId,
+        sourceUnitId: 'chief',
+        actionId: ev.actionId,
+        seq: ev.seq,
+        instanceLabel: causal?.instanceLabel || undefined,
+        castAbsF: ev.castAbsF,
+        delayF,
+      });
+    }
+
     lanes.push({
       id: 'lane_chief',
       unitId: 'chief',
@@ -1997,7 +2159,11 @@ export function layoutTimelinePins(
 
   for (const pin of sorted) {
     const leftPx = pin.abs_f * pxPerFrame;
-    const isHitPin = pin.kind === 'hit_dmg' || pin.kind === 'hit_core';
+    const isHitPin =
+      pin.kind === 'hit_dmg' ||
+      pin.kind === 'hit_core' ||
+      pin.kind === 'hit_energy' ||
+      pin.kind === 'hit_buff';
 
     // 低ズーム時はラベルを省略または短縮してマーカー主体にする（UI倍率拡大時はフル表記閾値も比例調整）
     let wantLabel = false;
@@ -2006,7 +2172,7 @@ export function layoutTimelinePins(
     if (laneKind === 'damage_summary') {
       wantLabel = pxPerFrame >= 1.8 * Math.sqrt(safeScale);
       candidateText = pxPerFrame >= 5.5 * safeScale ? pin.label : (pin.shortLabel ?? pin.label);
-    } else if (pin.kind === 'hit_dmg') {
+    } else if (pin.kind === 'hit_dmg' || pin.kind === 'hit_energy') {
       wantLabel = pxPerFrame >= 3.2 * Math.sqrt(safeScale);
       candidateText = pxPerFrame >= 8.0 * safeScale ? pin.label : (pin.shortLabel ?? pin.label);
     } else if (pin.kind === 'command' || pin.kind === 'cancel' || pin.kind === 'chief') {
@@ -2023,9 +2189,9 @@ export function layoutTimelinePins(
     const gap = Math.ceil(6 * safeScale);
     const compactWidth = Math.ceil(22 * safeScale);
 
-    // 味方レーンではコマンド入力を上段(0)、着弾ピン(DMG/CORE)を下段(1)優先にして視認性を分離する
+    // 味方・局長レーンではコマンド入力を上段(0)、着弾ピンを下段(1)優先にして視認性を分離する
     const preferredOrder: ReadonlyArray<0 | 1> =
-      laneKind === 'ally' && isHitPin ? [1, 0] : [0, 1];
+      (laneKind === 'ally' || laneKind === 'chief') && isHitPin ? [1, 0] : [0, 1];
 
     let chosenTier: 0 | 1 | null = null;
     if (wantLabel) {

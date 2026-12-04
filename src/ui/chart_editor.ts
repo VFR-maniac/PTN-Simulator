@@ -831,18 +831,19 @@ export function moveUnitOnBoard(
   const touchedCommandIds: string[] = [];
   const movePurpose = context.purpose ?? 'reposition';
 
-  const upsertMoveCommand = (actorId: string, destPos: GridPos): void => {
+  const upsertMoveCommand = (actorId: string, destPos: GridPos, cmdSubF: number): void => {
     const moveActionId = resolveMoveActionId(context.dataset, actorId);
     const existingIdx = next.commands.findIndex(
       (c) =>
         c.input_f === targetAbsF &&
-        c.sub_f === targetSubF &&
+        (c.sub_f === cmdSubF || c.sub_f === targetSubF) &&
         isMoveActionForActor(c, actorId, moveActionId)
     );
     if (existingIdx >= 0) {
       const existing = next.commands[existingIdx]!;
       next.commands[existingIdx] = cleanCommand({
         ...existing,
+        sub_f: cmdSubF,
         target_pos: { x: destPos.x, y: destPos.y },
       });
       touchedCommandIds.push(existing.id);
@@ -853,7 +854,7 @@ export function moveUnitOnBoard(
     const created = cleanCommand({
       id: newId,
       input_f: targetAbsF,
-      sub_f: targetSubF,
+      sub_f: cmdSubF,
       actor: actorId,
       action_id: moveActionId,
       purpose: movePurpose,
@@ -865,9 +866,11 @@ export function moveUnitOnBoard(
     touchedCommandIds.push(created.id);
   };
 
-  upsertMoveCommand(unitId, targetPos);
+  // スワップ移動時は実機挙動（「道の果て」対応）に合わせて操作主体を先 (sub_f: baseSubF)、
+  // 押し出された交換相手を後 (sub_f: baseSubF + 1) の順に解決させる
+  upsertMoveCommand(unitId, targetPos, targetSubF);
   if (swappedWithUnitId) {
-    upsertMoveCommand(swappedWithUnitId, fromPos);
+    upsertMoveCommand(swappedWithUnitId, fromPos, targetSubF + 1);
   }
 
   return {

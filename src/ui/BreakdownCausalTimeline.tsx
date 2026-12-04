@@ -339,7 +339,9 @@ export function BreakdownCausalTimeline({
       badge:
         nm.timing === 'same_frame_after_hit'
           ? t('causal.nearMissTipSameFrameBadge', { pri: nm.effectPriority })
-          : `+${nm.deltaF}F`,
+          : nm.timing === 'expired_before_hit'
+            ? `-${nm.deltaF}F`
+            : `+${nm.deltaF}F`,
       accent: 'amber',
     };
   };

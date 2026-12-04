@@ -14,7 +14,10 @@ import {
 import {
   getStructuredCrimebrandTriggers,
   resolveRosterUnitOwnerId,
+  usesStandardEnergy,
+  type AssumedActionRequirement,
   type ChartFile,
+  type Convict,
   type Crimebrand,
   type CrimebrandTriggerActorFilter,
   type CrimebrandTriggerEvent,
@@ -28,10 +31,22 @@ import {
   type Rarity,
   type RosterFile,
 } from '../schema/index.ts';
-import { evaluateDamageBreakdown, type DamageEvalOptions } from './breakdown.ts';
+import {
+  evaluateDamageBreakdown,
+  type AssumedConditionFlags,
+  type AssumedTriggerModifierInput,
+  type DamageEvalOptions,
+} from './breakdown.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareEventOrder, roundTo } from './time.ts';
-import { buildTimeline, type SimulationTimeline, type TimelineEvent } from './timeline.ts';
+import {
+  buildTimeline,
+  checkRequires,
+  type SimulationTimeline,
+  type TimelineEvent,
+} from './timeline.ts';
+
+export type { AssumedActionRequirement };
 
 export type CrimebrandSlot = 1 | 2 | 3;
 export type CrimebrandFinderMode = 'single_hit' | 'chart_total';
@@ -95,6 +110,8 @@ export interface CrimebrandFinderOptions {
   enemyDefOverride?: number | null;
   /** 仮想敵 MDF オーバーライド */
   enemyMdfOverride?: number | null;
+  /** 未発火の条件付き刻印（移動・配置・権能等）を 1 回発動仮定で評価するか（エンジン API 既定 false） */
+  assumeConditionalTriggers?: boolean;
 }
 
 export interface CrimebrandCopyLimitConflict {
@@ -102,10 +119,25 @@ export interface CrimebrandCopyLimitConflict {
   holderUnitIds: string[];
 }
 
+export interface CrimebrandAssumedDetail {
+  crimebrandId: string;
+  requirements: AssumedActionRequirement[];
+}
+
+export interface CrimebrandConditionalPotential {
+  crimebrandId: string;
+  requiredActions: AssumedActionRequirement[];
+  potentialDeltaPct: number;
+  reason: LocalizedText;
+  copyLimitHolders?: string[];
+}
+
 export interface CrimebrandFinderCandidate {
   rank: number;
   crimebrandIds: string[];
   occupiedSlots: CrimebrandSlot[];
+  /** 増分ゼロ余り枠として代表集約された空きスロット一覧（例: [3]） */
+  freeSlots?: CrimebrandSlot[];
   score: number;
   multiplierScore?: number;
   estimatedDamage?: number | null;
@@ -118,6 +150,10 @@ export interface CrimebrandFinderCandidate {
   copyLimitConflicts?: CrimebrandCopyLimitConflict[];
   isCopyLimitBlocked?: boolean;
   availableRank?: number | null;
+  /** 発動仮定 ON で実際にスコアへ寄与した仮定条件・トリガーの要アクション種別 */
+  assumedRequirements?: AssumedActionRequirement[];
+  /** どの刻印がどの要アクションに依存しているかの明細 */
+  assumedDetails?: CrimebrandAssumedDetail[];
 }
 
 export interface CrimebrandFinderBaseline {
@@ -161,9 +197,12 @@ export interface CrimebrandFinderResult {
   targetAllyId: string | null;
   scoreMetric?: CrimebrandFinderScoreMetric;
   includeCrimebrandSlotStats?: boolean;
+  assumeConditionalTriggers?: boolean;
   baseline: CrimebrandFinderBaseline;
   rankings: CrimebrandFinderCandidate[];
   utilityReferences: CrimebrandUtilityReference[];
+  /** 発動仮定 OFF 時に「アクション追加で伸びる未発火有力刻印」を案内する参考枠（最大 6 件） */
+  conditionalPotentials?: CrimebrandConditionalPotential[];
   meta: CrimebrandFinderMeta;
 }
 
@@ -172,6 +211,16 @@ export const DEFAULT_TOP_N = 12;
 const MAX_BLOCKED_RANKING_CANDIDATES = 6;
 const MAX_UTILITY_REFERENCES = 8;
 const MAX_BLOCKED_UTILITY_REFERENCES = 4;
+const MAX_CONDITIONAL_POTENTIALS = 6;
+const ASSUMED_REQUIREMENT_ORDER: readonly AssumedActionRequirement[] = [
+  'move',
+  'front_tile',
+  'reposition',
+  'potestas',
+  'ult',
+  'core_break',
+  'enemy_defeat',
+];
 
 const DAMAGE_BUCKETS = new Set<string>([
   'dmg_up',
@@ -660,15 +709,214 @@ export function resolveCrimebrandRoleTags(cb: Crimebrand): string[] {
   return Array.from(tags);
 }
 
+// ---------------------------------------------------------------------------
+// 2 軸リソース＆キャラ適性による不適性刻印判定純粋ヘルパ
+// ---------------------------------------------------------------------------
+
+/** 通常エネルギー回復・初期エネルギー系の刻印か（火力本体効果の有無とは独立に判定） */
+export function isStandardEnergyCrimebrand(cb: Crimebrand): boolean {
+  const tags = resolveCrimebrandRoleTags(cb);
+  if (tags.includes('energy')) return true;
+  for (const trig of getStructuredCrimebrandTriggers(cb)) {
+    if (trig.energy_gain !== undefined && trig.energy_gain > 0) return true;
+  }
+  for (const mod of cb.modifiers) {
+    if (mod.bucket.includes('energy')) return true;
+  }
+  return false;
+}
+
+/** 攻速バフのみのユーティリティ刻印か（ダメージ／デバフ／支援モディファイアを持たず攻速が主目的） */
+export function isAttackSpeedUtilityCrimebrand(cb: Crimebrand): boolean {
+  const allMods = collectAllCrimebrandModifiersWithScope(cb);
+  if (allMods.length > 0) return false;
+  const text = [
+    ...collectLocalizedStrings(cb.description),
+    ...collectLocalizedStrings(cb.notes),
+  ]
+    .join(' ')
+    .toLowerCase();
+  const mentionsAtkSpeed =
+    text.includes('攻速') ||
+    text.includes('攻撃速度') ||
+    text.includes('attack speed') ||
+    text.includes('atk speed');
+  if (mentionsAtkSpeed) return true;
+  if (cb.slot_stats) {
+    const statKeys = Object.values(cb.slot_stats)
+      .map((s) => s?.stat)
+      .filter((s): s is string => Boolean(s));
+    if (statKeys.length > 0 && statKeys.every((s) => s === 'atk_speed')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 通常攻撃トリガー・通常攻撃限定効果のみの刻印か（例: 魂の亀裂） */
+export function isNormalAttackOnlyCrimebrand(cb: Crimebrand): boolean {
+  const structured = getStructuredCrimebrandTriggers(cb);
+  if (
+    cb.modifiers.length === 0 &&
+    structured.length > 0 &&
+    structured.every((t) => t.event === 'on_normal_attack')
+  ) {
+    return true;
+  }
+  if (
+    structured.length === 0 &&
+    cb.modifiers.length > 0 &&
+    cb.modifiers.every(
+      (m) =>
+        typeof m.condition === 'string' &&
+        m.condition.includes("action.category == 'normal'") &&
+        !m.condition.includes("action.category != 'normal'")
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/** コンビクトが自身のスキル／専属等でコアダメージを持つか */
+export function convictCanBreakCore(convict: Convict | undefined): boolean {
+  if (!convict) return false;
+  for (const act of convict.actions) {
+    for (const step of act.events) {
+      if (step.effects.some((ef) => ef.type === 'core')) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** 補助参考枠（utilityReferences）において対象キャラへ不適性な刻印を除外すべきか */
+export function isCrimebrandInaptForConvictUtility(
+  cb: Crimebrand,
+  convict: Convict | undefined
+): boolean {
+  if (!convict) return false;
+  if (!usesStandardEnergy(convict) && isStandardEnergyCrimebrand(cb)) {
+    return true;
+  }
+  if (convict.ignores_attack_speed === true && isAttackSpeedUtilityCrimebrand(cb)) {
+    return true;
+  }
+  if (convict.no_normal_attack === true && isNormalAttackOnlyCrimebrand(cb)) {
+    return true;
+  }
+  return false;
+}
+
+interface TriggerAssumptionContext {
+  enabled: boolean;
+  canAssumeMove: boolean;
+  canAssumeFrontTile: boolean;
+  canAssumeReposition: boolean;
+  hasTargetEnemyWithCore: boolean;
+  bearerCanBreakCore: boolean;
+  bearerHasUltAction: boolean;
+  bearerNoNormalAttack: boolean;
+  bearerUsesStandardEnergy: boolean;
+}
+
+function mapTriggerToAssumedRequirement(
+  trig: CrimebrandTriggerSpec,
+  eventPresence: ChartEventPresence,
+  ctx: TriggerAssumptionContext
+): AssumedActionRequirement | null {
+  if (!ctx.enabled) return null;
+  if (trig.modifiers.length === 0) return null;
+  if (canStructuredTriggerFireInChart(trig, eventPresence)) return null;
+
+  const actorFilter = trig.actor_filter ?? defaultTriggerActorFilter(trig.event);
+  switch (trig.event) {
+    case 'on_potestas':
+      return actorFilter === 'chief' || actorFilter === 'any' ? 'potestas' : null;
+    case 'on_move':
+      return actorFilter === 'chief' ? null : 'move';
+    case 'on_ult':
+      if (actorFilter === 'chief') return null;
+      if (actorFilter === 'bearer' && !ctx.bearerHasUltAction) return null;
+      return 'ult';
+    case 'on_core_break':
+      if (actorFilter === 'chief') return null;
+      if (!ctx.hasTargetEnemyWithCore) return null;
+      if (actorFilter === 'bearer' && !ctx.bearerCanBreakCore) return null;
+      return 'core_break';
+    case 'on_enemy_defeat':
+      return actorFilter === 'any' ? 'enemy_defeat' : null;
+    case 'on_normal_attack':
+    case 'on_damage_dealt':
+      // 通常攻撃起点（特に no_normal_attack === true）や汎用ダメージ命中トリガーは嘘仮定を行わない
+      return null;
+  }
+}
+
+function sortAssumedRequirements(
+  reqs: Iterable<AssumedActionRequirement>
+): AssumedActionRequirement[] {
+  const set = new Set<AssumedActionRequirement>(reqs);
+  return ASSUMED_REQUIREMENT_ORDER.filter((r) => set.has(r));
+}
+
+function crimebrandHasAssumableCondition(
+  cb: Crimebrand,
+  ctx: TriggerAssumptionContext
+): boolean {
+  for (const mod of cb.modifiers) {
+    const cond = mod.condition;
+    if (!cond) continue;
+    if (
+      ctx.canAssumeMove &&
+      (cond.includes('caster_is_last_moved') || cond.includes('last_moved_ally_id'))
+    ) {
+      return true;
+    }
+    if (ctx.canAssumeFrontTile && cond.includes('is_in_front_of_bearer')) {
+      return true;
+    }
+    if (
+      ctx.canAssumeReposition &&
+      (cond.includes('caster_in_bearer_3x3') ||
+        cond.includes('enemy_in_bearer_3x3') ||
+        cond.includes('enemy_in_bearer_diamond'))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // 事前枝刈り用の決定論的ヒューリスティック寄与見込みスコア
-// 現行チャートで発火不能な構造化トリガーの寄与を 0 とすることで、大規模カタログでも主要上位刻印の脱落を防ぐ
+// 現行チャートで発火不能な構造化トリガーの寄与を 0 とし（発動仮定 ON 時は仮定可能トリガーを加味）、
+// 大規模カタログでも主要上位刻印の脱落を防ぐ
 function scoreCrimebrandPotential(
   cb: Crimebrand,
   evaluationScope: CrimebrandFinderScope,
   eventPresence?: ChartEventPresence,
   includeSlotStats = false,
-  scoreMetric: CrimebrandFinderScoreMetric = 'multiplier'
+  scoreMetric: CrimebrandFinderScoreMetric = 'multiplier',
+  convict?: Convict,
+  assumeCtx?: TriggerAssumptionContext
 ): number {
+  // キャラ適性に反する死に刻印（通常攻撃なしキャラの通常起点刻印・攻速非依存キャラの攻速専用刻印等）は優先度 0
+  if (convict?.no_normal_attack === true && isNormalAttackOnlyCrimebrand(cb)) {
+    return 0;
+  }
+  if (convict?.ignores_attack_speed === true && isAttackSpeedUtilityCrimebrand(cb)) {
+    return 0;
+  }
+  if (
+    convict &&
+    !usesStandardEnergy(convict) &&
+    isStandardEnergyCrimebrand(cb) &&
+    collectAllCrimebrandModifiersWithScope(cb).length === 0
+  ) {
+    return 0;
+  }
+
   let potential = 0;
 
   const scoreMod = (
@@ -752,7 +1000,15 @@ function scoreCrimebrandPotential(
   }
 
   for (const trig of getStructuredCrimebrandTriggers(cb)) {
-    if (eventPresence && !canStructuredTriggerFireInChart(trig, eventPresence)) {
+    const firesInChart = !eventPresence || canStructuredTriggerFireInChart(trig, eventPresence);
+    const firesByAssumption =
+      !firesInChart &&
+      Boolean(
+        eventPresence &&
+          assumeCtx &&
+          mapTriggerToAssumedRequirement(trig, eventPresence, assumeCtx) !== null
+      );
+    if (!firesInChart && !firesByAssumption) {
       continue;
     }
     const trigScope = triggerTargetScopeToModifierScope(trig.target_scope);
@@ -766,6 +1022,7 @@ function scoreCrimebrandPotential(
     for (const slotKey of ['1', '2', '3'] as const) {
       const st = cb.slot_stats[slotKey];
       if (!st || !Number.isFinite(st.value) || st.value <= 0) continue;
+      if (convict?.ignores_attack_speed === true && st.stat === 'atk_speed') continue;
       if (
         st.stat === 'atk_pct' ||
         st.stat === 'dmg_up' ||
@@ -1262,8 +1519,16 @@ function summarizeLoadoutTraces(
   dataset: GameDataset,
   unitId: string,
   otherAlliesCrimebrands: ReadonlySet<string>,
-  locale: Locale
-): { activeHighlights: string[]; inactiveReasons: string[]; roleTags: string[] } {
+  locale: Locale,
+  scoreMetric: CrimebrandFinderScoreMetric = 'multiplier',
+  assumedTriggersForLoadout?: readonly AssumedTriggerModifierInput[]
+): {
+  activeHighlights: string[];
+  inactiveReasons: string[];
+  roleTags: string[];
+  assumedRequirements: AssumedActionRequirement[];
+  assumedDetails: CrimebrandAssumedDetail[];
+} {
   const roleTagSet = new Set<string>();
   const modOwnerMap = new Map<string, Crimebrand>();
 
@@ -1289,9 +1554,21 @@ function summarizeLoadoutTraces(
   }
   const byModId = new Map<string, ModSummary>();
   const slotStatHighlights = new Map<string, ModSummary>();
+  const assumedReqsByCbId = new Map<string, Set<AssumedActionRequirement>>();
+
+  const recordAssumedReq = (cbId: string, req: AssumedActionRequirement): void => {
+    let set = assumedReqsByCbId.get(cbId);
+    if (!set) {
+      set = new Set<AssumedActionRequirement>();
+      assumedReqsByCbId.set(cbId, set);
+    }
+    set.add(req);
+  };
 
   for (const bd of breakdowns) {
     for (const bucket of bd.buckets) {
+      const affectsCurrentMetric =
+        scoreMetric === 'estimated_damage' || bucket.appliesToMultiplier !== false;
       for (const entry of bucket.entries) {
         if (entry.sourceType !== 'crimebrand' || entry.sourceUnitId !== unitId) {
           continue;
@@ -1331,6 +1608,20 @@ function summarizeLoadoutTraces(
         if (entry.status === 'active') {
           rec.activeHits += 1;
           rec.rawValue = entry.rawValue;
+          if (
+            affectsCurrentMetric &&
+            Math.abs(entry.rawValue) > 1e-9 &&
+            entry.assumedRequirements &&
+            entry.assumedRequirements.length > 0 &&
+            entry.modifierId
+          ) {
+            const ownerCb = modOwnerMap.get(entry.modifierId);
+            if (ownerCb) {
+              for (const req of entry.assumedRequirements) {
+                recordAssumedReq(ownerCb.id, req);
+              }
+            }
+          }
         } else if (!rec.inactiveReason && entry.reason) {
           rec.inactiveReason = entry.reason;
         }
@@ -1355,6 +1646,29 @@ function summarizeLoadoutTraces(
       }
       if (mod.formula.includes('effective_def') || mod.formula.includes('base_def')) {
         hasActiveBearerDefRef = true;
+      }
+    }
+  }
+
+  // 装備者ステ参照刻印（オアシス等）に間接寄与した仮定トリガー（例: 必殺なしチャートの暗濁の洞窟 on_ult MDF+150）の要アクションも記録
+  if (
+    scoreMetric === 'estimated_damage' &&
+    (hasActiveBearerMdfRef || hasActiveBearerDefRef) &&
+    assumedTriggersForLoadout
+  ) {
+    for (const trig of assumedTriggersForLoadout) {
+      const isMdfMatch =
+        hasActiveBearerMdfRef &&
+        (trig.modifier.bucket === 'mdf_flat' || trig.modifier.bucket === 'mdf_pct');
+      const isDefMatch =
+        hasActiveBearerDefRef &&
+        (trig.modifier.bucket === 'def_flat' || trig.modifier.bucket === 'def_pct');
+      if (
+        (isMdfMatch || isDefMatch) &&
+        typeof trig.modifier.value === 'number' &&
+        trig.modifier.value > 0
+      ) {
+        recordAssumedReq(trig.crimebrandId, trig.requirement);
       }
     }
   }
@@ -1470,10 +1784,22 @@ function summarizeLoadoutTraces(
     );
   }
 
+  const allAssumedReqSet = new Set<AssumedActionRequirement>();
+  const assumedDetails: CrimebrandAssumedDetail[] = [];
+  for (const cbId of loadoutIds) {
+    const reqSet = assumedReqsByCbId.get(cbId);
+    if (!reqSet || reqSet.size === 0) continue;
+    const sortedReqs = sortAssumedRequirements(reqSet);
+    for (const r of sortedReqs) allAssumedReqSet.add(r);
+    assumedDetails.push({ crimebrandId: cbId, requirements: sortedReqs });
+  }
+
   return {
     activeHighlights: Array.from(new Set(activeHighlights)),
     inactiveReasons: Array.from(new Set(inactiveReasons)),
     roleTags: Array.from(roleTagSet),
+    assumedRequirements: sortAssumedRequirements(allAssumedReqSet),
+    assumedDetails,
   };
 }
 
@@ -1484,7 +1810,8 @@ function buildUtilityReferences(
   strictExcludeIds: ReadonlySet<string>,
   copyLimitConflictMap: ReadonlyMap<string, readonly string[]>,
   allowedRaritySet: ReadonlySet<Rarity> | null,
-  locale: Locale
+  locale: Locale,
+  targetConvict?: Convict
 ): CrimebrandUtilityReference[] {
   const currentSet = new Set(currentCrimebrandIds);
   const refs: Array<{ ref: CrimebrandUtilityReference; conflictCount: number; rarityRank: number }> = [];
@@ -1492,6 +1819,10 @@ function buildUtilityReferences(
   for (const cb of Object.values(dataset.crimebrands)) {
     // 未所持除外に該当する刻印は装着中であっても参考候補から隠す
     if (strictExcludeIds.has(cb.id)) {
+      continue;
+    }
+    // 2 軸リソース＆キャラ適性フィルタ：対象キャラに無効な通常 EG・攻速・通常攻撃起点刻印を参考枠から除外
+    if (isCrimebrandInaptForConvictUtility(cb, targetConvict)) {
       continue;
     }
     if (otherAlliesExcludeIds.has(cb.id) && !currentSet.has(cb.id)) {
@@ -1593,6 +1924,7 @@ export function findOptimalCrimebrands(
   const scoreMetric: CrimebrandFinderScoreMetric = options.scoreMetric ?? 'multiplier';
   const includeCrimebrandSlotStats =
     options.includeCrimebrandSlotStats ?? scoreMetric === 'estimated_damage';
+  const assumeConditionalTriggers = Boolean(options.assumeConditionalTriggers);
   const evalDamageOptions: DamageEvalOptions = {
     includeCrimebrandSlotStats,
     enemyDefOverride: options.enemyDefOverride,
@@ -1602,6 +1934,7 @@ export function findOptimalCrimebrands(
   const maxLoadouts = Math.max(1, Math.floor(options.maxLoadouts ?? DEFAULT_MAX_LOADOUTS));
 
   const targetEntry = roster.entries.find((e) => e.convict_id === unitId);
+  const targetConvict = dataset.convicts[unitId];
   const currentCrimebrandIds = targetEntry ? [...targetEntry.crimebrands] : [];
 
   const effectiveTargetAllyId: string | null =
@@ -1667,27 +2000,11 @@ export function findOptimalCrimebrands(
       ? new Set<Rarity>(options.allowedRarities)
       : null;
 
-  // 1. 対象キャラ刻印を空にした中立タイムラインを 1 回だけ構築し、一次イベント有無を事前判定する
+  // 1. 対象キャラ刻印を空にした中立タイムラインを 1 回だけ構築し、一次イベント有無と評価対象ヒットを事前解決する
   const neutralDataset = createSwappedDataset(dataset, roster, chart, unitId, []);
   const neutralSim = buildTimeline(neutralDataset, chart.id, locale);
   const eventPresence = collectChartEventPresence(neutralSim, unitId);
   const hasCbRequires = unitHasCrimebrandRequires(dataset, unitId);
-
-  // 2. 合法3枠組み合わせ生成（一次イベント有無・評価指標を加味した枝刈り＋レアリティフィルタ＋現行装備必ず含有）
-  const gen = generateValidCrimebrandLoadouts(dataset.crimebrands, {
-    baselineIds: currentCrimebrandIds,
-    excludeCrimebrandIds: combinedExcludeIds,
-    allowedRarities: options.allowedRarities,
-    maxLoadouts,
-    scorer: (cb) =>
-      scoreCrimebrandPotential(
-        cb,
-        evaluationScope,
-        eventPresence,
-        includeCrimebrandSlotStats,
-        scoreMetric
-      ),
-  });
 
   // 評価対象ヒット計画の事前解決
   const singleHitSpecs =
@@ -1770,6 +2087,130 @@ export function findOptimalCrimebrands(
   const neutralChartHits: ChartHitEvalItem[] =
     mode === 'chart_total' ? extractChartHitsFromSim(neutralSim) : [];
 
+  // 発動仮定モード用の安全判定コンテキストを中立スナップショットから事前構築
+  let hasTargetEnemyWithCore = false;
+  let hasAnyAttackerInFrontOfBearer = false;
+  if (mode === 'single_hit') {
+    for (const spec of singleHitSpecs) {
+      const snapKey = `${spec.absF}:${spec.subF}:${spec.maxPriority ?? 'end'}`;
+      const snap = neutralSingleSnapshots.get(snapKey);
+      if (!snap) continue;
+      if (snap.enemies[spec.enemyId]?.hasCore) {
+        hasTargetEnemyWithCore = true;
+      }
+      const bSnap = snap.allies[unitId];
+      const cSnap = snap.allies[spec.casterId];
+      if (
+        bSnap &&
+        cSnap &&
+        spec.casterId !== unitId &&
+        cSnap.pos.x === bSnap.pos.x + 1 &&
+        cSnap.pos.y === bSnap.pos.y
+      ) {
+        hasAnyAttackerInFrontOfBearer = true;
+      }
+    }
+  } else {
+    for (const item of neutralChartHits) {
+      if (item.snapshot.enemies[item.targetEnemyId]?.hasCore) {
+        hasTargetEnemyWithCore = true;
+      }
+      const bSnap = item.snapshot.allies[unitId];
+      const cSnap = item.snapshot.allies[item.casterId];
+      if (
+        bSnap &&
+        cSnap &&
+        item.casterId !== unitId &&
+        cSnap.pos.x === bSnap.pos.x + 1 &&
+        cSnap.pos.y === bSnap.pos.y
+      ) {
+        hasAnyAttackerInFrontOfBearer = true;
+      }
+    }
+  }
+
+  const baseAssumeCapabilities: Omit<TriggerAssumptionContext, 'enabled'> = {
+    // チャートに既に実移動が存在する場合は直近移動対象を仮定上書きしない（実発火優先）
+    canAssumeMove: !eventPresence.hasMoveAnyAlly,
+    // すでに装備者の前方マスへ評価対象アタッカーが配置済みなら仮定不要
+    canAssumeFrontTile: !hasAnyAttackerInFrontOfBearer,
+    canAssumeReposition: true,
+    hasTargetEnemyWithCore,
+    bearerCanBreakCore: convictCanBreakCore(targetConvict),
+    bearerHasUltAction: Boolean(targetConvict?.actions.some((a) => a.category === 'ult')),
+    bearerNoNormalAttack: targetConvict?.no_normal_attack === true,
+    bearerUsesStandardEnergy: usesStandardEnergy(targetConvict),
+  };
+  const activeAssumeCtx: TriggerAssumptionContext = {
+    ...baseAssumeCapabilities,
+    enabled: assumeConditionalTriggers,
+  };
+  const disabledAssumeCtx: TriggerAssumptionContext = {
+    ...baseAssumeCapabilities,
+    enabled: false,
+  };
+  const probeAssumeCtx: TriggerAssumptionContext = {
+    ...baseAssumeCapabilities,
+    enabled: true,
+  };
+
+  // 2. 合法3枠組み合わせ生成（一次イベント有無・評価指標・キャラ適性・発動仮定を加味した枝刈り＋レアリティフィルタ＋現行装備必ず含有）
+  const gen = generateValidCrimebrandLoadouts(dataset.crimebrands, {
+    baselineIds: currentCrimebrandIds,
+    excludeCrimebrandIds: combinedExcludeIds,
+    allowedRarities: options.allowedRarities,
+    maxLoadouts,
+    scorer: (cb) =>
+      scoreCrimebrandPotential(
+        cb,
+        evaluationScope,
+        eventPresence,
+        includeCrimebrandSlotStats,
+        scoreMetric,
+        targetConvict,
+        activeAssumeCtx
+      ),
+  });
+
+  const buildAssumedConditionsForLoadout = (
+    crimebrandIds: readonly string[],
+    ctx: TriggerAssumptionContext
+  ): AssumedConditionFlags | undefined => {
+    if (!ctx.enabled) return undefined;
+    const assumedTriggers: AssumedTriggerModifierInput[] = [];
+    for (const cbId of crimebrandIds) {
+      const cb = dataset.crimebrands[cbId];
+      if (!cb) continue;
+      if (cb.unique_in_team && otherAlliesCrimebrands.has(cb.id)) continue;
+      for (const trig of getStructuredCrimebrandTriggers(cb)) {
+        const req = mapTriggerToAssumedRequirement(trig, eventPresence, ctx);
+        if (!req) continue;
+        if (targetEntry && !checkRequires(trig.requires, targetEntry).satisfied) continue;
+        const trigScope = triggerTargetScopeToModifierScope(trig.target_scope);
+        for (const mod of trig.modifiers) {
+          if (targetEntry && !checkRequires(mod.requires, targetEntry).satisfied) continue;
+          const stacks = Math.min(mod.stack?.max ?? trig.max_stacks ?? 1, mod.stack?.add_stacks ?? 1);
+          assumedTriggers.push({
+            sourceUnitId: unitId,
+            crimebrandId: cb.id,
+            modifier: mod,
+            effectiveScope: trigScope,
+            stacks: Math.max(1, stacks),
+            requirement: req,
+            requiresBearer3x3: trig.target_scope === 'other_allies_3x3',
+          });
+        }
+      }
+    }
+    return {
+      targetUnitId: unitId,
+      move: ctx.canAssumeMove,
+      frontTile: ctx.canAssumeFrontTile,
+      reposition: ctx.canAssumeReposition,
+      assumedTriggers,
+    };
+  };
+
   // タイムライン展開結果に影響する刻印サブセット（simKey）単位でタイムラインとスナップショットをキャッシュする。
   // 例: 暗濁の洞窟 [I] × 任意の常駐 [II]/[III]（オアシス等）50通りの組み合わせで buildTimeline/getStateAt を 1 回のみ実行し
   // 100% 数値同一性を保ったまま大幅に高速化する。
@@ -1780,14 +2221,22 @@ export function findOptimalCrimebrands(
   let fastPathCount = 0;
 
   const evaluateLoadout = (
-    loadout: CrimebrandLoadout
+    loadout: CrimebrandLoadout,
+    ctxOverride?: TriggerAssumptionContext
   ): {
     score: number;
     multiplierScore: number;
     estimatedDamage: number | null;
     breakdowns: DamageBreakdown[];
     hitCount: number;
+    assumedTriggers?: readonly AssumedTriggerModifierInput[];
   } => {
+    const ctxToUse = ctxOverride ?? activeAssumeCtx;
+    const assumedConditions = buildAssumedConditionsForLoadout(loadout.crimebrandIds, ctxToUse);
+    const mergedEvalOptions: DamageEvalOptions = assumedConditions
+      ? { ...evalDamageOptions, assumedConditions }
+      : evalDamageOptions;
+
     const candDataset = createSwappedDataset(
       dataset,
       roster,
@@ -1809,6 +2258,7 @@ export function findOptimalCrimebrands(
       estimatedDamage: number | null;
       breakdowns: DamageBreakdown[];
       hitCount: number;
+      assumedTriggers?: readonly AssumedTriggerModifierInput[];
     } => {
       let multTotal = 0;
       let estDmgSum = 0;
@@ -1830,6 +2280,7 @@ export function findOptimalCrimebrands(
         estimatedDamage: roundedEstDmg,
         breakdowns,
         hitCount: breakdowns.length,
+        assumedTriggers: assumedConditions?.assumedTriggers,
       };
     };
 
@@ -1888,7 +2339,7 @@ export function findOptimalCrimebrands(
             baseMultiplierOverride: spec.baseMultiplierOverride,
             locale,
             skipDependencies: true,
-            ...evalDamageOptions,
+            ...mergedEvalOptions,
           }
         );
         breakdowns.push(bd);
@@ -1930,7 +2381,7 @@ export function findOptimalCrimebrands(
           baseMultiplierOverride: item.mult,
           locale,
           skipDependencies: true,
-          ...evalDamageOptions,
+          ...mergedEvalOptions,
         }
       );
       breakdowns.push(bd);
@@ -1948,13 +2399,17 @@ export function findOptimalCrimebrands(
     activeHighlights: string[];
     inactiveReasons: string[];
     roleTags: string[];
+    assumedRequirements: AssumedActionRequirement[];
+    assumedDetails: CrimebrandAssumedDetail[];
+    assumedReqKey: string;
   }
 
   const evaluatedList: RawEvaluated[] = [];
+  const evaluatedKeyMap = new Map<string, RawEvaluated>();
   let baselineEval: RawEvaluated | null = null;
   let evaluatedHitCount = 0;
 
-  for (const loadout of gen.loadouts) {
+  const evalAndRecord = (loadout: CrimebrandLoadout): RawEvaluated => {
     const ev = evaluateLoadout(loadout);
     if (ev.hitCount > evaluatedHitCount) {
       evaluatedHitCount = ev.hitCount;
@@ -1965,7 +2420,9 @@ export function findOptimalCrimebrands(
       dataset,
       unitId,
       otherAlliesCrimebrands,
-      locale
+      locale,
+      scoreMetric,
+      ev.assumedTriggers
     );
     const item: RawEvaluated = {
       loadout,
@@ -1976,14 +2433,27 @@ export function findOptimalCrimebrands(
       activeHighlights: summary.activeHighlights,
       inactiveReasons: summary.inactiveReasons,
       roleTags: summary.roleTags,
+      assumedRequirements: summary.assumedRequirements,
+      assumedDetails: summary.assumedDetails,
+      assumedReqKey: summary.assumedRequirements.join(','),
     };
     evaluatedList.push(item);
+    evaluatedKeyMap.set(loadout.key, item);
     if (loadout.isBaseline) {
       baselineEval = item;
     }
+    return item;
+  };
+
+  for (const loadout of gen.loadouts) {
+    evalAndRecord(loadout);
   }
 
   // 万一 baseline が不正スロット等で loadouts に無かった場合の安全フォールバック
+  const baselineKeyStr =
+    currentCrimebrandIds.length > 0
+      ? [...new Set(currentCrimebrandIds)].sort((a, b) => a.localeCompare(b)).join('\0')
+      : '';
   if (!baselineEval) {
     const fallbackLoadout: CrimebrandLoadout = {
       crimebrandIds: currentCrimebrandIds,
@@ -1993,7 +2463,7 @@ export function findOptimalCrimebrands(
           return cb ? m | slotsToMask(normalizeCrimebrandSlots(cb.slots)) : m;
         }, 0)
       ),
-      key: [...currentCrimebrandIds].sort((a, b) => a.localeCompare(b)).join('\0'),
+      key: baselineKeyStr,
       isBaseline: true,
     };
     const ev = evaluateLoadout(fallbackLoadout);
@@ -2003,7 +2473,9 @@ export function findOptimalCrimebrands(
       dataset,
       unitId,
       otherAlliesCrimebrands,
-      locale
+      locale,
+      scoreMetric,
+      ev.assumedTriggers
     );
     baselineEval = {
       loadout: fallbackLoadout,
@@ -2014,6 +2486,9 @@ export function findOptimalCrimebrands(
       activeHighlights: summary.activeHighlights,
       inactiveReasons: summary.inactiveReasons,
       roleTags: summary.roleTags,
+      assumedRequirements: summary.assumedRequirements,
+      assumedDetails: summary.assumedDetails,
+      assumedReqKey: summary.assumedRequirements.join(','),
     };
   }
 
@@ -2028,14 +2503,7 @@ export function findOptimalCrimebrands(
     isCopyLimitBlocked: boolean;
   }
 
-  const filteredPool =
-    strictExcludeIds.size > 0
-      ? evaluatedList.filter(
-          (item) => !item.loadout.crimebrandIds.some((id) => strictExcludeIds.has(id))
-        )
-      : evaluatedList;
-
-  const rankingPool: AnnotatedEvaluated[] = filteredPool.map((item) => {
+  const annotateItem = (item: RawEvaluated): AnnotatedEvaluated => {
     const conflicts: CrimebrandCopyLimitConflict[] = [];
     if (enforceCopyLimit && copyLimitConflictMap.size > 0) {
       for (const cbId of item.loadout.crimebrandIds) {
@@ -2050,9 +2518,9 @@ export function findOptimalCrimebrands(
       copyLimitConflicts: conflicts,
       isCopyLimitBlocked: conflicts.length > 0,
     };
-  });
+  };
 
-  // 決定論的ソート：スコア降順 → 装備可能優先 → 現行装備優先 → スロット充足数降順 → ID 辞書順
+  // 決定論的ソート：スコア降順 → 装備可能優先 → 現行装備優先 → 要仮定操作数昇順 → スロット充足数降順 → ID 辞書順
   const compareEvaluated = (a: AnnotatedEvaluated, b: AnnotatedEvaluated): number => {
     if (Math.abs(b.score - a.score) > 1e-9) {
       return b.score - a.score;
@@ -2063,13 +2531,95 @@ export function findOptimalCrimebrands(
     if (a.loadout.isBaseline !== b.loadout.isBaseline) {
       return a.loadout.isBaseline ? -1 : 1;
     }
+    if (a.assumedRequirements.length !== b.assumedRequirements.length) {
+      return a.assumedRequirements.length - b.assumedRequirements.length;
+    }
     if (b.loadout.occupiedSlots.length !== a.loadout.occupiedSlots.length) {
       return b.loadout.occupiedSlots.length - a.loadout.occupiedSlots.length;
     }
     return a.loadout.crimebrandIds.join(',').localeCompare(b.loadout.crimebrandIds.join(','));
   };
 
-  rankingPool.sort(compareEvaluated);
+  // 増分ゼロ余り枠（パディング）の最小コア代表集約：
+  // 同一スコア（差 <= 1e-6）・同一ブロック状態・同一 assumedRequirements 集合において、
+  // 非空の真部分集合 S ⊂ L が存在する場合、追加刻印 L \ S は +0 パディングのため L を折りたたみ S を代表として残す。
+  // 単一刻印（L.length <= 1）および現行装備 L 自体は既存比較・未発動理由表示を壊さないため保持する。
+  const isStrictSubsetIds = (
+    subsetIds: readonly string[],
+    supersetSet: ReadonlySet<string>
+  ): boolean => {
+    if (subsetIds.length === 0 || subsetIds.length >= supersetSet.size) return false;
+    for (const id of subsetIds) {
+      if (!supersetSet.has(id)) return false;
+    }
+    return true;
+  };
+
+  const buildCollapsedPool = (): AnnotatedEvaluated[] => {
+    const filtered =
+      strictExcludeIds.size > 0
+        ? evaluatedList.filter(
+            (item) => !item.loadout.crimebrandIds.some((id) => strictExcludeIds.has(id))
+          )
+        : evaluatedList;
+    const annotated = filtered.map(annotateItem);
+
+    const byParityGroup = new Map<string, AnnotatedEvaluated[]>();
+    for (const item of annotated) {
+      const gk = `${item.isCopyLimitBlocked ? 1 : 0}|${item.assumedReqKey}`;
+      const list = byParityGroup.get(gk);
+      if (list) list.push(item);
+      else byParityGroup.set(gk, [item]);
+    }
+
+    return annotated
+      .filter((cand) => {
+        if (cand.loadout.crimebrandIds.length <= 1 || cand.loadout.isBaseline) {
+          return true;
+        }
+        const gk = `${cand.isCopyLimitBlocked ? 1 : 0}|${cand.assumedReqKey}`;
+        const peers = byParityGroup.get(gk) ?? [];
+        const candSet = new Set(cand.loadout.crimebrandIds);
+        for (const peer of peers) {
+          if (peer === cand) continue;
+          if (peer.loadout.crimebrandIds.length === 0) continue;
+          if (peer.loadout.crimebrandIds.length >= cand.loadout.crimebrandIds.length) continue;
+          if (Math.abs(peer.score - cand.score) > 1e-6) continue;
+          if (isStrictSubsetIds(peer.loadout.crimebrandIds, candSet)) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .sort(compareEvaluated);
+  };
+
+  // 事前枝刈りで最小コア真部分集合（例: [murky_cavern, oasis], [justice], [afterglow]）が落ちていた場合、
+  // 折りたたみ後の上位候補（topN + ブロック余裕分）に対して真部分集合を simKey キャッシュ経由で補完評価し、
+  // 増分ゼロの余り枠パディングが上位へ 1 件も残らないことを反復保証する
+  let rankingPool = buildCollapsedPool();
+  const closureWindow = topN + MAX_BLOCKED_RANKING_CANDIDATES + 10;
+  let subsetGuard = 0;
+  for (let iter = 0; iter < 3 && subsetGuard < 80; iter += 1) {
+    let addedAny = false;
+    const topSlice = rankingPool.slice(0, closureWindow);
+    for (const cand of topSlice) {
+      if (cand.loadout.crimebrandIds.length < 2 || cand.loadout.isBaseline) continue;
+      for (let i = 0; i < cand.loadout.crimebrandIds.length; i += 1) {
+        if (subsetGuard >= 80) break;
+        const subIds = cand.loadout.crimebrandIds.filter((_, idx) => idx !== i);
+        if (subIds.length === 0) continue;
+        if (subIds.some((id) => strictExcludeIds.has(id))) continue;
+        const subLoadout = canonicalizeLoadout(subIds, dataset.crimebrands, baselineKeyStr);
+        if (!subLoadout || evaluatedKeyMap.has(subLoadout.key)) continue;
+        evalAndRecord(subLoadout);
+        subsetGuard += 1;
+        addedAny = true;
+      }
+    }
+    if (!addedAny) break;
+    rankingPool = buildCollapsedPool();
+  }
 
   // 装備可能な通常候補を確実に最大 topN 件確保し、その最下位スコア以上に入る上限競合候補を
   // 上限 MAX_BLOCKED_RANKING_CANDIDATES 件までスコア順の該当位置へ混ぜる（topN 枠を絶対に削らない）
@@ -2084,16 +2634,42 @@ export function findOptimalCrimebrands(
 
   const mergedRankingItems = [...availableTop, ...blockedSelected].sort(compareEvaluated);
 
-  let availableRankCounter = 0;
+  // 標準競技順位（Standard Competition Ranking: 1, 1, 3, ...）
+  const areScoresTied = (a: number, b: number): boolean => {
+    if (scoreMetric === 'estimated_damage') {
+      return Math.round(a) === Math.round(b) || Math.abs(a - b) <= 1e-4;
+    }
+    return Math.abs(a - b) <= 1e-4;
+  };
+
+  let availableSeenCount = 0;
+  let lastAvailableScore: number | null = null;
+  let lastAvailableRank = 0;
   const rankings: CrimebrandFinderCandidate[] = mergedRankingItems.map((item, idx) => {
     const deltaScore = roundTo(item.score - baselineScore, 6);
     const deltaPct =
       baselineScore > 0 ? roundTo(((item.score - baselineScore) / baselineScore) * 100, 2) : null;
-    const availableRank = item.isCopyLimitBlocked ? null : ++availableRankCounter;
+    let availableRank: number | null = null;
+    if (!item.isCopyLimitBlocked) {
+      availableSeenCount += 1;
+      if (lastAvailableScore !== null && areScoresTied(item.score, lastAvailableScore)) {
+        availableRank = lastAvailableRank;
+      } else {
+        availableRank = availableSeenCount;
+        lastAvailableRank = availableRank;
+        lastAvailableScore = item.score;
+      }
+    }
+    const openSlots: CrimebrandSlot[] = ([1, 2, 3] as CrimebrandSlot[]).filter(
+      (s) => !item.loadout.occupiedSlots.includes(s)
+    );
     return {
       rank: idx + 1,
       crimebrandIds: [...item.loadout.crimebrandIds],
       occupiedSlots: [...item.loadout.occupiedSlots],
+      ...(item.loadout.crimebrandIds.length > 0 && openSlots.length > 0
+        ? { freeSlots: openSlots }
+        : {}),
       score: item.score,
       multiplierScore: item.multiplierScore,
       estimatedDamage: item.estimatedDamage,
@@ -2108,8 +2684,107 @@ export function findOptimalCrimebrands(
         : {}),
       isCopyLimitBlocked: item.isCopyLimitBlocked,
       availableRank,
+      ...(item.assumedRequirements.length > 0
+        ? {
+            assumedRequirements: [...item.assumedRequirements],
+            assumedDetails: item.assumedDetails.map((d) => ({
+              crimebrandId: d.crimebrandId,
+              requirements: [...d.requirements],
+            })),
+          }
+        : {}),
     };
   });
+
+  // 発動仮定 OFF（厳密チャート実測モード）時：アクション追加で伸びる未発火有力刻印サマリ（最大 6 件）を算出
+  let conditionalPotentials: CrimebrandConditionalPotential[] | undefined;
+  if (!assumeConditionalTriggers && evaluatedHitCount > 0) {
+    const potList: CrimebrandConditionalPotential[] = [];
+    const formatReqText = (reqs: readonly AssumedActionRequirement[], loc: Locale): string => {
+      const labels: Record<AssumedActionRequirement, { ja: string; en: string }> = {
+        move: { ja: '移動 1 回', en: '1 move' },
+        front_tile: { ja: '前方マス配置', en: 'front-tile placement' },
+        reposition: { ja: '近接配置調整', en: 'repositioning' },
+        potestas: { ja: '局長権能 1 回', en: '1 Chief Potestas' },
+        ult: { ja: '必殺 1 回', en: '1 Ultimate' },
+        core_break: { ja: '破核 1 回', en: '1 Core Break' },
+        enemy_defeat: { ja: '敵撃破 1 回', en: '1 Enemy Defeat' },
+      };
+      return reqs.map((r) => labels[r][loc]).join(loc === 'ja' ? '・' : ' + ');
+    };
+
+    for (const cb of Object.values(dataset.crimebrands)) {
+      if (strictExcludeIds.has(cb.id)) continue;
+      if (otherAlliesExcludeIds.has(cb.id)) continue;
+      if (allowedRaritySet && !allowedRaritySet.has(cb.rarity)) continue;
+      if (cb.unique_in_team && otherAlliesCrimebrands.has(cb.id)) continue;
+      if (targetConvict?.no_normal_attack === true && isNormalAttackOnlyCrimebrand(cb)) continue;
+      if (isCrimebrandInaptForConvictUtility(cb, targetConvict)) continue;
+
+      const hasCond = crimebrandHasAssumableCondition(cb, probeAssumeCtx);
+      const hasTrig = getStructuredCrimebrandTriggers(cb).some(
+        (t) => mapTriggerToAssumedRequirement(t, eventPresence, probeAssumeCtx) !== null
+      );
+      if (!hasCond && !hasTrig) continue;
+
+      const cbMask = slotsToMask(normalizeCrimebrandSlots(cb.slots));
+      const keptBaseline = currentCrimebrandIds.filter((id) => {
+        if (id === cb.id || strictExcludeIds.has(id)) return false;
+        const spec = dataset.crimebrands[id];
+        if (!spec) return false;
+        return (slotsToMask(normalizeCrimebrandSlots(spec.slots)) & cbMask) === 0;
+      });
+      const probeLoadout = canonicalizeLoadout([...keptBaseline, cb.id], dataset.crimebrands, null);
+      if (!probeLoadout) continue;
+
+      const baseProbe = evaluateLoadout(probeLoadout, disabledAssumeCtx);
+      const assumedProbe = evaluateLoadout(probeLoadout, probeAssumeCtx);
+      if (assumedProbe.score <= baseProbe.score + 1e-6) continue;
+
+      const probeSummary = summarizeLoadoutTraces(
+        probeLoadout.crimebrandIds,
+        assumedProbe.breakdowns,
+        dataset,
+        unitId,
+        otherAlliesCrimebrands,
+        locale,
+        scoreMetric,
+        assumedProbe.assumedTriggers
+      );
+      const cbDetail = probeSummary.assumedDetails.find((d) => d.crimebrandId === cb.id);
+      if (!cbDetail || cbDetail.requirements.length === 0) continue;
+
+      const denom = baseProbe.score > 0 ? baseProbe.score : baselineScore;
+      const potentialDeltaPct =
+        denom > 0 ? roundTo(((assumedProbe.score - baseProbe.score) / denom) * 100, 1) : 0;
+      if (potentialDeltaPct <= 0) continue;
+
+      const cbNameJa = resolveLocalizedText(cb.name, 'ja', undefined, cb.id);
+      const cbNameEn = resolveLocalizedText(cb.name, 'en', undefined, cb.id);
+      const descJa = resolveLocalizedText(cb.description, 'ja', undefined, '');
+      const descEn = resolveLocalizedText(cb.description, 'en', undefined, '');
+      const holders = copyLimitConflictMap.get(cb.id);
+
+      potList.push({
+        crimebrandId: cb.id,
+        requiredActions: [...cbDetail.requirements],
+        potentialDeltaPct,
+        reason: {
+          ja: `${formatReqText(cbDetail.requirements, 'ja')}で発動：${cbNameJa}${descJa ? `（${descJa}）` : ''}`,
+          en: `Triggers with ${formatReqText(cbDetail.requirements, 'en')}: ${cbNameEn}${descEn ? ` (${descEn})` : ''}`,
+        },
+        ...(holders && holders.length > 0 ? { copyLimitHolders: [...holders] } : {}),
+      });
+    }
+
+    potList.sort((a, b) => {
+      if (Math.abs(b.potentialDeltaPct - a.potentialDeltaPct) > 1e-6) {
+        return b.potentialDeltaPct - a.potentialDeltaPct;
+      }
+      return a.crimebrandId.localeCompare(b.crimebrandId);
+    });
+    conditionalPotentials = potList.slice(0, MAX_CONDITIONAL_POTENTIALS);
+  }
 
   const utilityReferences = buildUtilityReferences(
     dataset,
@@ -2118,7 +2793,8 @@ export function findOptimalCrimebrands(
     strictExcludeIds,
     copyLimitConflictMap,
     allowedRaritySet,
-    locale
+    locale,
+    targetConvict
   );
 
   const elapsedMs = roundTo(Math.max(0, nowMs() - startMs), 2);
@@ -2130,6 +2806,7 @@ export function findOptimalCrimebrands(
     targetAllyId: effectiveTargetAllyId,
     scoreMetric,
     includeCrimebrandSlotStats,
+    assumeConditionalTriggers,
     baseline: {
       crimebrandIds: [...baselineEval.loadout.crimebrandIds],
       occupiedSlots: [...baselineEval.loadout.occupiedSlots],
@@ -2142,6 +2819,7 @@ export function findOptimalCrimebrands(
     },
     rankings,
     utilityReferences,
+    ...(conditionalPotentials ? { conditionalPotentials } : {}),
     meta: {
       evaluatedLoadouts: gen.evaluatedCount,
       totalLegalEstimate: gen.totalLegalEstimate,

@@ -11,6 +11,7 @@ import type {
   ActionSpec,
   AppliedSlotStatEntry,
   AppliedStatModifierEntry,
+  AssumedActionRequirement,
   BucketEntryTrace,
   BucketTrace,
   Convict,
@@ -229,6 +230,30 @@ export interface ExtraModifierInput {
   stacks?: number;
 }
 
+export interface AssumedTriggerModifierInput {
+  sourceUnitId: string;
+  crimebrandId: string;
+  modifier: ModifierSpec;
+  effectiveScope: ModifierSpec['scope'];
+  stacks: number;
+  requirement: AssumedActionRequirement;
+  /** other_allies_3x3 等、対象範囲に装備者周囲 3×3 近接を要する場合 true */
+  requiresBearer3x3?: boolean;
+}
+
+export interface AssumedConditionFlags {
+  /** 仮定評価を許可する対象装備者 ID（他味方刻印・キャラパッシブを誤って仮定しない安全境界） */
+  targetUnitId: string;
+  /** 未充足の caster_is_last_moved / battle.last_moved_ally_id を仮定充足するか */
+  move?: boolean;
+  /** 未充足の is_in_front_of_bearer を仮定充足するか */
+  frontTile?: boolean;
+  /** 未充足の caster_in_bearer_3x3 / enemy_in_bearer_3x3 / enemy_in_bearer_diamond を仮定充足するか */
+  reposition?: boolean;
+  /** 仮定発火により注入する未発火トリガー由来モディファイア一覧 */
+  assumedTriggers?: readonly AssumedTriggerModifierInput[];
+}
+
 export interface DamageEvalOptions {
   /** 仮想敵 DEF オーバーライド（指定時は物理ダメージ計算で敵 stats.def を上書き） */
   enemyDefOverride?: number | null;
@@ -236,6 +261,8 @@ export interface DamageEvalOptions {
   enemyMdfOverride?: number | null;
   /** 装着刻印の部位ステータス（slot_stats）を乗区へ合算するか（既定 false で既存テスト完全互換） */
   includeCrimebrandSlotStats?: boolean;
+  /** 発動仮定モード用：未充足条件・未発火トリガーを副作用ゼロで仮定評価する（既定 undefined） */
+  assumedConditions?: AssumedConditionFlags;
 }
 
 export interface DamageBreakdownOptions extends DamageEvalOptions {
@@ -275,6 +302,8 @@ interface CandidateModifier {
   remainingF?: number | null;
   transferTargetUnitId?: string;
   snapshotWhiteStatSwapped?: WhiteStatSwapKind | null;
+  assumedRequirements?: AssumedActionRequirement[];
+  requiresBearer3x3?: boolean;
 }
 
 const STAT_CONTEXT_BUCKETS = new Set<string>([
@@ -307,7 +336,8 @@ export function resolveUnitCombatStats(
   dataset: GameDataset,
   includeSlotStats: boolean,
   baseTeamMembers?: readonly Record<string, unknown>[],
-  battleExprCtx?: Record<string, unknown>
+  battleExprCtx?: Record<string, unknown>,
+  assumedConditions?: AssumedConditionFlags
 ): UnitCombatStats | null {
   const convict = dataset.convicts[unitId];
   const roster = dataset.rosters[state.rosterId];
@@ -506,6 +536,33 @@ export function resolveUnitCombatStats(
         if (!STAT_CONTEXT_BUCKETS.has(mod.bucket)) continue;
         if (mod.scope === 'enemy' || mod.scope === 'all_enemies' || mod.scope === 'target') continue;
         applyStatModifier(mod, 1, fRoster, fConvict);
+      }
+    }
+  }
+
+  // 発動仮定モードで未発火トリガーが装備者ステ（例: 暗濁の洞窟 on_ult MDF+150）を強化する場合の純粋反映
+  if (assumedConditions?.assumedTriggers && assumedConditions.assumedTriggers.length > 0) {
+    for (const trig of assumedConditions.assumedTriggers) {
+      if (!STAT_CONTEXT_BUCKETS.has(trig.modifier.bucket)) continue;
+      const cb = dataset.crimebrands[trig.crimebrandId];
+      if (cb?.unique_in_team && appliedUniqueCbIds.has(cb.id)) continue;
+      const isSelf = trig.sourceUnitId === unitId;
+      const applies =
+        trig.effectiveScope === 'team' ||
+        (trig.effectiveScope === 'self' && isSelf) ||
+        (trig.effectiveScope === 'other_allies' && !isSelf);
+      if (!applies) continue;
+      const alreadyActive = Boolean(
+        allySnap?.activeBuffs.some(
+          (b) => b.sourceUnitId === trig.sourceUnitId && b.modifier.id === trig.modifier.id
+        )
+      );
+      if (alreadyActive) continue;
+      const tRoster = roster?.entries.find((e) => e.convict_id === trig.sourceUnitId);
+      const tConvict = dataset.convicts[trig.sourceUnitId];
+      applyStatModifier(trig.modifier, trig.stacks, tRoster, tConvict);
+      if (cb?.unique_in_team) {
+        appliedUniqueCbIds.add(cb.id);
       }
     }
   }
@@ -1031,6 +1088,71 @@ function collectCandidateModifiers(
     }
   }
 
+  // 7. 発動仮定モード用：未発火イベント起動型刻印トリガーの純粋注入（実発火済み・unique_in_team 重複は厳格除外）
+  if (
+    options.assumedConditions?.assumedTriggers &&
+    options.assumedConditions.assumedTriggers.length > 0
+  ) {
+    const targetUnitId = options.assumedConditions.targetUnitId;
+    const otherAlliesUniqueCbIds = new Set<string>();
+    if (roster) {
+      for (const entry of roster.entries) {
+        if (entry.convict_id === targetUnitId) continue;
+        for (const cbId of entry.crimebrands) {
+          if (dataset.crimebrands[cbId]?.unique_in_team) {
+            otherAlliesUniqueCbIds.add(cbId);
+          }
+        }
+      }
+    }
+
+    for (const trig of options.assumedConditions.assumedTriggers) {
+      const cb = dataset.crimebrands[trig.crimebrandId];
+      if (
+        cb?.unique_in_team &&
+        (otherAlliesUniqueCbIds.has(cb.id) || appliedUniqueCrimebrandIds.has(cb.id))
+      ) {
+        continue;
+      }
+      const isBearerCaster = trig.sourceUnitId === casterId;
+      const isEnemyTarget =
+        trig.effectiveScope === 'enemy' || trig.effectiveScope === 'all_enemies';
+      const applies =
+        trig.effectiveScope === 'team' ||
+        isEnemyTarget ||
+        (trig.effectiveScope === 'self' && isBearerCaster) ||
+        (trig.effectiveScope === 'other_allies' && !isBearerCaster);
+      if (!applies) continue;
+
+      const alreadyActive = isEnemyTarget
+        ? Boolean(
+            enemySnap?.debuffs.some(
+              (d) =>
+                d.modifier.id === trig.modifier.id &&
+                (cb?.unique_in_team || d.sourceUnitId === trig.sourceUnitId)
+            )
+          )
+        : Boolean(
+            casterSnap?.activeBuffs.some(
+              (b) =>
+                b.modifier.id === trig.modifier.id &&
+                (cb?.unique_in_team || b.sourceUnitId === trig.sourceUnitId)
+            )
+          );
+      if (alreadyActive) continue;
+
+      candidates.push({
+        sourceUnitId: trig.sourceUnitId,
+        sourceType: 'crimebrand',
+        modifier: trig.modifier,
+        stacks: trig.stacks,
+        originKind: isEnemyTarget ? 'debuff' : 'buff',
+        assumedRequirements: [trig.requirement],
+        requiresBearer3x3: trig.requiresBearer3x3,
+      });
+    }
+  }
+
   return candidates;
 }
 
@@ -1102,7 +1224,8 @@ export function evaluateDamageBreakdown(
       dataset,
       slotStatsApplied,
       baseTeamMembers,
-      battleExprCtx
+      battleExprCtx,
+      options.assumedConditions
     );
     combatStatsCache.set(uid, computed);
     return computed;
@@ -1559,9 +1682,44 @@ export function evaluateDamageBreakdown(
       continue;
     }
 
-    // 条件式評価
+    // 仮定評価の要アクション追跡（実発火している刻印には一切付与しない）
+    const usedAssumedReqs: AssumedActionRequirement[] = cand.assumedRequirements
+      ? [...cand.assumedRequirements]
+      : [];
+
+    // other_allies_3x3 等の近接範囲要件チェック（実座標で範囲外なら reposition 仮定で救済）
+    if (cand.requiresBearer3x3 && !casterInBearer3x3) {
+      if (
+        options.assumedConditions?.reposition &&
+        cand.sourceUnitId === options.assumedConditions.targetUnitId
+      ) {
+        if (!usedAssumedReqs.includes('reposition')) {
+          usedAssumedReqs.push('reposition');
+        }
+      } else {
+        bucketList.push({
+          bucketId: cand.modifier.bucket,
+          maxGroup: cand.modifier.max_group,
+          combineOverride: cand.modifier.combine_override,
+          trace: {
+            sourceUnitId: cand.sourceUnitId,
+            sourceType: cand.sourceType,
+            label: resolvedModLabel,
+            rawValue,
+            status: 'inactive_condition',
+            reason: translate(locale, 'engine.bd.condFailed', { cond: 'caster_in_bearer_3x3' }),
+            conditionExpr: 'caster_in_bearer_3x3',
+            modifierId: cand.modifier.id,
+          },
+        });
+        continue;
+      }
+    }
+
+    // 条件式評価（まず実チャート状態で評価し、未達かつ発動仮定 ON の対象キャラ刻印のみ許可フラグで再評価）
     if (cand.modifier.condition !== undefined) {
-      const cRes = evaluateCondition(cand.modifier.condition, candExprEnv);
+      const condStr = cand.modifier.condition;
+      const cRes = evaluateCondition(condStr, candExprEnv);
       if (!cRes.ok) {
         bucketList.push({
           bucketId: cand.modifier.bucket,
@@ -1574,29 +1732,80 @@ export function evaluateDamageBreakdown(
             rawValue,
             status: 'inactive_condition',
             reason: translate(locale, 'engine.bd.conditionError', { error: cRes.error }),
-            conditionExpr: cand.modifier.condition,
+            conditionExpr: condStr,
             modifierId: cand.modifier.id,
           },
         });
         continue;
       }
       if (!cRes.value) {
-        bucketList.push({
-          bucketId: cand.modifier.bucket,
-          maxGroup: cand.modifier.max_group,
-          combineOverride: cand.modifier.combine_override,
-          trace: {
-            sourceUnitId: cand.sourceUnitId,
-            sourceType: cand.sourceType,
-            label: resolvedModLabel,
-            rawValue,
-            status: 'inactive_condition',
-            reason: formatConditionFailureReason(cand.modifier.condition, currentMarks, locale),
-            conditionExpr: cand.modifier.condition,
-            modifierId: cand.modifier.id,
-          },
-        });
-        continue;
+        let satisfiedByAssumption = false;
+        const ac = options.assumedConditions;
+        if (ac && cand.sourceType === 'crimebrand' && cand.sourceUnitId === ac.targetUnitId) {
+          const condRefsMove =
+            condStr.includes('caster_is_last_moved') || condStr.includes('last_moved_ally_id');
+          const condRefsFront = condStr.includes('is_in_front_of_bearer');
+          const condRefsCaster3x3 = condStr.includes('caster_in_bearer_3x3');
+          const condRefsEnemy3x3 = condStr.includes('enemy_in_bearer_3x3');
+          const condRefsEnemyDiamond = condStr.includes('enemy_in_bearer_diamond');
+
+          const tryMove = Boolean(ac.move && condRefsMove && !exprEnv.caster_is_last_moved);
+          const tryFront = Boolean(ac.frontTile && condRefsFront && !isInFrontOfBearer);
+          const tryCaster3x3 = Boolean(ac.reposition && condRefsCaster3x3 && !casterInBearer3x3);
+          const tryEnemy3x3 = Boolean(ac.reposition && condRefsEnemy3x3 && !enemyInBearer3x3);
+          const tryEnemyDiamond = Boolean(
+            ac.reposition && condRefsEnemyDiamond && !enemyInBearerDiamond
+          );
+          const tryRepo = tryCaster3x3 || tryEnemy3x3 || tryEnemyDiamond;
+
+          if (tryMove || tryFront || tryRepo) {
+            const assumedEnv: Record<string, unknown> = {
+              ...candExprEnv,
+              ...(tryMove
+                ? {
+                    caster_is_last_moved: true,
+                    battle: { ...battleExprCtx, last_moved_ally_id: casterId },
+                  }
+                : {}),
+              ...(tryFront ? { is_in_front_of_bearer: true } : {}),
+              ...(tryCaster3x3 ? { caster_in_bearer_3x3: true } : {}),
+              ...(tryEnemy3x3 ? { enemy_in_bearer_3x3: true } : {}),
+              ...(tryEnemyDiamond ? { enemy_in_bearer_diamond: true } : {}),
+            };
+            const aRes = evaluateCondition(condStr, assumedEnv);
+            if (aRes.ok && aRes.value) {
+              satisfiedByAssumption = true;
+              if (tryMove && !usedAssumedReqs.includes('move')) {
+                usedAssumedReqs.push('move');
+              }
+              if (tryFront && !usedAssumedReqs.includes('front_tile')) {
+                usedAssumedReqs.push('front_tile');
+              }
+              if (tryRepo && !usedAssumedReqs.includes('reposition')) {
+                usedAssumedReqs.push('reposition');
+              }
+            }
+          }
+        }
+
+        if (!satisfiedByAssumption) {
+          bucketList.push({
+            bucketId: cand.modifier.bucket,
+            maxGroup: cand.modifier.max_group,
+            combineOverride: cand.modifier.combine_override,
+            trace: {
+              sourceUnitId: cand.sourceUnitId,
+              sourceType: cand.sourceType,
+              label: resolvedModLabel,
+              rawValue,
+              status: 'inactive_condition',
+              reason: formatConditionFailureReason(condStr, currentMarks, locale),
+              conditionExpr: condStr,
+              modifierId: cand.modifier.id,
+            },
+          });
+          continue;
+        }
       }
     }
 
@@ -1626,6 +1835,7 @@ export function evaluateDamageBreakdown(
         dependencies,
         conditionExpr: cand.modifier.condition,
         modifierId: cand.modifier.id,
+        ...(usedAssumedReqs.length > 0 ? { assumedRequirements: usedAssumedReqs } : {}),
       },
     });
   }

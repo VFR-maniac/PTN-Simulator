@@ -10,11 +10,13 @@ import {
   type SimulationTimeline,
 } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
-import type { ChartFile, DamageBreakdown } from '../schema/index.ts';
+import type { ChartFile, DamageBreakdown, RosterFile } from '../schema/index.ts';
 import type { CommandUpdatePatch } from './chart_editor.ts';
 import { CommandEditorPane } from './CommandEditorPane.tsx';
 import { FormulaInspector } from './FormulaInspector.tsx';
 import { formatShortTime } from './playback.ts';
+import type { RosterUnitParamsPatch } from './roster_editor.ts';
+import { RosterEditorPane } from './RosterEditorPane.tsx';
 import { useTooltip } from './TooltipLayer.tsx';
 import type {
   CommandCausalIndex,
@@ -97,6 +99,21 @@ export interface InspectorPaneProps {
   activePotestasId: string;
   defaultPotestasId: string;
   onSelectPotestas: (potestasId: string) => void;
+  // RosterEditorPane 用
+  draftRoster: RosterFile;
+  isRosterDirty: boolean;
+  canUndoRoster: boolean;
+  canRedoRoster: boolean;
+  onUndoRoster: () => void;
+  onRedoRoster: () => void;
+  onResetRoster: () => void;
+  onCopyRosterYaml: () => void;
+  rosterYamlCopied: boolean;
+  onDownloadRosterYaml: () => void;
+  onUpdateRosterUnitParams: (unitId: string, patch: RosterUnitParamsPatch) => void;
+  onSetAllSkillLevels: (unitId: string, level: number) => void;
+  onEquipCrimebrand: (unitId: string, crimebrandId: string) => void;
+  onUnequipCrimebrand: (unitId: string, crimebrandId: string) => void;
 }
 
 export function InspectorPane({
@@ -155,6 +172,20 @@ export function InspectorPane({
   activePotestasId,
   defaultPotestasId,
   onSelectPotestas,
+  draftRoster,
+  isRosterDirty,
+  canUndoRoster,
+  canRedoRoster,
+  onUndoRoster,
+  onRedoRoster,
+  onResetRoster,
+  onCopyRosterYaml,
+  rosterYamlCopied,
+  onDownloadRosterYaml,
+  onUpdateRosterUnitParams,
+  onSetAllSkillLevels,
+  onEquipCrimebrand,
+  onUnequipCrimebrand,
 }: InspectorPaneProps) {
   const tooltip = useTooltip();
   const { locale, t, resolveText } = useLocale();
@@ -227,6 +258,20 @@ export function InspectorPane({
           <span className={`badge ${isDirty ? 'badge-dirty' : 'badge-muted'}`}>
             {draftChart.commands.length}
             {isDirty ? '●' : ''}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'roster'}
+          className={`tab-btn${activeTab === 'roster' ? ' active' : ''}`}
+          onClick={() => onSelectTab('roster')}
+        >
+          <span>{t('inspector.tabRoster')}</span>
+          <span className={`badge ${isRosterDirty ? 'badge-dirty' : 'badge-muted'}`}>
+            {draftRoster.entries.length}
+            {isRosterDirty ? '●' : ''}
           </span>
         </button>
       </div>
@@ -964,6 +1009,30 @@ export function InspectorPane({
             onSelectPotestas={onSelectPotestas}
             onHoverSource={onHoverSource}
             onHoverCommand={onHoverCommand}
+          />
+        )}
+
+        {/* [編成] タブ */}
+        {activeTab === 'roster' && (
+          <RosterEditorPane
+            sim={sim}
+            draftRoster={draftRoster}
+            isRosterDirty={isRosterDirty}
+            canUndoRoster={canUndoRoster}
+            canRedoRoster={canRedoRoster}
+            onUndoRoster={onUndoRoster}
+            onRedoRoster={onRedoRoster}
+            onResetRoster={onResetRoster}
+            onCopyRosterYaml={onCopyRosterYaml}
+            rosterYamlCopied={rosterYamlCopied}
+            onDownloadRosterYaml={onDownloadRosterYaml}
+            activePotestasId={activePotestasId}
+            onSelectPotestas={onSelectPotestas}
+            onUpdateUnitParams={onUpdateRosterUnitParams}
+            onSetAllSkillLevels={onSetAllSkillLevels}
+            onEquipCrimebrand={onEquipCrimebrand}
+            onUnequipCrimebrand={onUnequipCrimebrand}
+            onHoverSource={onHoverSource}
           />
         )}
       </div>

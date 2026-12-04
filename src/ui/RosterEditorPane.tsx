@@ -1,0 +1,718 @@
+// Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
+
+import { useEffect, useMemo, useState } from 'react';
+import type { SimulationTimeline } from '../engine/index.ts';
+import { useLocale } from '../i18n/LocaleContext.tsx';
+import type { Crimebrand, RosterEntry, RosterFile } from '../schema/index.ts';
+import {
+  extractCrimebrandTags,
+  filterCrimebrands,
+  getConflictingCrimebrandIds,
+  getUnitCrimebrandSlots,
+  type CrimebrandCategoryTag,
+  type CrimebrandSlotFilter,
+  type RosterUnitParamsPatch,
+} from './roster_editor.ts';
+import { useTooltip } from './TooltipLayer.tsx';
+import {
+  getTendencyColor,
+  getTendencyShort,
+  resolveActorName,
+} from './view_helpers.ts';
+
+export interface RosterEditorPaneProps {
+  sim: SimulationTimeline;
+  draftRoster: RosterFile;
+  isRosterDirty: boolean;
+  canUndoRoster: boolean;
+  canRedoRoster: boolean;
+  onUndoRoster: () => void;
+  onRedoRoster: () => void;
+  onResetRoster: () => void;
+  onCopyRosterYaml: () => void;
+  rosterYamlCopied: boolean;
+  onDownloadRosterYaml: () => void;
+  activePotestasId: string;
+  onSelectPotestas: (potestasId: string) => void;
+  onUpdateUnitParams: (unitId: string, patch: RosterUnitParamsPatch) => void;
+  onSetAllSkillLevels: (unitId: string, level: number) => void;
+  onEquipCrimebrand: (unitId: string, crimebrandId: string) => void;
+  onUnequipCrimebrand: (unitId: string, crimebrandId: string) => void;
+  onHoverSource: (unitId: string | null) => void;
+}
+
+const SHACKLE_LEVELS = [0, 1, 2, 3, 4, 5] as const;
+const QUICK_CHAR_LEVELS = [70, 80, 90] as const;
+const ECB_LEVELS = [0, 1, 2, 3] as const;
+const SKILL_PRESETS = [7, 9, 10] as const;
+const SLOT_FILTERS: readonly CrimebrandSlotFilter[] = ['all', 1, 2, 3];
+const TAG_FILTERS: readonly CrimebrandCategoryTag[] = [
+  'all',
+  'damage',
+  'energy',
+  'core',
+  'conditional',
+  'opening',
+];
+
+function slotToRoman(slot: number): string {
+  if (slot === 1) return 'I';
+  if (slot === 2) return 'II';
+  return 'III';
+}
+
+function formatSlotsRoman(slots: readonly number[]): string {
+  const normalized = slots.length > 0 ? slots : [1, 2, 3];
+  return normalized.map((s) => slotToRoman(s)).join('/');
+}
+
+export function RosterEditorPane({
+  sim,
+  draftRoster,
+  isRosterDirty,
+  canUndoRoster,
+  canRedoRoster,
+  onUndoRoster,
+  onRedoRoster,
+  onResetRoster,
+  onCopyRosterYaml,
+  rosterYamlCopied,
+  onDownloadRosterYaml,
+  activePotestasId,
+  onSelectPotestas,
+  onUpdateUnitParams,
+  onSetAllSkillLevels,
+  onEquipCrimebrand,
+  onUnequipCrimebrand,
+  onHoverSource,
+}: RosterEditorPaneProps) {
+  const { locale, t, resolveText } = useLocale();
+  const tooltip = useTooltip();
+
+  const [expandedUnitId, setExpandedUnitId] = useState<string | null>(
+    () => draftRoster.entries[0]?.convict_id ?? null
+  );
+  const [pickerOpenUnitId, setPickerOpenUnitId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setExpandedUnitId(draftRoster.entries[0]?.convict_id ?? null);
+    setPickerOpenUnitId(null);
+  }, [draftRoster.id]);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [slotFilter, setSlotFilter] = useState<CrimebrandSlotFilter>('all');
+  const [tagFilter, setTagFilter] = useState<CrimebrandCategoryTag>('all');
+
+  const potestasList = useMemo(
+    () => Object.values(sim.dataset.chiefPotestas),
+    [sim.dataset.chiefPotestas]
+  );
+  const allCrimebrands = useMemo(
+    () => Object.values(sim.dataset.crimebrands),
+    [sim.dataset.crimebrands]
+  );
+  const filteredCrimebrands = useMemo(
+    () =>
+      filterCrimebrands(allCrimebrands, {
+        query: searchQuery,
+        slotFilter,
+        tagFilter,
+      }),
+    [allCrimebrands, searchQuery, slotFilter, tagFilter]
+  );
+
+  const activePotestas = activePotestasId
+    ? sim.dataset.chiefPotestas[activePotestasId]
+    : undefined;
+  const activePotestasNote = resolveText(activePotestas?.notes ?? activePotestas?.description);
+
+  const rosterFileName = `${draftRoster.id || 'roster'}.yaml`;
+
+  const getTagLabel = (tag: CrimebrandCategoryTag): string => {
+    switch (tag) {
+      case 'all':
+        return t('roster.tagAll');
+      case 'damage':
+        return t('roster.tagDamage');
+      case 'energy':
+        return t('roster.tagEnergy');
+      case 'core':
+        return t('roster.tagCore');
+      case 'conditional':
+        return t('roster.tagConditional');
+      case 'opening':
+        return t('roster.tagOpening');
+    }
+  };
+
+  const renderCrimebrandSummary = (cb: Crimebrand): string => {
+    const modLabels = cb.modifiers
+      .map((m) => resolveText(m.label, m.id))
+      .filter((s) => s.length > 0);
+    if (modLabels.length > 0) {
+      return modLabels.join(' / ');
+    }
+    return resolveText(cb.description ?? cb.notes);
+  };
+
+  const renderUnitCard = (entry: RosterEntry) => {
+    const convict = sim.dataset.convicts[entry.convict_id];
+    const unitName = resolveActorName(sim.dataset, entry.convict_id, locale);
+    const tendencyColor = getTendencyColor(convict?.tendency);
+    const tendencyShort = getTendencyShort(convict?.tendency, locale);
+    const isExpanded = expandedUnitId === entry.convict_id;
+    const isPickerOpen = pickerOpenUnitId === entry.convict_id;
+    const slots = getUnitCrimebrandSlots(entry, sim.dataset.crimebrands);
+    const ecbName = convict?.ecb ? resolveText(convict.ecb.name) : '';
+
+    return (
+      <section
+        key={entry.convict_id}
+        className={`roster-unit-card${isExpanded ? ' is-expanded' : ''}`}
+        onMouseEnter={() => onHoverSource(entry.convict_id)}
+        onMouseLeave={() => onHoverSource(null)}
+      >
+        <button
+          type="button"
+          className="roster-unit-head"
+          aria-expanded={isExpanded}
+          onClick={() =>
+            setExpandedUnitId((prev) => (prev === entry.convict_id ? null : entry.convict_id))
+          }
+        >
+          <div className="roster-unit-title">
+            <span className="roster-unit-chevron">{isExpanded ? '▾' : '▸'}</span>
+            <span className="legend-dot" style={{ background: tendencyColor }} />
+            <span
+              className="roster-tendency-badge"
+              style={{ borderColor: tendencyColor, color: tendencyColor }}
+            >
+              {tendencyShort}
+            </span>
+            <strong>{unitName}</strong>
+          </div>
+          <span className="roster-unit-summary-chip">
+            {t('roster.unitSummaryChip', {
+              level: entry.level,
+              shackle: entry.shackle,
+              ecb: entry.ecb_level,
+              s0: entry.skills[0],
+              s1: entry.skills[1],
+              s2: entry.skills[2],
+              s3: entry.skills[3],
+            })}
+          </span>
+        </button>
+
+        {isExpanded && (
+          <div className="roster-unit-body">
+            {/* 1. 枷数 (0〜5) 6 連セグメント */}
+            <div className="roster-field">
+              <div className="editor-label-row">
+                <span className="editor-label">{t('roster.shackleLabel')}</span>
+                <span className="badge badge-info">
+                  {t('roster.shackleBtn', { n: entry.shackle })}
+                </span>
+              </div>
+              <div className="roster-seg-group" role="group" aria-label={t('roster.shackleLabel')}>
+                {SHACKLE_LEVELS.map((sh) => (
+                  <button
+                    key={sh}
+                    type="button"
+                    className={`roster-seg-btn${entry.shackle === sh ? ' active' : ''}`}
+                    aria-pressed={entry.shackle === sh}
+                    onClick={() => onUpdateUnitParams(entry.convict_id, { shackle: sh })}
+                  >
+                    {t('roster.shackleBtn', { n: sh })}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 2. キャラ Lv (1〜90) ＋ 専属刻印 Lv (0〜3) */}
+            <div className="roster-grid-2col">
+              <div className="roster-field">
+                <span className="editor-label">{t('roster.levelLabel')}</span>
+                <div className="roster-level-row">
+                  <input
+                    type="number"
+                    className="ui-input roster-lv-input"
+                    aria-label={t('roster.levelLabel')}
+                    min={1}
+                    max={90}
+                    step={1}
+                    value={entry.level}
+                    onChange={(e) => {
+                      const val = Number.parseInt(e.target.value, 10);
+                      if (Number.isFinite(val)) {
+                        onUpdateUnitParams(entry.convict_id, { level: val });
+                      }
+                    }}
+                  />
+                  <div className="roster-quick-btns">
+                    {QUICK_CHAR_LEVELS.map((lv) => (
+                      <button
+                        key={lv}
+                        type="button"
+                        className={`btn btn-sm roster-mini-btn${entry.level === lv ? ' btn-active' : ''}`}
+                        onClick={() => onUpdateUnitParams(entry.convict_id, { level: lv })}
+                      >
+                        {lv}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="roster-field">
+                <div className="editor-label-row">
+                  <span className="editor-label">{t('roster.ecbLabel')}</span>
+                  {ecbName && <span className="pane-subtitle roster-ecb-name">{ecbName}</span>}
+                </div>
+                <div
+                  className="roster-seg-group"
+                  role="group"
+                  aria-label={t('roster.ecbLabel')}
+                  {...tooltip.bind(
+                    {
+                      title: ecbName
+                        ? `${t('roster.ecbLabel')} — ${ecbName}`
+                        : t('roster.ecbLabel'),
+                      lines: [t('roster.ecbLockedTip')],
+                      accent: entry.ecb_level === 0 ? 'amber' : 'violet',
+                    },
+                    { includeFocus: false }
+                  )}
+                >
+                  {ECB_LEVELS.map((ecbLv) => (
+                    <button
+                      key={ecbLv}
+                      type="button"
+                      className={`roster-seg-btn${entry.ecb_level === ecbLv ? ' active' : ''}${
+                        ecbLv === 0 && entry.ecb_level === 0 ? ' is-locked' : ''
+                      }`}
+                      aria-pressed={entry.ecb_level === ecbLv}
+                      onClick={() => onUpdateUnitParams(entry.convict_id, { ecb_level: ecbLv })}
+                    >
+                      {ecbLv === 0 ? t('roster.ecbLocked') : t('roster.ecbLv', { n: ecbLv })}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* 3. スキル Lv (1〜10) 4 枠 ＋ 一括プリセット (7 / 9 / 10) */}
+            <div className="roster-field">
+              <div className="editor-label-row">
+                <span className="editor-label">{t('roster.skillsLabel')}</span>
+                <div className="roster-quick-btns">
+                  {SKILL_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={`btn btn-sm roster-mini-btn${
+                        entry.skills.every((s) => s === preset) ? ' btn-active' : ''
+                      }`}
+                      onClick={() => onSetAllSkillLevels(entry.convict_id, preset)}
+                    >
+                      {t('roster.skillPresetBtn', { lv: preset })}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="roster-skills-grid">
+                {(
+                  [
+                    { key: 'normal', idx: 0, label: t('roster.skillNormal') },
+                    { key: 'ult', idx: 1, label: t('roster.skillUlt') },
+                    { key: 'passive1', idx: 2, label: t('roster.skillPassive1') },
+                    { key: 'passive2', idx: 3, label: t('roster.skillPassive2') },
+                  ] as const
+                ).map((item) => (
+                  <label key={item.key} className="roster-skill-cell">
+                    <span>{item.label}</span>
+                    <input
+                      type="number"
+                      className="ui-input roster-skill-input"
+                      min={1}
+                      max={10}
+                      step={1}
+                      value={entry.skills[item.idx]}
+                      onChange={(e) => {
+                        const val = Number.parseInt(e.target.value, 10);
+                        if (Number.isFinite(val)) {
+                          onUpdateUnitParams(entry.convict_id, {
+                            skill_levels: { [item.key]: val },
+                          });
+                        }
+                      }}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {/* 4. 装着刻印 (スロット I / II / III 可視化 ＋ 個別解除 ＋ 検索ピッカー展開) */}
+            <div className="roster-field">
+              <div className="editor-label-row">
+                <span className="editor-label">{t('roster.crimebrandsLabel')}</span>
+                <button
+                  type="button"
+                  className={`btn btn-sm${isPickerOpen ? ' btn-active' : ' btn-primary'}`}
+                  aria-expanded={isPickerOpen}
+                  onClick={() =>
+                    setPickerOpenUnitId((prev) =>
+                      prev === entry.convict_id ? null : entry.convict_id
+                    )
+                  }
+                >
+                  {isPickerOpen
+                    ? t('roster.pickerToggleClose')
+                    : t('roster.pickerToggleOpen')}
+                </button>
+              </div>
+
+              <div className="roster-cb-slots">
+                {(
+                  [
+                    { num: 1, roman: 'I', cbId: slots.slot1 },
+                    { num: 2, roman: 'II', cbId: slots.slot2 },
+                    { num: 3, roman: 'III', cbId: slots.slot3 },
+                  ] as const
+                ).map((sl) => {
+                  const cbSpec = sl.cbId ? sim.dataset.crimebrands[sl.cbId] : undefined;
+                  const cbName = cbSpec ? resolveText(cbSpec.name, cbSpec.id) : sl.cbId;
+                  return (
+                    <div
+                      key={sl.num}
+                      className={`roster-cb-slot-pill${sl.cbId ? ' is-occupied' : ''}`}
+                      {...(cbSpec
+                        ? tooltip.bind(
+                            {
+                              title: `${t('roster.slotLabel', { roman: sl.roman })}: ${cbName}`,
+                              lines: [renderCrimebrandSummary(cbSpec)],
+                              badge: formatSlotsRoman(cbSpec.slots),
+                              accent: 'cyan',
+                            },
+                            { includeFocus: false }
+                          )
+                        : {})}
+                    >
+                      <span className="roster-cb-slot-roman">{sl.roman}</span>
+                      <span className="roster-cb-slot-name">
+                        {cbName ?? t('roster.slotEmpty')}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {entry.crimebrands.length > 0 && (
+                <div className="roster-equipped-list">
+                  {entry.crimebrands.map((cbId) => {
+                    const cbSpec = sim.dataset.crimebrands[cbId];
+                    const cbName = cbSpec ? resolveText(cbSpec.name, cbSpec.id) : cbId;
+                    return (
+                      <div key={cbId} className="roster-equipped-chip">
+                        <span className="badge badge-muted">
+                          {cbSpec ? formatSlotsRoman(cbSpec.slots) : 'I/II/III'}
+                        </span>
+                        <span className="roster-equipped-name">{cbName}</span>
+                        <button
+                          type="button"
+                          className="roster-unequip-btn"
+                          aria-label={`${t('roster.unequipBtn')}: ${cbName}`}
+                          onClick={() => onUnequipCrimebrand(entry.convict_id, cbId)}
+                          {...tooltip.bind({
+                            title: t('roster.unequipBtn'),
+                            lines: [t('roster.unequipTip', { name: cbName })],
+                            accent: 'dmg',
+                          })}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* 刻印絞り込み検索ピッカー */}
+              {isPickerOpen && (
+                <div className="roster-cb-picker">
+                  <div className="roster-cb-picker-top">
+                    <input
+                      type="text"
+                      className="ui-input roster-cb-search"
+                      aria-label={t('roster.searchAria')}
+                      placeholder={t('roster.searchPlaceholder')}
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                    />
+                    <span className="pane-subtitle roster-cb-count">
+                      {t('roster.pickerCount', {
+                        shown: filteredCrimebrands.length,
+                        total: allCrimebrands.length,
+                      })}
+                    </span>
+                  </div>
+
+                  <div className="roster-cb-filter-row">
+                    <div className="roster-seg-group">
+                      {SLOT_FILTERS.map((sf) => (
+                        <button
+                          key={String(sf)}
+                          type="button"
+                          className={`roster-seg-btn${slotFilter === sf ? ' active' : ''}`}
+                          aria-pressed={slotFilter === sf}
+                          onClick={() => setSlotFilter(sf)}
+                        >
+                          {sf === 'all' ? t('roster.slotFilterAll') : slotToRoman(sf)}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="roster-tag-chips">
+                      {TAG_FILTERS.map((tg) => (
+                        <button
+                          key={tg}
+                          type="button"
+                          className={`roster-tag-chip${tagFilter === tg ? ' active' : ''}`}
+                          aria-pressed={tagFilter === tg}
+                          onClick={() => setTagFilter(tg)}
+                        >
+                          {getTagLabel(tg)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {filteredCrimebrands.length === 0 ? (
+                    <div className="roster-cb-empty">
+                      <span>{t('roster.pickerEmpty')}</span>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setSlotFilter('all');
+                          setTagFilter('all');
+                        }}
+                      >
+                        {t('roster.pickerResetFilter')}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="roster-cb-candidates">
+                      {filteredCrimebrands.map((cb) => {
+                        const isEquipped = entry.crimebrands.includes(cb.id);
+                        const conflicts = isEquipped
+                          ? []
+                          : getConflictingCrimebrandIds(entry, cb.id, sim.dataset.crimebrands);
+                        const cbName = resolveText(cb.name, cb.id);
+                        const summary = renderCrimebrandSummary(cb);
+                        const tags = extractCrimebrandTags(cb);
+                        const conflictNames = conflicts
+                          .map((cid) =>
+                            resolveText(sim.dataset.crimebrands[cid]?.name, cid)
+                          )
+                          .join(', ');
+
+                        return (
+                          <div
+                            key={cb.id}
+                            className={`roster-cb-row${isEquipped ? ' is-equipped' : ''}`}
+                          >
+                            <div className="roster-cb-row-info">
+                              <div className="roster-cb-row-head">
+                                <strong>{cbName}</strong>
+                                <span className="badge badge-info">
+                                  {formatSlotsRoman(cb.slots)}
+                                </span>
+                                <span className="badge badge-muted">{cb.rarity}</span>
+                                {isEquipped && (
+                                  <span className="badge badge-wave-optimal">
+                                    {t('roster.equippedBadge')}
+                                  </span>
+                                )}
+                              </div>
+                              {summary && <div className="roster-cb-row-desc">{summary}</div>}
+                              {tags.length > 0 && (
+                                <div className="roster-cb-row-tags">
+                                  {tags.map((tg) => (
+                                    <span key={tg} className="roster-mini-tag">
+                                      {getTagLabel(tg)}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            {isEquipped ? (
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-danger"
+                                onClick={() => onUnequipCrimebrand(entry.convict_id, cb.id)}
+                              >
+                                {t('roster.unequipBtn')}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className={`btn btn-sm${
+                                  conflicts.length > 0 ? ' btn-warn' : ' btn-primary'
+                                }`}
+                                onClick={() => onEquipCrimebrand(entry.convict_id, cb.id)}
+                                {...(conflicts.length > 0
+                                  ? tooltip.bind({
+                                      title: t('roster.swapTipTitle'),
+                                      lines: [
+                                        t('roster.swapTipLine', {
+                                          others: conflictNames,
+                                          name: cbName,
+                                        }),
+                                      ],
+                                      accent: 'amber',
+                                    })
+                                  : {})}
+                              >
+                                {conflicts.length > 0
+                                  ? t('roster.swapBtn')
+                                  : t('roster.equipBtn')}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+    );
+  };
+
+  return (
+    <div className="roster-pane" aria-label={t('roster.aria')}>
+      {/* 1. 編成ヘッダ＆アクションバー */}
+      <section className="editor-card roster-header-card">
+        <div className="editor-card-head">
+          <div className="header-group">
+            <strong>{resolveText(draftRoster.name, draftRoster.id)}</strong>
+            <span className="badge badge-muted">{draftRoster.id}</span>
+            {isRosterDirty && (
+              <span className="badge badge-dirty">{t('roster.dirtyBadge')}</span>
+            )}
+          </div>
+        </div>
+        <div className="pane-subtitle roster-live-hint">{t('roster.liveHint')}</div>
+        <div className="roster-action-bar">
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!canUndoRoster}
+            onClick={onUndoRoster}
+            {...tooltip.bind({
+              title: t('roster.undoTipTitle'),
+              lines: [t('roster.undoTipLine')],
+              accent: 'cyan',
+            })}
+          >
+            {t('roster.undoBtn')}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!canRedoRoster}
+            onClick={onRedoRoster}
+            {...tooltip.bind({
+              title: t('roster.redoTipTitle'),
+              lines: [t('roster.redoTipLine')],
+              accent: 'cyan',
+            })}
+          >
+            {t('roster.redoBtn')}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-warn"
+            disabled={!isRosterDirty}
+            onClick={onResetRoster}
+            {...tooltip.bind({
+              title: t('roster.resetTipTitle'),
+              lines: [t('roster.resetTipLine')],
+              accent: 'amber',
+            })}
+          >
+            {t('roster.resetBtn')}
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm${rosterYamlCopied ? ' btn-active' : ''}`}
+            onClick={onCopyRosterYaml}
+            {...tooltip.bind({
+              title: t('roster.copyYamlTipTitle'),
+              lines: [t('roster.copyYamlTipLine')],
+              accent: 'emerald',
+            })}
+          >
+            {rosterYamlCopied ? t('roster.copiedYamlBtn') : t('roster.copyYamlBtn')}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            onClick={onDownloadRosterYaml}
+            {...tooltip.bind({
+              title: t('roster.saveYamlTipTitle'),
+              lines: [t('roster.saveYamlTipLine', { file: rosterFileName })],
+              accent: 'cyan',
+            })}
+          >
+            {t('roster.saveYamlBtn')}
+          </button>
+        </div>
+      </section>
+
+      {/* 2. 装備中の局長権能（1 戦闘 1 種類・draftRoster.chief_potestas と完全単一ソース） */}
+      {sim.stage.chief_enabled && potestasList.length > 0 && (
+        <section
+          className="editor-potestas-bar roster-potestas-card"
+          {...tooltip.bind(
+            {
+              title: t('roster.potestasTitle'),
+              lines: [
+                t('roster.potestasSyncHint'),
+                ...(activePotestasNote ? [activePotestasNote] : []),
+              ],
+              badge: 'F',
+              accent: 'amber',
+            },
+            { includeFocus: false }
+          )}
+        >
+          <div className="editor-potestas-meta">
+            <span className="editor-potestas-label">★ {t('roster.potestasTitle')}</span>
+            <span className="badge badge-info">{t('roster.potestasSyncBadge')}</span>
+          </div>
+          <select
+            className="ui-select editor-potestas-select"
+            aria-label={t('roster.potestasTitle')}
+            value={activePotestasId}
+            onChange={(e) => onSelectPotestas(e.target.value)}
+          >
+            {potestasList.map((pot) => (
+              <option key={pot.id} value={pot.id}>
+                {resolveText(pot.name, pot.id)} ({pot.id})
+              </option>
+            ))}
+          </select>
+        </section>
+      )}
+
+      {/* 3. コンビクト編成カード一覧 */}
+      <div className="roster-unit-list">{draftRoster.entries.map(renderUnitCard)}</div>
+    </div>
+  );
+}

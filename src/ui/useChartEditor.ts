@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { BattleSnapshot, SimulationTimeline } from '../engine/index.ts';
-import type { ChartFile, GameDataset, GridPos } from '../schema/index.ts';
+import type { ChartFile, GameDataset, GridPos, RosterFile } from '../schema/index.ts';
 import {
   addCommand,
   castSkillOnBoard,
@@ -30,6 +30,21 @@ import {
   type LiveAutoHoldEvent,
   type LiveAutoHoldState,
 } from './chart_editor.ts';
+import {
+  commitRosterEdit,
+  createRosterEditorState,
+  equipCrimebrand,
+  redoRosterEdit,
+  resetRosterEdits,
+  serializeRosterToYaml,
+  setAllSkillLevels,
+  setRosterChiefPotestas,
+  undoRosterEdit,
+  unequipCrimebrand,
+  updateRosterUnitParams,
+  type RosterEditorState,
+  type RosterUnitParamsPatch,
+} from './roster_editor.ts';
 import type { BoardTargetingSource, BoardTargetingState } from './types.ts';
 import { resolveDefaultPotestasId } from './view_helpers.ts';
 
@@ -81,23 +96,23 @@ export function useChartEditor({
   const [editorState, setEditorState] = useState<ChartEditorState | null>(() =>
     baseChart ? createChartEditorState(baseChart) : null
   );
+  const [rosterEditorState, setRosterEditorState] = useState<RosterEditorState | null>(() =>
+    baseRoster ? createRosterEditorState(baseRoster) : null
+  );
   const [selectedCommandId, setSelectedCommandId] = useState<string | null>(
     () => baseChart?.commands[0]?.id ?? null
   );
   const [activeEditorActorId, setActiveEditorActorId] = useState<string | null>(null);
   const [explicitCommandSelectSeq, setExplicitCommandSelectSeq] = useState<number>(0);
-  const [potestasOverride, setPotestasOverride] = useState<{
-    chartId: string;
-    rosterId: string;
-    potestasId: string;
-  } | null>(null);
   const [targetingAction, setTargetingAction] = useState<BoardTargetingState | null>(null);
   const [isPickingTile, setIsPickingTile] = useState<boolean>(false);
   const [isAutoHoldPaused, setIsAutoHoldPaused] = useState<boolean>(false);
   const [yamlCopied, setYamlCopied] = useState<boolean>(false);
+  const [rosterYamlCopied, setRosterYamlCopied] = useState<boolean>(false);
 
   const dragBeforeChartRef = useRef<ChartFile | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const rosterCopyTimerRef = useRef<number | null>(null);
   const autoHoldRef = useRef<LiveAutoHoldState>({ ...INITIAL_LIVE_AUTO_HOLD_STATE });
   const targetingActionRef = useRef<BoardTargetingState | null>(null);
   targetingActionRef.current = targetingAction;
@@ -107,10 +122,13 @@ export function useChartEditor({
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
+      if (rosterCopyTimerRef.current !== null) {
+        window.clearTimeout(rosterCopyTimerRef.current);
+      }
     };
   }, []);
 
-  // チャート切替・再読込直後でも確実に現在の baseChart に同期した編集状態を参照する
+  // チャート切替・再読込直後でも確実に現在の baseChart / baseRoster に同期した編集状態を参照する
   const activeEditorState = useMemo(() => {
     if (!baseChart) return null;
     if (editorState && editorState.baseChart.id === baseChart.id) {
@@ -119,50 +137,59 @@ export function useChartEditor({
     return createChartEditorState(baseChart);
   }, [baseChart, editorState]);
 
+  const activeRosterState = useMemo(() => {
+    if (!baseRoster) return null;
+    if (rosterEditorState && rosterEditorState.baseRoster.id === baseRoster.id) {
+      return rosterEditorState;
+    }
+    return createRosterEditorState(baseRoster);
+  }, [baseRoster, rosterEditorState]);
+
   const activeEditorStateRef = useRef<ChartEditorState | null>(activeEditorState);
   activeEditorStateRef.current = activeEditorState;
 
-  // 編成の chief_potestas 既定値で初期化しつつ、[編集] タブからの変更を即座に右下丸ボタン＆Fキーへ反映する
+  const activeRosterStateRef = useRef<RosterEditorState | null>(activeRosterState);
+  activeRosterStateRef.current = activeRosterState;
+
+  // 装備中の局長権能は draftRoster.chief_potestas を単一ソースとして管理する
+  // （[編成]タブ・[編集]タブ・盤面右下丸ボタン・Fキー・Roster YAML出力がすべて連動）
   const activePotestasId = useMemo(() => {
     if (!dataset) return '';
-    if (
-      potestasOverride &&
-      baseChart &&
-      potestasOverride.chartId === baseChart.id &&
-      potestasOverride.rosterId === baseChart.roster_id &&
-      dataset.chiefPotestas[potestasOverride.potestasId]
-    ) {
-      return potestasOverride.potestasId;
+    const rosterPot = activeRosterState?.draftRoster.chief_potestas;
+    if (rosterPot && dataset.chiefPotestas[rosterPot]) {
+      return rosterPot;
     }
     return defaultPotestasId;
-  }, [dataset, potestasOverride, baseChart, defaultPotestasId]);
+  }, [dataset, activeRosterState, defaultPotestasId]);
 
-  const setActivePotestasId = useCallback(
-    (potestasId: string) => {
-      if (!baseChart) return;
-      setPotestasOverride({
-        chartId: baseChart.id,
-        rosterId: baseChart.roster_id,
-        potestasId,
-      });
-    },
-    [baseChart]
-  );
+  const setActivePotestasId = useCallback((potestasId: string) => {
+    setRosterEditorState((prev) => {
+      const cur = prev ?? activeRosterStateRef.current;
+      if (!cur) return cur;
+      return commitRosterEdit(cur, setRosterChiefPotestas(cur.draftRoster, potestasId));
+    });
+  }, []);
 
-  // Draft Chart を合成した作業用データセット（全ペインと計算エンジンへライブ反映）
+  // Draft Chart ＆ Draft Roster を合成した作業用データセット（全ペインと計算エンジンへライブ反映）
   const workingDataset = useMemo<GameDataset | null>(() => {
     if (!dataset) return null;
-    if (!effectiveChartId || !activeEditorState) {
+    const nextCharts =
+      effectiveChartId && activeEditorState
+        ? { ...dataset.charts, [effectiveChartId]: activeEditorState.draftChart }
+        : dataset.charts;
+    const nextRosters =
+      baseChart && activeRosterState
+        ? { ...dataset.rosters, [baseChart.roster_id]: activeRosterState.draftRoster }
+        : dataset.rosters;
+    if (nextCharts === dataset.charts && nextRosters === dataset.rosters) {
       return dataset;
     }
     return {
       ...dataset,
-      charts: {
-        ...dataset.charts,
-        [effectiveChartId]: activeEditorState.draftChart,
-      },
+      charts: nextCharts,
+      rosters: nextRosters,
     };
-  }, [dataset, effectiveChartId, activeEditorState]);
+  }, [dataset, effectiveChartId, baseChart, activeEditorState, activeRosterState]);
 
   // ---- 純粋状態機械による再生中オートホールド ＆ アクティブキャラ制御 ----
   const dispatchAutoHold = useCallback(
@@ -238,17 +265,18 @@ export function useChartEditor({
 
   // チャート切替・再読込時のクリーン初期化
   const resetEditorForChart = useCallback(
-    (chart: ChartFile | undefined) => {
+    (chart: ChartFile | undefined, roster?: RosterFile) => {
       dragBeforeChartRef.current = null;
       autoHoldRef.current = { ...INITIAL_LIVE_AUTO_HOLD_STATE };
       setIsAutoHoldPaused(false);
       setTargetingAction(null);
       setIsPickingTile(false);
       setActiveEditorActorId(null);
-      setPotestasOverride(null);
       setEditorState(chart ? createChartEditorState(chart) : null);
+      setRosterEditorState(roster ? createRosterEditorState(roster) : null);
       setSelectedCommandId(chart?.commands[0]?.id ?? null);
       setYamlCopied(false);
+      setRosterYamlCopied(false);
     },
     []
   );
@@ -653,10 +681,134 @@ export function useChartEditor({
     }
   }, []);
 
+  // ---- 編成（Roster）編集ハンドラ群（観覧モードのまま即時シミュレーション反映） ----
+  const handleUpdateRosterUnitParams = useCallback(
+    (unitId: string, patch: RosterUnitParamsPatch) => {
+      setRosterEditorState((prev) => {
+        const cur = prev ?? activeRosterStateRef.current;
+        if (!cur) return cur;
+        return commitRosterEdit(cur, updateRosterUnitParams(cur.draftRoster, unitId, patch));
+      });
+    },
+    []
+  );
+
+  const handleSetAllSkillLevels = useCallback((unitId: string, level: number) => {
+    setRosterEditorState((prev) => {
+      const cur = prev ?? activeRosterStateRef.current;
+      if (!cur) return cur;
+      return commitRosterEdit(cur, setAllSkillLevels(cur.draftRoster, unitId, level));
+    });
+  }, []);
+
+  const handleEquipCrimebrand = useCallback(
+    (unitId: string, crimebrandId: string) => {
+      if (!dataset) return;
+      setRosterEditorState((prev) => {
+        const cur = prev ?? activeRosterStateRef.current;
+        if (!cur) return cur;
+        const outcome = equipCrimebrand(
+          cur.draftRoster,
+          unitId,
+          crimebrandId,
+          dataset.crimebrands
+        );
+        return outcome.changed ? commitRosterEdit(cur, outcome.roster) : cur;
+      });
+    },
+    [dataset]
+  );
+
+  const handleUnequipCrimebrand = useCallback((unitId: string, crimebrandId: string) => {
+    setRosterEditorState((prev) => {
+      const cur = prev ?? activeRosterStateRef.current;
+      if (!cur) return cur;
+      return commitRosterEdit(cur, unequipCrimebrand(cur.draftRoster, unitId, crimebrandId));
+    });
+  }, []);
+
+  const handleUndoRosterEdit = useCallback(() => {
+    setRosterEditorState((prev) => {
+      const cur = prev ?? activeRosterStateRef.current;
+      return cur ? undoRosterEdit(cur) : cur;
+    });
+  }, []);
+
+  const handleRedoRosterEdit = useCallback(() => {
+    setRosterEditorState((prev) => {
+      const cur = prev ?? activeRosterStateRef.current;
+      return cur ? redoRosterEdit(cur) : cur;
+    });
+  }, []);
+
+  const handleResetRosterEdits = useCallback(() => {
+    setRosterEditorState((prev) => {
+      const cur = prev ?? activeRosterStateRef.current;
+      return cur ? resetRosterEdits(cur) : cur;
+    });
+  }, []);
+
+  const handleCopyRosterYaml = useCallback(() => {
+    const cur = activeRosterStateRef.current;
+    if (!cur) return;
+    const yamlText = serializeRosterToYaml(cur.draftRoster);
+    const markCopied = () => {
+      setRosterYamlCopied(true);
+      if (rosterCopyTimerRef.current !== null) {
+        window.clearTimeout(rosterCopyTimerRef.current);
+      }
+      rosterCopyTimerRef.current = window.setTimeout(() => {
+        setRosterYamlCopied(false);
+        rosterCopyTimerRef.current = null;
+      }, 2000);
+    };
+
+    const fallbackCopy = () => {
+      const ta = document.createElement('textarea');
+      ta.value = yamlText;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        markCopied();
+      } finally {
+        document.body.removeChild(ta);
+      }
+    };
+
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      void navigator.clipboard.writeText(yamlText).then(markCopied, fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
+  }, []);
+
+  const handleDownloadRosterYaml = useCallback(() => {
+    const cur = activeRosterStateRef.current;
+    if (!cur) return;
+    const yamlText = serializeRosterToYaml(cur.draftRoster);
+    const blob = new Blob([yamlText], { type: 'text/yaml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    try {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${cur.draftRoster.id || 'roster'}.yaml`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }, []);
+
   return {
     isEditMode,
     activeEditorState,
     activeEditorStateRef,
+    activeRosterState,
+    activeRosterStateRef,
     workingDataset,
     selectedCommandId,
     setSelectedCommandId: handleSelectCommand,
@@ -678,6 +830,7 @@ export function useChartEditor({
     endLiveHold,
     clearAutoHoldMemory,
     yamlCopied,
+    rosterYamlCopied,
     resetEditorForChart,
     handleToggleEditMode,
     handleEnableEditMode,
@@ -701,5 +854,14 @@ export function useChartEditor({
     handlePickTile,
     handleCopyYaml,
     handleDownloadYaml,
+    handleUpdateRosterUnitParams,
+    handleSetAllSkillLevels,
+    handleEquipCrimebrand,
+    handleUnequipCrimebrand,
+    handleUndoRosterEdit,
+    handleRedoRosterEdit,
+    handleResetRosterEdits,
+    handleCopyRosterYaml,
+    handleDownloadRosterYaml,
   };
 }

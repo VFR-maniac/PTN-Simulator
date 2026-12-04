@@ -341,7 +341,9 @@ export function App() {
       setHoveredSourceUnitId(null);
       setHoveredCommandId(null);
       setManualFormulaAction(null);
-      editor.resetEditorForChart(targetDataset?.charts[chartId]);
+      const nextChart = targetDataset?.charts[chartId];
+      const nextRoster = nextChart ? targetDataset?.rosters[nextChart.roster_id] : undefined;
+      editor.resetEditorForChart(nextChart, nextRoster);
     },
     [dataset, editor.resetEditorForChart]
   );
@@ -576,6 +578,20 @@ export function App() {
       }
 
       if (match.action === 'undo_edit' || match.action === 'redo_edit') {
+        const rosterState = editor.activeRosterStateRef.current;
+        if (
+          activeTab === 'roster' &&
+          rosterState &&
+          (rosterState.past.length > 0 || rosterState.future.length > 0)
+        ) {
+          event.preventDefault();
+          if (match.action === 'undo_edit') {
+            editor.handleUndoRosterEdit();
+          } else {
+            editor.handleRedoRosterEdit();
+          }
+          return;
+        }
         const canTriggerEditHistory =
           editor.isEditMode || Boolean(editor.activeEditorStateRef.current?.isDirty);
         if (!canTriggerEditHistory) {
@@ -677,6 +693,7 @@ export function App() {
     };
   }, [
     showShortcutHelp,
+    activeTab,
     editor.isPickingTile,
     editor.setIsPickingTile,
     editor.isEditMode,
@@ -684,10 +701,13 @@ export function App() {
     editor.deactivateEditorActor,
     editor.activePotestasId,
     editor.activeEditorStateRef,
+    editor.activeRosterStateRef,
     editor.startTargeting,
     editor.clearTargeting,
     editor.handleUndoEdit,
     editor.handleRedoEdit,
+    editor.handleUndoRosterEdit,
+    editor.handleRedoRosterEdit,
     handleTogglePlay,
     handleStepBackward,
     handleStepForward,
@@ -753,7 +773,11 @@ export function App() {
           effectiveChartId && mergeOutcome.result.data.charts[effectiveChartId]
             ? effectiveChartId
             : pickInitialChartId(mergeOutcome.result.data);
-        editor.resetEditorForChart(mergeOutcome.result.data.charts[keepId]);
+        const keepChart = mergeOutcome.result.data.charts[keepId];
+        const keepRoster = keepChart
+          ? mergeOutcome.result.data.rosters[keepChart.roster_id]
+          : undefined;
+        editor.resetEditorForChart(keepChart, keepRoster);
       }
     },
     [rawFiles, handleSelectChart, effectiveChartId, editor.resetEditorForChart, locale, t]
@@ -802,6 +826,7 @@ export function App() {
   if (
     !dataset ||
     !editor.activeEditorState ||
+    !editor.activeRosterState ||
     !sim ||
     !boardSnapshot ||
     !evalSnapshot ||
@@ -1040,6 +1065,20 @@ export function App() {
             activePotestasId={editor.activePotestasId}
             defaultPotestasId={editor.defaultPotestasId}
             onSelectPotestas={editor.setActivePotestasId}
+            draftRoster={editor.activeRosterState.draftRoster}
+            isRosterDirty={editor.activeRosterState.isDirty}
+            canUndoRoster={editor.activeRosterState.past.length > 0}
+            canRedoRoster={editor.activeRosterState.future.length > 0}
+            onUndoRoster={editor.handleUndoRosterEdit}
+            onRedoRoster={editor.handleRedoRosterEdit}
+            onResetRoster={editor.handleResetRosterEdits}
+            onCopyRosterYaml={editor.handleCopyRosterYaml}
+            rosterYamlCopied={editor.rosterYamlCopied}
+            onDownloadRosterYaml={editor.handleDownloadRosterYaml}
+            onUpdateRosterUnitParams={editor.handleUpdateRosterUnitParams}
+            onSetAllSkillLevels={editor.handleSetAllSkillLevels}
+            onEquipCrimebrand={editor.handleEquipCrimebrand}
+            onUnequipCrimebrand={editor.handleUnequipCrimebrand}
           />
         </main>
 

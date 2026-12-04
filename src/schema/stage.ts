@@ -7,6 +7,7 @@ import {
   GridSizeSchema,
   LocalizedTextSchema,
   ModifierSpecSchema,
+  PendingVerificationListSchema,
   StatGradeSchema,
   type FootprintDims,
   type GridSize,
@@ -134,6 +135,7 @@ export const StageSchema = z.object({
   waves: z.array(StageWaveSchema).optional(),
   stage_modifiers: z.array(ModifierSpecSchema).default([]),
   enemies: z.array(EnemyInstanceSchema),
+  pending_verifications: PendingVerificationListSchema.optional(),
 });
 
 export type StageWave = z.infer<typeof StageWaveSchema>;

@@ -87,3 +87,32 @@ actions:
       ja: "自身の最大HP30%→45%を即時回復（3枷で追加5秒間毎秒2%回復）。"
       en: "Instantly restores 30% to 45% Max HP (S3 adds 2% Max HP/s HoT for 5s)."
     events: []
+pending_verifications:
+  - id: demolia_normal_timing
+    field_path: actions.demolia_normal.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "デモーリー通常攻撃の着弾フレーム（3F）は未実測の仮置きです。"
+      en: "Demolia Normal attack hit frame (3F) is an unmeasured placeholder."
+    how_to_verify:
+      ja: "15fps 録画で通常攻撃開始からダメージ表示までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from basic attack start to damage display."
+    scope:
+      skill_ids: [demolia_normal]
+      affects_timing: true
+  - id: demolia_ult_timing
+    field_path: actions.demolia_ult.input_lock_f
+    status: assumed
+    category: frame_timing
+    current_value: "lock 3F / guard 3F (assumed)"
+    summary:
+      ja: "デモーリー必殺『立て直し』のモーション硬直および回復反映フレーム（3F）は未実測の仮置きです。"
+      en: "Demolia Ult 'Patch Up' cast lock and heal apply frame (3F) are unmeasured placeholders."
+    how_to_verify:
+      ja: "15fps 録画で必殺発動からHP回復数値表示および操作復帰までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from Ult cast to heal display and recovery."
+    scope:
+      skill_ids: [demolia_ult]
+      affects_timing: true

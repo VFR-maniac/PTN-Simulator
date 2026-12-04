@@ -7,6 +7,7 @@ import {
   ListenerSpecSchema,
   LocalizedTextSchema,
   ModifierSpecSchema,
+  PendingVerificationListSchema,
   RaritySchema,
   ReconstructionPatchSchema,
   TendencySchema,
@@ -141,6 +142,7 @@ export const ConvictSchema = z.object({
   actions: z.array(ActionSpecSchema).default([]),
   listeners: z.array(ListenerSpecSchema).default([]),
   reconstructions: z.array(ReconstructionPatchSchema).default([]),
+  pending_verifications: PendingVerificationListSchema.optional(),
 }).superRefine((convict, ctx) => {
   if (!convict.compliance_bonuses) return;
   const maxPct = convict.compliance_max_pct ?? DEFAULT_COMPLIANCE_MAX_PCT;

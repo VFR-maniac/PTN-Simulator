@@ -102,3 +102,32 @@ actions:
             max_instances: 2
             overflow: replace_oldest
             modifiers: []
+pending_verifications:
+  - id: ariel_ult_timing
+    field_path: actions.ariel_ult.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F cast / 75F field duration (assumed)"
+    summary:
+      ja: "アリエル必殺『暗域微光』の【微光の域】展開フレーム（3F）および継続75Fは暫定値です。"
+      en: "Ariel Ult 'Abyssal Glimmer' deploy frame (3F) and 75F field duration are provisional."
+    how_to_verify:
+      ja: "15fps 録画で必殺発動から初回治癒および最終治癒・力場消失までのフレーム数を計測してください。"
+      en: "Measure the 15fps frames from Ult cast to first heal, final heal, and field expiry."
+    scope:
+      skill_ids: [ariel_ult]
+      affects_timing: true
+  - id: ariel_normal_timing
+    field_path: actions.ariel_normal.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "アリエル通常攻撃の着弾フレーム（3F）は未実測の仮置きです。"
+      en: "Ariel Normal attack hit frame (3F) is an unmeasured placeholder."
+    how_to_verify:
+      ja: "15fps 録画で通常攻撃モーション開始から着弾までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from basic attack start to impact."
+    scope:
+      skill_ids: [ariel_normal]
+      affects_timing: true

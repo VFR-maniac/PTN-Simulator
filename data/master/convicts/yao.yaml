@@ -314,3 +314,60 @@ actions:
             damage_tags: [skill, burn]
           - { type: core, pri: 30, value: 1 }
           - { type: mark, pri: 40, tag: burn_mark, duration_f: 30, max_stacks: 3 }
+pending_verifications:
+  - id: yao_ult_sun_timing
+    field_path: actions.yao_ult_sun.events[0..4].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F / 7F / 11F / 15F / 19F (assumed)"
+    summary:
+      ja: "曜必殺②『堕日』脱手5段ヒットの各段15fps着弾フレーム（3/7/11/15/19F）は未実測の仮置きです。"
+      en: "Yao Ult 2 'Sinking Sun' 5-hit 15fps intervals (3/7/11/15/19F) are unmeasured placeholders."
+    how_to_verify:
+      ja: "15fps 録画で『堕日』発動フレームから1〜5段目のダメージ表示フレームをすべて記録してください。"
+      en: "Record the 15fps frame deltas from 'Sinking Sun' cast to each of the 5 damage ticks."
+    scope:
+      skill_ids: [yao_ult_sun]
+      affects_timing: true
+  - id: yao_ult_calamity_timing
+    field_path: actions.yao_ult_calamity.events[0..1].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "0F (assumed)"
+    summary:
+      ja: "曜必殺①『災祭』の飲み込み固定ATK獲得適用フレーム（0F）は未実測の仮置きです（持続225Fは確定）。"
+      en: "Yao Ult 1 'Calamity' devour flat-ATK buff frame (0F) is an unmeasured placeholder (225F duration verified)."
+    how_to_verify:
+      ja: "15fps 録画で『災祭』発動から飲み込み完了・ATK上昇アイコン点灯までのフレーム差を確認してください。"
+      en: "Measure the 15fps frame delta from 'Calamity' cast to devour completion and ATK buff activation."
+    scope:
+      skill_ids: [yao_ult_calamity]
+      affects_timing: true
+  - id: yao_ecb_timing
+    field_path: actions.yao_ecb.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "4F (assumed)"
+    summary:
+      ja: "曜専属必殺『熾灼の約束』の3×3着弾・1コア破壊フレーム（4F）は未実測の仮置きです。"
+      en: "Yao ECB 'Scorching Promise' 3x3 hit and core break frame (4F) are unmeasured placeholders."
+    how_to_verify:
+      ja: "15fps 録画で専属発動から3×3ダメージ表示・1コア破壊までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from ECB cast to 3x3 damage and core break."
+    scope:
+      skill_ids: [yao_ecb]
+      affects_timing: true
+  - id: yao_normal_timing
+    field_path: actions.yao_normal,yao_p1_enhanced.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "曜の通常攻撃およびP1強化通常の着弾フレーム（3F）は未実測の仮置きです。"
+      en: "Yao Normal attack and P1 enhanced hit frames (3F) are unmeasured placeholders."
+    how_to_verify:
+      ja: "15fps 録画で通常／強化通常のモーション開始から着弾までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from normal/enhanced attack start to impact."
+    scope:
+      skill_ids: [yao_normal, yao_p1_enhanced]
+      affects_timing: true

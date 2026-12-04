@@ -158,3 +158,32 @@ actions:
             level_multipliers: [0.90, 0.97, 1.03, 1.10, 1.17, 1.25, 1.34, 1.43, 1.52, 1.63]
             defense_kind: physical
             damage_tags: [normal, physical]
+pending_verifications:
+  - id: hella_ult_timing
+    field_path: actions.hella_ult.events[0..1].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "2F (assumed)"
+    summary:
+      ja: "ヘラ必殺『熱血の町』のATK強化バフ適用フレーム（2F）は未実測の仮置きです（持続150F/1枷180Fは確定）。"
+      en: "Hella Ult 'Frenzied Street' ATK buff start frame (2F) is an unmeasured placeholder (150F/S1 180F duration verified)."
+    how_to_verify:
+      ja: "15fps 録画で必殺発動からATK上昇アイコン点灯までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from Ult cast to ATK buff activation."
+    scope:
+      skill_ids: [hella_ult]
+      affects_timing: true
+  - id: hella_normal_timing
+    field_path: actions.hella_normal,hella_ult_bang.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "ヘラ通常攻撃および強化通常【バンバン！】の着弾フレーム（3F）は未実測の仮置きです。"
+      en: "Hella Normal and enhanced 'Bang Bang!' hit frames (3F) are unmeasured placeholders."
+    how_to_verify:
+      ja: "15fps 録画で通常／強化通常のモーション開始からダメージ表示までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from normal/enhanced attack start to damage display."
+    scope:
+      skill_ids: [hella_normal, hella_ult_bang]
+      affects_timing: true

@@ -120,3 +120,32 @@ actions:
               value: 0.36
               values_by_level: [0.20, 0.213, 0.228, 0.243, 0.26, 0.277, 0.296, 0.316, 0.337, 0.36]
               duration_f: 180
+pending_verifications:
+  - id: kk_ult_timing
+    field_path: actions.kk_ult.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "2F (assumed)"
+    summary:
+      ja: "K.K.必殺『防御姿勢』のDEFバフ適用フレーム（2F）は未実測の仮置きです（持続180Fは確定）。"
+      en: "K.K. Ult 'Defensive Stance' DEF buff start frame (2F) is an unmeasured placeholder (180F duration verified)."
+    how_to_verify:
+      ja: "15fps 録画で必殺発動からDEF上昇アイコン点灯までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from Ult cast to DEF buff activation."
+    scope:
+      skill_ids: [kk_ult]
+      affects_timing: true
+  - id: kk_normal_timing
+    field_path: actions.kk_normal.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "K.K.通常攻撃の着弾フレーム（3F）は未実測の仮置きです。"
+      en: "K.K. Normal attack hit frame (3F) is an unmeasured placeholder."
+    how_to_verify:
+      ja: "15fps 録画で通常攻撃開始から着弾までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from basic attack start to impact."
+    scope:
+      skill_ids: [kk_normal]
+      affects_timing: true

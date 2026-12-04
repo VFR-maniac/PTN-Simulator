@@ -132,3 +132,32 @@ actions:
             defense_kind: physical
             damage_tags: [skill, ult, physical]
             crit_mode: allowed
+pending_verifications:
+  - id: emp_ult_timing
+    field_path: actions.emp_ult.events[0..1].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "4F main / 5F S1 follow-up (assumed)"
+    summary:
+      ja: "EMP必殺『インフィニティアロー』の本体着弾（4F）および1枷追撃（5F）フレームは未実測の仮置きです。"
+      en: "EMP Ult 'Ultimate Bow' main hit (4F) and S1 follow-up (5F) frames are unmeasured placeholders."
+    how_to_verify:
+      ja: "15fps 録画で必殺発動フレームから本体着弾・1コア破壊・1枷追撃までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame deltas from Ult cast to main hit, 1-core break, and S1 follow-up."
+    scope:
+      skill_ids: [emp_ult]
+      affects_timing: true
+  - id: emp_normal_timing
+    field_path: actions.emp_normal.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "EMP通常『雷の矢』の着弾フレーム（3F）は未実測の仮置きです。"
+      en: "EMP Normal 'Thunder Arrow' hit frame (3F) is an unmeasured placeholder."
+    how_to_verify:
+      ja: "15fps 録画で通常攻撃モーション開始から着弾までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from basic attack start to impact."
+    scope:
+      skill_ids: [emp_normal]
+      affects_timing: true

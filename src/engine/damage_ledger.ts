@@ -5,7 +5,12 @@
 // DamageBreakdown を決定論的に評価・台帳化する。
 
 import { DEFAULT_LOCALE, type Locale } from '../i18n/index.ts';
-import type { DamageBreakdown, GameDataset, RulesFile } from '../schema/index.ts';
+import type {
+  DamageBreakdown,
+  DamageVerificationSummary,
+  GameDataset,
+  RulesFile,
+} from '../schema/index.ts';
 import { evaluateDamageBreakdown, type DamageEvalOptions } from './breakdown.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareEventOrder, compareTimePoint, roundTo, type TimePoint } from './time.ts';
@@ -29,7 +34,11 @@ export interface DamageHitRecord {
   isCoreBrokenAtHit: boolean;
   damageTags: string[];
   breakdown: DamageBreakdown;
+  /** このヒットに直接影響した仮置き・推定項目のサマリ（breakdown.verification のミラー） */
+  verification?: DamageVerificationSummary;
 }
+
+export type DamageLedgerEntry = DamageHitRecord;
 
 export interface DamageLedger {
   chartId: string;
@@ -148,6 +157,7 @@ export function buildDamageLedger(
         isCoreBrokenAtHit: enemySnap.coreState === 'broken',
         damageTags: [...expandedTags],
         breakdown,
+        ...(breakdown.verification !== undefined ? { verification: breakdown.verification } : {}),
       });
 
       if (!damageFrameMap.has(timeKey)) {

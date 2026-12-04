@@ -47,6 +47,7 @@ import {
 } from './stats.ts';
 import { roundTo } from './time.ts';
 import { checkRequires, expandDamageTags, type StateProvenance } from './timeline.ts';
+import { traceDamageVerification, type EvaluatedModifierRef } from './verification.ts';
 
 // 編成エントリから指定スキル枠 (normal / ult / passive1 / passive2) の Lv (1..10) を安全取得する
 export function getSkillLevelFromRoster(
@@ -280,6 +281,8 @@ export interface DamageBreakdownOptions extends DamageEvalOptions {
   locale?: Locale;
   /** ファインダー等の高速一括評価向け：未使用の依存トレース（dependencies）構築を省略する（既定 false） */
   skipDependencies?: boolean;
+  /** ファインダー等の高速一括評価向け：仮置き検証トレース（verification）構築を省略する（未指定時は skipDependencies と連動） */
+  skipVerification?: boolean;
 }
 
 type CandidateOriginKind =
@@ -305,6 +308,7 @@ interface CandidateModifier {
   remainingF?: number | null;
   transferTargetUnitId?: string;
   snapshotWhiteStatSwapped?: WhiteStatSwapKind | null;
+  crimebrandId?: string;
   assumedRequirements?: AssumedActionRequirement[];
   requiresBearer3x3?: boolean;
 }
@@ -878,6 +882,7 @@ interface EvaluatedCandidate {
   bucketId: string;
   maxGroup?: string;
   combineOverride?: ModifierSpec['combine_override'];
+  candidate?: CandidateModifier;
   trace: BucketEntryTrace;
 }
 
@@ -1059,6 +1064,7 @@ function collectCandidateModifiers(
               modifier: mod,
               stacks: 1,
               originKind: 'crimebrand_always',
+              crimebrandId: cb.id,
             });
             appliedAnyFromCb = true;
           }
@@ -1083,6 +1089,7 @@ function collectCandidateModifiers(
           remainingF: buff.remainingF,
           transferTargetUnitId: buff.transferTargetUnitId,
           snapshotWhiteStatSwapped: buff.snapshotWhiteStatSwapped,
+          crimebrandId: buff.crimebrandId,
         });
       }
     }
@@ -1100,6 +1107,7 @@ function collectCandidateModifiers(
         provenance: debuff.latestProvenance ?? debuff.firstProvenance,
         stateKey: `debuff:${targetEnemyId}:${debuff.uniqueGroupKey ?? debuff.sourceUnitId}:${debuff.modifier.id}`,
         remainingF: debuff.remainingF,
+        crimebrandId: debuff.crimebrandId,
       });
     }
   }
@@ -1235,6 +1243,7 @@ function collectCandidateModifiers(
         modifier: trig.modifier,
         stacks: trig.stacks,
         originKind: isEnemyTarget ? 'debuff' : 'buff',
+        crimebrandId: trig.crimebrandId,
         assumedRequirements: [trig.requirement],
         requiresBearer3x3: trig.requiresBearer3x3,
       });
@@ -1760,6 +1769,7 @@ export function evaluateDamageBreakdown(
         bucketId: cand.modifier.bucket,
         maxGroup: cand.modifier.max_group,
         combineOverride: cand.modifier.combine_override,
+        candidate: cand,
         trace: {
           sourceUnitId: cand.sourceUnitId,
           sourceType: cand.sourceType,
@@ -1792,6 +1802,7 @@ export function evaluateDamageBreakdown(
           bucketId: cand.modifier.bucket,
           maxGroup: cand.modifier.max_group,
           combineOverride: cand.modifier.combine_override,
+          candidate: cand,
           trace: {
             sourceUnitId: cand.sourceUnitId,
             sourceType: cand.sourceType,
@@ -1816,6 +1827,7 @@ export function evaluateDamageBreakdown(
           bucketId: cand.modifier.bucket,
           maxGroup: cand.modifier.max_group,
           combineOverride: cand.modifier.combine_override,
+          candidate: cand,
           trace: {
             sourceUnitId: cand.sourceUnitId,
             sourceType: cand.sourceType,
@@ -1884,6 +1896,7 @@ export function evaluateDamageBreakdown(
             bucketId: cand.modifier.bucket,
             maxGroup: cand.modifier.max_group,
             combineOverride: cand.modifier.combine_override,
+            candidate: cand,
             trace: {
               sourceUnitId: cand.sourceUnitId,
               sourceType: cand.sourceType,
@@ -1907,6 +1920,7 @@ export function evaluateDamageBreakdown(
         bucketId: cand.modifier.bucket,
         maxGroup: cand.modifier.max_group,
         combineOverride: cand.modifier.combine_override,
+        candidate: cand,
         trace: {
           sourceUnitId: cand.sourceUnitId,
           sourceType: cand.sourceType,
@@ -1938,6 +1952,7 @@ export function evaluateDamageBreakdown(
       bucketId: cand.modifier.bucket,
       maxGroup: cand.modifier.max_group,
       combineOverride: cand.modifier.combine_override,
+      candidate: cand,
       trace: {
         sourceUnitId: cand.sourceUnitId,
         sourceType: cand.sourceType,
@@ -2347,6 +2362,42 @@ export function evaluateDamageBreakdown(
     };
   }
 
+  const skipVerification = Boolean(options.skipVerification ?? options.skipDependencies);
+  let verification: DamageBreakdown['verification'];
+  if (!skipVerification) {
+    const evaluatedModifiers: EvaluatedModifierRef[] = [];
+    for (const items of evaluatedByBucket.values()) {
+      for (const item of items) {
+        const cand = item.candidate;
+        evaluatedModifiers.push({
+          sourceUnitId: item.trace.sourceUnitId,
+          sourceType: item.trace.sourceType,
+          modifierId: item.trace.modifierId ?? cand?.modifier.id ?? '',
+          status: item.trace.status,
+          crimebrandId: cand?.crimebrandId,
+          provenanceActionId: cand?.provenance?.actionId,
+          provenanceActorId: cand?.provenance?.sourceUnitId,
+          transferTargetUnitId: cand?.transferTargetUnitId,
+          formula: cand?.modifier.formula,
+          condition: cand?.modifier.condition,
+        });
+      }
+    }
+    verification = traceDamageVerification({
+      dataset,
+      state,
+      casterId,
+      actionId,
+      seq,
+      targetEnemyId,
+      defenseKind,
+      statContext,
+      evaluatedModifiers,
+      casterRosterEntry: rosterEntry,
+      roster,
+    });
+  }
+
   return {
     absF: state.absF,
     subF: state.subF,
@@ -2360,5 +2411,6 @@ export function evaluateDamageBreakdown(
     estimatedDamage,
     statContext,
     buckets,
+    ...(verification !== undefined ? { verification } : {}),
   };
 }

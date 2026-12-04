@@ -172,3 +172,32 @@ actions:
         confidence: assumed
         effects:
           - { type: mark, pri: 40, tag: track_mark, duration_f: 225, max_stacks: 1 }
+pending_verifications:
+  - id: che_ult_timing
+    field_path: actions.che_ult.events[0..2].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "4F (assumed, 3x3 approx. area)"
+    summary:
+      ja: "澈必殺『狩猟開始』の着弾・2コア破壊・【追跡】付与フレーム（4F）および3×3範囲近似は暫定仮置きです。"
+      en: "Che Ult 'Happy Hunting' impact, 2-core break, [Track] frame (4F), and 3x3 area approx. are provisional."
+    how_to_verify:
+      ja: "15fps 録画で必殺発動フレームからダメージ表示・2コア破壊・追跡マーク点灯までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from Ult cast to damage, 2-core break, and [Track] mark."
+    scope:
+      skill_ids: [che_ult]
+      affects_timing: true
+  - id: che_normal_timing
+    field_path: actions.che_normal,che_normal_s3.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "澈通常攻撃（および3枷同時斬り）の着弾・P1被ダメUP付与フレーム（3F）は未実測の仮置きです。"
+      en: "Che Normal attack (and S3 dual-strike) hit & P1 vulnerability apply frame (3F) are unmeasured placeholders."
+    how_to_verify:
+      ja: "15fps 録画で通常攻撃開始からダメージ表示およびP1デバフ点灯までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from basic attack start to hit and P1 debuff icon."
+    scope:
+      skill_ids: [che_normal, che_normal_s3]
+      affects_timing: true

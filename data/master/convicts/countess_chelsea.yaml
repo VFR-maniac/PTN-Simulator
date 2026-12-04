@@ -104,3 +104,32 @@ actions:
               stats: snapshot
               modifiers: snapshot
               exclude_tags: []
+pending_verifications:
+  - id: chelsea_ult_timing
+    field_path: actions.chelsea_ult.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "チェルシー伯爵必殺『キスミーキャット』の【シディー】召喚完了フレーム（3F）は未実測の仮置きです。"
+      en: "Countess Chelsea Ult 'Dear Kitty' [Sitri] summon completion frame (3F) is an unmeasured placeholder."
+    how_to_verify:
+      ja: "15fps 録画で必殺発動フレームからシディー出現・ブロック開始までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from Ult cast to Sitri spawn and active block."
+    scope:
+      skill_ids: [chelsea_ult]
+      affects_timing: true
+  - id: chelsea_normal_timing
+    field_path: actions.chelsea_normal.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "チェルシー伯爵通常攻撃の着弾フレーム（3F）は未実測の仮置きです。"
+      en: "Countess Chelsea Normal attack hit frame (3F) is an unmeasured placeholder."
+    how_to_verify:
+      ja: "15fps 録画で通常攻撃開始から着弾までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from basic attack start to impact."
+    scope:
+      skill_ids: [chelsea_normal]
+      affects_timing: true

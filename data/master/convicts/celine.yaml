@@ -174,3 +174,46 @@ actions:
             defense_kind: magic
             damage_tags: [skill, magic]
           - { type: core, pri: 30, value: 1 }
+pending_verifications:
+  - id: celine_ult_timing
+    field_path: actions.celine_ult.events[0..1].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "シーリン必殺『伝承書』の【書籍】転移バフ適用フレーム（3F）は未実測の仮置きです。"
+      en: "Celine Ult 'Chronicle Transfer' Tome buff application frame (3F) is an unmeasured placeholder."
+    how_to_verify:
+      ja: "15fps 録画で必殺発動フレームから対象味方への【書籍】バフ点灯フレームまでの差を計測してください。"
+      en: "Measure the 15fps frame delta from Ult cast to Tome buff activation on the target ally."
+    scope:
+      skill_ids: [celine_ult]
+      affects_timing: true
+  - id: celine_ecb_timing
+    field_path: actions.celine_ecb.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "シーリン専属『心流』の3×3魔法着弾・1コア破壊・増幅開始フレーム（3F）は未実測の仮置きです（心流180F・CT450Fは確定）。"
+      en: "Celine ECB 'Flow' 3x3 hit, core break, and amplification start frame (3F) are unmeasured placeholders (180F duration & 450F CD verified)."
+    how_to_verify:
+      ja: "15fps 録画で専属発動から3×3ダメージ表示・コア破壊・心流バフ点灯までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from ECB cast to 3x3 damage, core break, and Flow buff activation."
+    scope:
+      skill_ids: [celine_ecb]
+      affects_timing: true
+  - id: celine_normal_timing
+    field_path: actions.celine_normal.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "シーリン通常攻撃の着弾フレーム（3F）は未実測の仮置きです。"
+      en: "Celine Normal attack hit frame (3F) is an unmeasured placeholder."
+    how_to_verify:
+      ja: "15fps 録画で通常攻撃モーション開始から着弾までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from basic attack start to impact."
+    scope:
+      skill_ids: [celine_normal]
+      affects_timing: true

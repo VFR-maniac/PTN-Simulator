@@ -2591,6 +2591,7 @@ export function findOptimalCrimebrands(
             baseMultiplierOverride: spec.baseMultiplierOverride,
             locale,
             skipDependencies: true,
+          skipVerification: true,
             ...mergedEvalOptions,
           }
         );
@@ -2633,6 +2634,7 @@ export function findOptimalCrimebrands(
           baseMultiplierOverride: item.mult,
           locale,
           skipDependencies: true,
+          skipVerification: true,
           ...mergedEvalOptions,
         }
       );

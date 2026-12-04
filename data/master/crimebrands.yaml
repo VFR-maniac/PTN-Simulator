@@ -802,6 +802,21 @@ crimebrands:
         energy_gain: 3
     role_tags:
       - energy
+    pending_verifications:
+      - id: tuning_zero_delay_f
+        field_path: triggers[0].delay_f
+        status: estimated
+        category: frame_timing
+        current_value: "1F (estimated delay after Potestas cast)"
+        summary:
+          ja: "『調律・ゼロ』の権能連動エネ+3回復タイミング（+1F）は推定値です（0F即時か+1F遅延か要実機確認）。"
+          en: "'Tuning: Zero' +3 energy refund timing (+1F after Potestas cast) is estimated (needs 15fps check vs 0F)."
+        how_to_verify:
+          ja: "局長権能発動フレームと装着者のエネルギーゲージ増加フレームを15fps録画でコマ送り確認してください。"
+          en: "Step frame-by-frame in a 15fps recording comparing Chief Potestas cast frame to the bearer's energy bar increase."
+        scope:
+          affects_timing: true
+          affects_resource: true
   - id: final_prologue
     name:
       ja: 終幕の序章
@@ -2118,6 +2133,21 @@ crimebrands:
     role_tags:
       - debuff
       - support
+    pending_verifications:
+      - id: oasis_mdf_reduction_order
+        field_path: modifiers[0].bucket
+        status: estimated
+        category: multiplier_or_formula
+        current_value: "mdf_pen_flat (subtracted after % MDF down/pen)"
+        summary:
+          ja: "『オアシス』の固定MDF低下（装備者MDF×12%）を %減防・%貫通の後に差し引く順序（mdf_pen_flat）として推定モデル化しています。"
+          en: "'Oasis' flat MDF reduction (12% of bearer MDF) is modeled in mdf_pen_flat (applied after % MDF down/pen)."
+        how_to_verify:
+          ja: "『オアシス』とヘカテーP2（魔法貫通%）または凍結マーク（MDF%）を同時適用した実測ダメージを比較し、固定値減算の適用順序を検証してください。"
+          en: "Compare measured damage with Oasis combined with % Magic Pen (e.g. Hecate P2) or % MDF Down to verify flat-reduction order."
+        scope:
+          modifier_ids: [cb_oasis_mdf_down]
+          affects_damage: true
   - id: backlight
     name:
       ja: 逆光
@@ -2515,6 +2545,21 @@ crimebrands:
     notes:
       ja: タイムライン上は権能発動時に合計8点（毎秒1点×8秒相当）として記録。
       en: Recorded as total +8 energy (1/s x 8s) on Potestas cast.
+    pending_verifications:
+      - id: otherworld_flower_periodic_approx
+        field_path: triggers[0].energy_gain
+        status: estimated
+        category: resource_or_trigger
+        current_value: "+8 instant on Potestas (approximates +1/s x 8s)"
+        summary:
+          ja: "『彼界幻花』の毎秒エネ+1×8秒を、タイムライン上は権能発動時の合計+8一括加算として近似しています。"
+          en: "'Otherworld Phantom Flower' +1 energy/s for 8s is approximated as an instant +8 gain on Potestas cast."
+        how_to_verify:
+          ja: "権能発動から初回+1回復までの開始フレームと1秒（15F）間隔の正確さを15fps録画で確認してください。"
+          en: "Verify the initial tick delay and 15F interval for the 8 energy ticks in a 15fps recording."
+        scope:
+          affects_timing: true
+          affects_resource: true
   - id: murky_cavern
     name:
       ja: 暗濁の洞窟

@@ -232,3 +232,32 @@ actions:
             mult: 8.0
             defense_kind: physical
             damage_tags: [skill, wind_erosion]
+pending_verifications:
+  - id: jichuan_ult_timing
+    field_path: actions.jichuan_ult_heaven.events[0..1].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "霽川の必殺法陣切替＆活性化バフ適用フレーム（3F）は未実測の仮置きです（活性化持続150Fは確定）。"
+      en: "Jichuan Ult array switch & activation buff frame (3F) is an unmeasured placeholder (150F duration verified)."
+    how_to_verify:
+      ja: "15fps 録画で必殺発動フレームから味方ATKバフ／天印バフ反映フレームまでの差を計測してください。"
+      en: "Measure the 15fps frame delta from Ult cast to team ATK / Heaven Seal buff activation."
+    scope:
+      skill_ids: [jichuan_ult_heaven, jichuan_ult_human, jichuan_ult_earth]
+      affects_timing: true
+  - id: jichuan_normal_and_s5_timing
+    field_path: actions.jichuan_normal,jichuan_s5_burst.events[*].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "霽川の通常攻撃および5枷追加ダメージの着弾フレーム（3F）は未実測の仮置きです。"
+      en: "Jichuan Normal attack and S5 extra burst hit frames (3F) are unmeasured placeholders."
+    how_to_verify:
+      ja: "15fps 録画で通常攻撃および5枷発動時のダメージ数値表示フレームを確認してください。"
+      en: "Measure the 15fps damage display frames for basic attacks and S5 extra burst."
+    scope:
+      skill_ids: [jichuan_normal, jichuan_s5_burst]
+      affects_timing: true

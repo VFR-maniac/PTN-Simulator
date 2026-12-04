@@ -84,6 +84,59 @@ export const CritModeSchema = z.enum(['allowed', 'requires_enable', 'forbidden']
 export const CombineRuleSchema = z.enum(['sum', 'mul', 'max', 'replace']);
 export const SkillSlotSchema = z.enum(['normal', 'ult', 'passive1', 'passive2']);
 export const ConfidenceSchema = z.enum(['measured', 'cn_verified', 'assumed']).default('assumed');
+
+// 統一信頼度レベル（verified: 実機15fps録画実測済み・公式確定値 / estimated: 合理的推定値 / assumed: 未実測の仮置き・情報募集中）
+export const VerificationStatusSchema = z.enum(['verified', 'estimated', 'assumed']);
+export const PendingVerificationStatusSchema = z.enum(['estimated', 'assumed']);
+
+export const VerificationCategorySchema = z.enum([
+  'frame_timing',
+  'multiplier_or_formula',
+  'base_stat_curve',
+  'enemy_spec',
+  'resource_or_trigger',
+  'other',
+]);
+
+export const PendingVerificationScopeSchema = z
+  .object({
+    skill_ids: z.array(z.string().min(1)).optional(),
+    modifier_ids: z.array(z.string().min(1)).optional(),
+    enemy_ids: z.array(z.string().min(1)).optional(),
+    affects_damage: z.boolean().optional(),
+    affects_timing: z.boolean().optional(),
+    affects_resource: z.boolean().optional(),
+  })
+  .optional();
+
+// 未検証・仮置き・情報募集中エントリ（既存 confidence / frame_accuracy と共存・自動統合）
+export const PendingVerificationSchema = z.object({
+  id: z.string().min(1),
+  field_path: z.string().min(1),
+  status: PendingVerificationStatusSchema,
+  category: VerificationCategorySchema,
+  current_value: z.string().min(1),
+  summary: LocalizedTextSchema,
+  how_to_verify: LocalizedTextSchema,
+  scope: PendingVerificationScopeSchema,
+});
+
+export const PendingVerificationListSchema = z
+  .array(PendingVerificationSchema)
+  .superRefine((entries, ctx) => {
+    const seenIds = new Set<string>();
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      if (seenIds.has(entry.id)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [i, 'id'],
+          message: `Duplicate pending_verifications id '${entry.id}'`,
+        });
+      }
+      seenIds.add(entry.id);
+    }
+  });
 export const CostResourceSchema = z.enum([
   'energy',
   'm_value',
@@ -375,6 +428,11 @@ export type CritMode = z.infer<typeof CritModeSchema>;
 export type CombineRule = z.infer<typeof CombineRuleSchema>;
 export type SkillSlot = z.infer<typeof SkillSlotSchema>;
 export type Confidence = z.infer<typeof ConfidenceSchema>;
+export type VerificationStatus = z.infer<typeof VerificationStatusSchema>;
+export type PendingVerificationStatus = z.infer<typeof PendingVerificationStatusSchema>;
+export type VerificationCategory = z.infer<typeof VerificationCategorySchema>;
+export type PendingVerificationScope = z.infer<typeof PendingVerificationScopeSchema>;
+export type PendingVerification = z.infer<typeof PendingVerificationSchema>;
 export type CostResource = z.infer<typeof CostResourceSchema>;
 export type ModifierSourceType = z.infer<typeof ModifierSourceTypeSchema>;
 export type Timing = z.infer<typeof TimingSchema>;

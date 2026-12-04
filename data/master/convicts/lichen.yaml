@@ -246,3 +246,32 @@ actions:
             level_multipliers: [3.00, 3.33, 3.67, 4.00, 4.33, 4.67, 5.00, 5.33, 5.67, 6.00]
             defense_kind: magic
             damage_tags: [skill, magic]
+pending_verifications:
+  - id: lichen_ult_timing
+    field_path: actions.lichen_ult.events[0..1].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "離塵必殺『炎の要訣』の着弾・1コア破壊・破禁突入フレーム（3F）は未実測の仮置きです（破禁180Fは確定）。"
+      en: "Lichen Ult 'Essence of Flame' impact, core break, and Unsealed entry frame (3F) are unmeasured placeholders (180F duration verified)."
+    how_to_verify:
+      ja: "15fps 録画で必殺発動フレームから3×3着弾・コア破壊・破禁白値入替開始までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from Ult cast to 3x3 impact, core break, and Unsealed white-stat swap."
+    scope:
+      skill_ids: [lichen_ult]
+      affects_timing: true
+  - id: lichen_passive_timing
+    field_path: actions.lichen_normal_burn,lichen_p1_flame_rune,lichen_p2_bell.events[*].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "0F (burn/rune) / 2F (bell) (assumed)"
+    summary:
+      ja: "離塵の離火燃焼（0F）・炎の符文付与（0F）・帝鐘反撃（2F）の個別着弾フレームは未実測の仮置きです。"
+      en: "Lichen Departing Flame (0F), Flame Rune (0F), and Bell counter (2F) hit frames are unmeasured placeholders."
+    how_to_verify:
+      ja: "15fps 録画で離火15F周期の初回着弾、燃焼連動の炎の符文付与、および帝鐘発動時の着弾フレームを確認してください。"
+      en: "Verify initial 15F burn tick, Flame Rune application delay, and Bell counter hit frame in a 15fps recording."
+    scope:
+      skill_ids: [lichen_normal_burn, lichen_p1_flame_rune, lichen_p2_bell]
+      affects_timing: true

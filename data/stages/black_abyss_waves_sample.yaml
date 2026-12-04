@@ -137,3 +137,48 @@ enemies:
             en: Exposes 4 cores at Wave 3 +45F
     path:
       - { f: 0, pos: { x: 6, y: 1 } }
+pending_verifications:
+  - id: waves_mobs_def_mdf
+    field_path: enemies.*.stats
+    status: assumed
+    category: enemy_spec
+    current_value: "DEF 300 / MDF 300 (w1_scout_a, w1_scout_b, w2_guard)"
+    summary:
+      ja: "Wave 1〜2 の雑魚敵 DEF/MDF 300 はサンプル検証用の参考仮置き値です。"
+      en: "Wave 1-2 mob DEF/MDF 300 are reference placeholder values for the sample stage."
+    how_to_verify:
+      ja: "実戦ステージ対応時に各敵の単発ダメージ実測値から実 DEF/MDF を逆算して置き換えてください。"
+      en: "When mapping to a live stage, back-calculate true DEF/MDF from single-hit damage recordings."
+    scope:
+      enemy_ids: [w1_scout_a, w1_scout_b, w2_guard]
+      affects_damage: true
+  - id: waves_w2_elite_spec
+    field_path: enemies.w2_elite
+    status: assumed
+    category: enemy_spec
+    current_value: "DEF 450 / MDF 450, core expose +30F"
+    summary:
+      ja: "Wave 2 エリート敵の DEF/MDF 450 およびコア露出（Wave開始+30F）はサンプル仮置き値です。"
+      en: "Wave 2 elite DEF/MDF 450 and core expose (+30F after wave start) are sample placeholders."
+    how_to_verify:
+      ja: "実戦ステージの15fps録画から Wave 開始後のコア露出フレームと実 DEF/MDF を計測してください。"
+      en: "Measure wave-relative core expose frame and true DEF/MDF from a 15fps recording of the live stage."
+    scope:
+      enemy_ids: [w2_elite]
+      affects_damage: true
+      affects_timing: true
+  - id: waves_w3_boss_spec
+    field_path: enemies.w3_boss
+    status: assumed
+    category: enemy_spec
+    current_value: "DEF 600 / MDF 600, core expose +45F"
+    summary:
+      ja: "Wave 3 ボスの DEF/MDF 600 およびコア露出（Wave開始+45F）はサンプル仮置き値です。"
+      en: "Wave 3 boss DEF/MDF 600 and core expose (+45F after wave start) are sample placeholders."
+    how_to_verify:
+      ja: "実戦ステージの15fps録画から Wave 開始後のコア露出フレームと実 DEF/MDF を計測してください。"
+      en: "Measure wave-relative core expose frame and true DEF/MDF from a 15fps recording of the live stage."
+    scope:
+      enemy_ids: [w3_boss]
+      affects_damage: true
+      affects_timing: true

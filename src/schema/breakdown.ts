@@ -1,6 +1,14 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import type { CombineRule, DefenseKind, ModifierSourceType } from './common.ts';
+import type {
+  CombineRule,
+  DefenseKind,
+  LocalizedText,
+  ModifierSourceType,
+  PendingVerificationScope,
+  PendingVerificationStatus,
+  VerificationCategory,
+} from './common.ts';
 
 export type BucketEntryStatus = 'active' | 'discarded_by_max' | 'inactive_condition';
 
@@ -134,6 +142,47 @@ export interface DamageStatContext {
   statModifiersBreakdown?: AppliedStatModifierEntry[];
 }
 
+export type VerificationSourceType =
+  | 'convict'
+  | 'crimebrand'
+  | 'potestas'
+  | 'stage'
+  | 'rules'
+  | 'engine';
+
+export type VerificationItemOrigin =
+  | 'explicit'
+  | 'event_confidence'
+  | 'frame_accuracy'
+  | 'engine_builtin';
+
+export interface VerificationItem {
+  /** 全データ横断で一意なキー（重複排除・active/global 照合用） */
+  itemKey: string;
+  sourceType: VerificationSourceType;
+  sourceId: string;
+  sourceLabel: LocalizedText;
+  /** リポジトリ相対パス（例: 'data/master/convicts/requiem.yaml' / 'src/engine/stats.ts'） */
+  filePath: string;
+  fieldPath: string;
+  status: PendingVerificationStatus;
+  category: VerificationCategory;
+  currentValue: string;
+  summary: LocalizedText;
+  howToVerify: LocalizedText;
+  /** 何が実測・確定されれば仮置きが解除されるかの明示 */
+  resolutionHint: LocalizedText;
+  scope?: PendingVerificationScope;
+  origin: VerificationItemOrigin;
+}
+
+export interface DamageVerificationSummary {
+  assumedCount: number;
+  estimatedCount: number;
+  totalPendingCount: number;
+  items: VerificationItem[];
+}
+
 export interface DamageBreakdown {
   absF: number;
   subF: number;
@@ -149,4 +198,6 @@ export interface DamageBreakdown {
   /** 基礎ステータス（白値）・充溢（緑値）・攻防減算・5% 保底の内訳 */
   statContext?: DamageStatContext | null;
   buckets: BucketTrace[];
+  /** このダメージ計算イベントに直接影響した仮置き・推定項目の依存トレース（高速探索時は省略可） */
+  verification?: DamageVerificationSummary;
 }

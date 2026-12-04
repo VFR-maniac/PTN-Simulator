@@ -314,3 +314,60 @@ actions:
     notes:
       ja: "専属刻印『永世の約束』による戦闘中1回限定の専属必殺『絶響のカデンツァ』。15秒(225F)間 ATK+20%/25%/30%・必殺倍率×1.20/1.25/1.30。5枷『絶響の時』では発動時に必殺2→3→1→4を連続50%発動（蘇生時も使用回数非リセット）。"
       en: "Once-per-battle ECB 'Final Resonance Cadenza' from 'Eternal Promise'. Grants ATK +20%/25%/30% and Ult multiplier x1.20/1.25/1.30 for 15s (225F). At S5 'Hour of Final Resonance', chains Ult 2->3->1->4 at 50% scale (uses do not reset on revive)."
+pending_verifications:
+  - id: req_normal_timing
+    field_path: actions.req_normal.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "レクイエム通常『終わりなき演奏』の着弾フレーム（3F）は未実測の仮置きです。"
+      en: "Requiem Normal 'Endless Performance' hit frame (3F) is an unmeasured placeholder."
+    how_to_verify:
+      ja: "15fps 録画でモーション開始からダメージ数値表示までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from animation start to damage number display."
+    scope:
+      skill_ids: [req_normal]
+      affects_timing: true
+  - id: req_ult2_timing
+    field_path: actions.req_ult2.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "4F (assumed)"
+    summary:
+      ja: "レクイエム必殺2『挽歌-残り火の慈悲』の本体着弾フレーム（4F）は未実測の仮置きです。"
+      en: "Requiem Ult 2 'Elegy - Mercy of Embers' main hit frame (4F) is an unmeasured placeholder."
+    how_to_verify:
+      ja: "15fps 録画で必殺2発動フレームから菱形ダメージ着弾・力場展開までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from Ult 2 cast to diamond hit and Frozen Embers field spawn."
+    scope:
+      skill_ids: [req_ult2]
+      affects_timing: true
+  - id: req_ult3_timing
+    field_path: actions.req_ult3.events[0..1].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "4F (assumed)"
+    summary:
+      ja: "レクイエム必殺3『挽歌-落日の涙』の十字着弾・【涙火】付与フレーム（4F）は未実測の仮置きです。"
+      en: "Requiem Ult 3 'Elegy - Tears of Dusk' cross hit and [Tearfire] apply frame (4F) are unmeasured placeholders."
+    how_to_verify:
+      ja: "15fps 録画で必殺3発動フレームから十字ダメージ・1コア破壊・涙火マーク点灯までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from Ult 3 cast to cross damage, core break, and Tearfire mark."
+    scope:
+      skill_ids: [req_ult3]
+      affects_timing: true
+  - id: req_ecb_timing
+    field_path: actions.req_ecb.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "レクイエム専属『絶響のカデンツァ』のバフ適用開始フレーム（3F）は未実測の仮置きです。"
+      en: "Requiem ECB 'Final Resonance Cadenza' buff activation frame (3F) is an unmeasured placeholder."
+    how_to_verify:
+      ja: "15fps 録画で専属発動からバフアイコン点灯（および5枷連続発動各段の着弾F）を確認してください。"
+      en: "Check in a 15fps recording when the ECB buff icon activates (and S5 chained Ult hit frames)."
+    scope:
+      skill_ids: [req_ecb]
+      affects_timing: true

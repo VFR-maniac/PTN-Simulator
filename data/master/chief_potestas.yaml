@@ -150,6 +150,21 @@ potestas:
     notes:
       ja: "指定1マスの敵へ魔法固定ダメージ（平均Lv・ランク補正）と 1 コアダメージを与え、コアブレイクを誘発できる局長権能。"
       en: "Chief Potestas dealing scaled Magic DMG and 1 Core DMG to enemies on the target tile, capable of triggering Core Break."
+    pending_verifications:
+      - id: dark_sound_fixed_dmg_scale
+        field_path: action.events[0].effects[0].mult
+        status: assumed
+        category: multiplier_or_formula
+        current_value: "mult: 1.0 (placeholder for avg Lv/Rank scaled 500 Magic DMG)"
+        summary:
+          ja: "局長権能『残響』の魔法固定ダメージ（平均Lv・ランク補正）の厳密な係数は未検証のため mult: 1.0 で仮置きしています。"
+          en: "Chief Potestas 'Dark Sound' exact avg-Lv/Rank scaling formula for 500 Magic DMG is modeled as mult: 1.0."
+        how_to_verify:
+          ja: "編成平均Lv・ランクを変えた2条件で『残響』の実測ダメージを記録し、補正係数式を特定してください。"
+          en: "Record 'Dark Sound' damage under two different average team Lv/Rank setups to identify the scaling formula."
+        scope:
+          skill_ids: [dark_sound]
+          affects_damage: true
 
   - id: heal
     name: { ja: 回復, en: Heal }
@@ -237,6 +252,35 @@ potestas:
     notes:
       ja: "指定十字範囲の敵へ防御無視 1000 ダメージ×2回と 6秒(90F) スタンを与え、範囲内トラップを起動する局長権能。"
       en: "Chief Potestas dealing 1000 True DMG twice and 6s (90F) Stun in a cross while activating stage traps."
+    pending_verifications:
+      - id: ignite_hit_timing
+        field_path: action.events[0..1].timing.offset_f
+        status: assumed
+        category: frame_timing
+        current_value: "0F / 3F (assumed)"
+        summary:
+          ja: "局長権能『起爆』の1段目・2段目着弾フレーム（0F / 3F）は未実測の仮置きです。"
+          en: "Chief Potestas 'Ignite' 1st/2nd hit frames (0F / 3F) are unmeasured placeholders."
+        how_to_verify:
+          ja: "15fps 録画で『起爆』発動フレームから1段目・2段目ダメージ表示およびスタン付与までのフレーム差を計測してください。"
+          en: "Measure the 15fps frame deltas from 'Ignite' cast to Hit 1, Hit 2, and Stun application."
+        scope:
+          skill_ids: [ignite]
+          affects_timing: true
+      - id: ignite_fixed_dmg_scale
+        field_path: action.events[0..1].effects[0].mult
+        status: assumed
+        category: multiplier_or_formula
+        current_value: "mult: 1.0 x 2 (placeholder for 1000 True DMG x 2)"
+        summary:
+          ja: "局長権能『起爆』の防御無視 1000×2 ダメージは固定値ではなく仮倍率 mult: 1.0 で表現しています。"
+          en: "Chief Potestas 'Ignite' 1000x2 True DMG is modeled via placeholder mult: 1.0."
+        how_to_verify:
+          ja: "被ダメUP・コアブレイク等が『起爆』の1000防御無視ダメージに乗るか実機で確認し、固定値計算式を確定してください。"
+          en: "Verify in-game whether DMG Taken Up or Core Break scales Ignite's 1000 True DMG to finalize its fixed-damage formula."
+        scope:
+          skill_ids: [ignite]
+          affects_damage: true
 
   - id: link
     name: { ja: リンク, en: Link }

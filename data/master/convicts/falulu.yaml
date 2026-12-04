@@ -192,3 +192,32 @@ actions:
             damage_tags: [skill, freeze, ecb_buffed]
           - { type: core, pri: 30, value: 2 }
           - { type: mark, pri: 40, tag: freeze_mark, duration_f: 9999, max_stacks: 5 }
+pending_verifications:
+  - id: fal_cn_timing_gl_crosscheck
+    field_path: actions.fal_ult,fal_ecb.events[*].timing.offset_f
+    status: estimated
+    category: frame_timing
+    current_value: "Ult 3F / ECB 5F, 7F, 9F (measured_cn)"
+    summary:
+      ja: "ファルル必殺（3F）および第二必殺（5F/7F/9F）は大陸版15fps実測値ベースであり、グローバル版実機での再検算を募集しています。"
+      en: "Falulu Ult (3F) and 2nd Ult (5F/7F/9F) are based on CN 15fps measurements and awaiting Global live cross-verification."
+    how_to_verify:
+      ja: "グローバル版 15fps 録画で第二必殺発動から直接起爆（5F）および連鎖起爆（+2F刻み）のフレーム差を照合してください。"
+      en: "Cross-check in a Global 15fps recording the frame deltas from 2nd Ult cast to direct blast (5F) and chain blasts (+2F steps)."
+    scope:
+      skill_ids: [fal_ult, fal_ecb]
+      affects_timing: true
+  - id: fal_normal_timing
+    field_path: actions.fal_normal.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "ファルル通常『愛の放送』の着弾フレーム（3F）は未実測の仮置きです。"
+      en: "Falulu Normal 'Broadcast of Love' hit frame (3F) is an unmeasured placeholder."
+    how_to_verify:
+      ja: "15fps 録画で通常攻撃開始からダメージ表示までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from basic attack start to damage display."
+    scope:
+      skill_ids: [fal_normal]
+      affects_timing: true

@@ -190,3 +190,46 @@ actions:
               stats: snapshot
               modifiers: snapshot
               exclude_tags: []
+pending_verifications:
+  - id: hecate_ult_timing
+    field_path: actions.hecate_ult.events[0..1].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "4F (assumed)"
+    summary:
+      ja: "ヘカテー必殺『光なき鏡』の着弾・2コア破壊・【夢路】付与フレーム（4F）は未実測の仮置きです。"
+      en: "Hecate Ult 'Lightless Mirror' hit, 2-core break, and [Dream Path] apply frame (4F) are unmeasured placeholders."
+    how_to_verify:
+      ja: "15fps 録画で必殺発動フレームから魔法ダメージ表示・2コア破壊までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from Ult cast to magic damage display and 2-core break."
+    scope:
+      skill_ids: [hecate_ult]
+      affects_timing: true
+  - id: hecate_ecb_timing
+    field_path: actions.hecate_ecb.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "ヘカテー専属『死の舞踏』の【悪夢】召喚完了フレーム（3F）は未実測の仮置きです。"
+      en: "Hecate ECB 'Dance of Death' [Nightmare] summon frame (3F) is an unmeasured placeholder."
+    how_to_verify:
+      ja: "15fps 録画で専属発動から悪夢召喚完了までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from ECB cast to Nightmare summon completion."
+    scope:
+      skill_ids: [hecate_ecb]
+      affects_timing: true
+  - id: hecate_normal_timing
+    field_path: actions.hecate_normal.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "ヘカテー通常攻撃の着弾フレーム（3F）は未実測の仮置きです。"
+      en: "Hecate Normal attack hit frame (3F) is an unmeasured placeholder."
+    how_to_verify:
+      ja: "15fps 録画で通常攻撃開始から着弾までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from basic attack start to impact."
+    scope:
+      skill_ids: [hecate_normal]
+      affects_timing: true

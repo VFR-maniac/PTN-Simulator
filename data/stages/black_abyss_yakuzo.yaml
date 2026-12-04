@@ -52,3 +52,60 @@ enemies:
     path:
       - { f: 45, pos: { x: 7, y: 2 } }
       - { f: 105, pos: { x: 6, y: 2 } }
+pending_verifications:
+  - id: yakuzo_boss_def_mdf
+    field_path: enemies.boss_yakuzo.stats
+    status: assumed
+    category: enemy_spec
+    current_value: "DEF 600 / MDF 600 (HP: null)"
+    summary:
+      ja: "ボス『封印崩しの厄像』の DEF/MDF 600 は実戦参考値（仮置き）です（HP 未解析）。"
+      en: "Boss 'Seal-Breaker Idol' DEF/MDF 600 are reference placeholder values (HP unanalyzed)."
+    how_to_verify:
+      ja: "防御デバフ・貫通なし／ありの2条件で単発ダメージ実測値を録画し、攻防減算式から実 DEF/MDF を逆算してください。"
+      en: "Record single-hit damage with and without DEF/MDF shred or penetration, then back-calculate true DEF/MDF from the attack-minus-defense formula."
+    scope:
+      enemy_ids: [boss_yakuzo]
+      affects_damage: true
+  - id: yakuzo_boss_core_expose
+    field_path: enemies.boss_yakuzo.core_spec.expose_events[0].at_f
+    status: assumed
+    category: enemy_spec
+    current_value: "90F (00:06.00 / Rem 02:24.00, 4 cores)"
+    summary:
+      ja: "ボス『封印崩しの厄像』の初回4コア露出フレーム（90F = 残02:24.00）は暫定仮置きです。"
+      en: "Boss 'Seal-Breaker Idol' initial 4-core expose frame (90F = Rem 02:24.00) is provisional."
+    how_to_verify:
+      ja: "15fps 相当で戦闘開始からコアアイコン点灯フレームを録画確認し、残り時間（mm:ss.mm）と経過フレームを報告してください。"
+      en: "Record from battle start and note the exact remaining time (mm:ss.mm) / 15fps frame when the 4 core icons appear."
+    scope:
+      enemy_ids: [boss_yakuzo]
+      affects_timing: true
+  - id: yakuzo_mob1_def_mdf
+    field_path: enemies.mob_1.stats
+    status: assumed
+    category: enemy_spec
+    current_value: "DEF 300 / MDF 300 (HP: null)"
+    summary:
+      ja: "『雑魚A』の DEF/MDF 300 は雑魚敵向けの参考仮置き値です。"
+      en: "'Mob A' DEF/MDF 300 are reference placeholder values for standard mobs."
+    how_to_verify:
+      ja: "対象雑魚へ単発攻撃を当てた実測ダメージと基礎ATK・乗区から実 DEF/MDF を逆算してください。"
+      en: "Measure a single hit on this mob with known ATK and multipliers to back-calculate true DEF/MDF."
+    scope:
+      enemy_ids: [mob_1]
+      affects_damage: true
+  - id: yakuzo_mob1_spawn_timing
+    field_path: enemies.mob_1.spawn
+    status: assumed
+    category: enemy_spec
+    current_value: "appear_f: 45F / targetable_f: 52F"
+    summary:
+      ja: "『雑魚A』の出現フレーム（45F）および索敵解禁フレーム（52F）は暫定仮置きです。"
+      en: "'Mob A' spawn frame (45F) and targetable frame (52F) are provisional."
+    how_to_verify:
+      ja: "敵入場開始フレームと単体対象指定・着弾が可能になる最初のフレームを15fps録画で確認してください。"
+      en: "Check in a 15fps recording the exact frame the enemy enters and the first frame attacks can lock on / land."
+    scope:
+      enemy_ids: [mob_1]
+      affects_timing: true

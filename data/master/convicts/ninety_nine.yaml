@@ -154,3 +154,32 @@ actions:
               value: 0.36
               values_by_level: [0.20, 0.213, 0.228, 0.243, 0.26, 0.277, 0.296, 0.316, 0.337, 0.36]
               duration_f: 240
+pending_verifications:
+  - id: nn_ult_timing
+    field_path: actions.nn_ult.events[0..1].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "2F (assumed)"
+    summary:
+      ja: "ナインティナイン必殺『燼滅』のATKバフ適用フレーム（2F）は未実測の仮置きです（持続195F/1枷240Fは確定）。"
+      en: "Ninety-Nine Ult 'Incinerate' ATK buff start frame (2F) is an unmeasured placeholder (195F/S1 240F duration verified)."
+    how_to_verify:
+      ja: "15fps 録画で必殺発動からATK上昇・燼滅状態移行までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from Ult cast to ATK buff and Incinerate state activation."
+    scope:
+      skill_ids: [nn_ult]
+      affects_timing: true
+  - id: nn_normal_timing
+    field_path: actions.nn_normal.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "ナインティナイン通常攻撃の着弾フレーム（3F）は未実測の仮置きです。"
+      en: "Ninety-Nine Normal attack hit frame (3F) is an unmeasured placeholder."
+    how_to_verify:
+      ja: "15fps 録画で通常攻撃開始からダメージ表示までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from basic attack start to damage display."
+    scope:
+      skill_ids: [nn_normal]
+      affects_timing: true

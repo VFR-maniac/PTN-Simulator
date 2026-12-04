@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { describe, expect, it } from 'vitest';
-import { buildTimeline, lintTimeline } from '../../src/engine/index.ts';
+import {
+  buildTimeline,
+  evaluateDamageBreakdown,
+  getStateAt,
+  lintTimeline,
+} from '../../src/engine/index.ts';
 import { loadClonedSampleDataset } from './fixtures.ts';
 
 describe('Tactical timeline linter (lint.ts)', () => {
@@ -187,5 +192,88 @@ describe('Tactical timeline linter (lint.ts)', () => {
     ];
     const multiDiags = lintTimeline(buildTimeline(multiDataset, 'yakuzo_sample'), 'ja');
     expect(multiDiags.some((d) => d.code === 'CRIMEBRAND_COPY_LIMIT_EXCEEDED')).toBe(false);
+  });
+
+  it('evaluates CRIMEBRAND_COPY_LIMIT_EXCEEDED per owner_id inventory pool while preserving team-wide unique_in_team deduplication', () => {
+    // 1. 自前 (owner_id 未指定='self') + 助戦 (owner_id='assist:falulu') が同じ 1 セット限定刻印 (belltower) を同時装着
+    //    -> 別在庫プールのため CRIMEBRAND_COPY_LIMIT_EXCEEDED は発報しない
+    const assistDs = loadClonedSampleDataset();
+    const reqAssist = assistDs.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!;
+    const falAssist = assistDs.rosters.sample_roster!.entries.find((e) => e.convict_id === 'falulu')!;
+    reqAssist.crimebrands = ['belltower'];
+    falAssist.owner_id = 'assist:falulu';
+    falAssist.crimebrands = ['belltower'];
+    const assistDiags = lintTimeline(buildTimeline(assistDs, 'yakuzo_sample', 'ja'), 'ja');
+    expect(assistDiags.some((d) => d.code === 'CRIMEBRAND_COPY_LIMIT_EXCEEDED')).toBe(false);
+
+    // 2. 同一の他局長 owner_id ('assist:friend_a') を共有する 2 味方が同じ max_copies: 1 刻印を重複装着
+    //    -> 同一在庫プール超過として CRIMEBRAND_COPY_LIMIT_EXCEEDED を発報する
+    const sharedFriendDs = loadClonedSampleDataset();
+    const reqShared = sharedFriendDs.rosters.sample_roster!.entries.find(
+      (e) => e.convict_id === 'requiem'
+    )!;
+    const falShared = sharedFriendDs.rosters.sample_roster!.entries.find(
+      (e) => e.convict_id === 'falulu'
+    )!;
+    reqShared.owner_id = 'assist:friend_a';
+    reqShared.crimebrands = ['belltower'];
+    falShared.owner_id = 'assist:friend_a';
+    falShared.crimebrands = ['belltower'];
+    const sharedDiags = lintTimeline(buildTimeline(sharedFriendDs, 'yakuzo_sample', 'ja'), 'ja');
+    expect(
+      sharedDiags.some(
+        (d) => d.code === 'CRIMEBRAND_COPY_LIMIT_EXCEEDED' && d.targetId === 'belltower'
+      )
+    ).toBe(true);
+
+    // 3. unique_in_team: true 刻印 (rift_abyss: max_copies=1 かつ unique_in_team=true) を
+    //    自前レクイエム + 助戦ファルルの別プールで重複装着した場合：
+    //    - コピー上限リント警告は発報しない（別在庫プールのため）
+    //    - 効果の「唯一」は実機仕様どおり編成全体（全プール横断）で 1 回のみ適用され二重加算されない
+    const singleUniqueDs = loadClonedSampleDataset();
+    singleUniqueDs.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!.crimebrands =
+      ['rift_abyss'];
+    singleUniqueDs.rosters.sample_roster!.entries.find((e) => e.convict_id === 'falulu')!.crimebrands =
+      [];
+    const singleUniqueSim = buildTimeline(singleUniqueDs, 'yakuzo_sample', 'ja');
+    const singleBd = evaluateDamageBreakdown(
+      getStateAt(singleUniqueSim, 96, 0, { maxPriority: 20, locale: 'ja' }),
+      singleUniqueDs.rules,
+      singleUniqueDs,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo',
+      { locale: 'ja' }
+    );
+
+    const dualPoolUniqueDs = loadClonedSampleDataset();
+    const reqUnique = dualPoolUniqueDs.rosters.sample_roster!.entries.find(
+      (e) => e.convict_id === 'requiem'
+    )!;
+    const falUnique = dualPoolUniqueDs.rosters.sample_roster!.entries.find(
+      (e) => e.convict_id === 'falulu'
+    )!;
+    reqUnique.crimebrands = ['rift_abyss'];
+    falUnique.owner_id = 'assist:falulu';
+    falUnique.crimebrands = ['rift_abyss'];
+    const dualPoolUniqueSim = buildTimeline(dualPoolUniqueDs, 'yakuzo_sample', 'ja');
+    const dualPoolUniqueDiags = lintTimeline(dualPoolUniqueSim, 'ja');
+    expect(dualPoolUniqueDiags.some((d) => d.code === 'CRIMEBRAND_COPY_LIMIT_EXCEEDED')).toBe(false);
+
+    const dualBd = evaluateDamageBreakdown(
+      getStateAt(dualPoolUniqueSim, 96, 0, { maxPriority: 20, locale: 'ja' }),
+      dualPoolUniqueDs.rules,
+      dualPoolUniqueDs,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo',
+      { locale: 'ja' }
+    );
+    expect(dualBd.totalEffectiveMultiplier).toBeCloseTo(singleBd.totalEffectiveMultiplier, 6);
+    const dmgUpEntries =
+      dualBd.buckets
+        .find((b) => b.bucketId === 'dmg_up')
+        ?.entries.filter((e) => e.modifierId === 'cb_rift_abyss_mdmg' && e.status === 'active') ?? [];
+    expect(dmgUpEntries).toHaveLength(1);
   });
 });

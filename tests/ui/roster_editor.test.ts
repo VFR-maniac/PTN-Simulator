@@ -11,7 +11,12 @@ import {
   lintTimeline,
 } from '../../src/engine/index.ts';
 import { parseAndValidateYaml, validateDatasetIntegrity } from '../../src/safety/safety_guard.ts';
-import { RosterFileSchema, type Crimebrand } from '../../src/schema/index.ts';
+import {
+  isAssistRosterUnit,
+  resolveRosterUnitOwnerId,
+  RosterFileSchema,
+  type Crimebrand,
+} from '../../src/schema/index.ts';
 import {
   areRostersEqual,
   commitRosterEdit,
@@ -25,10 +30,12 @@ import {
   getUnitCrimebrandSlots,
   redoRosterEdit,
   replaceUnitCrimebrands,
+  replaceUnitCrimebrandsWithTransfer,
   resetRosterEdits,
   serializeRosterToYaml,
   setAllSkillLevels,
   setRosterChiefPotestas,
+  setRosterUnitAssist,
   transferCrimebrand,
   undoRosterEdit,
   unequipCrimebrand,
@@ -714,5 +721,122 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
     // dmg_up formula = 0.01 * 7 + 0.001 * 80 = 0.15 => bucket effectiveValue = 1.15
     const scaleDmgUp = scaleBd.buckets.find((b) => b.bucketId === 'dmg_up');
     expect(scaleDmgUp?.effectiveValue).toBeCloseTo(1.15, 5);
+  });
+
+  it('handles Assist owner_id pool toggle, YAML round-trip, same-pool ally detection, and replaceUnitCrimebrandsWithTransfer in 1 Undo step', () => {
+    const rawFiles = getBundledRawFiles();
+    const dataset = loadClonedSampleDataset();
+    const master = dataset.crimebrands;
+
+    // 1. resolveRosterUnitOwnerId / isAssistRosterUnit の単一ヘルパ挙動
+    expect(resolveRosterUnitOwnerId({})).toBe('self');
+    expect(resolveRosterUnitOwnerId({ owner_id: 'self' })).toBe('self');
+    expect(resolveRosterUnitOwnerId({ owner_id: 'assist:falulu' })).toBe('assist:falulu');
+    expect(isAssistRosterUnit({})).toBe(false);
+    expect(isAssistRosterUnit({ owner_id: 'self' })).toBe(false);
+    expect(isAssistRosterUnit({ owner_id: 'assist:falulu' })).toBe(true);
+
+    // 2. setRosterUnitAssist と serializeRosterToYaml ラウンドトリップ（自前は owner_id 省略・助戦のみ出力）
+    const baseRoster = dataset.rosters.sample_roster!;
+    const assistRoster = setRosterUnitAssist(baseRoster, 'falulu', true);
+    expect(baseRoster.entries.find((e) => e.convict_id === 'falulu')?.owner_id).toBeUndefined();
+    expect(assistRoster.entries.find((e) => e.convict_id === 'falulu')?.owner_id).toBe(
+      'assist:falulu'
+    );
+
+    const yamlWithAssist = serializeRosterToYaml(assistRoster);
+    expect(yamlWithAssist).toContain('owner_id: assist:falulu');
+    // 自前エントリ (requiem) 側には owner_id: self を出力しないこと
+    expect(yamlWithAssist).not.toContain('owner_id: self');
+
+    const parsedAssist = parseAndValidateYaml(yamlWithAssist, RosterFileSchema, {
+      source: 'assist_roster.yaml',
+    });
+    expect(parsedAssist.ok).toBe(true);
+    if (parsedAssist.ok) {
+      expect(areRostersEqual(parsedAssist.data, assistRoster)).toBe(true);
+    }
+
+    const reloadedAssist = loadDatasetFromRawFiles({
+      ...rawFiles,
+      '/data/rosters/sample_roster.yaml': yamlWithAssist,
+    });
+    expect(reloadedAssist.ok).toBe(true);
+    if (reloadedAssist.ok) {
+      const fal = reloadedAssist.data.rosters.sample_roster!.entries.find(
+        (e) => e.convict_id === 'falulu'
+      );
+      expect(fal?.owner_id).toBe('assist:falulu');
+    }
+
+    const backToSelf = setRosterUnitAssist(assistRoster, 'falulu', false);
+    expect(backToSelf.entries.find((e) => e.convict_id === 'falulu')?.owner_id).toBeUndefined();
+    expect(serializeRosterToYaml(backToSelf)).not.toContain('owner_id:');
+
+    // 3. getOtherAlliesEquippingCrimebrand: 既定で同一 owner_id プールのみを返し、別プール助戦を除外する
+    let poolRoster = equipCrimebrand(assistRoster, 'requiem', 'belltower', master).roster;
+    poolRoster = equipCrimebrand(poolRoster, 'falulu', 'belltower', master).roster;
+    // requiem (self) と falulu (assist:falulu) は別プールなので既定 sameOwnerOnly=true で互いに返らない
+    expect(getOtherAlliesEquippingCrimebrand(poolRoster, 'requiem', 'belltower')).toEqual([]);
+    expect(getOtherAlliesEquippingCrimebrand(poolRoster, 'falulu', 'belltower')).toEqual([]);
+    // sameOwnerOnly: false なら全プール横断で返す
+    expect(
+      getOtherAlliesEquippingCrimebrand(poolRoster, 'requiem', 'belltower', {
+        sameOwnerOnly: false,
+      })
+    ).toEqual(['falulu']);
+
+    // 4. replaceUnitCrimebrandsWithTransfer:
+    //    同プール他味方から 1 限定刻印を外しつつ一括装着し、1 Undo で双方を完全復元する
+    let swapBase = equipCrimebrand(baseRoster, 'requiem', 'belltower', master).roster;
+    swapBase = equipCrimebrand(swapBase, 'falulu', 'tuning_zero', master).roster;
+    swapBase = equipCrimebrand(swapBase, 'falulu', 'paradise_regained', master).roster;
+    let state = createRosterEditorState(swapBase);
+
+    const swapRes = replaceUnitCrimebrandsWithTransfer(
+      state.draftRoster,
+      'falulu',
+      ['belltower'],
+      master
+    );
+    expect(swapRes.changed).toBe(true);
+    expect(swapRes.reason).toBe('transferred');
+    expect(swapRes.removedFromAllies).toEqual([{ unitId: 'requiem', crimebrandId: 'belltower' }]);
+    expect(swapRes.roster.entries.find((e) => e.convict_id === 'requiem')?.crimebrands).toEqual([]);
+    expect(swapRes.roster.entries.find((e) => e.convict_id === 'falulu')?.crimebrands).toEqual([
+      'belltower',
+    ]);
+
+    // 1 Undo ステップで requiem / falulu の双方が完全に元通りになること
+    state = commitRosterEdit(state, swapRes.roster);
+    expect(state.past).toHaveLength(1);
+    state = undoRosterEdit(state);
+    expect(state.past).toHaveLength(0);
+    expect(state.isDirty).toBe(false);
+    expect(state.draftRoster.entries.find((e) => e.convict_id === 'requiem')?.crimebrands).toEqual([
+      'belltower',
+    ]);
+    expect(state.draftRoster.entries.find((e) => e.convict_id === 'falulu')?.crimebrands).toEqual([
+      'tuning_zero',
+      'paradise_regained',
+    ]);
+
+    // 5. 助戦キャラに対する replaceUnitCrimebrandsWithTransfer は自前キャラの 1 限定刻印を外さないこと
+    const assistSwapBase = setRosterUnitAssist(swapBase, 'falulu', true);
+    const assistSwapRes = replaceUnitCrimebrandsWithTransfer(
+      assistSwapBase,
+      'falulu',
+      ['belltower'],
+      master
+    );
+    expect(assistSwapRes.changed).toBe(true);
+    expect(assistSwapRes.reason).toBe('replaced');
+    expect(assistSwapRes.removedFromAllies).toEqual([]);
+    expect(
+      assistSwapRes.roster.entries.find((e) => e.convict_id === 'requiem')?.crimebrands
+    ).toEqual(['belltower']);
+    expect(
+      assistSwapRes.roster.entries.find((e) => e.convict_id === 'falulu')?.crimebrands
+    ).toEqual(['belltower']);
   });
 });

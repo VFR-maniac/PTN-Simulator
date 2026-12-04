@@ -1018,9 +1018,20 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
       },
     });
     expect(resDefault.meta.excludedCopyLimitCount).toBe(1);
-    expect(resDefault.rankings.some((r) => r.crimebrandIds.includes('belltower'))).toBe(false);
+    const blockedBell = resDefault.rankings.find((r) => r.crimebrandIds.includes('belltower'));
+    expect(blockedBell).toBeDefined();
+    expect(blockedBell?.isCopyLimitBlocked).toBe(true);
+    expect(blockedBell?.availableRank).toBeNull();
+    expect(blockedBell?.copyLimitConflicts).toEqual([
+      { crimebrandId: 'belltower', holderUnitIds: ['falulu'] },
+    ]);
+    // 装備可能な通常候補（!isCopyLimitBlocked）が topN 枠（既定 12 件）欠けずに並び、belltower を含まないこと
+    const availDefault = resDefault.rankings.filter((r) => !r.isCopyLimitBlocked);
+    expect(availDefault).toHaveLength(12);
+    expect(availDefault.some((r) => r.crimebrandIds.includes('belltower'))).toBe(false);
 
-    // 1セット限定ユーティリティ刻印（believer: [1], role_tags: energy, max_copies: 1）も他味方装着中は utilityReferences から除外される
+    // 1セット限定ユーティリティ刻印（believer: [1], role_tags: energy, max_copies: 1）は他味方装着中も
+    // 消去せず copyLimitHolders 付きで参考候補へ保持され、常設刻印 corridor_echo は競合なしで残る
     const dsUtil = loadClonedSampleDataset();
     dsUtil.rosters.sample_roster!.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [
       'believer',
@@ -1043,12 +1054,13 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
         maxPriority: 20,
       },
     });
-    // believer (max_copies: 1) は除外されるが、corridor_echo (max_copies 未指定) は候補に残る
     expect(resUtil.meta.excludedCopyLimitCount).toBe(1);
-    expect(resUtil.utilityReferences.some((u) => u.crimebrandId === 'believer')).toBe(false);
-    expect(resUtil.rankings.some((r) => r.crimebrandIds.includes('believer'))).toBe(false);
+    const believerUtil = resUtil.utilityReferences.find((u) => u.crimebrandId === 'believer');
+    expect(believerUtil?.copyLimitHolders).toEqual(['falulu']);
+    const availUtilRankings = resUtil.rankings.filter((r) => !r.isCopyLimitBlocked);
+    expect(availUtilRankings.some((r) => r.crimebrandIds.includes('believer'))).toBe(false);
 
-    // 2. 常設複数所持可刻印（embrace_of_the_dead / tuning_zero）は他味方が装着中でも enforceCopyLimit: true で候補に残る
+    // 2. 常設複数所持可刻印（embrace_of_the_dead / tuning_zero）は他味方が装着中でも enforceCopyLimit: true で通常候補に残る
     const dsFarmable = loadClonedSampleDataset();
     dsFarmable.rosters.sample_roster!.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [
       'embrace_of_the_dead',
@@ -1071,11 +1083,13 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
       },
     });
     expect(resFarmable.meta.excludedCopyLimitCount).toBe(0);
-    expect(resFarmable.rankings.some((r) => r.crimebrandIds.includes('embrace_of_the_dead'))).toBe(
-      true
-    );
+    expect(
+      resFarmable.rankings.some(
+        (r) => !r.isCopyLimitBlocked && r.crimebrandIds.includes('embrace_of_the_dead')
+      )
+    ).toBe(true);
 
-    // 3. 対象キャラ本人のみが 1 セット限定（belltower）を装着中で他味方は未装着 -> 候補およびランキングに残る
+    // 3. 対象キャラ本人のみが 1 セット限定（belltower）を装着中で他味方は未装着 -> 通常候補およびランキングに残る
     const dsSelf = loadClonedSampleDataset();
     dsSelf.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
       'belltower',
@@ -1098,10 +1112,13 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
       },
     });
     expect(resSelf.meta.excludedCopyLimitCount).toBe(0);
-    expect(resSelf.rankings.some((r) => r.crimebrandIds.includes('belltower'))).toBe(true);
+    expect(
+      resSelf.rankings.some((r) => !r.isCopyLimitBlocked && r.crimebrandIds.includes('belltower'))
+    ).toBe(true);
 
     // 4. 本人と他味方の双方がすでに max_copies: 1（belltower）を重複装着している場合：
-    //    baseline スコアは壊さず維持しつつ、ランキングからは除外して重複解消の代替案を提案する
+    //    baseline スコアは壊さず維持しつつ、重複行は isCopyLimitBlocked としてグレーアウト保持し、
+    //    装備可能な代替最適セットも topN 枠欠けずに提案する
     const dsOverlap = loadClonedSampleDataset();
     dsOverlap.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
       'belltower',
@@ -1129,8 +1146,12 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
     expect(resOverlap.meta.excludedCopyLimitCount).toBe(1);
     expect(resOverlap.baseline.crimebrandIds).toEqual(['belltower']);
     expect(resOverlap.baseline.score).toBeCloseTo(38.55375 * 1.4, 3);
-    expect(resOverlap.rankings.length).toBeGreaterThan(0);
-    expect(resOverlap.rankings.some((r) => r.crimebrandIds.includes('belltower'))).toBe(false);
+    const overlapBell = resOverlap.rankings.find((r) => r.crimebrandIds.includes('belltower'));
+    expect(overlapBell?.isCopyLimitBlocked).toBe(true);
+    expect(overlapBell?.availableRank).toBeNull();
+    const overlapAvail = resOverlap.rankings.filter((r) => !r.isCopyLimitBlocked);
+    expect(overlapAvail).toHaveLength(12);
+    expect(overlapAvail.some((r) => r.crimebrandIds.includes('belltower'))).toBe(false);
 
     // 5. enforceCopyLimit: false で 1 セット制限制約を解除できること
     const resRelaxed = findOptimalCrimebrands({
@@ -1152,6 +1173,88 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
       },
     });
     expect(resRelaxed.meta.excludedCopyLimitCount).toBe(0);
-    expect(resRelaxed.rankings.some((r) => r.crimebrandIds.includes('belltower'))).toBe(true);
+    expect(
+      resRelaxed.rankings.some(
+        (r) => !r.isCopyLimitBlocked && r.crimebrandIds.includes('belltower')
+      )
+    ).toBe(true);
+  });
+
+  it('shows copy-limit-blocked belltower greyed-out without reducing topN for self Falulu, and ranks belltower #1 available when Falulu is Assist', () => {
+    // 1. 自前レクイエムが belltower (max_copies: 1) を装備中に自前ファルルを検索（92F/94F ファルル専属チャート全体）
+    const selfDs = loadClonedSampleDataset();
+    selfDs.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
+      'belltower',
+    ];
+    selfDs.rosters.sample_roster!.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [];
+
+    const topN = 10;
+    const selfRes = findOptimalCrimebrands({
+      dataset: selfDs,
+      roster: selfDs.rosters.sample_roster!,
+      chart: selfDs.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'falulu',
+      mode: 'chart_total',
+      evaluationScope: 'self',
+      topN,
+    });
+
+    // belltower がスコア上位にグレーアウト行（isCopyLimitBlocked: true, availableRank: null）として出現
+    const bellSelf = selfRes.rankings.find(
+      (r) => r.crimebrandIds.length === 1 && r.crimebrandIds[0] === 'belltower'
+    );
+    expect(bellSelf).toBeDefined();
+    expect(bellSelf?.isCopyLimitBlocked).toBe(true);
+    expect(bellSelf?.availableRank).toBeNull();
+    expect(bellSelf?.copyLimitConflicts).toEqual([
+      { crimebrandId: 'belltower', holderUnitIds: ['requiem'] },
+    ]);
+    expect(selfRes.meta.excludedCopyLimitCount).toBe(1);
+    expect(selfRes.meta.copyLimitBlockedCandidateCount).toBeGreaterThanOrEqual(1);
+
+    // 装備可能な通常候補（!isCopyLimitBlocked）は topN 件欠けずに availableRank: 1, 2, ..., topN で並ぶ
+    const availableSelf = selfRes.rankings.filter((r) => !r.isCopyLimitBlocked);
+    expect(availableSelf).toHaveLength(topN);
+    expect(availableSelf.map((r) => r.availableRank)).toEqual(
+      Array.from({ length: topN }, (_, i) => i + 1)
+    );
+    // 全体ランキングはスコア降順を維持していること
+    for (let i = 1; i < selfRes.rankings.length; i += 1) {
+      expect(selfRes.rankings[i - 1]!.score).toBeGreaterThanOrEqual(
+        selfRes.rankings[i]!.score - 1e-9
+      );
+    }
+
+    // 2. ファルルを助戦 (owner_id: 'assist:falulu') にすると別在庫プール扱いになり、
+    //    自前レクイエムが belltower を装備中でもブロックされず通常 1 位 (availableRank: 1) で選出される
+    const assistDs = loadClonedSampleDataset();
+    assistDs.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
+      'belltower',
+    ];
+    const assistFalulu = assistDs.rosters.sample_roster!.entries.find(
+      (e) => e.convict_id === 'falulu'
+    )!;
+    assistFalulu.owner_id = 'assist:falulu';
+    assistFalulu.crimebrands = [];
+
+    const assistRes = findOptimalCrimebrands({
+      dataset: assistDs,
+      roster: assistDs.rosters.sample_roster!,
+      chart: assistDs.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'falulu',
+      mode: 'chart_total',
+      evaluationScope: 'self',
+      topN,
+    });
+
+    expect(assistRes.meta.excludedCopyLimitCount).toBe(0);
+    expect(assistRes.meta.copyLimitBlockedCandidateCount).toBe(0);
+    expect(assistRes.rankings).toHaveLength(topN);
+    expect(assistRes.rankings[0]?.crimebrandIds).toEqual(['belltower']);
+    expect(assistRes.rankings[0]?.isCopyLimitBlocked).toBe(false);
+    expect(assistRes.rankings[0]?.availableRank).toBe(1);
+    expect(assistRes.rankings[0]?.copyLimitConflicts).toBeUndefined();
   });
 });

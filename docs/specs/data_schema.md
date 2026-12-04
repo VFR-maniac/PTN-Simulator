@@ -47,6 +47,14 @@
 - `buckets`：乗区および攻防ステータス専用バケット配列。各要素は `id`, `label: LocalizedText`, `combine`（`'sum' | 'mul' | 'max' | 'replace'`）, 任意 `applies_to_multiplier?: boolean`（未指定時 `true`。`false` の場合は `effectiveMultiplier` の乗区積には乗算せず、`DamageStatContext` の攻防減算項のみへ接続する専用バケット：`def_down_pct` / `mdf_down_pct` / `phys_pen_pct` / `magic_pen_pct` / `def_pen_flat` / `mdf_pen_flat` / `atk_flat` / `atk_down_pct` / `def_pct` / `mdf_pct` / `def_flat` / `mdf_flat`）, 任意 `value_unit?: 'pct' | 'flat'`（未指定時 `'pct'`）, 任意 `description?: LocalizedText` を持つ。
 - `mark_labels`（任意）：`Record<string, LocalizedText>`。マークタグ（例：`freeze_mark`, `burn_mark`）ごとの多言語表示名を YAML 側で宣言的に定義・上書きできる。
 - `tag_implications`：ダメージタグの暗黙継承規則。例として `burn -> [magic]`（`default_defense_kind: 'magic'`）、`freeze -> [magic]`、`wind_erosion -> [physical]` を定義する。
+- `pending_verifications?`：共通未検証エントリ配列（`PendingVerificationListSchema`）。
+
+### 3.1.5. 統一信頼度＆未検証エントリスキーマ（`src/schema/common.ts`）
+- **信頼度レベル（`VerificationStatus`）**：`'verified'`（実機 15fps 録画実測済み・公式確定値）／`'estimated'`（仕様文・大陸実測・補間カーブ等の合理的推定値）／`'assumed'`（未実測の仮置き・情報募集中）。
+- **未検証項目カテゴリ（`VerificationCategory`）**：`'frame_timing'`, `'multiplier_or_formula'`, `'base_stat_curve'`, `'enemy_spec'`, `'resource_or_trigger'`, `'other'`。
+- **未検証エントリ（`PendingVerificationSchema` / `PendingVerificationListSchema`）**：
+  - `id`（対象エンティティ内で一意。`superRefine` により重複 ID を Zod 段階で即時棄却）、`field_path`（YAML 相対パス表記、例：`actions.req_ult2.events[0].timing.offset_f` / `enemies.boss_yakuzo.stats`）、`status`（`'estimated' | 'assumed'`）、`category`、`current_value`（現行の仮置き値）、`summary: LocalizedText`、`how_to_verify: LocalizedText`（実機検証手順ヒント）、任意 `scope?: { skill_ids?, modifier_ids?, enemy_ids?, affects_damage?, affects_timing?, affects_resource? }`。
+  - `ConvictSchema`・`CrimebrandSchema`・`ChiefPotestasSchema`・`ModuleSpecSchema`・`StageSchema`・`RulesFileSchema` の各マスタへオプショナル項目 `pending_verifications` として組み込み、既存のイベント別 `confidence: 'measured' | 'cn_verified' | 'assumed'` および `frame_accuracy` と後方互換で共存・自動統合する。
 
 ### 3.2. Master — Convicts（`src/schema/convict.ts`）
 - **収録コンビクト（計 15 体・グローバル版実装済み仕様準拠）**：
@@ -140,7 +148,8 @@
 - `AppliedSlotStatEntry`：`crimebrandId`, `slot`（`'1' | '2' | '3'`）, `stat`, `value`, `unit`（`'pct' | 'flat'`）, `bucketId`, `applied`。
 - `AppliedStatModifierEntry`：`kind`（`'def_down_pct' | 'penetration_pct' | 'penetration_flat' | 'atk_flat' | 'atk_down_pct'`）, `sourceUnitId`, `label`, `value`, `unit`（`'pct' | 'flat'`）, `modifierId?`。
 - `DamageStatContext`：`level`, `overflowLevel`, `overflowBonusPct`（`0 | 0.03 | 0.06 | 0.10` 緑値加算分）, `rawLevelAtk`（白値入替時は入替元の素値）, `complianceAtkBonus`（白値入替時は入替元の服従度加算）, 任意 `compliancePct?: number | null`, `reforgeAtkBonus`, `baseAtk`（純粋白値＝`rawLevel + complianceBonus + reforgeAtkBonus`、白値入替時は入替後白値、充溢非混入）, `atkPctUp`（スキル・枷・刻印セット・刻印部位 `slot_stats`・充溢 `overflowBonusPct` の緑値 ATK% 合計）, `atkPctDown`, `atkFlat`, `finalAtk`, `defenseKind`, `enemyBaseDef`, `enemyDefSource`（`'override' | 'stage' | 'fallback_zero'`）, `defDownPct`, `freezeMdfDownPct`（魔法時 `freeze_mark` 1 層 `-2%` 最大 `-10%`）, `penetrationPct`, `penetrationFlat`, `finalDef`, `effectiveAttackTerm`（`Math.max(finalAtk - finalDef, finalAtk * 0.05)`）, `isMinimumGuaranteed`（5% 保底発動フラグ）, `slotStatsApplied`, `slotStatsBreakdown`, 任意 `whiteStatSwapped?: boolean`, 任意 `statModifiersBreakdown?: AppliedStatModifierEntry[]`。
-- `DamageBreakdown`：`absF`, `subF`, `casterId`, `actionId`, `targetEnemyId`, `baseMultiplier`, `totalEffectiveMultiplier`, `mode`（`'multiplier_only' | 'estimated_damage'`）, `estimatedDamage?: number | null`, `statContext?: DamageStatContext | null`, `evalMaxPriority?`, `buckets`。
+- `VerificationItem` / `DamageVerificationSummary`：`itemKey`（全データ横断一意キー）, `sourceType`（`'convict' | 'crimebrand' | 'potestas' | 'stage' | 'rules' | 'engine'`）, `sourceId`, `sourceLabel: LocalizedText`, `filePath`（リポジトリ相対パス）, `fieldPath`, `status`（`'assumed' | 'estimated'`）, `category`, `currentValue`, `summary`, `howToVerify`, `resolutionHint`（解除条件明示）, 任意 `scope`, `origin`（`'explicit' | 'event_confidence' | 'frame_accuracy' | 'engine_builtin'`）。`DamageVerificationSummary` は `{ assumedCount, estimatedCount, totalPendingCount, items }` として各ダメージイベントへ付与する。
+- `DamageBreakdown`：`absF`, `subF`, `casterId`, `actionId`, `targetEnemyId`, `baseMultiplier`, `totalEffectiveMultiplier`, `mode`（`'multiplier_only' | 'estimated_damage'`）, `estimatedDamage?: number | null`, `statContext?: DamageStatContext | null`, `evalMaxPriority?`, `buckets`, `verification?: DamageVerificationSummary`。
 
 ---
 

@@ -85,7 +85,7 @@ React/DOM 非依存の純粋モジュール `src/engine/resources.ts` が、`ana
 - **安全な条件・数式評価（`src/engine/expr.ts`）**：トークナイザ＋再帰下降パーサ＋有界 AST メモ化キャッシュ＋評価器により、`eval()` / `new Function()` を一切使用せず式を評価します。空間判定・バフ層数参照用のホワイトリスト純粋関数（`manhattan_dist`, `chebyshev_dist`, `is_within_3x3`, `is_within_manhattan`, `is_in_front_of`, `buff_stacks`）を内蔵し、プロトタイプ汚染キー（`__proto__`, `constructor`, `prototype`）・未登録関数・ゼロ除算・`NaN`・`Infinity`・構文エラー・未知識別子はすべて型付きエラー（`{ ok: false, error }`）として安全に遮断します。
 
 ### 1.4. ダメージ台帳＆累積集計エンジン（`src/engine/damage_ledger.ts`）
-- **`buildDamageLedger(sim, rules, dataset, locale?, evalOptions?)`**：タイムライン上の全 `dmg` 効果イベントを `(abs_f, sub_f, priority, seqOrder)` 順に走査し、出現済み・索敵解禁済みかつ未撃破（`appeared && targetable && !defeated`）の敵インスタンスごとに着弾時点スナップショット（`getStateAt(sim, hit.absF, hit.subF, { maxPriority: 20 })`）で `evaluateDamageBreakdown`（`evalOptions` 連携）を評価し、`effectiveMultiplier` と `estimatedDamage` を併載した `DamageHitRecord[]` および重複排除済みのダメージ発生フレーム一覧（`damageFrames`）を事前構築します。
+- **`buildDamageLedger(sim, rules, dataset, locale?, evalOptions?)`**：タイムライン上の全 `dmg` 効果イベントを `(abs_f, sub_f, priority, seqOrder)` 順に走査し、出現済み・索敵解禁済みかつ未撃破（`appeared && targetable && !defeated`）の敵インスタンスごとに着弾時点スナップショット（`getStateAt(sim, hit.absF, hit.subF, { maxPriority: 20 })`）で `evaluateDamageBreakdown`（`evalOptions` 連携）を評価し、`effectiveMultiplier`・`estimatedDamage`・`verification`（`breakdown.verification` ミラー）を併載した `DamageHitRecord[]`（別名 `DamageLedgerEntry`）および重複排除済みのダメージ発生フレーム一覧（`damageFrames`）を事前構築します。
 - **`summarizeEnemyDamageAt(ledger, absF, subF)`**：指定時点 `(absF, subF)` 以前（`<=`）に発生した全ヒットから、敵インスタンスごとに累積実効倍率（`totalEffectiveMultiplier`）・累積推定実ダメージ（`estimatedDamage`）・累積ヒット数（`hitCount`）・味方別寄与内訳（`byCaster`：`sharePct`, `estimatedDamage`, `estimatedDamageSharePct`）・ちょうど現在フレームのヒット一覧（`hitsAtCurrentFrame`）・現在までの履歴（`recentHits`）・譜面全体の履歴（`allHits`）および全体合算（`totalEstimatedDamage`）を算出します。0F や未着弾時点でも NaN なくゼロ値を安全返却します。
 
 ### 1.5. 選択ヒット専用・依存因果グラフビルダー（`src/engine/causal_graph.ts`）
@@ -108,12 +108,18 @@ React/DOM 非依存の純粋モジュール `src/engine/resources.ts` が、`ana
     - 純粋関数 `classifyCrimebrandDamageAffinity` が全刻印を `'physical_only'`・`'magic_only'`・`'true_only'`・`'universal'` へ分類し（単一属性専用のセット効果を持つ複合刻印［例：`city_of_nonexistence`, `asura`, `bloom_in_ashes`］は当該属性専用区分へ統一）、`damageTypeFilter` 指定時は事前枝刈り前段で反対属性専用刻印を除外して対象属性＋汎用刻印のみを残します。
   - **発動仮定モード（`assumeConditionalTriggers?: boolean`、エンジン API 既定 `false`）＆ OFF 時ポテンシャル参考枠（`conditionalPotentials`）**：`DamageEvalOptions.assumedConditions` を介した副作用ゼロの仮定評価により、現行チャート上で未充足・未発火の `move`（`caster_is_last_moved` / `on_move`）・`front_tile`（`is_in_front_of_bearer`）・`reposition`（周囲 3×3／菱形近接）・`potestas`（`on_potestas`）・`ult` / `core_break`（コア持ち敵＆装備者コアダメ保有時のみ） / `enemy_defeat` の 7 種を安全に仮定評価し、実際にスコアへ寄与した候補のみへ `assumedRequirements` ＆ `assumedDetails` を記録します。すでに現行チャートで実発火している刻印・キャラ適性に反する仮定・編成固定条件（`bearer_unique_profession` 等）・`unique_in_team` 重複は厳格ガードで上書き禁止します。発動仮定 OFF（厳密チャート実測モード）時は、アクション追加で明確に伸びる単一未発火刻印を最大 6 件 `conditionalPotentials` として返却します。またエネルギー回復・破核・召喚系（`energy` / `core_break` / `summon` タグ）の適性適合刻印を `utilityReferences` として別枠返却します。
 
-### 1.7. 計算エンジンのロケール対応（`src/i18n/` 純粋コア連携）
-- `getStateAt`・`lintTimeline`・`evaluateDamageBreakdown`・`buildDamageLedger`・`buildBreakdownCausalTimeline`・`findOptimalCrimebrands`・`checkRequires` の各純粋関数は、後方互換のオプショナル引数 `locale?: Locale`（既定 `'ja'`）を受け取ります。
+### 1.7. データ信頼度＆未検証（仮置き・推定）レジストリ（`src/engine/verification.ts`）
+- **全マスタ「情報募集中」カタログ収集（`collectGlobalPendingVerifications(dataset)`）**：全マスタの明示 `pending_verifications` に加え、未記述カスタム YAML 等に残るイベント別 `confidence === 'assumed'` および `frame_accuracy !== 'measured_gl'` を正規化 `itemKey` で重複排除しつつ統合抽出し、組み込みの中間レベル補間カーブ推定ルール（`engine:stats:base_stat_interpolation`）を併せて一貫した `VerificationItem[]` として返却します。実測確定済み項目（例：レクイエム `req_ult1` `8F`・局長権能 `empower` `3F`・全 15 体の Lv1/Lv90 基礎ステおよび服従度報酬）は誤計上しません。
+- **ダメージ計算項別・厳密仮置き依存トレース（`traceDamageVerification` → `DamageBreakdown.verification` / `DamageHitRecord.verification`）**：各ダメージ発生イベントについて、① 攻撃者自身および発動スキル・対象ステップの仮置き、② 実際に評価・適用されたモディファイア・装備刻印・バフ／デバフ／力場／コアブレイク／マーク付与元アクション、および同 F 後続優先度のニアミスイベント由来タイミング、③ 対象敵（`targetEnemyId`）およびステージの敵スペック仮置き（敵 DEF/MDF 参考値は `defenseKind !== 'true'` かつ `enemyDefSource === 'stage'` で実使用された場合のみ計上し、仮想敵上書き時は除外）、④ 攻撃者・白値転送元（`stat_transfer`）・装備者ステ参照元が `1 < level < 90` の場合の中間レベル補間推定（Lv1 / Lv90 では絶対非発火）のみを厳密紐付けします。無関係なキャラ・未発動スキル・未対象敵の仮置きは一切混入しません。また `DamageBreakdownOptions.skipVerification`（未指定時は `skipDependencies` と連動）により、最適刻印ファインダー等の高速探索ループでは詳細構築をオプトアウトし `< 500ms` 応答を維持します。
+- **チャート影響中 vs 全データ集計（`analyzeChartVerifications(dataset, roster, stage, timeline, breakdowns)`）**：現在開いているチャート・編成・ステージで実際に計算へ影響している仮置き（`activeItems`：影響ヒット件数・対象ユニット／アクション／敵一覧付き）と、全データ情報募集中カタログ（`globalItems`）を明確に分離して返却します。
+- **実測報告 Markdown テンプレート生成（`formatVerificationReportTemplate(item, locale?)`）**：対象 ID・名称・YAML 相対ファイルパス・`field_path`・現行仮置き値・解除条件・実測値記入欄・検証環境（サーバー／録画フレームレート／編成条件／根拠欄）・検証手順ヒントを日英双方で構造化出力します。
+
+### 1.8. 計算エンジンのロケール対応（`src/i18n/` 純粋コア連携）
+- `getStateAt`・`lintTimeline`・`evaluateDamageBreakdown`・`buildDamageLedger`・`buildBreakdownCausalTimeline`・`findOptimalCrimebrands`・`formatVerificationReportTemplate`・`checkRequires` の各純粋関数は、後方互換のオプショナル引数 `locale?: Locale`（既定 `'ja'`）を受け取ります。
 - エンジン本体は React/DOM 非依存の `src/i18n/index.ts` のみを参照し、`LocaleContext.tsx` 等の React 層へは一切依存しません。
 - `locale: 'en'` 指定時は、YAML 内の `LocalizedText`（キャラ名・敵名・乗区ラベル・モディファイア名・力場名・`rules.mark_labels`）およびエンジン生成文（リント警告・MAX 破棄理由・条件未達理由・ニアミスバッジ／詳細・最適刻印ハイライト／未発動理由／適合メモ）を英語で返却しつつ、実効倍率・リント診断コード・イベント順・依存件数・刻印ランキング順などの計算結果は `ja` と完全一致します。
 
-### 1.8. 将来拡張アーキテクチャ（スキーマ受け皿対応済み）
+### 1.9. 将来拡張アーキテクチャ（スキーマ受け皿対応済み）
 - **Event Bus**：`BATTLE_INIT`, `ON_ENTER`, `ON_DEATH`, `ON_REVIVE`, `SKILL_CAST`, `DAMAGE_DEALT`, `CORE_DAMAGE_DEALT`, `CORE_BROKEN`, `MARK_APPLIED`, `FIELD_REMOVED`, `HP_CHANGED`, `SHIELD_CHANGED` を内部キューで配送し、`icd_f`（内部クールダウン）と最大連鎖深度ガードで無限ループを遮断します。
 - **1D パス積分**：減速・凝霜・ブロック・恐怖状態による敵移動速度係数をフレームごとに積分し、`enemy_active_f` 停止と連動させます。
 - **再構築パッチ動的マージ**：編成で選択された排他 `slot` ごとの `reconstructions` パッチをコンビクト定義へ純粋関数的に合成します。

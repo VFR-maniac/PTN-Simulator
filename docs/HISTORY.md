@@ -4,6 +4,21 @@
 
 ---
 
+## v0.23.0 — データ信頼度＆未検証（仮置き・推定）レジストリ・ダメージ計算項別仮置きトレーサ・実測報告テンプレート生成基盤
+
+- **統一信頼度＆未検証エントリスキーマ（`src/schema/{common,convict,master,stage,rules,breakdown}.ts`）**：
+  - `VerificationStatus`（`'verified' | 'estimated' | 'assumed'`）、`VerificationCategory`（`'frame_timing' | 'multiplier_or_formula' | 'base_stat_curve' | 'enemy_spec' | 'resource_or_trigger' | 'other'`）、および同一エンティティ内 ID 重複を拒絶する `PendingVerificationSchema` / `PendingVerificationListSchema` を新設し、全マスタスキーマ（コンビクト・刻印・局長権能・モジュール・ステージ・共通ルール）へオプショナル `pending_verifications` を追加。
+  - `DamageBreakdown` および `DamageHitRecord`（`DamageLedgerEntry`）へ `verification?: DamageVerificationSummary`（`assumedCount`, `estimatedCount`, `totalPendingCount`, `items: VerificationItem[]`）出力契約を追加。
+- **全マスタの仮置き実態棚卸し（`data/master/convicts/*.yaml`, `data/stages/*.yaml`, `data/master/{crimebrands,chief_potestas}.yaml`）**：
+  - 全 15 コンビクト（`requiem` の未実測スキル 4 種、`falulu` の大陸実測ベース GL 再検算＆通常攻撃、および暫定フレーム 13 体のアクション群）、2 ステージ（参考敵 DEF/MDF 600/450/300 および出現・コア露出フレーム）、局長権能（`dark_sound` / `ignite`）、汎用刻印（`tuning_zero` / `oasis` / `otherworld_phantom_flower`）の未実測・推定箇所を棚卸しし、日英説明・検証手順ヒント・`scope` 付きで `pending_verifications` へ登録。実測・確定済み項目（`requiem` `req_ult1` `8F`・`empower` `3F`・全 15 体 Lv1/Lv90 基礎ステおよび服従度報酬）は未検証対象から厳格除外。
+- **純粋レジストリ＆ダメージ項別トレーサ＆報告テンプレ生成（`src/engine/verification.ts` 新設, `src/engine/{breakdown,damage_ledger,crimebrand_finder,index}.ts`）**：
+  - `collectGlobalPendingVerifications`（明示項目・`confidence === 'assumed'`・`frame_accuracy !== 'measured_gl'` の重複排除統合＋組み込み中間レベル補間ルール）、`traceDamageVerification`（攻撃者・発動スキル・実参照モディファイア／刻印／バフ元／コアブレイク／マーク／同 F ニアミス・対象敵 DEF/MDF［仮想敵上書き時除外］・攻撃者および `stat_transfer` 元の中間レベル `1 < level < 90` 補間のみを厳密紐付け）、`analyzeChartVerifications`（チャート影響中 `activeItems` 対全データ `globalItems` 分離集計）、および日英対応 `formatVerificationReportTemplate` を純粋 TypeScript で実装。
+  - `DamageBreakdownOptions.skipVerification`（`skipDependencies` 連動）を新設し、`crimebrand_finder.ts` 高速探索ループでのゼロオーバーヘッド（ローカル `< 500ms`）を維持。
+- **規約定着・仕様書同期・単体テスト追加・バージョン更新（`docs/CODING_STYLE.md`, `tests/engine/verification.test.ts`, `package.json`, `package-lock.json`）**：
+  - `docs/CODING_STYLE.md` へ未実測・推定値導入時の `pending_verifications` 必須登録規律を追記し、`README.md`・`SPEC.md`・`docs/specs/{data_schema,engine_and_ui}.md` を同期。`tests/engine/verification.test.ts` を新設してカタログ重複排除・確定項目非混入・イベント別厳密依存トレース・`activeItems`/`globalItems` 分離・日英報告テンプレ・ファインダー性能非劣化を Vitest でロック（全 27 ファイル / 184 件合格）。バージョンを `v0.23.0` へ更新。
+
+---
+
 ## v0.22.0 — コンビクト固有の服従度 4 ステータス白値ボーナス導入・全 15 体実データ登録・編成ドロップダウン化
 
 - **スキーマ拡張 ＆ 全 15 コンビクト実データ・公開編成プリセット更新（`src/schema/{convict,roster_chart,breakdown}.ts`, `data/master/convicts/*.yaml`, `data/rosters/*.yaml`）**：

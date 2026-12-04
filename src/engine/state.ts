@@ -216,6 +216,8 @@ function upsertBuff(
 ): void {
   const key = makeBuffStateKey(sourceUnitId, modifier.id, meta?.uniqueGroupKey);
   const existing = map.get(key);
+  const maxStacks = modifier.stack?.max ?? 1;
+  const addStacks = modifier.stack?.add_stacks ?? 1;
   if (!existing) {
     map.set(key, {
       sourceUnitId,
@@ -224,7 +226,7 @@ function upsertBuff(
       appliedAtF,
       expiresAtF,
       remainingF: null,
-      stacks: 1,
+      stacks: Math.min(maxStacks, addStacks),
       uniqueGroupKey: meta?.uniqueGroupKey,
       crimebrandId: meta?.crimebrandId,
       triggerEvent: meta?.triggerEvent,
@@ -234,8 +236,7 @@ function upsertBuff(
     return;
   }
 
-  const maxStacks = modifier.stack?.max ?? 1;
-  const nextStacks = Math.min(maxStacks, existing.stacks + 1);
+  const nextStacks = Math.min(maxStacks, existing.stacks + addStacks);
   const refresh = modifier.stack?.refresh_on_add ?? true;
   const bonusF = modifier.stack?.duration_bonus_per_stack_f ?? 0;
 

@@ -168,7 +168,7 @@ export type TimelineEvent =
       affectedTiles: GridPos[];
       targetEnemyIds: string[];
       effect: EffectAtom;
-      // 局長権能（賦与等）の発動時座標ロック＆着弾結果メタデータ
+      // 局長権能（能力付与等）の発動時座標ロック＆着弾結果メタデータ
       lockedPos?: GridPos;
       intendedTargetUnit?: string;
       resolvedAllyId?: string | null;
@@ -409,6 +409,7 @@ export function getAreaTiles(area: string, center: GridPos, cols: number, rows: 
     case 'self':
       pushIfValid(center.x, center.y);
       break;
+    case 'cross':
     case 'diamond_5':
       pushIfValid(center.x, center.y);
       pushIfValid(center.x - 1, center.y);
@@ -926,10 +927,12 @@ export function buildTimeline(
         .sort((a, b) => (a.eff.pri !== b.eff.pri ? a.eff.pri - b.eff.pri : a.idx - b.idx));
 
       for (const { eff } of sortedEffects) {
-        // 対象味方／対象マス指定型の局長権能（賦与等）は発動フレーム t で盤面座標をロックし、
-        // 着弾フレーム t + delay_f 時点でその座標にいる味方を判定する（移動空振り・誤爆を再現）
+        // 対象味方／対象マス指定かつ座標ロック型（snapshot_mode: on_cast_tile）の局長権能（能力付与等）は
+        // 発動フレーム t で盤面座標をロックし、着弾フレーム t + delay_f 時点でその座標にいる味方を判定する。
+        // 全体／敵対象／即時型権能（限界突破・残響・起爆・回復・リンク・庇護等）へ誤爆しないよう on_cast_tile に限定する。
         const isAllyTilePotestas =
           cmd.actor === 'chief' &&
+          action.snapshot_mode === 'on_cast_tile' &&
           ((eff.type === 'energy' && eff.target === 'target_ally') ||
             (eff.type === 'buff' && eff.modifier.scope === 'ally'));
         const lockedPos: GridPos | undefined = isAllyTilePotestas
@@ -1449,7 +1452,7 @@ export function buildTimeline(
     }
 
     if (ev.kind === 'effect_hit') {
-      // 局長権能（賦与等）の着弾時座標ロック判定：着弾フレーム時点で lockedPos にいる味方を確定する
+      // 局長権能（能力付与等）の着弾時座標ロック判定：着弾フレーム時点で lockedPos にいる味方を確定する
       if (ev.lockedPos) {
         let occupantId: string | null = null;
         for (const [allyId, pos] of liveAllyPosMap.entries()) {

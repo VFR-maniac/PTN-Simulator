@@ -976,6 +976,18 @@ export function evaluateDamageBreakdown(
       bearer_unique_profession: bearerUniqueProfession,
     };
 
+    // 局長権能の非ダメージ補助効果（回復・リンク等の 0 値タイムライン追跡用バフ）は乗区根拠ツリーへ混ぜない
+    if (
+      cand.sourceType === 'chief' &&
+      cand.modifier.formula === undefined &&
+      cand.modifier.values_by_level === undefined &&
+      cand.modifier.values_by_ecb_level === undefined &&
+      cand.modifier.ecb_effect_key === undefined &&
+      (cand.modifier.value ?? 0) === 0
+    ) {
+      continue;
+    }
+
     // 数値解決（formula 優先、なければ Lv 別スケールまたは既存 value * stacks）
     let rawValue = 0;
     let formulaError: string | undefined;

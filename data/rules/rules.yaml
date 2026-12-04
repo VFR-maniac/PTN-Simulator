@@ -12,6 +12,8 @@ buckets:
 mark_labels:
   freeze_mark: { ja: 凍結, en: Freeze }
   burn_mark: { ja: 燃焼, en: Burn }
+  tearfire_mark: { ja: 涙火, en: Tearfire }
+  stun_mark: { ja: スタン, en: Stun }
   fear_mark: { ja: 恐怖, en: Fear }
   bleed_mark: { ja: 流血, en: Bleed }
   electro_mark: { ja: 感電, en: Electro }

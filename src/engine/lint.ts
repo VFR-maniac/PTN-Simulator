@@ -527,7 +527,7 @@ export function lintTimeline(
       continue;
     }
 
-    // 局長権能（賦与等）の +3F 座標ロック着弾結果診断（空振り / 別味方誤爆）
+    // 局長権能（能力付与等）の +3F 座標ロック着弾結果診断（空振り / 別味方誤爆）
     if (ev.lockedPos && (ev.potestasOutcome === 'missed' || ev.potestasOutcome === 'retargeted')) {
       const potKey = `${ev.potestasOutcome}:${ev.commandId}:${ev.seq}:${ev.abs_f}`;
       if (!reportedPotestas.has(potKey)) {

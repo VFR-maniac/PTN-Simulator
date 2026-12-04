@@ -121,7 +121,7 @@ export const ChiefPotestasSchema = z.object({
   max_charges: z.number().int().min(1).default(3),
   cooldown_f: z.number().int().min(0).default(0),
   energy_cost: z.number().min(0).default(1),
-  // 権能発動から着弾までの遅延フレーム（例: 賦与 = 3F）。ステップ側 timing.offset_f が 0 の場合の汎用受け皿としても利用
+  // 権能発動から着弾までの遅延フレーム（例: 能力付与 = 3F）。ステップ側 timing.offset_f が 0 の場合の汎用受け皿としても利用
   delay_f: z.number().int().min(0).optional(),
   action: ActionSpecSchema,
   notes: LocalizedTextSchema.optional(),

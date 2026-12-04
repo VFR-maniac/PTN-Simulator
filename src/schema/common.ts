@@ -110,6 +110,7 @@ export const EffectAreaSchema = z.enum([
   'self',
   'target_unit',
   'tile',
+  'cross',
   'diamond_5',
   'grid_3x3',
   'row_col',
@@ -117,7 +118,7 @@ export const EffectAreaSchema = z.enum([
   'global',
 ]);
 
-export const FieldAreaSchema = z.enum(['tile', 'diamond_5', 'grid_3x3', 'row_col', 'global']);
+export const FieldAreaSchema = z.enum(['tile', 'cross', 'diamond_5', 'grid_3x3', 'row_col', 'global']);
 
 // 着弾タイミング 3 方式（固定F / X軸マス進行 / 距離依存飛翔体）
 export const TimingSchema = z.discriminatedUnion('mode', [
@@ -161,6 +162,8 @@ export const StackSpecSchema = z.object({
   max: z.number().int().min(1),
   refresh_on_add: z.boolean().default(true),
   duration_bonus_per_stack_f: z.number().int().optional(),
+  // 1回の付与で加算するスタック数（未指定時は 1。例: 局長権能『限界突破』の既定消費3点＝3層）
+  add_stacks: z.number().int().min(1).optional(),
 });
 
 export const ModifierSpecSchema = z.object({

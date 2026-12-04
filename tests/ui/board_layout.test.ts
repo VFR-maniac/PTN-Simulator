@@ -7,6 +7,7 @@ import {
   BOARD_PAD_TOP,
   chooseTickSteps,
   computeAllyBadgeStackLayout,
+  computeBoardUnitPopupPosition,
   cycleUiScale,
   DEFAULT_UI_SCALE,
   estimatePinTextWidthPx,
@@ -314,5 +315,111 @@ describe('Top-row (y = 0) ally 3-badge stack clipping guard (computeAllyBadgeSta
     expect(tightLayout.lockBadgeY).toBe(BOARD_ALLY_MIN_TOP_Y);
     expect(tightLayout.castBadgeY).toBe(BOARD_ALLY_MIN_TOP_Y + 16);
     expect(tightLayout.hitBadgeY).toBe(BOARD_ALLY_MIN_TOP_Y + 32);
+  });
+});
+
+describe('Board unit skill popup positioning (computeBoardUnitPopupPosition)', () => {
+  const boardW = 652;
+  const boardH = 440;
+  const popupW = 186;
+  const popupH = 148;
+  const potestasOrbRect: BoardRect = {
+    x: boardW - 14 - 60 - 6,
+    y: boardH - 14 - 60 - 6,
+    width: 72,
+    height: 72,
+  };
+
+  it('places popup to the right of a center-left unit within board bounds', () => {
+    const pos = computeBoardUnitPopupPosition({
+      unitX: 250,
+      unitY: 220,
+      unitRadius: 28,
+      popupWidth: popupW,
+      popupHeight: popupH,
+      boardWidth: boardW,
+      boardHeight: boardH,
+      avoidRects: [potestasOrbRect],
+    });
+
+    expect(pos.placement).toBe('right');
+    expect(pos.left).toBeGreaterThanOrEqual(250 + 28);
+    expect(pos.left + popupW).toBeLessThanOrEqual(boardW - 8);
+    expect(pos.top).toBeGreaterThanOrEqual(8);
+    expect(pos.top + popupH).toBeLessThanOrEqual(boardH - 8);
+    expect(
+      rectsOverlap({ x: pos.left, y: pos.top, width: popupW, height: popupH }, potestasOrbRect)
+    ).toBe(false);
+  });
+
+  it('flips popup automatically to the left side for right-edge units (x >= 5)', () => {
+    const pos = computeBoardUnitPopupPosition({
+      unitX: 520,
+      unitY: 210,
+      unitRadius: 28,
+      popupWidth: popupW,
+      popupHeight: popupH,
+      boardWidth: boardW,
+      boardHeight: boardH,
+      avoidRects: [potestasOrbRect],
+    });
+
+    expect(pos.placement).toBe('left');
+    expect(pos.left + popupW).toBeLessThanOrEqual(520 - 28);
+    expect(pos.left).toBeGreaterThanOrEqual(8);
+  });
+
+  it('clamps popup strictly inside top and bottom board edges', () => {
+    const topPos = computeBoardUnitPopupPosition({
+      unitX: 220,
+      unitY: 28,
+      unitRadius: 28,
+      popupWidth: popupW,
+      popupHeight: popupH,
+      boardWidth: boardW,
+      boardHeight: boardH,
+      margin: 8,
+    });
+    expect(topPos.clampedY).toBe(true);
+    expect(topPos.top).toBe(8);
+
+    const bottomPos = computeBoardUnitPopupPosition({
+      unitX: 220,
+      unitY: boardH - 22,
+      unitRadius: 28,
+      popupWidth: popupW,
+      popupHeight: popupH,
+      boardWidth: boardW,
+      boardHeight: boardH,
+      margin: 8,
+    });
+    expect(bottomPos.clampedY).toBe(true);
+    expect(bottomPos.top + popupH).toBeLessThanOrEqual(boardH - 8);
+  });
+
+  it('avoids colliding with the bottom-right round Chief Potestas button region', () => {
+    // 右側へ出せば枠内には収まるが右下丸型権能ボタンと重なる位置 (unitX=395, unitY=375)
+    const posNearOrb = computeBoardUnitPopupPosition({
+      unitX: 395,
+      unitY: 375,
+      unitRadius: 28,
+      popupWidth: popupW,
+      popupHeight: popupH,
+      boardWidth: boardW,
+      boardHeight: boardH,
+      avoidRects: [potestasOrbRect],
+    });
+
+    expect(posNearOrb.avoidedCollision).toBe(true);
+    expect(posNearOrb.left).toBeGreaterThanOrEqual(8);
+    expect(posNearOrb.top).toBeGreaterThanOrEqual(8);
+    expect(posNearOrb.left + popupW).toBeLessThanOrEqual(boardW - 8);
+    expect(posNearOrb.top + popupH).toBeLessThanOrEqual(boardH - 8);
+    expect(
+      rectsOverlap(
+        { x: posNearOrb.left, y: posNearOrb.top, width: popupW, height: popupH },
+        potestasOrbRect
+      )
+    ).toBe(false);
   });
 });

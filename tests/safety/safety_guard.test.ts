@@ -7,7 +7,12 @@ import {
   parseAndValidateYaml,
   validateDatasetIntegrity,
 } from '../../src/safety/safety_guard.ts';
-import { RulesFileSchema, StageSchema, type GameDataset } from '../../src/schema/index.ts';
+import {
+  RosterFileSchema,
+  RulesFileSchema,
+  StageSchema,
+  type GameDataset,
+} from '../../src/schema/index.ts';
 
 function cloneValidDataset(): GameDataset {
   const loaded = loadBundledDataset();
@@ -297,5 +302,54 @@ enemies:
     expect(issuesJa.some((i) => i.path === 'wave_clears.ghost_wave' && i.message.includes('存在しない Wave'))).toBe(
       true
     );
+  });
+
+  it('validates optional roster.chief_potestas (accepts omitted or valid ID, rejects undefined ID in EN and JA)', () => {
+    const dataset = cloneValidDataset();
+
+    // 1. 後方互換: chief_potestas 未指定の既存編成はエラーゼロで通過すること
+    expect(dataset.rosters.sample_roster.chief_potestas).toBeUndefined();
+    expect(validateDatasetIntegrity(dataset)).toEqual([]);
+
+    // 2. 正常系: マスタに存在する局長権能 ID ('last_stand') を指定した編成 YAML / データセットは通過すること
+    const validRosterYaml = `
+id: custom_potestas_roster
+name: 権能指定編成
+chief_potestas: last_stand
+entries:
+  - { convict_id: requiem, level: 90, shackle: 5, compliance: 100, ecb_level: 3 }
+`;
+    const parsedRoster = parseAndValidateYaml(validRosterYaml, RosterFileSchema, {
+      source: 'rosters/custom_potestas.yaml',
+    });
+    expect(parsedRoster.ok).toBe(true);
+    if (parsedRoster.ok) {
+      expect(parsedRoster.data.chief_potestas).toBe('last_stand');
+      dataset.rosters.sample_roster.chief_potestas = parsedRoster.data.chief_potestas;
+      expect(validateDatasetIntegrity(dataset)).toEqual([]);
+    }
+
+    // 3. 異常系: 未定義の chief_potestas ID は MISSING_REFERENCE として英日両ロケールで棄却されること
+    dataset.rosters.sample_roster.chief_potestas = 'nonexistent_potestas';
+    const issuesEn = validateDatasetIntegrity(dataset);
+    expect(
+      issuesEn.some(
+        (i) =>
+          i.code === 'MISSING_REFERENCE' &&
+          i.path === 'chief_potestas' &&
+          i.message.includes('nonexistent_potestas')
+      )
+    ).toBe(true);
+
+    const issuesJa = validateDatasetIntegrity(dataset, {}, 'ja');
+    expect(
+      issuesJa.some(
+        (i) =>
+          i.code === 'MISSING_REFERENCE' &&
+          i.path === 'chief_potestas' &&
+          i.message.includes('未定義の局長権能') &&
+          i.message.includes('nonexistent_potestas')
+      )
+    ).toBe(true);
   });
 });

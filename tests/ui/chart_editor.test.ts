@@ -15,6 +15,7 @@ import {
   deleteCommand,
   duplicateCommand,
   finalizeChartDragEdit,
+  INITIAL_LIVE_AUTO_HOLD_STATE,
   inspectActionTargeting,
   moveCommandFrame,
   moveUnitOnBoard,
@@ -24,11 +25,22 @@ import {
   serializeChartToYaml,
   setEnemyDefeatFrame,
   setWaveClearFrame,
+  transitionLiveAutoHold,
   undoChartEdit,
   updateCommand,
   updateLocalizedTextField,
 } from '../../src/ui/chart_editor.ts';
-import { formatEnemySelectOptionLabel } from '../../src/ui/view_helpers.ts';
+import {
+  cycleSkillPaletteMode,
+  DEFAULT_SKILL_PALETTE_MODE,
+  formatEnemySelectOptionLabel,
+  loadSkillPaletteMode,
+  normalizeSkillPaletteMode,
+  resolveDefaultPotestasId,
+  saveSkillPaletteMode,
+  SKILL_PALETTE_STORAGE_KEY,
+  type StorageLike,
+} from '../../src/ui/view_helpers.ts';
 import { loadClonedSampleDataset } from '../engine/fixtures.ts';
 
 describe('Chart editor state & Undo/Redo invariants (src/ui/chart_editor.ts)', () => {
@@ -505,5 +517,156 @@ describe('Chart editor state & Undo/Redo invariants (src/ui/chart_editor.ts)', (
     if (reloaded.ok) {
       expect(areChartsEqual(reloaded.data.charts.yakuzo_sample, castOnDefeated.chart)).toBe(true);
     }
+  });
+
+  it('normalizes, cycles, and safely persists SkillPaletteMode with popup fallback on corrupt or throwing storage', () => {
+    expect(DEFAULT_SKILL_PALETTE_MODE).toBe('popup');
+    expect(normalizeSkillPaletteMode('popup')).toBe('popup');
+    expect(normalizeSkillPaletteMode('dock')).toBe('dock');
+    expect(normalizeSkillPaletteMode(' dock ')).toBe('dock');
+    for (const bad of [null, undefined, '', 'unknown', 123, {}, 'POPUP']) {
+      expect(normalizeSkillPaletteMode(bad)).toBe('popup');
+    }
+
+    expect(cycleSkillPaletteMode('popup')).toBe('dock');
+    expect(cycleSkillPaletteMode('dock')).toBe('popup');
+
+    const store = new Map<string, string>();
+    const mem: StorageLike = {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => {
+        store.set(k, v);
+      },
+    };
+    expect(loadSkillPaletteMode(mem)).toBe('popup');
+    expect(saveSkillPaletteMode('dock', mem)).toBe(true);
+    expect(store.get(SKILL_PALETTE_STORAGE_KEY)).toBe('dock');
+    expect(loadSkillPaletteMode(mem)).toBe('dock');
+
+    // 破損値や利用不可・例外送出ストレージでも例外を投げず 'popup' へフォールバック
+    store.set(SKILL_PALETTE_STORAGE_KEY, '{broken');
+    expect(loadSkillPaletteMode(mem)).toBe('popup');
+    expect(loadSkillPaletteMode(null)).toBe('popup');
+    expect(saveSkillPaletteMode('dock', null)).toBe(false);
+
+    const throwing: StorageLike = {
+      getItem: () => {
+        throw new Error('SecurityError');
+      },
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    };
+    expect(loadSkillPaletteMode(throwing)).toBe('popup');
+    expect(saveSkillPaletteMode('dock', throwing)).toBe(false);
+  });
+
+  it('resolves default Chief Potestas from roster.chief_potestas with fallback to first master entry', () => {
+    const dataset = loadClonedSampleDataset();
+    const roster = dataset.rosters.sample_roster!;
+
+    // 未指定時はマスタ先頭 ('empower')
+    expect(roster.chief_potestas).toBeUndefined();
+    expect(resolveDefaultPotestasId(dataset, roster)).toBe('empower');
+
+    // 編成で 'last_stand' を指定していればそれを既定採用
+    const withLastStand = { ...roster, chief_potestas: 'last_stand' };
+    expect(resolveDefaultPotestasId(dataset, withLastStand)).toBe('last_stand');
+
+    // 未定義 ID が紛れ込んでもマスタ先頭へ安全フォールバック
+    const withInvalid = { ...roster, chief_potestas: 'missing_potestas' };
+    expect(resolveDefaultPotestasId(dataset, withInvalid)).toBe('empower');
+  });
+
+  it('manages activation-triggered live auto-hold lifecycle across actor switches, casts, cancels, paused start, and explicit playback', () => {
+    // 1. 再生中にキャラ A をアクティブ化 → 即一時停止＆再生記憶
+    let tr = transitionLiveAutoHold(INITIAL_LIVE_AUTO_HOLD_STATE, {
+      type: 'activate_actor',
+      actorId: 'requiem',
+      isPlaying: true,
+    });
+    expect(tr.playbackCommand).toBe('pause');
+    expect(tr.state.activeActorId).toBe('requiem');
+    expect(tr.state.isHoldPaused).toBe(true);
+    expect(tr.state.resumePlaybackAfterOp).toBe(true);
+
+    // 2. オートホールド中のまま別キャラ B へ直接タップ切替 → 元の「再生中だった」記憶を維持
+    tr = transitionLiveAutoHold(tr.state, {
+      type: 'activate_actor',
+      actorId: 'falulu',
+      isPlaying: false,
+    });
+    expect(tr.playbackCommand).toBe('none');
+    expect(tr.state.activeActorId).toBe('falulu');
+    expect(tr.state.isHoldPaused).toBe(true);
+    expect(tr.state.resumePlaybackAfterOp).toBe(true);
+
+    // 3. スキルドラッグ開始→盤面外キャンセルしても、キャラ B がアクティブの間はホールド維持
+    tr = transitionLiveAutoHold(tr.state, { type: 'begin_drag', isPlaying: false });
+    expect(tr.state.isDragging).toBe(true);
+    expect(tr.state.resumePlaybackAfterOp).toBe(true);
+    tr = transitionLiveAutoHold(tr.state, { type: 'end_drag' });
+    expect(tr.playbackCommand).toBe('none');
+    expect(tr.state.isHoldPaused).toBe(true);
+    expect(tr.state.resumePlaybackAfterOp).toBe(true);
+
+    // 4. スキル発動完了 → 自動非アクティブ解除＆自動再生再開
+    tr = transitionLiveAutoHold(tr.state, { type: 'cast_complete' });
+    expect(tr.playbackCommand).toBe('resume');
+    expect(tr.state.activeActorId).toBeNull();
+    expect(tr.state.isHoldPaused).toBe(false);
+    expect(tr.state.resumePlaybackAfterOp).toBe(false);
+
+    // 5. 再生中にアクティブ化 → 同キャラ再タップ（または Esc / 空きマス / 編集OFF）で自動再開
+    tr = transitionLiveAutoHold(INITIAL_LIVE_AUTO_HOLD_STATE, {
+      type: 'activate_actor',
+      actorId: 'requiem',
+      isPlaying: true,
+    });
+    expect(tr.playbackCommand).toBe('pause');
+    tr = transitionLiveAutoHold(tr.state, {
+      type: 'activate_actor',
+      actorId: 'requiem',
+      isPlaying: false,
+    });
+    expect(tr.playbackCommand).toBe('resume');
+    expect(tr.state.activeActorId).toBeNull();
+
+    tr = transitionLiveAutoHold(INITIAL_LIVE_AUTO_HOLD_STATE, {
+      type: 'activate_actor',
+      actorId: 'falulu',
+      isPlaying: true,
+    });
+    tr = transitionLiveAutoHold(tr.state, { type: 'deactivate_actor' });
+    expect(tr.playbackCommand).toBe('resume');
+    expect(tr.state.activeActorId).toBeNull();
+
+    // 6. 一時停止起点（isPlaying: false）時は発動しても解除しても自動再開しない
+    tr = transitionLiveAutoHold(INITIAL_LIVE_AUTO_HOLD_STATE, {
+      type: 'activate_actor',
+      actorId: 'requiem',
+      isPlaying: false,
+    });
+    expect(tr.playbackCommand).toBe('none');
+    expect(tr.state.isHoldPaused).toBe(false);
+    expect(tr.state.resumePlaybackAfterOp).toBe(false);
+    tr = transitionLiveAutoHold(tr.state, { type: 'cast_complete' });
+    expect(tr.playbackCommand).toBe('none');
+    expect(tr.state.activeActorId).toBeNull();
+
+    // 7. ユーザーが明示的に [再生] / Space を押した場合はオートホールド記憶をクリーンにクリア
+    tr = transitionLiveAutoHold(INITIAL_LIVE_AUTO_HOLD_STATE, {
+      type: 'activate_actor',
+      actorId: 'requiem',
+      isPlaying: true,
+    });
+    expect(tr.state.resumePlaybackAfterOp).toBe(true);
+    tr = transitionLiveAutoHold(tr.state, { type: 'user_explicit_playback' });
+    expect(tr.playbackCommand).toBe('none');
+    expect(tr.state.isHoldPaused).toBe(false);
+    expect(tr.state.resumePlaybackAfterOp).toBe(false);
+    // その後解除しても勝手に再生コマンドを出さない
+    tr = transitionLiveAutoHold(tr.state, { type: 'deactivate_actor' });
+    expect(tr.playbackCommand).toBe('none');
   });
 });

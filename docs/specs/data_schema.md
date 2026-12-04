@@ -49,12 +49,15 @@
 - `tag_implications`：ダメージタグの暗黙継承規則。例として `burn -> [magic]`（`default_defense_kind: 'magic'`）、`freeze -> [magic]`、`wind_erosion -> [physical]` を定義する。
 
 ### 3.2. Master — Convicts（`src/schema/convict.ts`）
+- **収録コンビクト（6 体）**：`requiem`（レクイエム）、`falulu`（ファルル）、`jichuan`（霽川 / `MBCC-S-124`）、`lichen`（離塵 / `MBCC-S-396`）、`celine`（シーリン / `MBCC-S-726`）、`yao`（曜 / `MBCC-S-192`）。加えて 6 名フル編成サンプル `data/rosters/yakuzo_requiem6_roster.yaml` および対応チャート `data/charts/yakuzo_requiem6_sample.yaml` を同梱する。
 - **識別・分類ヘッダ**：
-  - `id`, `name`, `code: { raw, prefix, number }`（MBCC / DIM / コラボ等の番号体系を透過表現）, `rarity`（`S | A | B`）, `tendency`（`endura | fury | umbra | reticle | arcane | catalyst`）, `combat_tags`（公式タグ文字列配列）。
+  - `id`, `name`, `code?`（構造化 `{ raw, prefix, number }` または短縮文字列 `"MBCC-S-124"` の後方互換ユニオン、`formatConvictCode` で統一整形）, `rarity`（`S | A | B`、既定 `'S'`）, `tendency`（`endura | fury | umbra | reticle | arcane | catalyst`）, `combat_tags`（公式タグ文字列配列）, 任意 `description?: LocalizedText`, `notes?: LocalizedText`。
 - **図鑑プロフィール（`profile`・全項目任意／不明は `null` 許容）**：
   - `height_cm`, `gender`, `birthplace`, `trait`, `faction`, `birthday`。汎用刻印（例：出身地・身長等の条件参照）の判定データとして利用する。
-- **基礎ステータス・専属刻印**：
-  - `base_stats_lv90`（`hp`, `atk`, `def`, `mdf`, `block`, `max_energy`）。
+- **基礎ステータス・フレーム精度メタ・専属刻印**：
+  - `base_stats`（任意・Lv1〜90 補間および防御減算実ダメージ計算用の正規器）：`lv1: { hp, atk, def, mdf }`, `lv90: { hp, atk, def, mdf }`, `attack_speed`（基礎攻速）, `block`（ブロック数）。
+  - `base_stats_lv90`（後方互換維持：`hp`, `atk`, `def`, `mdf`, `block`, `max_energy`）。
+  - `frame_accuracy?: 'measured_gl' | 'measured_cn' | 'provisional'`（グローバル実機 15fps 計測済み／大陸検証ベース／暫定フレーム値の 3 区分）、および `frame_notes?: LocalizedText`（フレーム換算根拠・挙動メモ）。
   - `ecb`（`name`, `uses_per_battle`, `action_id`, `effects_by_level`）。`action_id` を指定した場合、同一コンビクトの `actions` に該当 ID が定義されている必要がある。
 - **アクション＆効果プリミティブ（`src/schema/common.ts`）**：
   - `ActionSpec`：`id`, `name`, `category`（`normal | ult | ecb | passive | opening | switch | move`）, `input_lock_f`, `cancel_guard_f`, `cancel_mode`（`full_offhand | after_lock | move_interrupt | movement_switch_cancel`）, `snapshot_mode`（`on_cast_tile | on_cast_unit | on_hit`）, `speed_scaling`（`fixed | atk_speed`）, `energy_cost`, `energy_refund_base`, `reset_on_enter`（専属など戦闘通し回数管理のものは `false`）, `uses_per_battle`, `events`, `requires`, `notes`。
@@ -88,7 +91,7 @@
 - `StageWave`（任意・マルチ Wave ステージ用）：
   - `id`（非空一意 ID）、`name?: LocalizedText`、`order`（1 以上の整数、進行順）、`initial_delay_f?`（先頭 Wave の開始オフセット F、既定 `0`）、`timeout_f?: number | null`（当該 Wave 開始から強制的に次 Wave を起動するタイマー上限 F。`null` または未指定は全滅のみ／最終 Wave 扱い）、`next_wave_delay_f?`（全滅またはタイムアウト確定から次 Wave タイマー開始までの遷移遅延 F、既定 `0`）。
 - `EnemyInstance`：
-  - `instance_id`, `name: LocalizedText`, `classification`（`normal | elite | boss | summon`）, `size`（`1x1 | 2x2 | 3x3 | 1x2 | 2x1`）, `wave_id?: string`。
+  - `instance_id`, `name: LocalizedText`, `classification`（`normal | elite | boss | summon`）, `size`（`<w>x<h>` 正整数パターン、既定 `'1x1'`。例：`1x1`, `2x2`, `3x3`, `4x5`）, 任意 `footprint?: { w: number; h: number }`（明示時は `size` より優先して占有フットプリント寸法を `resolveEnemyFootprintDims` で解決）, `allow_ally_overlap?: boolean`（既定 `false`：`true` の巨大ボス等はダメージ判定マス上への味方初期配置・移動・スワップを許可し、2D 盤面で下層ダメージ判定床＋右上コンパクト情報カードへ 2 層分離描画する。`black_abyss_yakuzo.yaml` の `boss_yakuzo` は実機仕様の `4×5`・`pos: { x: 4, y: 0 }`・`allow_ally_overlap: true` を設定）, `wave_id?: string`。
   - **時刻解釈規約（後方互換 100%）**：`wave_id` 未指定時は `appear_f` / `targetable_f` / `path[*].f` / `expose_events[*]` を戦闘開始 `0F` 基準の絶対フレームとして扱う。`wave_id` 指定時は所属 Wave の実開始フレーム（`waveStartF`）からの相対フレームとして解釈し、展開時に `waveStartF` を一律加算する（ただし `clock: 'enemy_active_f'` の露出イベントは解決済み `appearF` 基準とし二重加算を防止）。
   - `stat_grades`（`S+`〜`E` の図鑑評価ランク：刻印条件判定用）。
   - `stats`（`hp / def / mdf` は未解析 `null` 許容）。

@@ -4,6 +4,24 @@
 
 ---
 
+## v0.18.0 — 巨大ボス重なり配置＆封印崩しの厄像 4×5 対応・コンビクト基礎ステ＆フレーム精度メタ拡張・短期決戦レクイエム 4 コンビクト投入・最大 6 名編成メンバー追加／入替／削除 UI
+
+- **巨大ボス重なり配置対応 ＆ 封印崩しの厄像 `4×5`（`x = 4..7, y = 0..4`）化（`src/schema/common.ts`, `src/schema/stage.ts`, `src/safety/safety_guard.ts`, `src/engine/{timeline,state,lint}.ts`, `data/stages/black_abyss_yakuzo.yaml`, `src/ui/TacticalBoard.tsx`）**：
+  - `GridSizeSchema` を汎用正整数 `<w>x<h>` 形式へ拡張し、`EnemyInstanceSchema` へ後方互換オプショナル項目 `footprint?: { w, h }` および `allow_ally_overlap?: boolean`（既定 `false`）と純粋寸法解決ヘルパ `resolveEnemyFootprintDims` を追加。`safety_guard.ts` / `timeline.ts` / `state.ts` / `lint.ts` のフットプリント計算を統合。
+  - `data/stages/black_abyss_yakuzo.yaml` の `boss_yakuzo` を実機仕様の `4×5`（`footprint: { w: 4, h: 5 }`, `pos: { x: 4, y: 0 }`, `allow_ally_overlap: true`）へ更新。既存の `yakuzo_sample.yaml` ダメージ数値・ブレイク遷移互換を 100% 維持。
+  - `TacticalBoard.tsx` で `allow_ally_overlap: true` の巨大ボスを「下層：ダメージ判定床レイヤー（`pointer-events: none`・半透明クリムゾン床＋対角ハッチ＋各マス補助枠）」と「右上コンパクト情報カード（`x = 6..7` 側上部・クリック選択／`[計算式]` 連携対応、`x = 4..5` 非干渉）」へ 2 層分離し、味方コマを常に最前面に描画して `x = 4..7` 上での D&D・スワップ・スキルドロップと `.board-canvas-wrap` の 0px レイアウト不変を保証。
+- **`ConvictSchema` 基礎ステータス＆フレーム精度メタ拡張 ＆ 4 コンビクト＋6 名編成サンプル投入（`src/schema/convict.ts`, `data/master/convicts/*.yaml`, `data/rosters/yakuzo_requiem6_roster.yaml`, `data/charts/yakuzo_requiem6_sample.yaml`）**：
+  - `ConvictSchema` へ後方互換オプショナル項目 `base_stats`（`lv1` / `lv90` `{ hp, atk, def, mdf }`・`attack_speed`・`block`）、`frame_accuracy`（`'measured_gl' | 'measured_cn' | 'provisional'`）、`frame_notes`、短縮／構造化両対応 `code`（`formatConvictCode`）を追加。
+  - 新規 4 コンビクト `jichuan`（霽川 / `MBCC-S-124`）、`lichen`（離塵 / `MBCC-S-396`）、`celine`（シーリン / `MBCC-S-726`）、`yao`（曜 / `MBCC-S-192`）の YAML を一次情報ベースの Lv1/Lv90 基礎ステ・全スキル Lv1〜10 / 専属 Lv1〜3 スケール・枷効果・フレーム精度メタ付きで整備し、既存 2 体（`requiem`, `falulu`）へも計算互換を完全維持したまま `base_stats`・`frame_accuracy` を補完（計 6 体）。
+  - 短期決戦レクイエム 6 名フル編成（`yakuzo_requiem6_roster.yaml`）および厄像 `4×5` 重なり配置・4 コア破壊・空切替 2 連・曜 5 段バーストを実演する `yakuzo_requiem6_sample.yaml` を追加。
+- **`[編成]` タブ最大 6 名メンバー追加／入替／削除 UI ＆ 1 Undo 連動（`src/ui/roster_editor.ts`, `src/ui/useChartEditor.ts`, `src/ui/RosterEditorPane.tsx`, `src/ui/InspectorPane.tsx`, `src/App.tsx`, `src/ui/styles.css`, `src/i18n/locales/{ja,en}.ts`）**：
+  - 純粋ヘルパ `MAX_ROSTER_UNITS = 6`、`filterConvicts`、`findAutoPlacementTile`、`addConvictToRoster`、`removeConvictFromRoster`、`replaceConvictInRoster`、および Roster＋Chart 不可分 1 ステップ履歴操作 `commitRosterAndChartEdit` / `undoRosterAndChartEdit` / `redoRosterAndChartEdit` / `resetRosterAndChartEdits` を実装。
+  - 編成ヘッダへ出撃人数バッジ（`出撃 N / 6`）と `[+ コンビクトを追加]`、展開式コンビクトピッカー（日英名/ID/型番検索・レアリティ／特化フィルタ・`ownershipState.unownedConvictIds` 直結の `未所持を隠す`・所持トグル・`編成中`・`frame_accuracy` バッジ＋`frame_notes` ツールチップ）、各編成カードヘッダバーへ `[入替]`・`[外す]` ボタン（最低 1 名保護）を日英 1:1 i18n＋共通 `useTooltip` で統合。
+- **単体テスト追加・同期（`tests/schema/convicts_catalog.test.ts`, `tests/schema/sample_data.test.ts`, `tests/engine/timeline_and_state.test.ts`, `tests/ui/roster_editor.test.ts`, `tests/ui/playback_and_filters.test.ts`, `tests/i18n/i18n.test.ts`）**：
+  - 全 6 コンビクトの `base_stats` 成長率・スキル／枷／専属整合・厄像 `4×5` 重なり移動＆スワップ・6 名編成フルシム、編成メンバー検索／追加（上限 6・空きマス自動配置）／入替（座標＆助戦引継）／削除（最低 1 名保護・孤立コマンド整理）／1 Undo 復帰、日英辞書 1:1 一致、および `APP_VERSION` (`0.18.0`) を Vitest でロック（全 24 ファイル・144 テスト合格）。
+
+---
+
 ## v0.17.1 — 盤面 D&D 2人スワップ同マス重複バグ修正・状態／位置連動刻印バフのタイムライン可視化・解像度1バフバー非省略化
 
 - **盤面 D&D 2人スワップの不可分解決 ＆ 同フレーム再移動・再スワップ堅牢化（`src/engine/state.ts`, `src/ui/chart_editor.ts`, `src/ui/TacticalBoard.tsx`）**：

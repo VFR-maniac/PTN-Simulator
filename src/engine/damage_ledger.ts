@@ -6,7 +6,7 @@
 
 import { DEFAULT_LOCALE, type Locale } from '../i18n/index.ts';
 import type { DamageBreakdown, GameDataset, RulesFile } from '../schema/index.ts';
-import { evaluateDamageBreakdown } from './breakdown.ts';
+import { evaluateDamageBreakdown, type DamageEvalOptions } from './breakdown.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareEventOrder, compareTimePoint, roundTo, type TimePoint } from './time.ts';
 import { expandDamageTags, type SimulationTimeline } from './timeline.ts';
@@ -47,6 +47,7 @@ export interface CasterDamageContribution {
   estimatedDamage: number | null;
   hitCount: number;
   sharePct: number;
+  estimatedDamageSharePct?: number;
 }
 
 export interface EnemyDamageSummary {
@@ -76,7 +77,8 @@ export function buildDamageLedger(
   sim: SimulationTimeline,
   rules: RulesFile = sim.dataset.rules,
   dataset: GameDataset = sim.dataset,
-  locale: Locale = DEFAULT_LOCALE
+  locale: Locale = DEFAULT_LOCALE,
+  evalOptions?: DamageEvalOptions
 ): DamageLedger {
   const sortedEvents = [...sim.events].sort(compareEventOrder);
   const snapshotCache = new Map<string, BattleSnapshot>();
@@ -122,6 +124,9 @@ export function buildDamageLedger(
           defenseKindOverride: ev.effect.defense_kind,
           baseMultiplierOverride: ev.effect.mult,
           locale,
+          enemyDefOverride: evalOptions?.enemyDefOverride,
+          enemyMdfOverride: evalOptions?.enemyMdfOverride,
+          includeCrimebrandSlotStats: evalOptions?.includeCrimebrandSlotStats,
         }
       );
 
@@ -139,7 +144,7 @@ export function buildDamageLedger(
         targetEnemyId,
         effectiveMultiplier: breakdown.totalEffectiveMultiplier,
         mode: breakdown.mode,
-        estimatedDamage: null,
+        estimatedDamage: breakdown.estimatedDamage ?? null,
         isCoreBrokenAtHit: enemySnap.coreState === 'broken',
         damageTags: [...expandedTags],
         breakdown,
@@ -271,17 +276,26 @@ export function summarizeEnemyDamageAt(
   const byEnemy: Record<string, EnemyDamageSummary> = {};
   for (const [enemyId, acc] of accumulators.entries()) {
     const roundedEnemyTotal = roundTo(acc.totalMultiplier, 6);
+    const roundedEnemyEstDmg = acc.hasEstimatedDamage ? roundTo(acc.estimatedDamageSum, 2) : null;
     const byCaster: CasterDamageContribution[] = Array.from(acc.casters.entries())
       .map(([casterId, cAcc]) => {
         const roundedCasterTotal = roundTo(cAcc.totalMultiplier, 6);
+        const roundedCasterEstDmg = cAcc.hasEstimatedDamage
+          ? roundTo(cAcc.estimatedDamageSum, 2)
+          : null;
         const sharePct =
           roundedEnemyTotal > 0 ? roundTo((roundedCasterTotal / roundedEnemyTotal) * 100, 2) : 0;
+        const estimatedDamageSharePct =
+          roundedEnemyEstDmg !== null && roundedEnemyEstDmg > 0 && roundedCasterEstDmg !== null
+            ? roundTo((roundedCasterEstDmg / roundedEnemyEstDmg) * 100, 2)
+            : undefined;
         return {
           casterId,
           totalEffectiveMultiplier: roundedCasterTotal,
-          estimatedDamage: cAcc.hasEstimatedDamage ? roundTo(cAcc.estimatedDamageSum, 2) : null,
+          estimatedDamage: roundedCasterEstDmg,
           hitCount: cAcc.hitCount,
           sharePct,
+          ...(estimatedDamageSharePct !== undefined ? { estimatedDamageSharePct } : {}),
         };
       })
       .sort((a, b) => {
@@ -294,7 +308,7 @@ export function summarizeEnemyDamageAt(
     byEnemy[enemyId] = {
       enemyId,
       totalEffectiveMultiplier: roundedEnemyTotal,
-      estimatedDamage: acc.hasEstimatedDamage ? roundTo(acc.estimatedDamageSum, 2) : null,
+      estimatedDamage: roundedEnemyEstDmg,
       hitCount: acc.hitCount,
       byCaster,
       hitsAtCurrentFrame: acc.hitsAtCurrentFrame,

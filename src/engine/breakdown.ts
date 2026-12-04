@@ -9,10 +9,12 @@ import {
 } from '../i18n/index.ts';
 import type {
   ActionSpec,
+  AppliedSlotStatEntry,
   BucketEntryTrace,
   BucketTrace,
   Convict,
   DamageBreakdown,
+  DamageStatContext,
   DefenseKind,
   DependencyTrace,
   EffectAtom,
@@ -34,6 +36,11 @@ import {
   referencesTargetCoreState,
 } from './expr.ts';
 import type { AllySnapshot, BattleSnapshot, EnemySnapshot } from './state.ts';
+import {
+  collectEquippedCrimebrandSlotStats,
+  resolveConvictEffectiveBaseStats,
+  resolveSlotStatTargetBucket,
+} from './stats.ts';
 import { roundTo } from './time.ts';
 import { checkRequires, expandDamageTags, type StateProvenance } from './timeline.ts';
 
@@ -175,7 +182,16 @@ export interface ExtraModifierInput {
   stacks?: number;
 }
 
-export interface DamageBreakdownOptions {
+export interface DamageEvalOptions {
+  /** 仮想敵 DEF オーバーライド（指定時は物理ダメージ計算で敵 stats.def を上書き） */
+  enemyDefOverride?: number | null;
+  /** 仮想敵 MDF オーバーライド（指定時は魔法ダメージ計算で敵 stats.mdf を上書き） */
+  enemyMdfOverride?: number | null;
+  /** 装着刻印の部位ステータス（slot_stats）を乗区へ合算するか（既定 false で既存テスト完全互換） */
+  includeCrimebrandSlotStats?: boolean;
+}
+
+export interface DamageBreakdownOptions extends DamageEvalOptions {
   seq?: number;
   damageTagsOverride?: readonly string[];
   defenseKindOverride?: DefenseKind;
@@ -916,6 +932,91 @@ export function evaluateDamageBreakdown(
   }
 
   const candidates = collectCandidateModifiers(state, dataset, casterId, targetEnemyId, options);
+
+  // 基礎ステータス（白値）および眼目の鍵・充溢（緑値）を解決する
+  const resolvedStats = resolveConvictEffectiveBaseStats(caster, rosterEntry);
+  if (resolvedStats && resolvedStats.overflowBonusPct > 0 && evaluatedByBucket.has('atk_pct')) {
+    // 重要仕様：コンビクト充溢（眼目の鍵）は白値ではなく緑値（atk_pct 乗区）へ加算・希釈する
+    const overflowLabel = translate(locale, 'engine.bd.overflowAtkLabel', {
+      level: resolvedStats.overflowLevel,
+    });
+    evaluatedByBucket.get('atk_pct')?.push({
+      bucketId: 'atk_pct',
+      trace: {
+        sourceUnitId: casterId,
+        sourceType: 'convict',
+        label: overflowLabel,
+        rawValue: resolvedStats.overflowBonusPct,
+        status: 'active',
+        modifierId: '__convict_overflow_atk__',
+        dependencies: [
+          {
+            kind: 'passive_always',
+            label: overflowLabel,
+            sourceUnitId: casterId,
+            stateKey: `passive:${casterId}:__convict_overflow_atk__`,
+            detail: translate(locale, 'engine.bd.overflowAtkDetail'),
+          },
+        ],
+      },
+    });
+  }
+
+  // 刻印部位ステータス（slot_stats）の合算（includeCrimebrandSlotStats === true 時のみ適用）
+  const slotStatsApplied = Boolean(options.includeCrimebrandSlotStats);
+  const slotStatsBreakdown: AppliedSlotStatEntry[] = [];
+  if (slotStatsApplied && rosterEntry) {
+    const equippedSlotStats = collectEquippedCrimebrandSlotStats(rosterEntry, dataset.crimebrands);
+    for (const item of equippedSlotStats.entries) {
+      const targetBucket = resolveSlotStatTargetBucket(
+        item.stat,
+        expandedTags,
+        defenseKind,
+        action?.category
+      );
+      const canApply = Boolean(targetBucket && evaluatedByBucket.has(targetBucket));
+      slotStatsBreakdown.push({
+        crimebrandId: item.crimebrandId,
+        slot: item.slot,
+        stat: item.stat,
+        value: item.value,
+        unit: item.unit,
+        bucketId: canApply ? targetBucket : null,
+        applied: canApply,
+      });
+      if (canApply && targetBucket) {
+        const cb = dataset.crimebrands[item.crimebrandId];
+        const cbName = resolveLocalizedText(cb?.name, locale, undefined, item.crimebrandId);
+        const romanSlot = item.slot === '1' ? 'I' : item.slot === '2' ? 'II' : 'III';
+        const slotLabel = translate(locale, 'engine.bd.slotStatLabel', {
+          cb: cbName,
+          slot: romanSlot,
+          stat: item.stat,
+        });
+        evaluatedByBucket.get(targetBucket)?.push({
+          bucketId: targetBucket,
+          trace: {
+            sourceUnitId: casterId,
+            sourceType: 'crimebrand',
+            label: slotLabel,
+            rawValue: item.value,
+            status: 'active',
+            modifierId: `__slot_stat__:${item.crimebrandId}:${item.slot}`,
+            dependencies: [
+              {
+                kind: 'passive_always',
+                label: slotLabel,
+                sourceUnitId: casterId,
+                stateKey: `passive:${casterId}:__slot_stat__:${item.crimebrandId}:${item.slot}`,
+                detail: translate(locale, 'engine.bd.slotStatDepDetail'),
+              },
+            ],
+          },
+        });
+      }
+    }
+  }
+
   for (const cand of candidates) {
     const bucketList = evaluatedByBucket.get(cand.modifier.bucket);
     if (!bucketList) {
@@ -1117,8 +1218,12 @@ export function evaluateDamageBreakdown(
   }
 
   // 各乗区の合成則（sum / mul / max / replace）・max_group 破棄・加算希釈伸び率を確定する
+  // atk_pct の二重計上を防ぐため、atk_pct を除いた乗区積（totalBucketMultiplierWithoutAtk）も同時に算出する
   const buckets: BucketTrace[] = [];
   let totalBucketMultiplier = 1.0;
+  let totalBucketMultiplierWithoutAtk = 1.0;
+  let atkPctUpSum = 0;
+  let atkPctDownSum = 0;
 
   for (const bucketRule of rules.buckets) {
     const items = evaluatedByBucket.get(bucketRule.id) ?? [];
@@ -1224,6 +1329,19 @@ export function evaluateDamageBreakdown(
     }
 
     totalBucketMultiplier *= effectiveValue;
+    if (bucketRule.id === 'atk_pct') {
+      for (const item of items) {
+        if (item.trace.status !== 'active') continue;
+        if (item.trace.rawValue >= 0) {
+          atkPctUpSum += item.trace.rawValue;
+        } else {
+          atkPctDownSum += -item.trace.rawValue;
+        }
+      }
+    } else {
+      totalBucketMultiplierWithoutAtk *= effectiveValue;
+    }
+
     buckets.push({
       bucketId: bucketRule.id,
       label: resolveLocalizedText(bucketRule.label, locale, undefined, bucketRule.id),
@@ -1244,6 +1362,102 @@ export function evaluateDamageBreakdown(
 
   const totalEffectiveMultiplier = roundTo(baseMultiplier * totalBucketMultiplier, 6);
 
+  // 攻防減算・最低保証 5% 保底による推定実ダメージ算出（base_stats 定義時）
+  let estimatedDamage: number | null = null;
+  let statContext: DamageStatContext | null = null;
+  if (resolvedStats !== null) {
+    const atkPctUp = roundTo(atkPctUpSum, 6);
+    const atkPctDown = roundTo(atkPctDownSum, 6);
+    const atkFlat = 0;
+    const finalAtk = roundTo(
+      resolvedStats.base.atk * (1 + atkPctUp) * Math.max(0, 1 - atkPctDown) + atkFlat,
+      4
+    );
+
+    let enemyBaseDef = 0;
+    let enemyDefSource: DamageStatContext['enemyDefSource'] = 'fallback_zero';
+    if (defenseKind === 'true') {
+      enemyBaseDef = 0;
+      enemyDefSource = 'stage';
+    } else if (defenseKind === 'physical') {
+      if (options.enemyDefOverride !== undefined && options.enemyDefOverride !== null) {
+        enemyBaseDef = Math.max(0, options.enemyDefOverride);
+        enemyDefSource = 'override';
+      } else if (stats?.def !== null && stats?.def !== undefined) {
+        enemyBaseDef = Math.max(0, stats.def);
+        enemyDefSource = 'stage';
+      }
+    } else {
+      // magic
+      if (options.enemyMdfOverride !== undefined && options.enemyMdfOverride !== null) {
+        enemyBaseDef = Math.max(0, options.enemyMdfOverride);
+        enemyDefSource = 'override';
+      } else if (stats?.mdf !== null && stats?.mdf !== undefined) {
+        enemyBaseDef = Math.max(0, stats.mdf);
+        enemyDefSource = 'stage';
+      }
+    }
+
+    // 魔法ダメージ時は敵の【凍結】マーク 1 層につき MDF -2%（最大 5 層 = -10%）を自動合算する
+    const freezeStacks =
+      defenseKind === 'magic' && enemySnap?.marks?.freeze_mark
+        ? Math.min(5, Math.max(0, enemySnap.marks.freeze_mark.stacks))
+        : 0;
+    const freezeMdfDownPct = roundTo(freezeStacks * 0.02, 6);
+    const defDownPct = freezeMdfDownPct;
+    const penetrationPct = 0;
+    const penetrationFlat = 0;
+
+    const finalDef =
+      defenseKind === 'true'
+        ? 0
+        : roundTo(
+            Math.max(
+              0,
+              enemyBaseDef * Math.max(0, 1 - defDownPct) * Math.max(0, 1 - penetrationPct) -
+                penetrationFlat
+            ),
+            4
+          );
+
+    const rawAttackDiff = finalAtk - finalDef;
+    const minGuaranteedTerm = finalAtk * 0.05;
+    const isMinimumGuaranteed = finalAtk > 0 && rawAttackDiff < minGuaranteedTerm;
+    const effectiveAttackTerm = roundTo(Math.max(rawAttackDiff, minGuaranteedTerm), 4);
+
+    // 二重計上ゼロ保証：atk_pct は finalAtk に組み込み済みのため、残余乗区積（multiplierWithoutAtk）のみ掛ける
+    const multiplierWithoutAtk = baseMultiplier * totalBucketMultiplierWithoutAtk;
+    const rawEstimatedDamage = effectiveAttackTerm * multiplierWithoutAtk;
+    estimatedDamage =
+      baseMultiplier <= 0 ? 0 : roundTo(Math.max(1, rawEstimatedDamage), 2);
+
+    statContext = {
+      level: resolvedStats.level,
+      overflowLevel: resolvedStats.overflowLevel,
+      overflowBonusPct: resolvedStats.overflowBonusPct,
+      rawLevelAtk: resolvedStats.rawLevel.atk,
+      complianceAtkBonus: resolvedStats.complianceAtkBonus,
+      reforgeAtkBonus: resolvedStats.reforgeAtkBonus,
+      baseAtk: resolvedStats.base.atk,
+      atkPctUp,
+      atkPctDown,
+      atkFlat,
+      finalAtk,
+      defenseKind,
+      enemyBaseDef,
+      enemyDefSource,
+      defDownPct,
+      freezeMdfDownPct,
+      penetrationPct,
+      penetrationFlat,
+      finalDef,
+      effectiveAttackTerm,
+      isMinimumGuaranteed,
+      slotStatsApplied,
+      slotStatsBreakdown,
+    };
+  }
+
   return {
     absF: state.absF,
     subF: state.subF,
@@ -1254,6 +1468,8 @@ export function evaluateDamageBreakdown(
     baseMultiplier,
     totalEffectiveMultiplier,
     mode,
+    estimatedDamage,
+    statContext,
     buckets,
   };
 }

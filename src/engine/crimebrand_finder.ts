@@ -28,7 +28,7 @@ import {
   type Rarity,
   type RosterFile,
 } from '../schema/index.ts';
-import { evaluateDamageBreakdown } from './breakdown.ts';
+import { evaluateDamageBreakdown, type DamageEvalOptions } from './breakdown.ts';
 import { buildDamageLedger } from './damage_ledger.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareEventOrder, roundTo } from './time.ts';
@@ -37,6 +37,7 @@ import { buildTimeline, type SimulationTimeline, type TimelineEvent } from './ti
 export type CrimebrandSlot = 1 | 2 | 3;
 export type CrimebrandFinderMode = 'single_hit' | 'chart_total';
 export type CrimebrandFinderScope = 'self' | 'team_total' | 'target_ally';
+export type CrimebrandFinderScoreMetric = 'multiplier' | 'estimated_damage';
 
 export interface CrimebrandLoadout {
   crimebrandIds: string[];
@@ -87,6 +88,14 @@ export interface CrimebrandFinderOptions {
   allowedRarities?: readonly Rarity[];
   topN?: number;
   maxLoadouts?: number;
+  /** 評価指標（既定 'multiplier' で既存互換。'estimated_damage' で推定実ダメージ基準評価） */
+  scoreMetric?: CrimebrandFinderScoreMetric;
+  /** 刻印部位ステ（slot_stats）を合算するか（scoreMetric === 'estimated_damage' 時は既定 true） */
+  includeCrimebrandSlotStats?: boolean;
+  /** 仮想敵 DEF オーバーライド */
+  enemyDefOverride?: number | null;
+  /** 仮想敵 MDF オーバーライド */
+  enemyMdfOverride?: number | null;
 }
 
 export interface CrimebrandCopyLimitConflict {
@@ -99,6 +108,8 @@ export interface CrimebrandFinderCandidate {
   crimebrandIds: string[];
   occupiedSlots: CrimebrandSlot[];
   score: number;
+  multiplierScore?: number;
+  estimatedDamage?: number | null;
   deltaScore: number;
   deltaPct: number | null;
   isCurrent: boolean;
@@ -114,6 +125,8 @@ export interface CrimebrandFinderBaseline {
   crimebrandIds: string[];
   occupiedSlots: CrimebrandSlot[];
   score: number;
+  multiplierScore?: number;
+  estimatedDamage?: number | null;
   activeHighlights: string[];
   inactiveReasons: string[];
   roleTags: string[];
@@ -147,6 +160,8 @@ export interface CrimebrandFinderResult {
   mode: CrimebrandFinderMode;
   evaluationScope: CrimebrandFinderScope;
   targetAllyId: string | null;
+  scoreMetric?: CrimebrandFinderScoreMetric;
+  includeCrimebrandSlotStats?: boolean;
   baseline: CrimebrandFinderBaseline;
   rankings: CrimebrandFinderCandidate[];
   utilityReferences: CrimebrandUtilityReference[];
@@ -527,7 +542,8 @@ export function resolveCrimebrandRoleTags(cb: Crimebrand): string[] {
 function scoreCrimebrandPotential(
   cb: Crimebrand,
   evaluationScope: CrimebrandFinderScope,
-  eventPresence?: ChartEventPresence
+  eventPresence?: ChartEventPresence,
+  includeSlotStats = false
 ): number {
   let potential = 0;
 
@@ -594,6 +610,27 @@ function scoreCrimebrandPotential(
     const trigScope = triggerTargetScopeToModifierScope(trig.target_scope);
     for (const mod of trig.modifiers) {
       scoreMod(mod, trigScope, mod.stack?.max ?? trig.max_stacks ?? 1);
+    }
+  }
+
+  // 部位ステ合算有効時は、ATK% / 与ダメ% 等の部位ステータスを持つ 1〜2 枠刻印の枝刈り脱落を防ぐ
+  if (includeSlotStats && cb.slot_stats && evaluationScope !== 'target_ally') {
+    for (const slotKey of ['1', '2', '3'] as const) {
+      const st = cb.slot_stats[slotKey];
+      if (!st || !Number.isFinite(st.value) || st.value <= 0) continue;
+      if (
+        st.stat === 'atk_pct' ||
+        st.stat === 'dmg_up' ||
+        st.stat === 'dmg_pct' ||
+        st.stat === 'skill_dmg' ||
+        st.stat === 'normal_dmg' ||
+        st.stat === 'magic_dmg' ||
+        st.stat === 'physical_dmg' ||
+        st.stat === 'elemental_dmg' ||
+        st.stat === 'freeze_dmg'
+      ) {
+        potential += st.value * 1.1;
+      }
     }
   }
 
@@ -1102,11 +1139,28 @@ function summarizeLoadoutTraces(
     seenAny: boolean;
   }
   const byModId = new Map<string, ModSummary>();
+  const slotStatHighlights = new Map<string, ModSummary>();
 
   for (const bd of breakdowns) {
     for (const bucket of bd.buckets) {
       for (const entry of bucket.entries) {
         if (entry.sourceType !== 'crimebrand' || entry.sourceUnitId !== unitId) {
+          continue;
+        }
+        if (entry.modifierId && entry.modifierId.startsWith('__slot_stat__:')) {
+          if (entry.status === 'active') {
+            let sRec = slotStatHighlights.get(entry.modifierId);
+            if (!sRec) {
+              sRec = {
+                label: entry.label,
+                activeHits: 0,
+                rawValue: entry.rawValue,
+                seenAny: true,
+              };
+              slotStatHighlights.set(entry.modifierId, sRec);
+            }
+            sRec.activeHits += 1;
+          }
           continue;
         }
         const modId = entry.modifierId ?? entry.label;
@@ -1198,6 +1252,16 @@ function summarizeLoadoutTraces(
         }
       }
     }
+  }
+
+  for (const sRec of slotStatHighlights.values()) {
+    const pct = formatSignedPct(sRec.rawValue);
+    activeHighlights.push(
+      translate(locale, 'engine.cbFinder.highlightFull', {
+        label: sRec.label,
+        pct,
+      })
+    );
   }
 
   return {
@@ -1320,6 +1384,14 @@ export function findOptimalCrimebrands(
   const startMs = nowMs();
   const locale: Locale = options.locale ?? DEFAULT_LOCALE;
   const { dataset, roster, chart, unitId, mode, evaluationScope } = options;
+  const scoreMetric: CrimebrandFinderScoreMetric = options.scoreMetric ?? 'multiplier';
+  const includeCrimebrandSlotStats =
+    options.includeCrimebrandSlotStats ?? scoreMetric === 'estimated_damage';
+  const evalDamageOptions: DamageEvalOptions = {
+    includeCrimebrandSlotStats,
+    enemyDefOverride: options.enemyDefOverride,
+    enemyMdfOverride: options.enemyMdfOverride,
+  };
   const topN = Math.max(1, Math.floor(options.topN ?? DEFAULT_TOP_N));
   const maxLoadouts = Math.max(1, Math.floor(options.maxLoadouts ?? DEFAULT_MAX_LOADOUTS));
 
@@ -1401,7 +1473,8 @@ export function findOptimalCrimebrands(
     excludeCrimebrandIds: combinedExcludeIds,
     allowedRarities: options.allowedRarities,
     maxLoadouts,
-    scorer: (cb) => scoreCrimebrandPotential(cb, evaluationScope, eventPresence),
+    scorer: (cb) =>
+      scoreCrimebrandPotential(cb, evaluationScope, eventPresence, includeCrimebrandSlotStats),
   });
 
   // 評価対象ヒット計画の事前解決
@@ -1486,7 +1559,13 @@ export function findOptimalCrimebrands(
 
   const evaluateLoadout = (
     loadout: CrimebrandLoadout
-  ): { score: number; breakdowns: DamageBreakdown[]; hitCount: number } => {
+  ): {
+    score: number;
+    multiplierScore: number;
+    estimatedDamage: number | null;
+    breakdowns: DamageBreakdown[];
+    hitCount: number;
+  } => {
     const candDataset = createSwappedDataset(
       dataset,
       roster,
@@ -1504,13 +1583,44 @@ export function findOptimalCrimebrands(
       fastPathCount += 1;
     }
 
+    const finalizeMetrics = (
+      breakdowns: DamageBreakdown[]
+    ): {
+      score: number;
+      multiplierScore: number;
+      estimatedDamage: number | null;
+      breakdowns: DamageBreakdown[];
+      hitCount: number;
+    } => {
+      let multTotal = 0;
+      let estDmgSum = 0;
+      let hasAnyEstDmg = false;
+      for (const bd of breakdowns) {
+        multTotal += bd.totalEffectiveMultiplier;
+        if (bd.estimatedDamage !== null && bd.estimatedDamage !== undefined) {
+          estDmgSum += bd.estimatedDamage;
+          hasAnyEstDmg = true;
+        }
+      }
+      const roundedMult = roundTo(multTotal, 6);
+      const roundedEstDmg = hasAnyEstDmg ? roundTo(estDmgSum, 2) : null;
+      const score =
+        scoreMetric === 'estimated_damage' ? (roundedEstDmg ?? 0) : roundedMult;
+      return {
+        score,
+        multiplierScore: roundedMult,
+        estimatedDamage: roundedEstDmg,
+        breakdowns,
+        hitCount: breakdowns.length,
+      };
+    };
+
     if (mode === 'single_hit') {
       if (singleHitSpecs.length === 0) {
-        return { score: 0, breakdowns: [], hitCount: 0 };
+        return { score: 0, multiplierScore: 0, estimatedDamage: null, breakdowns: [], hitCount: 0 };
       }
       const simForEval = needsRebuild ? buildTimeline(candDataset, chart.id, locale) : neutralSim;
       const breakdowns: DamageBreakdown[] = [];
-      let total = 0;
 
       for (const spec of singleHitSpecs) {
         const snapKey = `${spec.absF}:${spec.subF}:${spec.maxPriority ?? 'end'}`;
@@ -1536,33 +1646,33 @@ export function findOptimalCrimebrands(
             defenseKindOverride: spec.defenseKindOverride,
             baseMultiplierOverride: spec.baseMultiplierOverride,
             locale,
+            ...evalDamageOptions,
           }
         );
         breakdowns.push(bd);
-        total += bd.totalEffectiveMultiplier;
       }
 
-      return { score: roundTo(total, 6), breakdowns, hitCount: breakdowns.length };
+      return finalizeMetrics(breakdowns);
     }
 
     // mode === 'chart_total'
     if (needsRebuild) {
       const candSim = buildTimeline(candDataset, chart.id, locale);
-      const ledger = buildDamageLedger(candSim, candDataset.rules, candDataset, locale);
+      const ledger = buildDamageLedger(
+        candSim,
+        candDataset.rules,
+        candDataset,
+        locale,
+        evalDamageOptions
+      );
       const filtered = ledger.hits.filter((h) => {
         if (evaluationScope === 'self') return h.casterId === unitId;
         if (evaluationScope === 'target_ally') return h.casterId === effectiveTargetAllyId;
         return true;
       });
-      const total = filtered.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
-      return {
-        score: roundTo(total, 6),
-        breakdowns: filtered.map((h) => h.breakdown),
-        hitCount: filtered.length,
-      };
+      return finalizeMetrics(filtered.map((h) => h.breakdown));
     }
 
-    let total = 0;
     const breakdowns: DamageBreakdown[] = [];
     for (const item of neutralChartHits) {
       const bd = evaluateDamageBreakdown(
@@ -1578,18 +1688,20 @@ export function findOptimalCrimebrands(
           defenseKindOverride: item.defenseKind,
           baseMultiplierOverride: item.mult,
           locale,
+          ...evalDamageOptions,
         }
       );
       breakdowns.push(bd);
-      total += bd.totalEffectiveMultiplier;
     }
 
-    return { score: roundTo(total, 6), breakdowns, hitCount: breakdowns.length };
+    return finalizeMetrics(breakdowns);
   };
 
   interface RawEvaluated {
     loadout: CrimebrandLoadout;
     score: number;
+    multiplierScore: number;
+    estimatedDamage: number | null;
     hitCount: number;
     activeHighlights: string[];
     inactiveReasons: string[];
@@ -1616,6 +1728,8 @@ export function findOptimalCrimebrands(
     const item: RawEvaluated = {
       loadout,
       score: ev.score,
+      multiplierScore: ev.multiplierScore,
+      estimatedDamage: ev.estimatedDamage,
       hitCount: ev.hitCount,
       activeHighlights: summary.activeHighlights,
       inactiveReasons: summary.inactiveReasons,
@@ -1652,6 +1766,8 @@ export function findOptimalCrimebrands(
     baselineEval = {
       loadout: fallbackLoadout,
       score: ev.score,
+      multiplierScore: ev.multiplierScore,
+      estimatedDamage: ev.estimatedDamage,
       hitCount: ev.hitCount,
       activeHighlights: summary.activeHighlights,
       inactiveReasons: summary.inactiveReasons,
@@ -1737,6 +1853,8 @@ export function findOptimalCrimebrands(
       crimebrandIds: [...item.loadout.crimebrandIds],
       occupiedSlots: [...item.loadout.occupiedSlots],
       score: item.score,
+      multiplierScore: item.multiplierScore,
+      estimatedDamage: item.estimatedDamage,
       deltaScore,
       deltaPct,
       isCurrent: item.loadout.isBaseline,
@@ -1768,10 +1886,14 @@ export function findOptimalCrimebrands(
     mode,
     evaluationScope,
     targetAllyId: effectiveTargetAllyId,
+    scoreMetric,
+    includeCrimebrandSlotStats,
     baseline: {
       crimebrandIds: [...baselineEval.loadout.crimebrandIds],
       occupiedSlots: [...baselineEval.loadout.occupiedSlots],
       score: baselineScore,
+      multiplierScore: baselineEval.multiplierScore,
+      estimatedDamage: baselineEval.estimatedDamage,
       activeHighlights: baselineEval.activeHighlights,
       inactiveReasons: baselineEval.inactiveReasons,
       roleTags: baselineEval.roleTags,

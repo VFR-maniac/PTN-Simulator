@@ -77,7 +77,7 @@
   - `reconstructions`（再構築差分パッチ）：`node_id`, `name`, 排他グループ `slot`, `patches`（`target_action`, `override`, `add_modifier`, `add_listener`）。
 
 ### 3.3. Master — 汎用刻印・局長権能・モジュール（`src/schema/master.ts`）
-- **汎用刻印（`data/master/crimebrands.yaml`）**：`crimebrands` 配列。各刻印は `id`, `name: LocalizedText`, `set_size`（1〜3）, `slots`, `rarity`, `triggers`（`always | on_enter | battle_init | on_cast | on_core_break` 等）, `modifiers: ModifierSpec[]`, `listeners: ListenerSpec[]`, `description?: LocalizedText`, `notes?: LocalizedText` を持つ。
+- **汎用刻印（`data/master/crimebrands.yaml`）**：`crimebrands` 配列。各刻印は `id`, `name: LocalizedText`, `set_size`（1〜3）, `slots`, `rarity`, `triggers`（`always | on_enter | battle_init | on_cast | on_core_break` 等）, 任意 `scope?: 'self' | 'team' | 'other_allies'`（既定 `'self'`：装備者本人のみか、味方全体／装備者以外の味方へ乗るサポーター効果かを指定。モディファイア側が既定 `'self'` の場合に継承する）, 任意 `unique_in_team?: boolean`（既定 `false`：複数味方が同時装着しても編成内で 1 回のみ適用するチーム唯一制約）, 任意 `role_tags?: string[]`（`energy`, `damage`, `debuff`, `support`, `core_break`, `summon`, `crit` 等のロールタグ。未指定時はエンジン側でトリガー・モディファイア・説明から自動推定）, `modifiers: ModifierSpec[]`（`ModifierScope` は `'other_allies'` を含む）, `listeners: ListenerSpec[]`, `description?: LocalizedText`, `notes?: LocalizedText` を持つ。
 - **局長権能（`data/master/chief_potestas.yaml`）**：`potestas` 配列。各権能は `id`, `name: LocalizedText`, `max_charges`, `cooldown_f`, `energy_cost`, `action: ActionSpec`, `description?: LocalizedText`, `notes?: LocalizedText` を持つ。
 - **モジュール（`data/master/modules.yaml`）**：`modules` 配列。ステージ固有バフや限定モード効果として `id`, `name: LocalizedText`, `category`, `modifiers: ModifierSpec[]`, `listeners: ListenerSpec[]`, `description?: LocalizedText`, `notes?: LocalizedText` を持つ。
 

@@ -4,6 +4,22 @@
 
 ---
 
+## v0.14.0 — 最適刻印ファインダー（3枠 I/II/III 合法パズル組み合わせ探索・単発／チャート全体・サポーター貢献＆チーム唯一制約・1クリック試着・`[計算式]` 直結導線）
+
+- **サポーター向け刻印スキーマ拡張 ＆ エンジン受け皿補強（`src/schema/common.ts`, `src/schema/master.ts`, `src/engine/timeline.ts`, `src/engine/state.ts`, `src/engine/breakdown.ts`）**：
+  - `CrimebrandSchema` へ後方互換のオプショナル項目 `scope?: 'self' | 'team' | 'other_allies'`（既定 `'self'`）、`unique_in_team?: boolean`（既定 `false`）、および `role_tags?: string[]` を追加し、`ModifierScopeSchema` にも `'other_allies'` を追加。
+  - `evaluateDamageBreakdown`・`buildTimeline`・`getStateAt` において他味方が装備する `team` / `other_allies` 刻印効果（常駐・開幕および `on_enter` 時限刻印の両方）を評価へ反映し、`unique_in_team: true` 刻印の重複装着による二重加算を編成単位で遮断。既存サンプルデータおよび既存 103 テストの計算結果 100% 不変を維持。
+- **最適刻印ファインダー純粋探索エンジン新設（`src/engine/crimebrand_finder.ts`, `src/engine/index.ts`）**：
+  - 3 枠 I / II / III の重複・同一刻印重複を排した全合法組み合わせ生成器 `generateValidCrimebrandLoadouts` を実装。将来の大量刻印登録時に組み合わせ爆発を防ぐ 7 スロット型別ヒューリスティック事前枝刈り（`maxLoadouts`・`wasPruned`・`totalLegalEstimate`・`evaluatedCount`）と現行装備（`baseline`）の必ず含有保証を確立。
+  - `findOptimalCrimebrands` により、`single_hit`（選択ヒット単発）および `chart_total`（現行チャート全体）、ならびに `self`（装備本人）・`team_total`（チーム全体）・`target_ally`（指定主砲）の多軸ランキング評価を実装。常駐／開幕刻印候補は中立スナップショットを再利用して高速評価し、`on_enter`／`requires.crimebrand` 候補は完全再構築で期限・条件を厳密再現。さらにエネルギー回復・破核・召喚系の運用補助刻印を `utilityReferences` として現行装備とのスロット適合メモ付きで別枠返却。
+- **`[編成]` サブビュー統合・`[計算式]` 直結導線・1 クリック試着＆日英 i18n（`src/ui/CrimebrandFinderPane.tsx`, `src/ui/RosterEditorPane.tsx`, `src/ui/FormulaInspector.tsx`, `src/ui/InspectorPane.tsx`, `src/ui/roster_editor.ts`, `src/ui/useChartEditor.ts`, `src/ui/types.ts`, `src/ui/styles.css`, `src/App.tsx`, `src/i18n/locales/{ja,en}.ts`）**：
+  - 右ペイン 5 タブ構成を維持しつつ `[編成]` タブ最上部に 2 連サブビュー切替（`編成パラメータ` ⇔ `最適刻印検索`）を統合。`[計算式]` タブの倍率サマリ付近に `[この1撃の最適刻印を探す]` ボタンを追加し、評価中の敵・時刻・攻撃者を自動セットして単発探索へ直結。
+  - 純粋バッチ置換関数 `replaceUnitCrimebrands` と `commitRosterEdit` を接続し、ランキング候補および補助参考候補の `[1クリック試着]` を 1 Undo ステップで即時適用・1 回の Undo で完全復帰可能にした。すべての新規文言を日英 1:1 辞書および共通 `useTooltip` へ集約（ネイティブ `title` / `<title>` ゼロ維持）。
+- **単体テスト追加・同期（`tests/engine/crimebrand_finder.test.ts`, `tests/ui/roster_editor.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - 3 枠合法パズル生成・他キャラ装備除外・合成 36 種投入時の枝刈り＆高速完走、`single_hit` / `chart_total` 乗区希釈ランキング・`on_enter` 期限切れ・`baseline === 0` 安全返却、`team` / `other_allies` サポーター探索＆ `unique_in_team` 非二重加算、`utilityReferences` 抽出＆日英ロケール一致、`replaceUnitCrimebrands` ガード＆1 Undo 完全復帰、および `APP_VERSION` (`0.14.0`) を Vitest でロック（全 19 ファイル・109 テスト合格）。
+
+---
+
 ## v0.13.1 — 開発／プレビュー既定ポート `5732` 設定 ＆ アプリ内部モジュール責務別チャンク分離（`manualChunks` 拡充）
 
 - **開発・プレビューサーバ既定ポート `5732` 設定（`vite.config.ts`）**：

@@ -4,6 +4,23 @@
 
 ---
 
+## v0.13.0 — 編成（Roster）GUI パネル・刻印絞り込み検索・エンジン Lv/枷/専属/刻印連動・盤面 0px レイアウト固定 ＆ アクティブキャラ編集同期
+
+- **盤面数 px 縮小（レイアウトシフト）撲滅 ＆ アクティブキャラ編集同期（`src/ui/TacticalBoard.tsx`, `src/ui/styles.css`, `src/ui/chart_editor.ts`, `src/ui/useChartEditor.ts`, `src/ui/CommandEditorPane.tsx`, `src/ui/InspectorPane.tsx`, `src/App.tsx`）**：
+  - `.pane-left .pane-header`（`height: calc(38px * var(--ui-scale))`・中のバッジ／`選択解除` ボタン高を固定枠内へ収容）および `.board-footer`（`height: calc(32px * var(--ui-scale))`・折り返し禁止＋`useTooltip`）へ明確な固定高さと `overflow: hidden` を設定し、観覧／編集／キャラアクティブ／ターゲティング／座標指定の全状態遷移で `.board-canvas-wrap` および盤面 SVG の寸法変動を **0px** に完全固定。
+  - 純粋ヘルパ `findNearestCommandIdForActor`（同 F 優先 → 直前 F → 最寄り F、0 件時 `null`）を追加し、盤面・ドックでコンビクトをアクティブ化した瞬間に右ペイン `[編集]` タブの選択コマンドを自動同期。該当キャラのコマンドが 0 件または別キャラ不一致時は整合的な案内パネル＋`[全コマンドから選んで編集]` 切替を表示しつつ、タイムラインやドロップダウンからの明示選択では盤面ポップアップやオートポーズを誘発しない安全挙動を維持。
+- **編成スキーマ強化・刻印スロット安全弁・エンジン完全連動（`src/schema/roster_chart.ts`, `src/schema/common.ts`, `src/safety/safety_guard.ts`, `src/engine/timeline.ts`, `src/engine/state.ts`, `src/engine/lint.ts`, `src/engine/breakdown.ts`, `src/engine/causal_graph.ts`）**：
+  - `RosterEntrySchema` の既存フィールド名を維持したまま `level`（`1..90`）・`skills` 4 枠（`1..10`）の範囲制約を厳格化し、`EffectAtom` / `ModifierSpec` へ将来の実キャラ向けオプショナル Lv 別スケール定義（`skill_slot` / `level_multipliers` / `ecb_multipliers` / `values_by_level` / `values_by_ecb_level` / `ecb_effect_key`）を追加。
+  - `safety_guard.ts` へ同一コンビクト内の刻印重複（`DUPLICATE_ID`）およびスロット I/II/III 競合（`CRIMEBRAND_SLOT_CONFLICT`）のローカライズ検証を追加。
+  - 専属未開放（`ecb_level === 0`）時の専属ステップスキップ・専属パッシブ／バフの `inactive_condition` 化・`ECB_NOT_UNLOCKED` リント警告（全 9 種）を実装。また枷数不足等の未適用パッシブも `evaluateDamageBreakdown` で `inactive_condition`（`conditionExpr` 非付与で因果ミニ図の誤ニアミス防止）として可視化し、`expr` コンテキスト（`caster` / `unit` / `team[*]`）へ `level`, `shackle`, `ecb_level`, `skills`, `skill_levels`, `ecb_effects` を公開。
+- **純粋イミュータブル編成コントローラ ＆ 右ペイン `[編成]` タブ新設（`src/ui/roster_editor.ts`, `src/ui/RosterEditorPane.tsx`, `src/ui/useChartEditor.ts`, `src/ui/InspectorPane.tsx`, `src/ui/types.ts`, `src/ui/styles.css`, `src/i18n/locales/{ja,en}.ts`）**：
+  - React/DOM 非依存の `src/ui/roster_editor.ts`（`RosterEditorState` Undo/Redo/Reset、`updateRosterUnitParams` 範囲クランプ、`setAllSkillLevels`、`setRosterChiefPotestas`、`getUnitCrimebrandSlots` / `equipCrimebrand` / `unequipCrimebrand` スロット I/II/III 競合入替、`filterCrimebrands` 日英検索＆スロット・カテゴリフィルタ、`CORE_SCHEMA` 準拠 `serializeRosterToYaml`）を新設。
+  - 右ペインへ 5 つ目のタブ `[編成]`（5 タブ折り返し保護 CSS 付き）を追加し、観覧モードのまま枷数 `0〜5`・キャラ Lv `1〜90`・専属 Lv `0〜3`・スキル Lv `1〜10`（`7/9/10` プリセット）・スロット I/II/III 刻印検索＆着脱・`draftRoster.chief_potestas` 単一ソース同期・Roster YAML コピー＆保存を即時試算可能に統合。すべての新規 UI 文言を日英 1:1 i18n 辞書と共通 `useTooltip` へ集約。
+- **単体テスト追加・同期（`tests/ui/roster_editor.test.ts`, `tests/ui/chart_editor.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - `tests/ui/roster_editor.test.ts` を新設し、Draft Roster 履歴不変条件、範囲クランプ＆プリセット、刻印スロット I/II/III 競合入替＆日英絞り込み検索、Roster YAML ラウンドトリップ＆安全弁検証、枷／専属 0／刻印／Lv スケール変更のライブ計算連動を検証。`findNearestCommandIdForActor`、`i18n` 1:1 一致、および `APP_VERSION` (`0.13.0`) をロック（全 17 ファイル・100 テスト合格）。
+
+---
+
 ## v0.12.0 — 盤面ダイレクト編集 UX 仕上げ改修（編成 `chief_potestas`・レイアウト不変オーバーレイ・大型丸型局長権能・キャラ横ポップアップ／下ドック切替・アクティブ化起点オートホールド）
 
 - **編成スキーマ＆安全弁の 1 戦闘 1 種類 `chief_potestas` 対応（`src/schema/roster_chart.ts`, `src/safety/safety_guard.ts`, `src/ui/view_helpers.ts`）**：

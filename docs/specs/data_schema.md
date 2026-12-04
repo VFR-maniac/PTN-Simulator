@@ -63,7 +63,7 @@
     2. `axis_scan`：`start_x`, `base_f`, `f_per_col`（X 軸マス進行に伴う順次着弾）
     3. `distance`：`base_f`, `metric`（`euclidean | manhattan`）, `f_per_tile`, `rounding`（`round | ceil | floor`）（距離依存飛翔体）
   - `EffectAtom`（`type` による判別共用体）：
-    - `dmg`：`pri`（既定 20）, `mult`, `defense_kind`（`physical | magic | true`）, `damage_tags`, `crit_mode`（`allowed | requires_enable | forbidden`）, `single_target_bonus`, `note`
+    - `dmg`：`pri`（既定 20）, `mult`, 任意 `skill_slot`（`normal | ult | passive1 | passive2`）, 任意 `level_multipliers`（Lv 1〜10 倍率配列）, 任意 `ecb_multipliers`（専属 Lv 1〜3 倍率配列）, `defense_kind`（`physical | magic | true`）, `damage_tags`, `crit_mode`（`allowed | requires_enable | forbidden`）, `single_target_bonus`, `note`
     - `core`：`pri`（既定 30）, `value`, `note`
     - `mark`：`pri`（既定 40）, `tag`, `duration_f`, `max_stacks`, `note`
     - `buff`：`pri`（既定 40）, `modifier: ModifierSpec`
@@ -71,7 +71,7 @@
     - `summon`：`pri`（既定 50）, `summon_id`, `label`, `faction`（`ally | enemy_targetable`）, `duration_f`, `max_instances`, `inherit`（`stats` / `modifiers` の `snapshot | dynamic` 選択、`exclude_tags`）
     - `energy`：`pri`（既定 50）, `kind`（`instant_gain | periodic_gain`）, `target`, `amount`, `interval_f`, `ticks`, `scales_with_regen`
     - `time_stop`：`pri`（既定 10）, `auto_sequence`, `scale`
-  - `ModifierSpec`：`id`, `label`, `source_type`, `scope`, `bucket`, `combine_override`, `value`, `formula`, `condition`, `stat_transfer`（ステ変換用 `stat_basis` / `eval_mode` / `ratio` / `cap_ratio`）, `enable_crit_filter`（スキルクリティカル解放条件）, `max_group`（MAX 参照比較グループ）, `duration_f`, `stack`（`max`, `refresh_on_add`, `duration_bonus_per_stack_f`）, `requires`。
+  - `ModifierSpec`：`id`, `label`, `source_type`, `scope`, `bucket`, `combine_override`, `value`, 任意 `skill_slot` / `values_by_level`（Lv 1〜10 値配列） / `values_by_ecb_level`（専属 Lv 1〜3 値配列） / `ecb_effect_key`（`convict.ecb.effects_by_level` 参照キー）, `formula`, `condition`, `stat_transfer`（ステ変換用 `stat_basis` / `eval_mode` / `ratio` / `cap_ratio`）, `enable_crit_filter`（スキルクリティカル解放条件）, `max_group`（MAX 参照比較グループ）, `duration_f`, `stack`（`max`, `refresh_on_add`, `duration_bonus_per_stack_f`）, `requires`。
 - **将来拡張受け皿**：
   - `listeners`（Event Bus リスナー）：`BATTLE_INIT`, `ON_ENTER`, `ON_DEATH`, `ON_REVIVE`, `SKILL_CAST`, `DAMAGE_DEALT`, `CORE_DAMAGE_DEALT`, `CORE_BROKEN`, `MARK_APPLIED`, `FIELD_REMOVED`, `HP_CHANGED`, `SHIELD_CHANGED` 等、`filter`, `icd_f`, `emit`（`delay_f`, `action_id`, `modifier`）。
   - `reconstructions`（再構築差分パッチ）：`node_id`, `name`, 排他グループ `slot`, `patches`（`target_action`, `override`, `add_modifier`, `add_listener`）。
@@ -96,7 +96,7 @@
   - `path`：移動キーフレーム配列（`{ f, pos }`）。
 
 ### 3.5. Rosters & Charts（`src/schema/roster_chart.ts`）
-- `RosterFile`：`id`, `name: LocalizedText`, `description?: LocalizedText`, `chief_potestas?: string`（編成が装備している 1 戦闘 1 種類の局長権能 ID。未指定時はマスタ先頭の局長権能を既定選択とし、既存編成 YAML と 100% 後方互換を維持）, `entries`（`convict_id`, `level`, `shackle`, `compliance`, `ecb_level`, `skills` 4 要素タプル, `reconstructions`, `crimebrands`, `stat_override`）。
+- `RosterFile`：`id`, `name: LocalizedText`, `description?: LocalizedText`, `chief_potestas?: string`（編成が装備している 1 戦闘 1 種類の局長権能 ID。未指定時はマスタ先頭の局長権能を既定選択とし、既存編成 YAML と 100% 後方互換を維持）, `entries`（`convict_id`, `level` 1〜90 既定 90, `shackle` 0〜5 既定 0, `compliance` 0〜100 既定 100, `ecb_level` 0〜3 既定 1・`0` は未開放, `skills` `[normal, ult, passive1, passive2]` 各 1〜10 の 4 要素タプル 既定 `[10, 10, 10, 10]`, `reconstructions`, `crimebrands`, `stat_override`）。
 - `ChartFile`：`id`, `name: LocalizedText`, `description?: LocalizedText`, `stage_id`, `roster_id`, `selected_buffs`, `selected_modules`, `initial_positions`, `lint_config`（`min_global_input_gap_f` 既定 `2`）, `enemy_defeats?: Record<string, number>`（敵インスタンス ID → 撃破／退場絶対フレーム）, `wave_clears?: Record<string, number>`（Wave ID → Wave 全滅確定絶対フレームの簡易指定）, `commands`（`id`, `input_f`, `sub_f`, `actor`, `action_id`, `purpose: 'action' | 'reposition' | 'cancel'`, `target_pos`, `target_unit`, `max_seq`, `override_hit_f`, `phase?: LocalizedText`, `depends_on`, `tier: 'core' | 'optimize' | 'frame_perfect'`, `memo?: LocalizedText`）。
 
 ### 3.6. エンジン出力契約（`src/schema/breakdown.ts`）
@@ -123,7 +123,7 @@
    - `Chart.stage_id` がロード済みステージに存在すること。
    - `Chart.roster_id` がロード済み編成に存在すること。
    - `Roster.chief_potestas`（任意）：指定されている場合、マスタ `chief_potestas.yaml` に実在すること（未定義 ID は `MISSING_REFERENCE` で日英ローカライズ棄却、無指定時は通過）。
-   - `Roster.entries[*].convict_id` および装備 `crimebrands` / `reconstructions` がマスタに存在すること。
+   - `Roster.entries[*].convict_id` および装備 `crimebrands` / `reconstructions` がマスタに存在すること。また同一コンビクトへの重複刻印（`DUPLICATE_ID`）およびスロット I / II / III の重複競合（`CRIMEBRAND_SLOT_CONFLICT`）を検証・棄却する。
    - `Chart.selected_buffs` の各 ID が参照先 `Stage.stage_modifiers[*].id` に実在すること（未定義 ID は即時棄却）。
    - `Chart.selected_modules` の各 ID がマスタ `modules.yaml` に実在すること（未定義 ID は即時棄却）。
    - `Chart.enemy_defeats` の各キーが参照先 `Stage.enemies[*].instance_id` に、`Chart.wave_clears` の各キーが参照先 `Stage.waves[*].id` に実在すること（未定義キーは即時棄却）。

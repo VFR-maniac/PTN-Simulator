@@ -4,6 +4,22 @@
 
 ---
 
+## v0.16.2 — 1セット限定刻印の所持上限制約（`max_copies`）・上限超過リント・ファインダー自動除外・ピッカー入替装着対応
+
+- **刻印スキーマ拡張 ＆ 全 104 刻印への一次情報ベース `max_copies` 整備（`src/schema/master.ts`, `data/master/crimebrands.yaml`）**：
+  - `CrimebrandSchema` へ後方互換オプショナル項目 `max_copies?: number`（`z.number().int().positive().optional()`：編成全体で同時装着できる最大セット数、未指定時は制限なし）を追加。
+  - 一次情報の入手場所列に基づき全 104 刻印を分類し、1 セット限定の **68 刻印**（監察交換 16 件・灰の交換／古銭交換 32 件・イベント「霧境残音」20 件、S 級 58 件・A 級 10 件）へ `max_copies: 1` を設定。周回ドロップ／BOX 等で複数所持可能な常設 **36 刻印**（記憶／印象／残響の特異点 27 件・記憶の嵐 4 件・勲章交換＋S/A 級 BOX 5 件）は `max_copies` 未指定として既存 4 種サンプル互換 100% を維持。
+- **上限超過リント ＆ 最適刻印ファインダー自動除外（`src/engine/lint.ts`, `src/engine/crimebrand_finder.ts`）**：
+  - 新規リントコード **`CRIMEBRAND_COPY_LIMIT_EXCEEDED`**（`warning`・全 12 種）を追加。編成全体で `max_copies` を超過して同時装着されている場合に、対象刻印名・装着中味方一覧・上限数を日英ローカライズ警告（`safety_guard` での致命的読込拒否にはせず試算上の柔軟性を維持）。
+  - `CrimebrandFinderOptions` へ `enforceCopyLimit?: boolean`（既定 `true`）、`CrimebrandFinderMeta` へ `excludedCopyLimitCount?: number` を追加。他味方がすでに `max_copies` 以上装着している限定刻印のみランキングおよび `utilityReferences` から自動除外する一方、複数持てる常設刻印や対象キャラ本人のみ装着中の限定刻印は候補に維持。本人と他味方が重複装着中の場合でも `baseline` スコア比較は壊さず維持しつつ代替最適解を提案し、`excludeOtherAlliesEquipped` と両立。
+- **純粋入替装着ヘルパ ＆ 編成ピッカー／ファインダー UI 統合（`src/ui/roster_editor.ts`, `src/ui/useChartEditor.ts`, `src/ui/RosterEditorPane.tsx`, `src/ui/CrimebrandFinderPane.tsx`, `src/ui/InspectorPane.tsx`, `src/App.tsx`, `src/ui/styles.css`, `src/i18n/locales/{ja,en}.ts`）**：
+  - `getOtherAlliesEquippingCrimebrand` と `transferCrimebrand`（他味方の上限超過分を解除しつつスロット競合入替込みで対象キャラへ 1 回のイミュータブル更新＝1 Undo ステップで装着）を追加。
+  - `[編成]` 刻印ピッカーへ `1限定`（EN: `1-set`）バッジ、上限到達他味方装着時の `<味方名>装備中` バッジ＆ **`[入替装着]`** ボタン、および上限超過中の装着スロット／チップ警告表示を追加。`最適刻印検索` へ既定 ON の **`1セット限定の上限を考慮`** チェックボックス・メタバー `上限除外 N件` バッジ・`1限定` ツールチップを日英 1:1 i18n と共通 `useTooltip` で追加。
+- **単体テスト追加・同期（`tests/schema/crimebrands_catalog.test.ts`, `tests/engine/lint.test.ts`, `tests/engine/crimebrand_finder.test.ts`, `tests/ui/roster_editor.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - 全 104 刻印の `max_copies: 1`（68 件）／未指定（36 件）検証、`CRIMEBRAND_COPY_LIMIT_EXCEEDED` の日英発報＆非発報条件、`enforceCopyLimit` の既定自動除外・常設重複許可・本人装着維持・重複ベースライン保全・解除オプション、`getOtherAlliesEquippingCrimebrand` / `transferCrimebrand` の 1 Undo 双方復元、日英辞書 1:1 一致、および `APP_VERSION` (`0.16.2`) を Vitest でロック。
+
+---
+
 ## v0.16.1 — 未所持刻印・未所持コンビクトの共通所持管理ストアおよび編成ピッカー／最適刻印ファインダー未所持フィルタリング連動
 
 - **純粋所持管理ストアの新設 ＆ チャンク収容（`src/ui/ownership_store.ts`, `vite.config.ts`）**：

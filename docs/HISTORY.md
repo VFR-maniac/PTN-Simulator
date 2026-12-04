@@ -4,6 +4,22 @@
 
 ---
 
+## v0.19.2 — 最適刻印ファインダー精度・視認性刷新（2 軸リソース＆適性フィルタ・余り枠最小コア集約＆標準競技順位・発動仮定モード［UI 既定 ON］＆要操作バッジ）
+
+- **コンビクト 2 軸リソース＆戦闘適性メタ追加（`src/schema/convict.ts`, `data/master/convicts/*.yaml`）**：
+  - `ConvictSchema` へ後方互換オプショナル項目 `ult_resource`（`'energy' | 'm_value' | 'inspiration' | 'chief_energy' | 'mark' | 'none'`、既定 `'energy'`）、`secondary_resources`（`Array<'m_value' | 'overlimit' | 'inspiration' | 'mark'>`）、`ignores_attack_speed`、`no_normal_attack` および純粋ヘルパ `usesStandardEnergy` / `usesResource` を追加。
+  - 収録 6 コンビクトへ設定（`lichen`: 霊感値・攻速非依存・通常攻撃なし、`celine`: マーク消費、`jichuan`: 通常 EG＋限界突破サブリソース、`requiem`: 通常 EG・攻速非依存・通常攻撃なし、`falulu` / `yao`: 通常 EG）。
+- **不適性刻印除外・増分ゼロ余り枠の最小コア代表集約・標準競技順位・発動仮定モード（`src/schema/breakdown.ts`, `src/engine/breakdown.ts`, `src/engine/crimebrand_finder.ts`）**：
+  - 2 軸リソース＆キャラ適性フィルタにより、通常 EG 非対応キャラ（離塵・シーリン・M 値単独消費型等）から通常エネルギー系刻印（`回廊響音`・`調律・ゼロ`・`希望` 等）を、攻速非依存キャラから攻速専用ユーティリティ刻印を、通常攻撃なしキャラから `on_normal_attack` 起点刻印（`魂の亀裂` 等）を参考枠・仮定発火対象から厳格除外。
+  - 増分 `+0` の余り枠パディングを非空真部分集合の最小コア構成へ代表集約（`freeSlots` 付与・事前枝刈り脱落分も `simKey` キャッシュ経由の反復補完評価で完全集約）し、装備可能候補の `availableRank` へ標準競技順位（`1, 1, 3, ...`）を導入。
+  - `DamageEvalOptions.assumedConditions` および `CrimebrandFinderOptions.assumeConditionalTriggers`（エンジン API 既定 `false` で既存互換維持）を新設。未充足・未発火の `move` / `front_tile` / `reposition` / `potestas` / `ult` / `core_break` / `enemy_defeat` を副作用ゼロ・高速経路のまま安全に仮定評価して `assumedRequirements` / `assumedDetails` を記録（実発火済み刻印・キャラ適性違反・編成固定条件・`unique_in_team` 重複は厳格ガード）。発動仮定 OFF 時は最大 6 件の `conditionalPotentials` を返却。
+- **Web UI 統合 ＆ 日英 1:1 i18n（`src/ui/CrimebrandFinderPane.tsx`, `src/ui/styles.css`, `src/i18n/locales/{ja,en}.ts`）**：
+  - 探索条件カードへ `条件付き刻印の発動を仮定（移動・配置・権能等）` トグルを **UI 既定 ON** で追加。ランキングカードへ標準競技順位（同率ツールチップ付き）・破線 **`枠III 自由`** チップ・**`要操作: 移動` / `要操作: 能力付与` / `要操作: 前方配置`** 等のピルバッジ（該当刻印明細ツールチップ付き）を表示し、発動仮定 OFF 時は下部に「アクション追加で発動する有力刻印」セクションを表示（共通 `useTooltip` のみ使用、ネイティブ `title` ゼロ、`.board-canvas-wrap` 0px レイアウト不変維持）。
+- **単体テスト追加・同期（`tests/engine/crimebrand_finder.test.ts`, `tests/schema/convicts_catalog.test.ts`, `tests/ui/playback_and_filters.test.ts`, `tests/i18n/i18n.test.ts`）**：
+  - 2 軸リソース＆適性フィルタ（離塵・シーリン・不朽併用型 vs M 値単独消費型）、高防御離塵の最小コア代表集約（`[murky_cavern, oasis]` + `freeSlots: [3]`）、標準競技順位（`1, 1, 3`）、発動仮定 ON での `暗濁の洞窟 + オアシス + 道の果て` 1 位浮上＆`['move']` 付与＆実移動追加時非付与＆`< 500ms`、発動仮定 OFF 時の `conditionalPotentials`、および `APP_VERSION` (`0.19.2`) を Vitest でロック（全 25 ファイル・167 テスト合格）。
+
+---
+
 ## v0.19.1 — 防御低下・貫通・固定ATKモディファイア計算エンジン開通・減防／貫通系刻印の構造化接続・離塵【破禁】白値入替＆曜『災祭』基礎ATK加算対応
 
 - **攻防ステータス専用バケット開通 ＆ 物理／魔法／防御無視の種別隔離（`data/rules/rules.yaml`, `src/schema/{rules,common,master,breakdown}.ts`, `src/engine/{expr,stats,timeline,state,breakdown}.ts`）**：

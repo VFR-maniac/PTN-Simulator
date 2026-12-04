@@ -52,6 +52,12 @@
 - **収録コンビクト（6 体）**：`requiem`（レクイエム：通常『終わりなき演奏』・必殺1〜4『挽歌-永遠の安息 / 残り火の慈悲 / 落日の涙 / 憤怒の炎』・楽章空切替・専属『永世の約束 / 絶響のカデンツァ』）、`falulu`（ファルル：通常『愛の放送』・必殺『幸福降臨式』・第二必殺『注目の的』・大陸15fps実測フレーム記録）、`jichuan`（霽川 / `MBCC-S-124`）、`lichen`（離塵 / `MBCC-S-396`）、`celine`（シーリン / `MBCC-S-726`）、`yao`（曜 / `MBCC-S-192`）。加えて 6 名フル編成サンプル `data/rosters/yakuzo_requiem6_roster.yaml` および対応チャート `data/charts/yakuzo_requiem6_sample.yaml` を同梱する。
 - **識別・分類ヘッダ**：
   - `id`, `name`, `code?`（構造化 `{ raw, prefix, number }` または短縮文字列 `"MBCC-S-124"` の後方互換ユニオン、`formatConvictCode` で統一整形）, `rarity`（`S | A | B`、既定 `'S'`）, `tendency`（`endura | fury | umbra | reticle | arcane | catalyst`）, `combat_tags`（公式タグ文字列配列）, 任意 `description?: LocalizedText`, `notes?: LocalizedText`。
+- **2 軸リソース＆戦闘適性メタ（すべて後方互換オプショナル）**：
+  - `ult_resource?: 'energy' | 'm_value' | 'inspiration' | 'chief_energy' | 'mark' | 'none'`（未指定時既定 `'energy'`：必殺技の主消費リソース。通常エネルギー回復・初期エネルギー系刻印が有効なのは `'energy'` のみ）。
+  - `secondary_resources?: Array<'m_value' | 'overlimit' | 'inspiration' | 'mark'>`（未指定時既定 `[]`：通常 EG と併用する不朽 M 値・限界突破値等のサブリソース表現用。例：`jichuan` は `ult_resource: energy, secondary_resources: [overlimit]`）。
+  - `ignores_attack_speed?: boolean`（既定 `false`：固定間隔で攻速バフ非依存。例：`lichen`, `requiem`）。
+  - `no_normal_attack?: boolean`（既定 `false`：通常攻撃を行わず `on_normal_attack` トリガー不発。例：`lichen`, `requiem`）。
+  - 純粋ヘルパ `usesStandardEnergy(convict)`（`(convict?.ult_resource ?? 'energy') === 'energy'`）および `usesResource(convict, resource)`（`ult_resource === resource || (secondary_resources ?? []).includes(resource)`）を `src/schema/convict.ts` から提供する。
 - **図鑑プロフィール（`profile`・全項目任意／不明は `null` 許容）**：
   - `height_cm`, `gender`, `birthplace`, `trait`, `faction`, `birthday`。汎用刻印（例：出身地・身長等の条件参照）の判定データとして利用する。
 - **基礎ステータス・フレーム精度メタ・専属刻印**：
@@ -104,7 +110,7 @@
 - `ChartFile`：`id`, `name: LocalizedText`, `description?: LocalizedText`, `stage_id`, `roster_id`, `selected_buffs`, `selected_modules`, `initial_positions`, `lint_config`（`min_global_input_gap_f` 既定 `2`）, `enemy_defeats?: Record<string, number>`（敵インスタンス ID → 撃破／退場絶対フレーム）, `wave_clears?: Record<string, number>`（Wave ID → Wave 全滅確定絶対フレームの簡易指定）, `commands`（`id`, `input_f`, `sub_f`, `actor`, `action_id`, `purpose: 'action' | 'reposition' | 'cancel'`, `target_pos`, `target_unit`, `max_seq`, `override_hit_f`, `phase?: LocalizedText`, `depends_on`, `tier: 'core' | 'optimize' | 'frame_perfect'`, `memo?: LocalizedText`）。
 
 ### 3.6. エンジン出力契約（`src/schema/breakdown.ts`）
-- `BucketEntryTrace`：`sourceUnitId`, `sourceType`, `label`, `rawValue`, `status`（`'active' | 'discarded_by_max' | 'inactive_condition'`）, `reason?`, `effectiveGainPct?`, `dependencies?`。
+- `BucketEntryTrace`：`sourceUnitId`, `sourceType`, `label`, `rawValue`, `status`（`'active' | 'discarded_by_max' | 'inactive_condition'`）, `reason?`, `effectiveGainPct?`, `dependencies?`, `conditionExpr?`, `modifierId?`, 任意 `assumedRequirements?: AssumedActionRequirement[]`（発動仮定モード時に仮定充足・仮定発火に依存した要アクション種別）。
 - `BucketTrace`：`bucketId`, `label`, `combine`, `effectiveValue`, 任意 `appliesToMultiplier?: boolean`, 任意 `valueUnit?: 'pct' | 'flat'`, `entries`。
 - `AppliedSlotStatEntry`：`crimebrandId`, `slot`（`'1' | '2' | '3'`）, `stat`, `value`, `unit`（`'pct' | 'flat'`）, `bucketId`, `applied`。
 - `AppliedStatModifierEntry`：`kind`（`'def_down_pct' | 'penetration_pct' | 'penetration_flat' | 'atk_flat' | 'atk_down_pct'`）, `sourceUnitId`, `label`, `value`, `unit`（`'pct' | 'flat'`）, `modifierId?`。

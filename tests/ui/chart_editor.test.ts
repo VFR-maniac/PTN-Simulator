@@ -15,6 +15,7 @@ import {
   deleteCommand,
   duplicateCommand,
   finalizeChartDragEdit,
+  findNearestCommandIdForActor,
   INITIAL_LIVE_AUTO_HOLD_STATE,
   inspectActionTargeting,
   moveCommandFrame,
@@ -668,5 +669,30 @@ describe('Chart editor state & Undo/Redo invariants (src/ui/chart_editor.ts)', (
     // その後解除しても勝手に再生コマンドを出さない
     tr = transitionLiveAutoHold(tr.state, { type: 'deactivate_actor' });
     expect(tr.playbackCommand).toBe('none');
+  });
+
+  it('syncs right-pane selectedCommandId to active actor nearest command (same F -> preceding F -> nearest F, null if 0)', () => {
+    const dataset = loadClonedSampleDataset();
+    const commands = dataset.charts.yakuzo_sample!.commands;
+    // yakuzo_sample commands:
+    // falulu: cmd_1 (30F), cmd_2 (87F)
+    // requiem: cmd_3 (72F), cmd_4 (76F), cmd_5 (77F)
+
+    // 1. 同 F 優先
+    expect(findNearestCommandIdForActor(commands, 'requiem', 76, 0)).toBe('cmd_4');
+    expect(findNearestCommandIdForActor(commands, 'falulu', 87, 0)).toBe('cmd_2');
+
+    // 2. 直前 F 優先（75F では直前の 72F cmd_3 を選ぶ）
+    expect(findNearestCommandIdForActor(commands, 'requiem', 75, 0)).toBe('cmd_3');
+    // 100F では最後の 77F cmd_5 を選ぶ
+    expect(findNearestCommandIdForActor(commands, 'requiem', 100, 0)).toBe('cmd_5');
+
+    // 3. 直前がない 0F では最寄り（先頭の未来コマンド）を選ぶ
+    expect(findNearestCommandIdForActor(commands, 'requiem', 0, 0)).toBe('cmd_3');
+    expect(findNearestCommandIdForActor(commands, 'falulu', 0, 0)).toBe('cmd_1');
+
+    // 4. 該当キャラのコマンドが 0 件なら null
+    expect(findNearestCommandIdForActor(commands, 'chief', 50, 0)).toBeNull();
+    expect(findNearestCommandIdForActor([], 'requiem', 50, 0)).toBeNull();
   });
 });

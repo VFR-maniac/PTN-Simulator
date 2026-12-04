@@ -1,0 +1,485 @@
+// Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
+
+import { describe, expect, it } from 'vitest';
+import { getBundledRawFiles, loadDatasetFromRawFiles } from '../../src/data/loader.ts';
+import {
+  buildBreakdownCausalTimeline,
+  buildDamageLedger,
+  buildTimeline,
+  evaluateDamageBreakdown,
+  getStateAt,
+  lintTimeline,
+} from '../../src/engine/index.ts';
+import { parseAndValidateYaml, validateDatasetIntegrity } from '../../src/safety/safety_guard.ts';
+import { RosterFileSchema, type Crimebrand } from '../../src/schema/index.ts';
+import {
+  areRostersEqual,
+  commitRosterEdit,
+  createRosterEditorState,
+  equipCrimebrand,
+  extractCrimebrandTags,
+  filterCrimebrands,
+  getConflictingCrimebrandIds,
+  getUnitCrimebrandSlots,
+  redoRosterEdit,
+  resetRosterEdits,
+  serializeRosterToYaml,
+  setAllSkillLevels,
+  setRosterChiefPotestas,
+  undoRosterEdit,
+  unequipCrimebrand,
+  updateRosterUnitParams,
+} from '../../src/ui/roster_editor.ts';
+import { loadClonedSampleDataset } from '../engine/fixtures.ts';
+
+describe('Pure roster editor controller, crimebrand picker, and live engine sync (src/ui/roster_editor.ts)', () => {
+  it('enforces immutable Draft Roster Undo/Redo/Reset history invariants', () => {
+    const dataset = loadClonedSampleDataset();
+    const base = dataset.rosters.sample_roster!;
+    let state = createRosterEditorState(base);
+
+    expect(state.isDirty).toBe(false);
+    expect(state.past).toHaveLength(0);
+    expect(state.future).toHaveLength(0);
+    expect(areRostersEqual(state.draftRoster, base)).toBe(true);
+
+    // No-op commit does not pollute history
+    const sameState = commitRosterEdit(state, state.draftRoster);
+    expect(sameState).toBe(state);
+
+    // Edit 1: Falulu shackle 3 -> 0
+    const edit1 = updateRosterUnitParams(state.draftRoster, 'falulu', { shackle: 0 });
+    state = commitRosterEdit(state, edit1);
+    expect(state.isDirty).toBe(true);
+    expect(state.past).toHaveLength(1);
+    expect(state.future).toHaveLength(0);
+    expect(state.draftRoster.entries.find((e) => e.convict_id === 'falulu')?.shackle).toBe(0);
+    // Base roster remains untouched
+    expect(base.entries.find((e) => e.convict_id === 'falulu')?.shackle).toBe(3);
+
+    // Edit 2: Requiem level 90 -> 80
+    const edit2 = updateRosterUnitParams(state.draftRoster, 'requiem', { level: 80 });
+    state = commitRosterEdit(state, edit2);
+    expect(state.past).toHaveLength(2);
+    expect(state.draftRoster.entries.find((e) => e.convict_id === 'requiem')?.level).toBe(80);
+
+    // Undo -> Edit 1
+    state = undoRosterEdit(state);
+    expect(state.past).toHaveLength(1);
+    expect(state.future).toHaveLength(1);
+    expect(state.isDirty).toBe(true);
+    expect(state.draftRoster.entries.find((e) => e.convict_id === 'requiem')?.level).toBe(90);
+    expect(state.draftRoster.entries.find((e) => e.convict_id === 'falulu')?.shackle).toBe(0);
+
+    // Undo -> Base (isDirty becomes false)
+    state = undoRosterEdit(state);
+    expect(state.past).toHaveLength(0);
+    expect(state.future).toHaveLength(2);
+    expect(state.isDirty).toBe(false);
+    expect(areRostersEqual(state.draftRoster, base)).toBe(true);
+
+    // Redo -> Edit 1 -> Edit 2
+    state = redoRosterEdit(state);
+    expect(state.isDirty).toBe(true);
+    expect(state.draftRoster.entries.find((e) => e.convict_id === 'falulu')?.shackle).toBe(0);
+    state = redoRosterEdit(state);
+    expect(state.draftRoster.entries.find((e) => e.convict_id === 'requiem')?.level).toBe(80);
+
+    // Reset restores base and clears history
+    state = resetRosterEdits(state);
+    expect(state.isDirty).toBe(false);
+    expect(state.past).toHaveLength(0);
+    expect(state.future).toHaveLength(0);
+    expect(areRostersEqual(state.draftRoster, base)).toBe(true);
+  });
+
+  it('clamps unit parameters (level 1..90, shackle 0..5, ecb 0..3, skills 1..10) and applies skill presets', () => {
+    const dataset = loadClonedSampleDataset();
+    const base = dataset.rosters.sample_roster!;
+
+    const lowClamped = updateRosterUnitParams(base, 'requiem', {
+      level: -10,
+      shackle: -3,
+      ecb_level: -2,
+      compliance: -5,
+      skill_levels: { normal: 0, ult: -4, passive1: 0, passive2: 1 },
+    });
+    const reqLow = lowClamped.entries.find((e) => e.convict_id === 'requiem')!;
+    expect(reqLow.level).toBe(1);
+    expect(reqLow.shackle).toBe(0);
+    expect(reqLow.ecb_level).toBe(0);
+    expect(reqLow.compliance).toBe(0);
+    expect(reqLow.skills).toEqual([1, 1, 1, 1]);
+
+    const highClamped = updateRosterUnitParams(base, 'requiem', {
+      level: 120,
+      shackle: 9,
+      ecb_level: 7,
+      compliance: 200,
+      skill_levels: { normal: 15, ult: 11, passive1: 99, passive2: 10 },
+    });
+    const reqHigh = highClamped.entries.find((e) => e.convict_id === 'requiem')!;
+    expect(reqHigh.level).toBe(90);
+    expect(reqHigh.shackle).toBe(5);
+    expect(reqHigh.ecb_level).toBe(3);
+    expect(reqHigh.compliance).toBe(100);
+    expect(reqHigh.skills).toEqual([10, 10, 10, 10]);
+
+    // Preset 7/7/7/7 and 9/9/9/9
+    const preset7 = setAllSkillLevels(base, 'falulu', 7);
+    expect(preset7.entries.find((e) => e.convict_id === 'falulu')?.skills).toEqual([7, 7, 7, 7]);
+    const preset9 = setAllSkillLevels(preset7, 'falulu', 9);
+    expect(preset9.entries.find((e) => e.convict_id === 'falulu')?.skills).toEqual([9, 9, 9, 9]);
+  });
+
+  it('manages Crimebrand I/II/III slot conflicts, prevents duplicates, and filters by bilingual query/slot/tag', () => {
+    const dataset = loadClonedSampleDataset();
+    const base = dataset.rosters.sample_roster!;
+
+    // Add 1-slot [1] and 2-slot [2, 3] crimebrands to test co-equipping & partial slot replacement
+    const slot1Cb: Crimebrand = {
+      id: 'tuning_zero',
+      name: { ja: '調律・ゼロ', en: 'Tuning: Zero' },
+      description: { ja: '開幕エネルギー回復', en: 'Initial energy gain' },
+      rarity: 'A',
+      set_size: 1,
+      slots: [1],
+      triggers: ['battle_init'],
+      modifiers: [],
+      listeners: [],
+    };
+    const slot23Cb: Crimebrand = {
+      id: 'hope_pair',
+      name: { ja: '希望の対', en: 'Pair of Hope' },
+      rarity: 'A',
+      set_size: 2,
+      slots: [2, 3],
+      triggers: ['always'],
+      modifiers: [
+        {
+          id: 'cb_hope_dmg',
+          label: { ja: '与ダメ+12%', en: 'DMG Up +12%' },
+          scope: 'self',
+          bucket: 'dmg_up',
+          value: 0.12,
+        },
+      ],
+      listeners: [],
+    };
+    const master: Record<string, Crimebrand> = {
+      ...dataset.crimebrands,
+      tuning_zero: slot1Cb,
+      hope_pair: slot23Cb,
+    };
+
+    // Equip [1] + [2, 3] together without conflict
+    const r1 = equipCrimebrand(base, 'requiem', 'tuning_zero', master);
+    expect(r1.changed).toBe(true);
+    expect(r1.reason).toBe('equipped');
+    expect(r1.replacedIds).toEqual([]);
+
+    const r2 = equipCrimebrand(r1.roster, 'requiem', 'hope_pair', master);
+    expect(r2.changed).toBe(true);
+    expect(r2.reason).toBe('equipped');
+    expect(r2.replacedIds).toEqual([]);
+
+    const reqEntry = r2.roster.entries.find((e) => e.convict_id === 'requiem')!;
+    expect(reqEntry.crimebrands).toEqual(['tuning_zero', 'hope_pair']);
+    expect(getUnitCrimebrandSlots(reqEntry, master)).toEqual({
+      slot1: 'tuning_zero',
+      slot2: 'hope_pair',
+      slot3: 'hope_pair',
+    });
+
+    // Duplicate equip is safely ignored
+    const dupRes = equipCrimebrand(r2.roster, 'requiem', 'tuning_zero', master);
+    expect(dupRes.changed).toBe(false);
+    expect(dupRes.reason).toBe('duplicate');
+
+    // Equipping 3-slot [1, 2, 3] 'embrace_of_the_dead' conflicts with both and swaps both out
+    expect(getConflictingCrimebrandIds(reqEntry, 'embrace_of_the_dead', master)).toEqual([
+      'tuning_zero',
+      'hope_pair',
+    ]);
+    const r3 = equipCrimebrand(r2.roster, 'requiem', 'embrace_of_the_dead', master);
+    expect(r3.changed).toBe(true);
+    expect(r3.reason).toBe('replaced');
+    expect(r3.replacedIds).toEqual(['tuning_zero', 'hope_pair']);
+    expect(r3.roster.entries.find((e) => e.convict_id === 'requiem')?.crimebrands).toEqual([
+      'embrace_of_the_dead',
+    ]);
+
+    // Unequip clears all slots
+    const r4 = unequipCrimebrand(r3.roster, 'requiem', 'embrace_of_the_dead');
+    const reqCleared = r4.entries.find((e) => e.convict_id === 'requiem')!;
+    expect(reqCleared.crimebrands).toEqual([]);
+    expect(getUnitCrimebrandSlots(reqCleared, master)).toEqual({
+      slot1: null,
+      slot2: null,
+      slot3: null,
+    });
+
+    // Bilingual search & slot/tag filters
+    const allCbs = Object.values(master);
+    expect(filterCrimebrands(allCbs, { query: '抱擁' }).map((c) => c.id)).toEqual([
+      'embrace_of_the_dead',
+    ]);
+    expect(filterCrimebrands(allCbs, { query: 'embrace' }).map((c) => c.id)).toEqual([
+      'embrace_of_the_dead',
+    ]);
+    expect(filterCrimebrands(allCbs, { query: 'syndicate' }).map((c) => c.id)).toEqual([
+      'mob_syndicate',
+    ]);
+    expect(filterCrimebrands(allCbs, { slotFilter: 1 }).map((c) => c.id)).toContain('tuning_zero');
+    expect(filterCrimebrands(allCbs, { slotFilter: 1 }).map((c) => c.id)).not.toContain('hope_pair');
+    expect(filterCrimebrands(allCbs, { slotFilter: 2 }).map((c) => c.id)).toContain('hope_pair');
+    expect(filterCrimebrands(allCbs, { slotFilter: 2 }).map((c) => c.id)).not.toContain(
+      'tuning_zero'
+    );
+    expect(extractCrimebrandTags(master.embrace_of_the_dead!)).toContain('core');
+    expect(filterCrimebrands(allCbs, { tagFilter: 'core' }).map((c) => c.id)).toEqual([
+      'embrace_of_the_dead',
+    ]);
+    expect(filterCrimebrands(allCbs, { tagFilter: 'energy' }).map((c) => c.id)).toContain(
+      'tuning_zero'
+    );
+  });
+
+  it('round-trips edited Roster YAML through parseAndValidateYaml and loadDatasetFromRawFiles with zero errors', () => {
+    const rawFiles = getBundledRawFiles();
+    const dataset = loadClonedSampleDataset();
+    let roster = dataset.rosters.sample_roster!;
+
+    roster = setRosterChiefPotestas(roster, 'last_stand');
+    roster = updateRosterUnitParams(roster, 'requiem', {
+      level: 85,
+      shackle: 3,
+      ecb_level: 2,
+      skill_levels: { normal: 7, ult: 10, passive1: 9, passive2: 8 },
+    });
+    roster = equipCrimebrand(roster, 'requiem', 'embrace_of_the_dead', dataset.crimebrands).roster;
+    roster = updateRosterUnitParams(roster, 'falulu', {
+      shackle: 1,
+      ecb_level: 1,
+    });
+    roster = setAllSkillLevels(roster, 'falulu', 9);
+    roster = equipCrimebrand(roster, 'falulu', 'advent', dataset.crimebrands).roster;
+
+    const yamlText = serializeRosterToYaml(roster);
+    const parsed = parseAndValidateYaml(yamlText, RosterFileSchema, {
+      source: 'sample_roster_edited.yaml',
+    });
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(areRostersEqual(parsed.data, roster)).toBe(true);
+    }
+
+    const reloaded = loadDatasetFromRawFiles({
+      ...rawFiles,
+      '/data/rosters/sample_roster.yaml': yamlText,
+    });
+    expect(reloaded.ok).toBe(true);
+    if (reloaded.ok) {
+      const rr = reloaded.data.rosters.sample_roster!;
+      expect(rr.chief_potestas).toBe('last_stand');
+      expect(areRostersEqual(rr, roster)).toBe(true);
+    }
+
+    // safety_guard rejects duplicate crimebrands and slot conflicts in JA and EN
+    const conflictDataset = loadClonedSampleDataset();
+    const reqEntry = conflictDataset.rosters.sample_roster!.entries.find(
+      (e) => e.convict_id === 'requiem'
+    )!;
+    reqEntry.crimebrands = ['advent', 'embrace_of_the_dead'];
+    const conflictIssuesEn = validateDatasetIntegrity(conflictDataset, {}, 'en');
+    expect(conflictIssuesEn.some((i) => i.code === 'CRIMEBRAND_SLOT_CONFLICT')).toBe(true);
+    const conflictIssuesJa = validateDatasetIntegrity(conflictDataset, {}, 'ja');
+    expect(
+      conflictIssuesJa.some(
+        (i) => i.code === 'CRIMEBRAND_SLOT_CONFLICT' && i.message.includes('スロット')
+      )
+    ).toBe(true);
+
+    reqEntry.crimebrands = ['advent', 'advent'];
+    const dupIssues = validateDatasetIntegrity(conflictDataset, {}, 'ja');
+    expect(dupIssues.some((i) => i.code === 'DUPLICATE_ID' && i.message.includes('重複装着'))).toBe(
+      true
+    );
+  });
+
+  it('propagates shackle, ECB level 0, crimebrand, and level-scaling edits live into breakdown, lint, and ledger', () => {
+    // 1. Baseline 96F Requiem Ult 4 = 38.55375x
+    const baseDataset = loadClonedSampleDataset();
+    const baseSim = buildTimeline(baseDataset, 'yakuzo_sample');
+    const baseBd96 = evaluateDamageBreakdown(
+      getStateAt(baseSim, 96),
+      baseDataset.rules,
+      baseDataset,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo'
+    );
+    expect(baseBd96.totalEffectiveMultiplier).toBeCloseTo(38.55375, 5);
+
+    // 2. Falulu 1枷 -> 0枷: 1枷「幸福聖域」が即座に inactive_condition へ変化し実効倍率が下がる（因果ミニ図で誤ニアミスにならない）
+    const shackleDataset = loadClonedSampleDataset();
+    shackleDataset.rosters.sample_roster = updateRosterUnitParams(
+      shackleDataset.rosters.sample_roster!,
+      'falulu',
+      { shackle: 0 }
+    );
+    const shackleSim = buildTimeline(shackleDataset, 'yakuzo_sample');
+    const shackleBd96 = evaluateDamageBreakdown(
+      getStateAt(shackleSim, 96),
+      shackleDataset.rules,
+      shackleDataset,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo'
+    );
+    const dmgTaken = shackleBd96.buckets.find((b) => b.bucketId === 'dmg_taken_up');
+    const sanctuaryEntry = dmgTaken?.entries.find((e) => e.modifierId === 'fal_p1_sanctuary');
+    expect(sanctuaryEntry?.status).toBe('inactive_condition');
+    expect(sanctuaryEntry?.reason).toContain('1');
+    expect(dmgTaken?.effectiveValue).toBeCloseTo(1.0, 5);
+    expect(shackleBd96.totalEffectiveMultiplier).toBeLessThan(baseBd96.totalEffectiveMultiplier);
+    expect(shackleBd96.totalEffectiveMultiplier).toBeCloseTo(38.55375 / 1.25, 5);
+
+    const causal = buildBreakdownCausalTimeline(
+      shackleSim,
+      shackleDataset.rules,
+      shackleDataset,
+      shackleBd96
+    );
+    expect(
+      causal.neverTriggeredEntries.some((e) => e.entryLabel.includes('幸福聖域'))
+    ).toBe(true);
+
+    // 3. Requiem 2枷 -> 1枷: 2枷常駐パッシブが inactive_condition になり elemental_vuln が 1.49 -> 1.25 へ下がる
+    const reqS1Dataset = loadClonedSampleDataset();
+    reqS1Dataset.rosters.sample_roster = updateRosterUnitParams(
+      reqS1Dataset.rosters.sample_roster!,
+      'requiem',
+      { shackle: 1 }
+    );
+    const reqS1Sim = buildTimeline(reqS1Dataset, 'yakuzo_sample');
+    const reqS1Bd96 = evaluateDamageBreakdown(
+      getStateAt(reqS1Sim, 96),
+      reqS1Dataset.rules,
+      reqS1Dataset,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo'
+    );
+    const elemVuln = reqS1Bd96.buckets.find((b) => b.bucketId === 'elemental_vuln');
+    expect(elemVuln?.effectiveValue).toBeCloseTo(1.25, 5);
+    expect(
+      elemVuln?.entries.find((e) => e.modifierId === 'req_s2_elem_vuln')?.status
+    ).toBe('inactive_condition');
+
+    // 4. ecb_level: 0 -> 専属アクション発火がリント警告 (ECB_NOT_UNLOCKED)＆スキップされ、専属パッシブも inactive_condition 扱い
+    const ecb0Dataset = loadClonedSampleDataset();
+    ecb0Dataset.convicts.requiem!.passives.push({
+      id: 'req_ecb_passive_test',
+      label: { ja: '専属パッシブ検証', en: 'ECB Passive Test' },
+      source_type: 'ecb',
+      scope: 'self',
+      bucket: 'atk_pct',
+      value: 0.2,
+    });
+    ecb0Dataset.rosters.sample_roster = updateRosterUnitParams(
+      ecb0Dataset.rosters.sample_roster!,
+      'falulu',
+      { ecb_level: 0 }
+    );
+    ecb0Dataset.rosters.sample_roster = updateRosterUnitParams(
+      ecb0Dataset.rosters.sample_roster!,
+      'requiem',
+      { ecb_level: 0 }
+    );
+    const ecb0Sim = buildTimeline(ecb0Dataset, 'yakuzo_sample', 'ja');
+    expect(ecb0Sim.skippedSteps.some((s) => s.commandId === 'cmd_2' && s.actionId === 'fal_ecb')).toBe(
+      true
+    );
+    const ecb0DiagsJa = lintTimeline(ecb0Sim, 'ja');
+    expect(ecb0DiagsJa.some((d) => d.code === 'ECB_NOT_UNLOCKED' && d.commandId === 'cmd_2')).toBe(
+      true
+    );
+    const ecb0DiagsEn = lintTimeline(ecb0Sim, 'en');
+    expect(
+      ecb0DiagsEn.some(
+        (d) =>
+          d.code === 'ECB_NOT_UNLOCKED' &&
+          d.commandId === 'cmd_2' &&
+          d.message.includes('Exclusive Crimebrand')
+      )
+    ).toBe(true);
+    const ecb0BdEn = evaluateDamageBreakdown(
+      getStateAt(ecb0Sim, 96, 0, { locale: 'en' }),
+      ecb0Dataset.rules,
+      ecb0Dataset,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo',
+      { locale: 'en' }
+    );
+    const atkBucket = ecb0BdEn.buckets.find((b) => b.bucketId === 'atk_pct');
+    const ecbPassive = atkBucket?.entries.find((e) => e.modifierId === 'req_ecb_passive_test');
+    expect(ecbPassive?.status).toBe('inactive_condition');
+    expect(ecbPassive?.reason).toContain('locked');
+
+    // 5. 刻印着脱で乗区倍率＆DamageLedgerが即時変化すること
+    const cbDataset = loadClonedSampleDataset();
+    cbDataset.rosters.sample_roster = equipCrimebrand(
+      cbDataset.rosters.sample_roster!,
+      'requiem',
+      'embrace_of_the_dead',
+      cbDataset.crimebrands
+    ).roster;
+    const cbSim = buildTimeline(cbDataset, 'yakuzo_sample');
+    const cbLedger = buildDamageLedger(cbSim, cbDataset.rules, cbDataset);
+    const hit96WithCb = cbLedger.hits.find(
+      (h) => h.casterId === 'requiem' && h.absF === 96 && h.targetEnemyId === 'boss_yakuzo'
+    );
+    // 亡者の抱擁 (+40% dmg_up on broken target) => 38.55375 * 1.4 = 53.97525
+    expect(hit96WithCb?.effectiveMultiplier).toBeCloseTo(38.55375 * 1.4, 4);
+
+    // 6. スキルLv・キャラLv・専属Lvのオプショナルスケール配列＆exprコンテキスト連動
+    const scaleDataset = loadClonedSampleDataset();
+    const ult4 = scaleDataset.convicts.requiem!.actions.find((a) => a.id === 'req_ult4')!;
+    const dmgAtom = ult4.events[0]!.effects[0]!;
+    if (dmgAtom.type === 'dmg') {
+      dmgAtom.level_multipliers = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    }
+    scaleDataset.convicts.requiem!.passives.push({
+      id: 'req_lv_formula_test',
+      label: 'Lv/Skill Expr Test',
+      scope: 'self',
+      bucket: 'dmg_up',
+      formula: '0.01 * caster.skill_levels.ult + (caster.level >= 80 ? 0.10 : 0)',
+    });
+    // Use ternary-free safe formula supported by expr.ts
+    scaleDataset.convicts.requiem!.passives[scaleDataset.convicts.requiem!.passives.length - 1]!.formula =
+      '0.01 * caster.skill_levels.ult + 0.001 * caster.level';
+
+    scaleDataset.rosters.sample_roster = updateRosterUnitParams(
+      scaleDataset.rosters.sample_roster!,
+      'requiem',
+      { level: 80, skill_levels: { ult: 7 } }
+    );
+    const scaleSim = buildTimeline(scaleDataset, 'yakuzo_sample');
+    const scaleBd = evaluateDamageBreakdown(
+      getStateAt(scaleSim, 96),
+      scaleDataset.rules,
+      scaleDataset,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo'
+    );
+    // ult Lv 7 -> index 6 -> baseMultiplier = 12
+    expect(scaleBd.baseMultiplier).toBe(12);
+    // dmg_up formula = 0.01 * 7 + 0.001 * 80 = 0.15 => bucket effectiveValue = 1.15
+    const scaleDmgUp = scaleBd.buckets.find((b) => b.bucketId === 'dmg_up');
+    expect(scaleDmgUp?.effectiveValue).toBeCloseTo(1.15, 5);
+  });
+});

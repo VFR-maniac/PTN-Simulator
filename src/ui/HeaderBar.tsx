@@ -10,6 +10,7 @@ import {
 } from './playback.ts';
 import { useTooltip } from './TooltipLayer.tsx';
 import type {
+  PaneLayoutOrder,
   PlaybackSpeed,
   ResolutionMode,
   SkillPaletteMode,
@@ -31,6 +32,8 @@ export interface HeaderBarProps {
   onCycleTimeDisplayMode: () => void;
   uiScale: UiScale;
   onCycleUiScale: () => void;
+  paneLayoutOrder: PaneLayoutOrder;
+  onTogglePaneLayout: () => void;
   isPlaying: boolean;
   onTogglePlay: () => void;
   playbackSpeed: PlaybackSpeed;
@@ -82,6 +85,8 @@ export function HeaderBar({
   onCycleTimeDisplayMode,
   uiScale,
   onCycleUiScale,
+  paneLayoutOrder,
+  onTogglePaneLayout,
   isPlaying,
   onTogglePlay,
   playbackSpeed,
@@ -260,6 +265,25 @@ export function HeaderBar({
               {t('header.resetBundledBtn', { count: uploadedLabels.length })}
             </button>
           )}
+          <button
+            type="button"
+            className={`btn btn-sm${paneLayoutOrder === 'board-left' ? ' btn-active' : ''}`}
+            onClick={onTogglePaneLayout}
+            aria-label={t('header.swapPanesAria')}
+            aria-pressed={paneLayoutOrder === 'board-left'}
+            {...tooltip.bind({
+              title: t('header.swapPanesTipTitle'),
+              lines: [
+                paneLayoutOrder === 'inspector-left'
+                  ? t('header.swapPanesTipCurrentInspectorLeft')
+                  : t('header.swapPanesTipCurrentBoardLeft'),
+                t('header.swapPanesTipHint'),
+              ],
+              accent: 'cyan',
+            })}
+          >
+            {t('header.swapPanesBtn')}
+          </button>
           <button
             type="button"
             className={`btn btn-sm${locale !== 'ja' ? ' btn-active' : ''}`}

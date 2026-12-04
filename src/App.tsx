@@ -15,6 +15,7 @@ import { useLocale } from './i18n/LocaleContext.tsx';
 import type { SafetyValidationIssue } from './safety/safety_guard.ts';
 import type { GameDataset, GridPos } from './schema/index.ts';
 import { ErrorPanel } from './ui/ErrorPanel.tsx';
+import { buildEasyReplayFeed } from './ui/easy_replay_feed.ts';
 import { HeaderBar } from './ui/HeaderBar.tsx';
 import { InspectorPane } from './ui/InspectorPane.tsx';
 import {
@@ -45,8 +46,11 @@ import { TooltipProvider } from './ui/TooltipLayer.tsx';
 import type {
   BoardTargetingState,
   CrimebrandFinderPresetRequest,
+  EasyReplayActionItem,
   EvalMomentMode,
+  HighlightedActionPreview,
   InspectorTab,
+  PaneLayoutOrder,
   PlaybackSpeed,
   ResolutionMode,
   RosterSubView,
@@ -62,20 +66,22 @@ import {
 import {
   buildCommandCausalIndex,
   buildLogRows,
-  buildPhaseFlowGroups,
   buildTimelineLanes,
   cycleSkillPaletteMode,
   cycleUiScale,
   filterLogRows,
   getAvailableDamageActions,
+  loadPaneLayoutOrder,
   loadSkillPaletteMode,
   loadUiScale,
   resolveActionLabel,
   resolveActorName,
   resolveAutoFormulaTarget,
   resolveBreakdownMaxPriority,
+  savePaneLayoutOrder,
   saveSkillPaletteMode,
   saveUiScale,
+  togglePaneLayoutOrder,
 } from './ui/view_helpers.ts';
 import { applyUploadedYamlFiles } from './ui/yaml_upload.ts';
 
@@ -118,6 +124,9 @@ export function App() {
   const [showAllMoves, setShowAllMoves] = useState<boolean>(false);
   const [resolutionMode, setResolutionMode] = useState<ResolutionMode>(3);
   const [uiScale, setUiScale] = useState<UiScale>(() => loadUiScale());
+  const [paneLayoutOrder, setPaneLayoutOrder] = useState<PaneLayoutOrder>(() =>
+    loadPaneLayoutOrder()
+  );
   const [skillPaletteMode, setSkillPaletteMode] = useState<SkillPaletteMode>(() =>
     loadSkillPaletteMode()
   );
@@ -130,6 +139,10 @@ export function App() {
   }, [uiScale]);
 
   useEffect(() => {
+    savePaneLayoutOrder(paneLayoutOrder);
+  }, [paneLayoutOrder]);
+
+  useEffect(() => {
     saveSkillPaletteMode(skillPaletteMode);
   }, [skillPaletteMode]);
 
@@ -139,6 +152,10 @@ export function App() {
 
   const handleCycleUiScale = useCallback(() => {
     setUiScale((prev) => cycleUiScale(prev));
+  }, []);
+
+  const handleTogglePaneLayout = useCallback(() => {
+    setPaneLayoutOrder((prev) => togglePaneLayoutOrder(prev));
   }, []);
 
   const handleToggleSkillPaletteMode = useCallback(() => {
@@ -166,6 +183,10 @@ export function App() {
   const [selectedAllyId, setSelectedAllyId] = useState<string | null>(null);
   const [hoveredSourceUnitId, setHoveredSourceUnitId] = useState<string | null>(null);
   const [hoveredCommandId, setHoveredCommandId] = useState<string | null>(null);
+  const [hoveredEasyReplayItem, setHoveredEasyReplayItem] = useState<EasyReplayActionItem | null>(
+    null
+  );
+  const [pinnedEasyReplayId, setPinnedEasyReplayId] = useState<string | null>(null);
   const [manualFormulaAction, setManualFormulaAction] = useState<{
     casterId: string;
     actionId: string;
@@ -284,10 +305,26 @@ export function App() {
     () => filterLogRows(allLogRows, showAllMoves, resolutionMode),
     [allLogRows, showAllMoves, resolutionMode]
   );
-  const phaseFlowGroups = useMemo(
-    () => (sim ? buildPhaseFlowGroups(sim, showAllMoves, locale) : []),
-    [sim, showAllMoves, locale]
+  const easyReplayFeed = useMemo(
+    () => (sim ? buildEasyReplayFeed(sim, damageLedger, causalIndex, locale) : []),
+    [sim, damageLedger, causalIndex, locale]
   );
+  const pinnedEasyReplayItem = useMemo(
+    () =>
+      pinnedEasyReplayId
+        ? (easyReplayFeed.find((it) => it.id === pinnedEasyReplayId) ?? null)
+        : null,
+    [easyReplayFeed, pinnedEasyReplayId]
+  );
+  const highlightedActionPreview = useMemo<HighlightedActionPreview | null>(() => {
+    if (hoveredEasyReplayItem) {
+      return { source: 'hover', item: hoveredEasyReplayItem };
+    }
+    if (pinnedEasyReplayItem) {
+      return { source: 'pin', item: pinnedEasyReplayItem };
+    }
+    return null;
+  }, [hoveredEasyReplayItem, pinnedEasyReplayItem]);
   const timelineLanes = useMemo(
     () =>
       sim
@@ -405,6 +442,8 @@ export function App() {
       setSelectedAllyId(null);
       setHoveredSourceUnitId(null);
       setHoveredCommandId(null);
+      setHoveredEasyReplayItem(null);
+      setPinnedEasyReplayId(null);
       setManualFormulaAction(null);
       const nextChart = targetDataset?.charts[chartId];
       const nextRoster = nextChart ? targetDataset?.rosters[nextChart.roster_id] : undefined;
@@ -413,30 +452,51 @@ export function App() {
     [dataset, editor.resetEditorForChart]
   );
 
-  // シーク・コマ送りハンドラ群（明示的な再生操作時はオートホールド記憶をクリーンにクリア）
+  // シーク・コマ送りハンドラ群（明示的な再生操作時はオートホールド記憶とピン留めをクリーンにクリア）
   const handleSeek = useCallback(
     (absF: number, subF: number) => {
       editor.clearAutoHoldMemory();
+      setPinnedEasyReplayId(null);
       setIsPlaying(false);
       setTimePoint({ abs_f: Math.max(0, Math.min(maxFrame, absF)), sub_f: Math.max(0, subF) });
     },
     [maxFrame, editor.clearAutoHoldMemory]
   );
 
+  // かんたんリプレイ行クリック: 発動フレームへ即時シーク＋盤面ハイライトピン留め切替＋編集モード時選択同期
+  const handleSelectEasyReplayItem = useCallback(
+    (item: EasyReplayActionItem) => {
+      editor.clearAutoHoldMemory();
+      setIsPlaying(false);
+      setTimePoint({
+        abs_f: Math.max(0, Math.min(maxFrame, item.absF)),
+        sub_f: Math.max(0, item.subF),
+      });
+      setPinnedEasyReplayId((prev) => (prev === item.id ? null : item.id));
+      if (editor.isEditMode && item.commandId) {
+        editor.setSelectedCommandId(item.commandId);
+      }
+    },
+    [maxFrame, editor.clearAutoHoldMemory, editor.isEditMode, editor.setSelectedCommandId]
+  );
+
   const handleStepForward = useCallback(() => {
     editor.clearAutoHoldMemory();
+    setPinnedEasyReplayId(null);
     setIsPlaying(false);
     setTimePoint((prev) => stepForward(prev, maxFrame, subFrameIndex));
   }, [maxFrame, subFrameIndex, editor.clearAutoHoldMemory]);
 
   const handleStepBackward = useCallback(() => {
     editor.clearAutoHoldMemory();
+    setPinnedEasyReplayId(null);
     setIsPlaying(false);
     setTimePoint((prev) => stepBackward(prev, subFrameIndex));
   }, [subFrameIndex, editor.clearAutoHoldMemory]);
 
   const handleJumpBackward1s = useCallback(() => {
     editor.clearAutoHoldMemory();
+    setPinnedEasyReplayId(null);
     setIsPlaying(false);
     const step1s = sim ? sim.fps : 15;
     setTimePoint((prev) => jumpFrames(prev, -step1s, maxFrame));
@@ -444,6 +504,7 @@ export function App() {
 
   const handleJumpForward1s = useCallback(() => {
     editor.clearAutoHoldMemory();
+    setPinnedEasyReplayId(null);
     setIsPlaying(false);
     const step1s = sim ? sim.fps : 15;
     setTimePoint((prev) => jumpFrames(prev, step1s, maxFrame));
@@ -451,24 +512,28 @@ export function App() {
 
   const handleSnapPrevEvent = useCallback(() => {
     editor.clearAutoHoldMemory();
+    setPinnedEasyReplayId(null);
     setIsPlaying(false);
     setTimePoint((prev) => snapToAdjacentEvent(prev, eventTimePoints, 'prev'));
   }, [eventTimePoints, editor.clearAutoHoldMemory]);
 
   const handleSnapNextEvent = useCallback(() => {
     editor.clearAutoHoldMemory();
+    setPinnedEasyReplayId(null);
     setIsPlaying(false);
     setTimePoint((prev) => snapToAdjacentEvent(prev, eventTimePoints, 'next'));
   }, [eventTimePoints, editor.clearAutoHoldMemory]);
 
   const handleSnapPrevDamage = useCallback(() => {
     editor.clearAutoHoldMemory();
+    setPinnedEasyReplayId(null);
     setIsPlaying(false);
     setTimePoint((prev) => snapToAdjacentDamageFrame(prev, damageFrames, 'prev'));
   }, [damageFrames, editor.clearAutoHoldMemory]);
 
   const handleSnapNextDamage = useCallback(() => {
     editor.clearAutoHoldMemory();
+    setPinnedEasyReplayId(null);
     setIsPlaying(false);
     setTimePoint((prev) => snapToAdjacentDamageFrame(prev, damageFrames, 'next'));
   }, [damageFrames, editor.clearAutoHoldMemory]);
@@ -476,6 +541,7 @@ export function App() {
   const handleClickDamagePin = useCallback(
     (absF: number, subF: number, targetEnemyId?: string) => {
       editor.clearAutoHoldMemory();
+      setPinnedEasyReplayId(null);
       setIsPlaying(false);
       setTimePoint({ abs_f: Math.max(0, Math.min(maxFrame, absF)), sub_f: Math.max(0, subF) });
       if (targetEnemyId) {
@@ -490,12 +556,14 @@ export function App() {
 
   const handleResetStart = useCallback(() => {
     editor.clearAutoHoldMemory();
+    setPinnedEasyReplayId(null);
     setIsPlaying(false);
     setTimePoint(resetToStart());
   }, [editor.clearAutoHoldMemory]);
 
   const handleTogglePlay = useCallback(() => {
     editor.clearAutoHoldMemory();
+    setPinnedEasyReplayId(null);
     setIsPlaying((prev) => {
       if (!prev && timePoint.abs_f >= maxFrame) {
         setTimePoint({ abs_f: 0, sub_f: 0 });
@@ -604,6 +672,7 @@ export function App() {
           setShowShortcutHelp(false);
           return;
         }
+        setPinnedEasyReplayId(null);
       }
 
       const target = event.target as HTMLElement | null;
@@ -868,17 +937,20 @@ export function App() {
 
   // 盤面ユニット選択連動
   const handleSelectEnemyFromBoard = useCallback((enemyId: string) => {
+    setPinnedEasyReplayId(null);
     setSelectedEnemyId(enemyId);
     setSelectedAllyId(null);
     setActiveTab('formula');
   }, []);
 
   const handleSelectAllyFromBoard = useCallback((allyId: string) => {
+    setPinnedEasyReplayId(null);
     setSelectedAllyId((prev) => (prev === allyId ? null : allyId));
     setSelectedEnemyId(null);
   }, []);
 
   const handleClearSelection = useCallback(() => {
+    setPinnedEasyReplayId(null);
     setSelectedEnemyId(null);
     setSelectedAllyId(null);
     if (targetingActionRef.current?.source === 'hotkey_f') {
@@ -980,6 +1052,8 @@ export function App() {
             onCycleTimeDisplayMode={() => setTimeDisplayMode((prev) => cycleTimeDisplayMode(prev))}
             uiScale={uiScale}
             onCycleUiScale={handleCycleUiScale}
+            paneLayoutOrder={paneLayoutOrder}
+            onTogglePaneLayout={handleTogglePaneLayout}
             isPlaying={isPlaying}
             onTogglePlay={handleTogglePlay}
             playbackSpeed={playbackSpeed}
@@ -1027,46 +1101,8 @@ export function App() {
           )}
         </div>
 
-        {/* 中段: 左 2Dタクティカル盤面（＋編集時アクションドック） / 右 インスペクタ */}
-        <main className="middle-panes">
-          <TacticalBoard
-            sim={sim}
-            snapshot={boardSnapshot}
-            damageSummary={damageSummary}
-            causalIndex={causalIndex}
-            selectedEnemyId={selectedEnemyId}
-            selectedAllyId={selectedAllyId}
-            hoveredSourceUnitId={hoveredSourceUnitId}
-            hoveredCommandId={hoveredCommandId}
-            activeBreakdown={activeBreakdown}
-            onSelectEnemy={handleSelectEnemyFromBoard}
-            onSelectAlly={handleSelectAllyFromBoard}
-            onClearSelection={handleClearSelection}
-            onHoverSource={setHoveredSourceUnitId}
-            onHoverCommand={setHoveredCommandId}
-            isPickingTile={editor.isPickingTile}
-            pickingTargetLabel={pickingTargetLabel}
-            pickedPos={selectedCommandForEdit?.target_pos ?? null}
-            onPickTile={editor.handlePickTile}
-            onCancelPickTile={() => editor.setIsPickingTile(false)}
-            isEditMode={editor.isEditMode}
-            skillPaletteMode={skillPaletteMode}
-            uiScale={uiScale}
-            isAutoHoldPaused={editor.isAutoHoldPaused}
-            activeEditorActorId={editor.activeEditorActorId}
-            onToggleActiveEditorActor={editor.handleToggleActiveEditorActor}
-            onDeactivateEditorActor={editor.deactivateEditorActor}
-            activePotestasId={editor.activePotestasId}
-            targetingAction={editor.targetingAction}
-            onToggleClickTargeting={editor.toggleClickTargeting}
-            onExecuteTargetingAtTile={handleExecuteTargetingAtTile}
-            onCancelTargeting={handleCancelTargeting}
-            onMoveUnitOnBoard={editor.handleMoveUnitOnBoard}
-            onCastSkillOnBoard={editor.handleCastSkillOnBoard}
-            onBeginLiveHold={editor.beginLiveHold}
-            onEndLiveHold={editor.endLiveHold}
-          />
-
+        {/* 中段: 既定は左 インスペクタ / 右 2Dタクティカル盤面（左右入替トグル対応・CSS order により状態維持のまま入替） */}
+        <main className={`middle-panes layout-${paneLayoutOrder}`}>
           <InspectorPane
             sim={sim}
             evalSnapshot={evalSnapshot}
@@ -1080,7 +1116,11 @@ export function App() {
             resolutionMode={resolutionMode}
             showAllMoves={showAllMoves}
             filteredLogRows={filteredLogRows}
-            phaseFlowGroups={phaseFlowGroups}
+            easyReplayFeed={easyReplayFeed}
+            isPlaying={isPlaying}
+            pinnedEasyReplayId={pinnedEasyReplayItem?.id ?? null}
+            onHoverEasyReplayItem={setHoveredEasyReplayItem}
+            onSelectEasyReplayItem={handleSelectEasyReplayItem}
             diagnostics={diagnostics}
             onSeek={handleSeek}
             breakdown={activeBreakdown}
@@ -1156,6 +1196,45 @@ export function App() {
             onChangeRosterSubView={setRosterSubView}
             finderPresetRequest={finderPresetRequest}
             onOpenCrimebrandFinderForHit={handleOpenCrimebrandFinderForHit}
+          />
+
+          <TacticalBoard
+            sim={sim}
+            snapshot={boardSnapshot}
+            damageSummary={damageSummary}
+            causalIndex={causalIndex}
+            selectedEnemyId={selectedEnemyId}
+            selectedAllyId={selectedAllyId}
+            hoveredSourceUnitId={hoveredSourceUnitId}
+            hoveredCommandId={hoveredCommandId}
+            activeBreakdown={activeBreakdown}
+            onSelectEnemy={handleSelectEnemyFromBoard}
+            onSelectAlly={handleSelectAllyFromBoard}
+            onClearSelection={handleClearSelection}
+            onHoverSource={setHoveredSourceUnitId}
+            onHoverCommand={setHoveredCommandId}
+            isPickingTile={editor.isPickingTile}
+            pickingTargetLabel={pickingTargetLabel}
+            pickedPos={selectedCommandForEdit?.target_pos ?? null}
+            onPickTile={editor.handlePickTile}
+            onCancelPickTile={() => editor.setIsPickingTile(false)}
+            isEditMode={editor.isEditMode}
+            skillPaletteMode={skillPaletteMode}
+            uiScale={uiScale}
+            isAutoHoldPaused={editor.isAutoHoldPaused}
+            activeEditorActorId={editor.activeEditorActorId}
+            onToggleActiveEditorActor={editor.handleToggleActiveEditorActor}
+            onDeactivateEditorActor={editor.deactivateEditorActor}
+            activePotestasId={editor.activePotestasId}
+            targetingAction={editor.targetingAction}
+            onToggleClickTargeting={editor.toggleClickTargeting}
+            onExecuteTargetingAtTile={handleExecuteTargetingAtTile}
+            onCancelTargeting={handleCancelTargeting}
+            onMoveUnitOnBoard={editor.handleMoveUnitOnBoard}
+            onCastSkillOnBoard={editor.handleCastSkillOnBoard}
+            onBeginLiveHold={editor.beginLiveHold}
+            onEndLiveHold={editor.endLiveHold}
+            highlightedActionPreview={highlightedActionPreview}
           />
         </main>
 

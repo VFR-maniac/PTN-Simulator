@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
+  formatElapsedTime,
+  formatRemainingTime,
   getCurrentWaveAt,
   resolveWaveDisplayName,
   type BattleSnapshot,
@@ -13,6 +15,11 @@ import { useLocale } from '../i18n/LocaleContext.tsx';
 import type { ChartFile, DamageBreakdown, RosterFile } from '../schema/index.ts';
 import type { CommandUpdatePatch } from './chart_editor.ts';
 import { CommandEditorPane } from './CommandEditorPane.tsx';
+import {
+  countEasyReplayMoveItems,
+  filterEasyReplayFeed,
+  findActiveEasyReplayIndex,
+} from './easy_replay_feed.ts';
 import { FormulaInspector } from './FormulaInspector.tsx';
 import { formatShortTime } from './playback.ts';
 import type { OwnershipState } from './ownership_store.ts';
@@ -23,12 +30,11 @@ import type {
   CommandCausalIndex,
   CrimebrandFinderPresetRequest,
   DamageActionOption,
+  EasyReplayActionItem,
+  EasyReplayActionKind,
   EvalMomentMode,
   InspectorTab,
   LogRow,
-  PhaseFlowCard,
-  PhaseFlowGroup,
-  PhaseFlowMilestone,
   ResolutionMode,
   RosterSubView,
   TimeDisplayMode,
@@ -40,8 +46,8 @@ import {
   formatWaveAdvanceReason,
   formatWaveCumulativeLossLabel,
   formatWaveLossLabel,
-  getTendencyColor,
   getWaveAdvanceReasonIcon,
+  makeCompactActionName,
 } from './view_helpers.ts';
 
 export interface InspectorPaneProps {
@@ -57,7 +63,11 @@ export interface InspectorPaneProps {
   resolutionMode: ResolutionMode;
   showAllMoves: boolean;
   filteredLogRows: readonly LogRow[];
-  phaseFlowGroups: readonly PhaseFlowGroup[];
+  easyReplayFeed: readonly EasyReplayActionItem[];
+  isPlaying: boolean;
+  pinnedEasyReplayId: string | null;
+  onHoverEasyReplayItem: (item: EasyReplayActionItem | null) => void;
+  onSelectEasyReplayItem: (item: EasyReplayActionItem) => void;
   diagnostics: readonly LintDiagnostic[];
   onSeek: (absF: number, subF: number) => void;
   // FormulaInspector 用
@@ -154,7 +164,11 @@ export function InspectorPane({
   resolutionMode,
   showAllMoves,
   filteredLogRows,
-  phaseFlowGroups,
+  easyReplayFeed,
+  isPlaying,
+  pinnedEasyReplayId,
+  onHoverEasyReplayItem,
+  onSelectEasyReplayItem,
   diagnostics,
   onSeek,
   breakdown,
@@ -225,8 +239,51 @@ export function InspectorPane({
   onOpenCrimebrandFinderForHit,
 }: InspectorPaneProps) {
   const tooltip = useTooltip();
-  const { locale, t, resolveText } = useLocale();
+  const { locale, t } = useLocale();
   const [waveSummaryOpen, setWaveSummaryOpen] = useState<boolean>(true);
+  const [easyReplayShowMoves, setEasyReplayShowMoves] = useState<boolean>(true);
+  const [easyReplayAutoFollow, setEasyReplayAutoFollow] = useState<boolean>(true);
+  const inspectorBodyRef = useRef<HTMLDivElement | null>(null);
+  const easyReplayRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  const easyReplayMoveCount = useMemo(
+    () => countEasyReplayMoveItems(easyReplayFeed),
+    [easyReplayFeed]
+  );
+  const visibleEasyReplayItems = useMemo(
+    () => filterEasyReplayFeed(easyReplayFeed, { showMoves: easyReplayShowMoves }),
+    [easyReplayFeed, easyReplayShowMoves]
+  );
+  const activeEasyReplayIndex = useMemo(
+    () => findActiveEasyReplayIndex(visibleEasyReplayItems, absF, subF),
+    [visibleEasyReplayItems, absF, subF]
+  );
+  const activeEasyReplayId =
+    activeEasyReplayIndex >= 0 ? (visibleEasyReplayItems[activeEasyReplayIndex]?.id ?? null) : null;
+
+  // 再生追従 ON 時は、現在通過中のアクション行が視界外へ出たときだけインスペクタ内部を滑らかにスクロールする
+  useEffect(() => {
+    if (!easyReplayAutoFollow || activeTab !== 'log' || resolutionMode !== 1 || !activeEasyReplayId) {
+      return;
+    }
+    const container = inspectorBodyRef.current;
+    const rowEl = easyReplayRowRefs.current.get(activeEasyReplayId);
+    if (!container || !rowEl) {
+      return;
+    }
+    const cRect = container.getBoundingClientRect();
+    const rRect = rowEl.getBoundingClientRect();
+    const topSafe = cRect.top + 42;
+    const bottomSafe = cRect.bottom - 10;
+    if (rRect.top < topSafe || rRect.bottom > bottomSafe) {
+      const targetTop = container.scrollTop + (rRect.top - cRect.top) - container.clientHeight * 0.35;
+      container.scrollTo({
+        top: Math.max(0, targetTop),
+        behavior: isPlaying ? 'smooth' : 'auto',
+      });
+    }
+  }, [easyReplayAutoFollow, activeTab, resolutionMode, activeEasyReplayId, isPlaying]);
+
   const currentWave = sim.waveResolution.hasExplicitWaves
     ? getCurrentWaveAt(sim.waveResolution, absF)
     : null;
@@ -241,7 +298,7 @@ export function InspectorPane({
           : 'badge-muted';
 
   return (
-    <section className="pane" aria-label={t('inspector.aria')}>
+    <section className="pane pane-inspector" aria-label={t('inspector.aria')}>
       <div className="tab-bar" role="tablist">
         <button
           type="button"
@@ -252,9 +309,7 @@ export function InspectorPane({
         >
           <span>{resolutionMode === 1 ? t('inspector.tabFlow') : t('inspector.tabLog')}</span>
           <span className="badge badge-muted">
-            {resolutionMode === 1
-              ? phaseFlowGroups.reduce((acc, g) => acc + g.cards.length, 0)
-              : filteredLogRows.length}
+            {resolutionMode === 1 ? visibleEasyReplayItems.length : filteredLogRows.length}
           </span>
         </button>
 
@@ -313,7 +368,7 @@ export function InspectorPane({
         </button>
       </div>
 
-      <div className="inspector-body">
+      <div ref={inspectorBodyRef} className="inspector-body">
         {/* [ログ] タブ: マルチ Wave サマリ ＋ 解像度1は phase 別手順カード、解像度2/3は時刻・アクター・アクション一覧 */}
         {activeTab === 'log' && (
           <>
@@ -429,231 +484,344 @@ export function InspectorPane({
             )}
 
             {resolutionMode === 1 ? (
-              <div>
-                <div className="pane-subtitle" style={{ marginBottom: '8px' }}>
-                  {t('inspector.flowSubtitle')}
+              <div className="easy-replay-container">
+                {/* 上部ミニツールバー（1行固定高・折り返しなし） */}
+                <div className="easy-replay-toolbar">
+                  <span className="easy-replay-count">
+                    {visibleEasyReplayItems.length !== easyReplayFeed.length
+                      ? t('easyReplay.stepCountFiltered', {
+                          shown: visibleEasyReplayItems.length,
+                          total: easyReplayFeed.length,
+                        })
+                      : t('easyReplay.stepCount', { count: visibleEasyReplayItems.length })}
+                  </span>
+                  <div className="easy-replay-toolbar-actions">
+                    <button
+                      type="button"
+                      className={`easy-replay-toggle${easyReplayShowMoves ? ' is-on' : ''}`}
+                      aria-pressed={easyReplayShowMoves}
+                      onClick={() => setEasyReplayShowMoves((prev) => !prev)}
+                      {...tooltip.bind({
+                        title: t('easyReplay.showMovesTipTitle'),
+                        lines: [
+                          t('easyReplay.showMovesTipLine1'),
+                          t('easyReplay.showMovesTipLine2'),
+                        ],
+                        accent: 'cyan',
+                      })}
+                    >
+                      <span className="easy-replay-check" aria-hidden="true">
+                        {easyReplayShowMoves ? '✓' : ''}
+                      </span>
+                      <span>
+                        {easyReplayMoveCount > 0
+                          ? t('easyReplay.showMovesBtn', { count: easyReplayMoveCount })
+                          : t('easyReplay.showMovesBtnZero')}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`easy-replay-toggle${easyReplayAutoFollow ? ' is-on' : ''}`}
+                      aria-pressed={easyReplayAutoFollow}
+                      onClick={() => setEasyReplayAutoFollow((prev) => !prev)}
+                      {...tooltip.bind({
+                        title: t('easyReplay.autoFollowTipTitle'),
+                        lines: [t('easyReplay.autoFollowTipLine')],
+                        accent: 'emerald',
+                      })}
+                    >
+                      <span className="easy-replay-check" aria-hidden="true">
+                        {easyReplayAutoFollow ? '✓' : ''}
+                      </span>
+                      <span>{t('easyReplay.autoFollowBtn')}</span>
+                    </button>
+                  </div>
                 </div>
-                {phaseFlowGroups.length === 0 ? (
-                  <div className="pane-subtitle">{t('inspector.flowEmpty')}</div>
-                ) : (
-                  phaseFlowGroups.map((group) => {
-                    type FlowEntry =
-                      | { kind: 'card'; abs_f: number; sub_f: number; order: number; card: PhaseFlowCard }
-                      | { kind: 'milestone'; abs_f: number; sub_f: number; order: number; ms: PhaseFlowMilestone };
-                    const entries: FlowEntry[] = [
-                      ...(group.milestones ?? []).map((ms, idx) => ({
-                        kind: 'milestone' as const,
-                        abs_f: ms.abs_f,
-                        sub_f: ms.sub_f,
-                        order: ms.kind === 'wave_start' ? -1000 + idx : 1000 + idx,
-                        ms,
-                      })),
-                      ...group.cards.map((card, idx) => ({
-                        kind: 'card' as const,
-                        abs_f: card.command.input_f,
-                        sub_f: card.command.sub_f,
-                        order: idx,
-                        card,
-                      })),
-                    ].sort((a, b) => {
-                      if (a.abs_f !== b.abs_f) return a.abs_f - b.abs_f;
-                      if (a.sub_f !== b.sub_f) return a.sub_f - b.sub_f;
-                      return a.order - b.order;
-                    });
 
-                    return (
-                    <div key={group.phase} className="flow-group">
-                      <div className="flow-phase-header">
-                        <span>◆ {group.phase}</span>
-                        <span className="badge badge-muted">
-                          {t('inspector.flowStepCount', { count: group.cards.length })}
-                        </span>
-                      </div>
-                      {entries.map((item) => {
-                        if (item.kind === 'milestone') {
-                          const { ms } = item;
-                          const isCurrentMs = ms.abs_f === absF && ms.sub_f === subF;
-                          const msTimeLabel = formatShortTime(
-                            ms.abs_f,
-                            ms.sub_f,
-                            sim.timeLimitF,
-                            sim.fps,
-                            timeDisplayMode === 'frame' ? 'remaining' : timeDisplayMode,
-                            locale
+                {visibleEasyReplayItems.length === 0 ? (
+                  <div className="pane-subtitle" style={{ padding: '12px 4px' }}>
+                    {t('easyReplay.empty')}
+                  </div>
+                ) : (
+                  <div className="easy-replay-list">
+                    {(() => {
+                      const kindLabels: Record<EasyReplayActionKind, string> = {
+                        ult: t('easyReplay.kind.ult'),
+                        ecb: t('easyReplay.kind.ecb'),
+                        potestas: t('easyReplay.kind.potestas'),
+                        move: t('easyReplay.kind.move'),
+                        swap: t('easyReplay.kind.swap'),
+                        other: t('easyReplay.kind.other'),
+                      };
+
+                      return visibleEasyReplayItems.map((item, idx) => {
+                        const prevPhase =
+                          idx > 0 ? visibleEasyReplayItems[idx - 1]?.phaseTag : undefined;
+                        const showPhaseDivider = Boolean(
+                          item.phaseTag && item.phaseTag !== prevPhase
+                        );
+                        const isActive = idx === activeEasyReplayIndex;
+                        const isExactFrame = item.absF === absF && item.subF === subF;
+                        const isFuture =
+                          activeEasyReplayIndex === -1 || idx > activeEasyReplayIndex;
+                        const isPinned = pinnedEasyReplayId === item.id;
+                        const isCausalLinked =
+                          hoveredCommandId !== null &&
+                          (hoveredCommandId === item.commandId ||
+                            hoveredCommandId === item.secondaryCommandId);
+
+                        const remStr = formatRemainingTime(item.absF, sim.timeLimitF, sim.fps);
+                        const elapStr = formatElapsedTime(item.absF, sim.fps);
+                        const subSuffix = item.subF > 0 ? `.${item.subF}` : '';
+                        const frameStr = `${item.absF}F${subSuffix}`;
+                        const primaryTime =
+                          timeDisplayMode === 'elapsed'
+                            ? elapStr
+                            : timeDisplayMode === 'frame'
+                              ? frameStr
+                              : remStr;
+                        const secondaryTime =
+                          timeDisplayMode === 'frame' ? remStr : frameStr;
+
+                        const kindLabel = kindLabels[item.kind];
+                        const compactAction = makeCompactActionName(item.actionLabel);
+                        const showActionName =
+                          item.kind !== 'move' &&
+                          item.kind !== 'swap' &&
+                          compactAction !== kindLabel;
+
+                        // 指定マス＆対象チップ表示
+                        let targetChipText = '';
+                        if (item.kind === 'swap' && item.fromPos && item.targetPos) {
+                          targetChipText = `(${item.fromPos.x},${item.fromPos.y})→(${item.targetPos.x},${item.targetPos.y}) ⇄ ${item.swapPartnerLabel ?? ''}`;
+                        } else if (item.kind === 'move' && item.fromPos && item.targetPos) {
+                          targetChipText = `(${item.fromPos.x},${item.fromPos.y})→(${item.targetPos.x},${item.targetPos.y})`;
+                        } else if (item.targetPos || item.targetLabel) {
+                          const coordPart = item.targetPos
+                            ? `(${item.targetPos.x},${item.targetPos.y})`
+                            : '';
+                          const labelPart = item.targetLabel ?? '';
+                          targetChipText = `→ ${coordPart}${coordPart && labelPart ? ' ' : ''}${labelPart}`;
+                        }
+
+                        // リッチカスタムツールチップ（全文メモ・正確な座標・倍率・権能判定）
+                        const tipLines: string[] = [
+                          t('easyReplay.tipTimeLine', {
+                            rem: remStr,
+                            elap: elapStr,
+                            absF: item.absF,
+                            subSuffix,
+                          }),
+                        ];
+                        if (item.kind === 'swap' && item.fromPos && item.targetPos) {
+                          tipLines.push(
+                            t('easyReplay.tipSwapPath', {
+                              fx: item.fromPos.x,
+                              fy: item.fromPos.y,
+                              tx: item.targetPos.x,
+                              ty: item.targetPos.y,
+                              partner: item.swapPartnerLabel ?? '',
+                            })
                           );
-                          return (
-                            <button
-                              key={ms.id}
-                              type="button"
-                              className={`flow-milestone kind-${ms.kind}${
-                                isCurrentMs ? ' is-current' : ''
-                              }`}
-                              onClick={() => onSeek(ms.abs_f, ms.sub_f)}
-                            >
-                              <div className="header-group">
-                                <span
-                                  className={`badge ${
-                                    ms.kind === 'wave_start' ? 'badge-wave' : 'badge-defeat'
-                                  }`}
-                                >
-                                  {ms.badge}
-                                </span>
-                                <strong>{ms.label}</strong>
-                                {ms.detail && <span className="pane-subtitle">{ms.detail}</span>}
-                              </div>
-                              <span className="log-time">{msTimeLabel}</span>
-                            </button>
+                        } else if (item.kind === 'move' && item.fromPos && item.targetPos) {
+                          tipLines.push(
+                            t('easyReplay.tipMovePath', {
+                              fx: item.fromPos.x,
+                              fy: item.fromPos.y,
+                              tx: item.targetPos.x,
+                              ty: item.targetPos.y,
+                            })
+                          );
+                        } else if (item.targetPos) {
+                          tipLines.push(
+                            t('easyReplay.tipTargetTile', {
+                              x: item.targetPos.x,
+                              y: item.targetPos.y,
+                              target: item.targetLabel ? ` ${item.targetLabel}` : '',
+                            })
                           );
                         }
-                        const { card } = item;
-                        const isCurrent =
-                          card.command.input_f === absF && card.command.sub_f === subF;
-                        const isCausalLinked =
-                          hoveredCommandId !== null && hoveredCommandId === card.command.id;
-                        const causal = causalIndex.byCommandId.get(card.command.id);
-                        const delayedHits = causal
-                          ? causal.hits.filter((h) => h.delayF > 0)
-                          : [];
-                        const firstDelayed = delayedHits[0];
-                        const timeLabel = formatShortTime(
-                          card.command.input_f,
-                          card.command.sub_f,
-                          sim.timeLimitF,
-                          sim.fps,
-                          timeDisplayMode === 'frame' ? 'remaining' : timeDisplayMode,
-                          locale
+                        if (item.impactDelayF !== undefined && item.impactDelayF > 0) {
+                          tipLines.push(t('easyReplay.tipDelay', { delayF: item.impactDelayF }));
+                        }
+                        if (
+                          item.totalDamageMultiplier !== null &&
+                          item.totalDamageMultiplier !== undefined
+                        ) {
+                          tipLines.push(
+                            t('easyReplay.tipDamage', {
+                              mult: item.totalDamageMultiplier.toFixed(2),
+                            })
+                          );
+                        }
+                        if (item.coreBreakCount !== undefined && item.coreBreakCount > 0) {
+                          tipLines.push(t('easyReplay.tipCore', { count: item.coreBreakCount }));
+                        }
+                        if (item.potestasOutcome === 'missed') {
+                          tipLines.push(t('easyReplay.tipPotestasMissed'));
+                        } else if (item.potestasOutcome === 'retargeted') {
+                          tipLines.push(
+                            t('easyReplay.tipPotestasRetargeted', {
+                              target: item.targetLabel ?? '?',
+                            })
+                          );
+                        }
+                        if (item.note) {
+                          tipLines.push(t('easyReplay.tipNote', { note: item.note }));
+                        }
+                        tipLines.push(t('easyReplay.tipClickHint'));
+
+                        const tipAccent =
+                          item.potestasOutcome === 'missed'
+                            ? 'dmg'
+                            : item.potestasOutcome === 'retargeted' ||
+                                item.kind === 'potestas' ||
+                                item.kind === 'swap'
+                              ? 'amber'
+                              : item.cancelBadge
+                                ? 'violet'
+                                : 'cyan';
+
+                        const tooltipBind = tooltip.bind(
+                          {
+                            title: `#${item.index} ${item.actorLabel} — ${item.actionLabel}${
+                              item.instanceLabel ? ` ${item.instanceLabel}` : ''
+                            }`,
+                            badge: kindLabel,
+                            lines: tipLines,
+                            accent: tipAccent,
+                          },
+                          { includeFocus: false }
                         );
-                        const resolvedCardMemo = resolveText(card.command.memo);
+
                         return (
-                          <div
-                            key={card.command.id}
-                            role="button"
-                            tabIndex={0}
-                            className={`flow-card${isCurrent ? ' is-current' : ''}${
-                              isCausalLinked ? ' is-causal-linked' : ''
-                            }`}
-                            onClick={() => {
-                              onSeek(card.command.input_f, card.command.sub_f);
-                              onSelectCommand(card.command.id);
-                            }}
-                            onKeyDown={(e) => {
-                              if (
-                                e.target === e.currentTarget &&
-                                (e.key === 'Enter' || e.key === ' ')
-                              ) {
-                                e.preventDefault();
-                                onSeek(card.command.input_f, card.command.sub_f);
-                                onSelectCommand(card.command.id);
-                              }
-                            }}
-                            onMouseEnter={() => {
-                              onHoverSource(card.command.actor);
-                              onHoverCommand(card.command.id);
-                            }}
-                            onMouseLeave={() => {
-                              onHoverSource(null);
-                              onHoverCommand(null);
-                            }}
-                          >
-                            <div className="flow-card-head">
-                              <div className="header-group">
-                                <span className="badge badge-info">#{card.order}</span>
-                                <span
-                                  className="legend-dot"
-                                  style={{ background: getTendencyColor(card.tendency) }}
-                                />
-                                <strong>{card.actorName}</strong>
-                                <span>{card.actionLabel}</span>
-                                {causal?.instanceLabel && (
-                                  <span className="badge badge-causal-idx">
-                                    {causal.instanceLabel}
-                                  </span>
-                                )}
-                                {card.isCancel && (
-                                  <span className="badge badge-cancel">{t('inspector.badgeCancel')}</span>
-                                )}
-                                {card.command.tier === 'frame_perfect' && (
-                                  <span className="badge badge-warning">
-                                    {t('inspector.badgeFramePerfect')}
-                                  </span>
-                                )}
+                          <div key={item.id} className="easy-replay-entry-wrap">
+                            {showPhaseDivider && (
+                              <div className="easy-replay-phase-divider" aria-label={item.phaseTag}>
+                                <span className="easy-replay-phase-line" aria-hidden="true" />
+                                <span className="easy-replay-phase-label">{item.phaseTag}</span>
+                                <span className="easy-replay-phase-line" aria-hidden="true" />
                               </div>
-                              <span className="log-time">{timeLabel}</span>
-                            </div>
+                            )}
+                            <div
+                              ref={(el) => {
+                                if (el) {
+                                  easyReplayRowRefs.current.set(item.id, el);
+                                } else {
+                                  easyReplayRowRefs.current.delete(item.id);
+                                }
+                              }}
+                              role="button"
+                              tabIndex={0}
+                              style={{ '--er-accent': item.actorColor } as CSSProperties}
+                              className={`easy-replay-row kind-${item.kind}${
+                                isActive ? ' is-active' : ''
+                              }${isExactFrame ? ' is-exact' : ''}${
+                                isFuture ? ' is-future' : ''
+                              }${isPinned ? ' is-pinned' : ''}${
+                                isCausalLinked ? ' is-causal-linked' : ''
+                              }`}
+                              onClick={() => onSelectEasyReplayItem(item)}
+                              onKeyDown={(e) => {
+                                if (
+                                  e.target === e.currentTarget &&
+                                  (e.key === 'Enter' || e.key === ' ')
+                                ) {
+                                  e.preventDefault();
+                                  onSelectEasyReplayItem(item);
+                                }
+                              }}
+                              {...tooltipBind}
+                              onMouseEnter={() => {
+                                onHoverEasyReplayItem(item);
+                                onHoverSource(item.actorId);
+                                onHoverCommand(item.commandId);
+                              }}
+                              onMouseLeave={() => {
+                                onHoverEasyReplayItem(null);
+                                onHoverSource(null);
+                                onHoverCommand(null);
+                              }}
+                            >
+                              <div className="easy-replay-main">
+                                <div className="easy-replay-time-col">
+                                  <span className="easy-replay-time">{primaryTime}</span>
+                                  <span className="easy-replay-frame">{secondaryTime}</span>
+                                </div>
 
-                            {firstDelayed && (
-                              <div className="header-group">
-                                <button
-                                  type="button"
-                                  className="causal-jump-chip is-hit-target"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onSeek(firstDelayed.hitAbsF, firstDelayed.hitSubF);
-                                  }}
-                                  {...tooltip.bind(
-                                    {
-                                      title: t('inspector.jumpHitTipTitle'),
-                                      lines: delayedHits.map(
-                                        (h) =>
-                                          `seq${h.seq}: ${formatCompactCausalTime(
-                                            h.hitAbsF,
-                                            h.hitSubF,
-                                            sim.timeLimitF,
-                                            sim.fps,
-                                            timeDisplayMode === 'frame'
-                                              ? 'remaining'
-                                              : timeDisplayMode
-                                          )} (+${h.delayF}F / ${h.hitAbsF}F)`
-                                      ),
-                                      accent: 'amber',
-                                    },
-                                    { stopPropagation: true }
+                                <div className="easy-replay-core">
+                                  <span className="easy-replay-seq">#{item.index}</span>
+                                  <span className="easy-replay-actor">{item.actorLabel}</span>
+                                  <span className={`easy-replay-kind kind-${item.kind}`}>
+                                    {kindLabel}
+                                  </span>
+                                  {showActionName && (
+                                    <span className="easy-replay-action-name">
+                                      {compactAction}
+                                    </span>
                                   )}
-                                >
-                                  {t('inspector.jumpHitChip', {
-                                    time: formatCompactCausalTime(
-                                      firstDelayed.hitAbsF,
-                                      firstDelayed.hitSubF,
-                                      sim.timeLimitF,
-                                      sim.fps,
-                                      timeDisplayMode === 'frame' ? 'remaining' : timeDisplayMode
-                                    ),
-                                    delayF: firstDelayed.delayF,
-                                    multi:
-                                      delayedHits.length > 1
-                                        ? t('inspector.jumpHitMultiSuffix', {
-                                            count: delayedHits.length,
-                                          })
-                                        : '',
-                                  })}
-                                </button>
-                              </div>
-                            )}
+                                  {item.instanceLabel && (
+                                    <span className="easy-replay-inst">{item.instanceLabel}</span>
+                                  )}
+                                  {item.cancelBadge && (
+                                    <span className="badge badge-cancel easy-replay-mini-badge">
+                                      {t('easyReplay.badgeCancel')}
+                                    </span>
+                                  )}
+                                </div>
 
-                            {card.targetLabel !== '—' && (
-                              <div className="log-target">
-                                {t('inspector.flowTarget', { target: card.targetLabel })}
+                                <div className="easy-replay-right">
+                                  {targetChipText && (
+                                    <span
+                                      className={`easy-replay-target${
+                                        item.kind === 'swap' ? ' is-swap' : ''
+                                      }${item.kind === 'move' ? ' is-move' : ''}`}
+                                    >
+                                      {targetChipText}
+                                    </span>
+                                  )}
+                                  {item.potestasOutcome === 'missed' && (
+                                    <span className="badge badge-error easy-replay-mini-badge">
+                                      {t('easyReplay.badgeMiss')}
+                                    </span>
+                                  )}
+                                  {item.potestasOutcome === 'retargeted' && (
+                                    <span className="badge badge-warning easy-replay-mini-badge">
+                                      {t('easyReplay.badgeRetargeted')}
+                                    </span>
+                                  )}
+                                  {item.totalDamageMultiplier !== null &&
+                                    item.totalDamageMultiplier !== undefined && (
+                                      <span className="badge badge-dmg-mult easy-replay-mini-badge">
+                                        ×{item.totalDamageMultiplier.toFixed(2)}
+                                      </span>
+                                    )}
+                                  {item.coreBreakCount !== undefined &&
+                                    item.coreBreakCount > 0 && (
+                                      <span className="badge badge-warning easy-replay-mini-badge">
+                                        ◆{item.coreBreakCount}
+                                      </span>
+                                    )}
+                                  {item.impactDelayF !== undefined && item.impactDelayF > 0 && (
+                                    <span className="easy-replay-delay">+{item.impactDelayF}F</span>
+                                  )}
+                                  {isPinned && (
+                                    <span className="badge badge-info easy-replay-mini-badge">
+                                      {t('easyReplay.badgePinned')}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
-                            )}
 
-                            {card.dependencyLabels.length > 0 && (
-                              <div className="flow-deps">
-                                <span>{t('inspector.flowDeps')}</span>
-                                {card.dependencyLabels.map((dep) => (
-                                  <span key={dep} className="badge badge-warning">
-                                    → {dep}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-
-                            {resolvedCardMemo && <div className="log-memo">{resolvedCardMemo}</div>}
+                              {item.note && (
+                                <div className="easy-replay-note">{item.note}</div>
+                              )}
+                            </div>
                           </div>
                         );
-                      })}
-                    </div>
-                  );
-                  })
+                      });
+                    })()}
+                  </div>
                 )}
               </div>
             ) : (

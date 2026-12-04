@@ -31,6 +31,8 @@ import type {
   BoardSkillDragState,
   BoardTargetingState,
   CommandCausalIndex,
+  EasyReplayActionKind,
+  HighlightedActionPreview,
   SkillPaletteMode,
   TooltipContent,
   UiScale,
@@ -95,6 +97,8 @@ export interface TacticalBoardProps {
   onCastSkillOnBoard?: (actorId: string, actionId: string, targetPos?: GridPos) => void;
   onBeginLiveHold?: () => void;
   onEndLiveHold?: () => void;
+  // かんたんリプレイ（左インスペクタ）ホバー／タップ連動ハイライトプレビュー
+  highlightedActionPreview?: HighlightedActionPreview | null;
 }
 
 const UNIT_DRAG_THRESHOLD_PX = 3;
@@ -200,6 +204,7 @@ export function TacticalBoard({
   onCastSkillOnBoard,
   onBeginLiveHold,
   onEndLiveHold,
+  highlightedActionPreview = null,
 }: TacticalBoardProps) {
   const { locale, t, resolveText } = useLocale();
   const tooltip = useTooltip();
@@ -1190,7 +1195,7 @@ export function TacticalBoard({
       : null;
 
   return (
-    <section className="pane pane-left" aria-label={t('board.aria')}>
+    <section className="pane pane-board" aria-label={t('board.aria')}>
       <div className="pane-header">
         <div className="pane-title">
           <span>{t('board.title')}</span>
@@ -1323,6 +1328,17 @@ export function TacticalBoard({
               orient="auto-start-reverse"
             >
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#c084fc" />
+            </marker>
+            <marker
+              id="arrow-preview-gold"
+              viewBox="0 0 10 10"
+              refX="8"
+              refY="5"
+              markerWidth="6"
+              markerHeight="6"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24" />
             </marker>
           </defs>
 
@@ -2691,6 +2707,290 @@ export function TacticalBoard({
                     strokeDasharray="5 3"
                     markerEnd={isChiefSkill ? 'url(#arrow-core)' : 'url(#arrow-cyan)'}
                   />
+                );
+              })()}
+            </g>
+          )}
+
+          {/* 7.7. かんたんリプレイ連動ライブハイライト層（ホバー／ピン留め：指定マス・効果範囲・移動/入替矢印・発動キャラリング、0pxレイアウト不変） */}
+          {highlightedActionPreview && !isPickingTile && !targetingAction && (
+            <g className="board-action-preview-layer" style={{ pointerEvents: 'none' }}>
+              {(() => {
+                const { source, item } = highlightedActionPreview;
+                const isPin = source === 'pin';
+                const kindLabelMap: Record<EasyReplayActionKind, string> = {
+                  ult: t('easyReplay.kind.ult'),
+                  ecb: t('easyReplay.kind.ecb'),
+                  potestas: t('easyReplay.kind.potestas'),
+                  move: t('board.previewMoveBadge'),
+                  swap: t('board.previewSwapBadge'),
+                  other: t('easyReplay.kind.other'),
+                };
+                const accent =
+                  item.potestasOutcome === 'missed'
+                    ? '#fb7185'
+                    : item.potestasOutcome === 'retargeted'
+                      ? '#fb923c'
+                      : item.kind === 'swap'
+                        ? '#fbbf24'
+                        : item.kind === 'move'
+                          ? item.cancelBadge
+                            ? '#c084fc'
+                            : '#38bdf8'
+                          : item.actorColor || '#38bdf8';
+
+                const isBroadArea = item.areaCells.length > 15;
+                const actorPos: GridPos | null =
+                  item.actorId === 'chief'
+                    ? (chief_pos ?? null)
+                    : (snapshot.allies[item.actorId]?.pos ?? item.fromPos ?? null);
+                const swapPartnerPos: GridPos | null = item.swapPartnerId
+                  ? (snapshot.allies[item.swapPartnerId]?.pos ?? item.targetPos ?? null)
+                  : null;
+
+                const targetPos = item.targetPos;
+                const fromPos = item.fromPos ?? null;
+                const showMoveArrow =
+                  (item.kind === 'move' || item.kind === 'swap') &&
+                  fromPos !== null &&
+                  targetPos !== null &&
+                  (fromPos.x !== targetPos.x || fromPos.y !== targetPos.y);
+                const showSkillConnector =
+                  !showMoveArrow &&
+                  actorPos !== null &&
+                  targetPos !== null &&
+                  (actorPos.x !== targetPos.x || actorPos.y !== targetPos.y);
+
+                const targetLabelText = targetPos
+                  ? `${isPin ? `${t('board.previewPinPrefix')} ` : ''}(${targetPos.x},${targetPos.y}) ${kindLabelMap[item.kind]}`
+                  : '';
+                const pillW = targetLabelText
+                  ? Math.max(66, Math.ceil(targetLabelText.length * 7.2 + 16))
+                  : 0;
+                const pillH = 19;
+                const rawPillX = targetPos
+                  ? PAD_X + (targetPos.x + 0.5) * CELL_SIZE - pillW / 2
+                  : 0;
+                const rawPillY = targetPos ? PAD_TOP + targetPos.y * CELL_SIZE - pillH - 3 : 0;
+                const clampedPillX = Math.max(4, Math.min(svgW - pillW - 4, rawPillX));
+                const clampedPillY =
+                  rawPillY < 4
+                    ? targetPos
+                      ? Math.min(svgH - pillH - 4, PAD_TOP + (targetPos.y + 1) * CELL_SIZE + 3)
+                      : 4
+                    : rawPillY;
+
+                return (
+                  <>
+                    {/* 効果範囲ハイライトマス群 */}
+                    {item.areaCells.map((cell) => {
+                      const isTargetCenter =
+                        targetPos !== null && cell.x === targetPos.x && cell.y === targetPos.y;
+                      if (isTargetCenter) return null;
+                      return (
+                        <rect
+                          key={`er-area-${cell.x}-${cell.y}`}
+                          x={PAD_X + cell.x * CELL_SIZE + 3}
+                          y={PAD_TOP + cell.y * CELL_SIZE + 3}
+                          width={CELL_SIZE - 6}
+                          height={CELL_SIZE - 6}
+                          rx={6}
+                          fill={accent}
+                          fillOpacity={isBroadArea ? 0.09 : 0.18}
+                          stroke={accent}
+                          strokeOpacity={isBroadArea ? 0.42 : 0.72}
+                          strokeWidth={1.5}
+                          strokeDasharray="4 2"
+                        />
+                      );
+                    })}
+
+                    {/* 移動・スワップ元マス枠 */}
+                    {showMoveArrow && fromPos && (
+                      <rect
+                        x={PAD_X + fromPos.x * CELL_SIZE + 3}
+                        y={PAD_TOP + fromPos.y * CELL_SIZE + 3}
+                        width={CELL_SIZE - 6}
+                        height={CELL_SIZE - 6}
+                        rx={6}
+                        fill={accent}
+                        fillOpacity={0.14}
+                        stroke={accent}
+                        strokeWidth={2}
+                        strokeDasharray="4 3"
+                      />
+                    )}
+
+                    {/* 発動キャラリング（誰が発動するか） */}
+                    {actorPos && (
+                      <g>
+                        <circle
+                          cx={tileCenter(actorPos.x, actorPos.y).cx}
+                          cy={tileCenter(actorPos.x, actorPos.y).cy - 4}
+                          r={24}
+                          fill="none"
+                          stroke={accent}
+                          strokeWidth={2.6}
+                          strokeOpacity={0.85}
+                          strokeDasharray={isPin ? undefined : '5 3'}
+                        />
+                        <circle
+                          cx={tileCenter(actorPos.x, actorPos.y).cx}
+                          cy={tileCenter(actorPos.x, actorPos.y).cy - 4}
+                          r={28}
+                          fill="none"
+                          stroke={accent}
+                          strokeWidth={1.3}
+                          strokeOpacity={0.45}
+                        />
+                      </g>
+                    )}
+
+                    {/* スワップ交換相手キャラの副リング */}
+                    {item.kind === 'swap' && swapPartnerPos && (
+                      <circle
+                        cx={tileCenter(swapPartnerPos.x, swapPartnerPos.y).cx}
+                        cy={tileCenter(swapPartnerPos.x, swapPartnerPos.y).cy - 4}
+                        r={24}
+                        fill="none"
+                        stroke="#fbbf24"
+                        strokeWidth={2.2}
+                        strokeOpacity={0.8}
+                        strokeDasharray="4 2"
+                      />
+                    )}
+
+                    {/* スキル発動元 → 指定マスの補助接続線 */}
+                    {showSkillConnector && actorPos && targetPos && (
+                      <line
+                        x1={tileCenter(actorPos.x, actorPos.y).cx}
+                        y1={tileCenter(actorPos.x, actorPos.y).cy}
+                        x2={tileCenter(targetPos.x, targetPos.y).cx}
+                        y2={tileCenter(targetPos.x, targetPos.y).cy}
+                        stroke={accent}
+                        strokeWidth={2.2}
+                        strokeOpacity={0.78}
+                        strokeDasharray="5 3"
+                        markerEnd={
+                          item.kind === 'potestas' ? 'url(#arrow-preview-gold)' : 'url(#arrow-cyan)'
+                        }
+                      />
+                    )}
+
+                    {/* 移動・2人スワップ方向矢印（スワップは双方向 ⇄） */}
+                    {showMoveArrow && fromPos && targetPos && (() => {
+                      const fPt = tileCenter(fromPos.x, fromPos.y);
+                      const tPt = tileCenter(targetPos.x, targetPos.y);
+                      const midX = (fPt.cx + tPt.cx) / 2;
+                      const midY = (fPt.cy + tPt.cy) / 2;
+                      const moveMarker =
+                        item.kind === 'swap'
+                          ? 'url(#arrow-preview-gold)'
+                          : item.cancelBadge
+                            ? 'url(#arrow-violet)'
+                            : 'url(#arrow-cyan)';
+                      return (
+                        <g>
+                          <line
+                            x1={fPt.cx}
+                            y1={fPt.cy}
+                            x2={tPt.cx}
+                            y2={tPt.cy}
+                            stroke="#0b0e15"
+                            strokeWidth={6}
+                            strokeOpacity={0.65}
+                            strokeLinecap="round"
+                          />
+                          <line
+                            x1={fPt.cx}
+                            y1={fPt.cy}
+                            x2={tPt.cx}
+                            y2={tPt.cy}
+                            stroke={accent}
+                            strokeWidth={3.2}
+                            strokeDasharray={item.kind === 'swap' ? undefined : '6 3'}
+                            markerStart={item.kind === 'swap' ? moveMarker : undefined}
+                            markerEnd={moveMarker}
+                          />
+                          {item.kind === 'swap' && (
+                            <g>
+                              <rect
+                                x={midX - 14}
+                                y={midY - 10}
+                                width={28}
+                                height={20}
+                                rx={10}
+                                fill="rgba(11, 14, 21, 0.94)"
+                                stroke="#fbbf24"
+                                strokeWidth={1.6}
+                              />
+                              <text
+                                x={midX}
+                                y={midY + 4}
+                                textAnchor="middle"
+                                fontSize="12"
+                                fontWeight="700"
+                                fill="#fde68a"
+                              >
+                                ⇄
+                              </text>
+                            </g>
+                          )}
+                        </g>
+                      );
+                    })()}
+
+                    {/* 指定マスの発光パルス枠 ＆ 座標／技ラベルピル */}
+                    {targetPos && (
+                      <g>
+                        <rect
+                          className="board-action-preview-pulse"
+                          x={PAD_X + targetPos.x * CELL_SIZE + 2}
+                          y={PAD_TOP + targetPos.y * CELL_SIZE + 2}
+                          width={CELL_SIZE - 4}
+                          height={CELL_SIZE - 4}
+                          rx={7}
+                          fill={accent}
+                          fillOpacity={isPin ? 0.28 : 0.24}
+                          stroke={accent}
+                          strokeWidth={isPin ? 3.2 : 2.8}
+                        />
+                        <rect
+                          x={PAD_X + targetPos.x * CELL_SIZE + 5}
+                          y={PAD_TOP + targetPos.y * CELL_SIZE + 5}
+                          width={CELL_SIZE - 10}
+                          height={CELL_SIZE - 10}
+                          rx={5}
+                          fill="none"
+                          stroke="#ffffff"
+                          strokeOpacity={0.65}
+                          strokeWidth={1.1}
+                          strokeDasharray="3 3"
+                        />
+                        <rect
+                          x={clampedPillX}
+                          y={clampedPillY}
+                          width={pillW}
+                          height={pillH}
+                          rx={5}
+                          fill="rgba(11, 14, 21, 0.95)"
+                          stroke={accent}
+                          strokeWidth={1.6}
+                        />
+                        <text
+                          x={clampedPillX + pillW / 2}
+                          y={clampedPillY + 13}
+                          textAnchor="middle"
+                          fontSize="10.2"
+                          fontWeight="700"
+                          fontFamily="Consolas, Cascadia Mono, monospace"
+                          fill="#f8fafc"
+                        >
+                          {targetLabelText}
+                        </text>
+                      </g>
+                    )}
+                  </>
                 );
               })()}
             </g>

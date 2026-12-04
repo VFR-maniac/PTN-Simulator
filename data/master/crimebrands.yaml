@@ -1,10 +1,29 @@
+# Global-implemented Crimebrands Master Catalog (S / A / B)
+# Unimplemented crimebrands are strictly excluded.
 crimebrands:
   - id: advent
-    name: { ja: 降臨, en: Advent }
+    name:
+      ja: 降臨
+      en: Advent
+    description:
+      ja: HP評価S以上の敵へ与ダメ+24%（実機仕様：単枠III・クリ率+12%/3秒）。
+      en: '+24% DMG vs HP Grade S+ enemies (live spec: Slot III Crit Rate +12% / 3s).'
     rarity: S
     set_size: 3
-    slots: [1, 2, 3]
-    triggers: [always]
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '3':
+        stat: crit_dmg
+        value: 0.2
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+      - crit
     modifiers:
       - id: cb_advent_boss_dmg
         label:
@@ -14,17 +33,37 @@ crimebrands:
         scope: self
         bucket: dmg_up
         value: 0.24
-        condition: "target.stat_grades.hp == 'S' || target.stat_grades.hp == 'S+'"
+        condition: target.stat_grades.hp == 'S' || target.stat_grades.hp == 'S+'
     notes:
-      ja: "敵の図鑑評価ランク（stat_grades.hp）を参照する汎用刻印の検証用サンプル。"
-      en: "Sample crimebrand referencing enemy stat_grades.hp."
-
+      ja: 敵の図鑑評価ランク（stat_grades.hp）を参照する汎用刻印の検証用サンプル（既存テスト互換維持）。
+      en: Sample crimebrand referencing enemy stat_grades.hp (preserved for compatibility).
   - id: mob_syndicate
-    name: { ja: 烏合の衆, en: Syndicate Mob }
+    name:
+      ja: 烏合の衆
+      en: Syndicate Mob
+    description:
+      ja: 戦闘開始時、シンジケート出身人数依存でATK%上昇。
+      en: ATK% scaling by Syndicate allies at battle start.
     rarity: S
     set_size: 3
-    slots: [1, 2, 3]
-    triggers: [battle_init]
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - battle_init
+    role_tags:
+      - damage
+      - opening
     modifiers:
       - id: cb_mob_syndicate_atk
         label:
@@ -33,17 +72,43 @@ crimebrands:
         source_type: crimebrand
         scope: self
         bucket: atk_pct
-        formula: "min(0.30, 0.05 * count(team, u => u.profile.birthplace == 'syndicate'))"
+        formula: min(0.30, 0.05 * count(team, u => u.profile.birthplace == 'syndicate'))
     notes:
-      ja: "編成メンバーの図鑑プロフィール（profile.birthplace）を参照する検証用サンプル。"
-      en: "Sample crimebrand referencing roster profile.birthplace."
-
+      ja: 編成メンバーの図鑑プロフィール（profile.birthplace）を参照する検証用サンプル（既存テスト互換のため 3枠・5%/名 維持、実機は I/II・3%/名+HP4%/名）。
+      en: >-
+        Sample crimebrand referencing roster profile.birthplace (kept 3-slot 5%/ally for compatibility; live is I/II
+        3%/ally).
   - id: belltower
-    name: { ja: 奏鳴鐘塔, en: Chiming Belltower }
+    name:
+      ja: 奏鳴鐘塔
+      en: Chiming Belltower
+    description:
+      ja: 開幕30秒間、与ダメ+40%（実機仕様：エリート・ボス+50%）。
+      en: '+40% DMG for 30s on enter (live spec: +50% vs Elite/Boss).'
     rarity: S
     set_size: 3
-    slots: [1, 2, 3]
-    triggers: [on_enter]
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: dmg_up
+        value: 0.1
+        unit: pct
+    triggers:
+      - on_enter
+    role_tags:
+      - damage
+      - opening
     modifiers:
       - id: cb_belltower_opening
         label:
@@ -52,18 +117,42 @@ crimebrands:
         source_type: crimebrand
         scope: self
         bucket: dmg_up
-        value: 0.40
+        value: 0.4
         duration_f: 450
     notes:
-      ja: "登場トリガー（on_enter）および 30秒=450F 持続タイマーの検証用サンプル。"
-      en: "Sample crimebrand for on_enter trigger and 30s (450F) duration."
-
+      ja: 登場トリガー（on_enter）および 30秒=450F 持続タイマーの検証用サンプル（既存テスト互換のため +40% 維持）。
+      en: Sample crimebrand for on_enter trigger and 30s (450F) duration (kept at +40% for test compatibility).
   - id: embrace_of_the_dead
-    name: { ja: 亡者の抱擁, en: Embrace of the Dead }
+    name:
+      ja: 亡者の抱擁
+      en: Embrace of the Dead
+    description:
+      ja: コア破壊状態の敵への与ダメ+40%。
+      en: +40% DMG against core-broken enemies.
     rarity: S
     set_size: 3
-    slots: [1, 2, 3]
-    triggers: [always]
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+      - core_break
     modifiers:
       - id: cb_embrace_broken_dmg
         label:
@@ -72,8 +161,3052 @@ crimebrands:
         source_type: crimebrand
         scope: self
         bucket: dmg_up
-        value: 0.40
-        condition: "target.core_state == 'broken'"
+        value: 0.4
+        condition: target.core_state == 'broken'
     notes:
-      ja: "コアブレイク状態条件（target.core_state == 'broken'）の検証用サンプル。"
-      en: "Sample crimebrand referencing target.core_state == 'broken'."
+      ja: コアブレイク状態条件（target.core_state == 'broken'）の検証用サンプル。
+      en: Sample crimebrand referencing target.core_state == 'broken'.
+  - id: year_one_perishing_star
+    name:
+      ja: 元年・隕星
+      en: 'Year One: Perishing Star'
+    description:
+      ja: HP+20%・ATK+15%（常駐）、ただし移動不可。
+      en: HP +20% and ATK +15%, but wearer cannot move.
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: crit_rate
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+      - defense
+    modifiers:
+      - id: cb_year_one_atk
+        label:
+          ja: 元年・隕星（ATK+15%）
+          en: 'Year One: Perishing Star (ATK +15%)'
+        source_type: crimebrand
+        scope: self
+        bucket: atk_pct
+        value: 0.15
+  - id: soul_rift
+    name:
+      ja: 魂の亀裂
+      en: Soul Rift
+    description:
+      ja: 通常攻撃命中時に敵DEF-4%（5秒・最大3スタック）。
+      en: Normal attacks reduce target DEF by 4% for 5s (max 3 stacks).
+    rarity: S
+    set_size: 2
+    slots:
+      - 1
+      - 2
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - debuff
+      - support
+    notes:
+      ja: I/II/IIIの任意2部位でセット発動可（既定スロットは実戦標準のI/II）。DEF低下は基礎防御計算未実装のため参考登録。
+      en: Any 2 of I/II/III activate the set (defaulted to standard I/II).
+  - id: nightmare_revelation
+    name:
+      ja: ナイトメアの啓示
+      en: Nightmare Revelation
+    description:
+      ja: 唯一：開幕30秒間、味方全員のATK+6%・攻速+10%。
+      en: 'Unique: Team ATK +6% and ATK SPD +10% for 30s at battle start.'
+    rarity: S
+    set_size: 2
+    slots:
+      - 1
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '3':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - on_enter
+    scope: team
+    unique_in_team: true
+    role_tags:
+      - support
+      - opening
+      - damage
+    modifiers:
+      - id: cb_nightmare_rev_atk
+        label:
+          ja: ナイトメアの啓示（開幕30秒 味方ATK+6%）
+          en: Nightmare Revelation (30s Team ATK +6%)
+        source_type: crimebrand
+        scope: team
+        bucket: atk_pct
+        value: 0.06
+        duration_f: 450
+  - id: corridor_echo
+    name:
+      ja: 回廊響音
+      en: Corridor Echo
+    description:
+      ja: 戦闘開始時、初期エネルギー+8。
+      en: Gain 8 energy at battle start.
+    rarity: S
+    set_size: 1
+    slots:
+      - 3
+    slot_stats:
+      '3':
+        stat: atk_speed
+        value: 0.1
+        unit: pct
+    triggers:
+      - battle_init
+    role_tags:
+      - energy
+      - opening
+  - id: reunion_day
+    name:
+      ja: 再会の日
+      en: Reunion Day
+    description:
+      ja: 通常攻撃クリティカル時にエネルギー+3（CT 3秒）。
+      en: Normal attack crits grant 3 energy (3s CD).
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: crit_rate
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - energy
+      - crit
+  - id: deep_forbidden_zone
+    name:
+      ja: 深層禁域
+    description:
+      ja: 開幕20秒間、受ける通常攻撃ダメージを無効化。
+      en: Negate incoming normal attack DMG for 20s at battle start.
+    rarity: S
+    set_size: 1
+    slots:
+      - 1
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - on_enter
+    role_tags:
+      - defense
+      - opening
+  - id: depths_of_oblivion
+    name:
+      ja: 忘却の奥
+      en: Depths of Oblivion
+    description:
+      ja: 毎秒スキルダメ+1%（最大30スタック）、必殺発動でリセット。
+      en: Skill DMG +1% per second (max 30 stacks); resets on Ultimate.
+    rarity: S
+    set_size: 2
+    slots:
+      - 1
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '3':
+        stat: skill_dmg
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+  - id: singularity
+    name:
+      ja: 奇点
+      en: Singularity
+    description:
+      ja: 移動後10秒間、攻撃速度+12%。
+      en: After moving, ATK SPD +12% for 10s.
+    rarity: S
+    set_size: 1
+    slots:
+      - 2
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - event: on_move
+        actor_filter: bearer
+        delay_f: 0
+        cooldown_f: 0
+        duration_f: 150
+        max_stacks: 1
+        refresh_on_add: true
+        target_scope: self
+        modifiers: []
+    role_tags:
+      - utility
+  - id: apostle_of_the_sandsea
+    name:
+      ja: 砂海の使徒
+    description:
+      ja: 通常攻撃で確率スタン2秒（コア持ちは100%・CT 10秒）。
+      en: Normal attacks stun for 2s (30%, 100% vs core enemies; 10s CD).
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: normal_dmg
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - utility
+  - id: creation
+    name:
+      ja: 造物
+      en: Creation
+    description:
+      ja: 自身の召喚物ダメージ+25%。
+      en: Summoned units deal +25% DMG.
+    rarity: S
+    set_size: 1
+    slots:
+      - 3
+    slot_stats:
+      '3':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - summon
+      - damage
+  - id: pandora_cage
+    name:
+      ja: パンドラの檻
+      en: Pandora Cage
+    description:
+      ja: 通常攻撃3回ごとにATK 80%の追加物理ダメージ。
+      en: Every 3 normal attacks deal extra 80% ATK physical DMG.
+    rarity: S
+    set_size: 2
+    slots:
+      - 2
+      - 3
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: atk_speed
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+  - id: bulwark
+    name:
+      ja: 鉄壁信条
+      en: Bulwark
+    description:
+      ja: ブロック数+1。
+      en: Block count +1.
+    rarity: S
+    set_size: 1
+    slots:
+      - 2
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - defense
+      - utility
+  - id: blood_temptation
+    name:
+      ja: 血の誘惑
+    description:
+      ja: 通常攻撃しない間毎秒ATK+1%（最大20%）、通常攻撃でリセット。
+      en: Gain +1% ATK/s while not normal-attacking (max 20%); resets on normal attack.
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: mdf_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+  - id: paradise_regained
+    name:
+      ja: 復楽園
+      en: Paradise Regained
+    description:
+      ja: 15秒ごとに精霊生成（最大2体）。回収で露出最多コア敵に1点コアダメ。
+      en: Spawns a spirit every 15s (max 2); picking up deals 1 core DMG.
+    rarity: S
+    set_size: 2
+    slots:
+      - 2
+      - 3
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - core_break
+      - utility
+  - id: prophetic_dream
+    name:
+      ja: 予知夢
+    description:
+      ja: コアダメ発生時、ATK 120%の防御無視追加ダメージ。
+      en: Dealing core DMG triggers extra 120% ATK true DMG.
+    rarity: S
+    set_size: 1
+    slots:
+      - 1
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - core_break
+      - damage
+  - id: shattered_battlefront
+    name:
+      ja: 粉砕戦線
+      en: Shattered Battlefront
+    description:
+      ja: 開幕30秒間、自身のATK+15%。
+      en: Wearer ATK +15% for 30s at battle start.
+    rarity: A
+    set_size: 2
+    slots:
+      - 2
+      - 3
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+      '3':
+        stat: atk_speed
+        value: 0.08
+        unit: pct
+    triggers:
+      - on_enter
+    role_tags:
+      - damage
+      - opening
+    modifiers:
+      - id: cb_shattered_bf_atk
+        label:
+          ja: 粉砕戦線（開幕30秒 ATK+15%）
+          en: Shattered Battlefront (30s ATK +15%)
+        source_type: crimebrand
+        scope: self
+        bucket: atk_pct
+        value: 0.15
+        duration_f: 450
+  - id: blue_rain
+    name:
+      ja: 青い雨
+    description:
+      ja: 唯一：戦闘開始時、移動回数+6。
+      en: 'Unique: Gain +6 movement steps at battle start.'
+    rarity: A
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+      '3':
+        stat: mdf_pct
+        value: 0.08
+        unit: pct
+    triggers:
+      - battle_init
+    unique_in_team: true
+    role_tags:
+      - utility
+      - opening
+  - id: fury
+    name:
+      ja: 狂戦
+      en: Fury
+    description:
+      ja: 必殺発動時にHP 20%回復（CT 8秒）。
+      en: Casting Ultimate restores 20% HP (8s CD).
+    rarity: A
+    set_size: 1
+    slots:
+      - 1
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - heal
+      - defense
+  - id: obsession
+    name:
+      ja: 執念
+    description:
+      ja: 15秒ごとに自身のデバフを1つ解除。
+      en: Cleanse 1 debuff on self every 15s.
+    rarity: A
+    set_size: 1
+    slots:
+      - 2
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - defense
+      - utility
+  - id: hope
+    name:
+      ja: 希望
+      en: Hope
+    description:
+      ja: 戦闘開始時、初期エネルギー+5。
+      en: Gain 5 energy at battle start.
+    rarity: A
+    set_size: 1
+    slots:
+      - 2
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+    triggers:
+      - battle_init
+    role_tags:
+      - energy
+      - opening
+  - id: in_the_name_of_the_lord
+    name:
+      ja: 主の名において
+    description:
+      ja: ブロック中の敵1体ごとに被ダメ-8%。
+      en: '-8% DMG taken per blocked enemy.'
+    rarity: A
+    set_size: 2
+    slots:
+      - 1
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+      '3':
+        stat: def_pct
+        value: 0.08
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - defense
+  - id: shackles_of_life
+    name:
+      ja: 命の枷
+      en: Shackles of Life
+    description:
+      ja: クリティカルダメージ+50%。
+      en: Crit DMG +50%.
+    rarity: A
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+      '3':
+        stat: crit_rate
+        value: 0.08
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - crit
+      - damage
+  - id: tuning_zero
+    name:
+      ja: 調律・ゼロ
+      en: 'Tuning: Zero'
+    description:
+      ja: 局長権能使用時（+1F）、エネルギー+3（CT 10秒）。
+      en: Gain 3 energy (+1F) when Chief Potestas is used (10s CD).
+    rarity: A
+    set_size: 1
+    slots:
+      - 1
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+    triggers:
+      - event: on_potestas
+        actor_filter: chief
+        delay_f: 1
+        cooldown_f: 150
+        duration_f: null
+        max_stacks: 1
+        refresh_on_add: true
+        target_scope: self
+        modifiers: []
+        energy_gain: 3
+    role_tags:
+      - energy
+  - id: final_prologue
+    name:
+      ja: 終幕の序章
+      en: Final Prologue
+    description:
+      ja: 回復効果+25%。
+      en: Healing effect +25%.
+    rarity: A
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+      '3':
+        stat: heal_effect
+        value: 0.08
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - heal
+  - id: river_of_death
+    name:
+      ja: 死の川
+    description:
+      ja: 初回必殺発動前までスキルダメ+30%（必殺発動で解除）。
+      en: Skill DMG +30% until wearer casts their first Ultimate.
+    rarity: A
+    set_size: 2
+    slots:
+      - 1
+      - 2
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+      - opening
+    modifiers:
+      - id: cb_river_of_death_skill
+        label:
+          ja: 死の川（必殺発動前スキルダメ+30%）
+          en: River of Death (Pre-Ult Skill DMG +30%)
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: 0.3
+        condition: action.category != 'normal' && bearer.ult_cast_count == 0
+  - id: heavens_blessing
+    name:
+      ja: 天の加護
+    description:
+      ja: 常駐ATK+6%。
+      en: ATK +6%.
+    rarity: B
+    set_size: 2
+    slots:
+      - 2
+      - 3
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.06
+        unit: pct
+      '3':
+        stat: crit_rate
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+    modifiers:
+      - id: cb_heavens_blessing_atk
+        label:
+          ja: 天の加護（ATK+6%）
+          en: Heavens Blessing (ATK +6%)
+        source_type: crimebrand
+        scope: self
+        bucket: atk_pct
+        value: 0.06
+  - id: syndicate_glory
+    name:
+      ja: シンジケート・栄誉
+      en: 'Syndicate: Glory'
+    description:
+      ja: 魔法ダメ+15%、被ダメ+25%。
+      en: Magic DMG +15%, DMG taken +25%.
+    rarity: B
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.036
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.06
+        unit: pct
+      '3':
+        stat: magic_dmg
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+    modifiers:
+      - id: cb_syndicate_glory_mdmg
+        label:
+          ja: シンジケート・栄誉（魔法ダメ+15%）
+          en: 'Syndicate: Glory (Magic DMG +15%)'
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: 0.15
+        condition: event.defense_kind == 'magic'
+  - id: justice
+    name:
+      ja: 正義
+      en: Justice
+    description:
+      ja: 必殺発動時、他味方のATK+5%（10秒）。
+      en: Casting Ultimate grants other allies ATK +5% for 10s.
+    rarity: B
+    set_size: 2
+    slots:
+      - 1
+      - 2
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.036
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - event: on_ult
+        actor_filter: bearer
+        delay_f: 0
+        cooldown_f: 0
+        duration_f: 150
+        max_stacks: 1
+        refresh_on_add: true
+        target_scope: other_allies
+        modifiers:
+          - id: cb_justice_atk
+            label:
+              ja: 正義（他味方ATK+5% / 10秒）
+              en: Justice (Other Allies ATK +5% / 10s)
+            source_type: crimebrand
+            scope: other_allies
+            bucket: atk_pct
+            value: 0.05
+    role_tags:
+      - support
+      - damage
+  - id: new_city_dream
+    name:
+      ja: ニューシティ・夢
+    description:
+      ja: 通常攻撃ダメージ+15%。
+      en: Normal attack DMG +15%.
+    rarity: B
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.036
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.06
+        unit: pct
+      '3':
+        stat: normal_dmg
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+    modifiers:
+      - id: cb_new_city_dream_na
+        label:
+          ja: ニューシティ・夢（通常ダメ+15%）
+          en: New City Dream (Normal DMG +15%)
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: 0.15
+        condition: action.category == 'normal'
+  - id: pioneer
+    name:
+      ja: 先行者
+    description:
+      ja: 身長155cm超でATK+3%、155cm以下でATK+6%。
+      en: ATK +3% if height > 155cm, or +6% if <= 155cm.
+    rarity: S
+    set_size: 1
+    slots:
+      - 3
+    slot_stats:
+      '3':
+        stat: dmg_up
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+    modifiers:
+      - id: cb_pioneer_tall
+        label:
+          ja: 先行者（身長155cm超 ATK+3%）
+          en: Pioneer (Height >155cm ATK +3%)
+        source_type: crimebrand
+        scope: self
+        bucket: atk_pct
+        value: 0.03
+        condition: bearer.profile.height_cm != null && bearer.profile.height_cm > 155
+      - id: cb_pioneer_short
+        label:
+          ja: 先行者（身長155cm以下 ATK+6%）
+          en: Pioneer (Height <=155cm ATK +6%)
+        source_type: crimebrand
+        scope: self
+        bucket: atk_pct
+        value: 0.06
+        condition: bearer.profile.height_cm != null && bearer.profile.height_cm <= 155
+  - id: end_of_crossroads
+    name:
+      ja: 岐路の終わり
+    description:
+      ja: 敵撃破時、10秒間与ダメ+12%。
+      en: On enemy defeat, DMG +12% for 10s.
+    rarity: A
+    set_size: 2
+    slots:
+      - 1
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+      '3':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+    triggers:
+      - event: on_enemy_defeat
+        actor_filter: any
+        delay_f: 0
+        cooldown_f: 0
+        duration_f: 150
+        max_stacks: 1
+        refresh_on_add: true
+        target_scope: self
+        modifiers:
+          - id: cb_end_of_crossroads_dmg
+            label:
+              ja: 岐路の終わり（敵撃破 与ダメ+12% / 10秒）
+              en: End of Crossroads (On Defeat DMG +12% / 10s)
+            source_type: crimebrand
+            scope: self
+            bucket: dmg_up
+            value: 0.12
+    role_tags:
+      - damage
+  - id: city_of_madness
+    name:
+      ja: 狂欲の城
+    description:
+      ja: 有効化した刻印セット1種ごとにHP+5%・ATK+3%（最大3）。
+      en: HP +5% and ATK +3% per active crimebrand set (max 3).
+    rarity: S
+    set_size: 1
+    slots:
+      - 2
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+      - defense
+  - id: believer
+    name:
+      ja: 信奉者
+    description:
+      ja: 召喚物の与ダメ時、40%確率でエネルギー+2（CT 3秒）。
+      en: 40% chance to gain 2 energy when summon deals DMG (3s CD).
+    rarity: S
+    set_size: 1
+    slots:
+      - 1
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - summon
+      - energy
+  - id: ground_zero
+    name:
+      ja: 爆心地
+    description:
+      ja: 3秒ごとにATK+1%（最大10%）、移動でリセット。
+      en: ATK +1% every 3s (max 10%); resets on move.
+    rarity: S
+    set_size: 2
+    slots:
+      - 1
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '3':
+        stat: atk_speed
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+  - id: overturned_tower
+    name:
+      ja: 覆りし高塔
+      en: Tower
+    description:
+      ja: クリティカル率+12%。
+      en: Crit Rate +12%.
+    rarity: S
+    set_size: 1
+    slots:
+      - 1
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - crit
+      - damage
+  - id: solo_dance
+    name:
+      ja: 独舞
+      en: Solo Dance
+    description:
+      ja: 周囲3×3に敵ありでスキルダメ+25%、なしで通常ダメ+25%。
+      en: Skill DMG +25% if enemies are in 3x3; Normal DMG +25% otherwise.
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+    modifiers:
+      - id: cb_solo_dance_skill
+        label:
+          ja: 独舞（3×3内敵あり スキルダメ+25%）
+          en: 'Solo Dance (Enemy in 3x3: Skill DMG +25%)'
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: 0.25
+        condition: enemy_in_bearer_3x3 && action.category != 'normal'
+      - id: cb_solo_dance_normal
+        label:
+          ja: 独舞（3×3内敵なし 通常ダメ+25%）
+          en: 'Solo Dance (No Enemy in 3x3: Normal DMG +25%)'
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: 0.25
+        condition: '!enemy_in_bearer_3x3 && action.category == ''normal'''
+  - id: illusive_moon
+    name:
+      ja: 幻月
+      en: Illusive Moon
+    description:
+      ja: スキルダメ+20%、通常攻撃ダメ-30%。
+      en: Skill DMG +20%, Normal Attack DMG -30%.
+    rarity: S
+    set_size: 2
+    slots:
+      - 1
+      - 2
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+    modifiers:
+      - id: cb_illusive_moon_skill
+        label:
+          ja: 幻月（スキルダメ+20%）
+          en: Illusive Moon (Skill DMG +20%)
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: 0.2
+        condition: action.category != 'normal'
+      - id: cb_illusive_moon_normal
+        label:
+          ja: 幻月（通常ダメ-30%）
+          en: Illusive Moon (Normal DMG -30%)
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: -0.3
+        condition: action.category == 'normal'
+  - id: admonition
+    name:
+      ja: 訓戒
+    description:
+      ja: 通常攻撃15回ごとに次の必殺時5秒間スキルダメ+25%。
+      en: Every 15 normal attacks, next Ultimate grants Skill DMG +25% for 5s.
+    rarity: S
+    set_size: 2
+    slots:
+      - 2
+      - 3
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: atk_speed
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+  - id: guardian
+    name:
+      ja: 守護者
+    description:
+      ja: 味方戦闘不能ごとにATK+5%・被ダメ-5%（最大4）。
+      en: ATK +5% and DMG taken -5% per fallen ally (max 4).
+    rarity: S
+    set_size: 1
+    slots:
+      - 2
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+      - defense
+  - id: descent_from_above
+    name:
+      ja: 天降
+    description:
+      ja: 開始10秒後、周囲3×3全ユニットへ10000防御無視ダメ＋スタン4秒。
+      en: At 10s, deal 10000 true DMG and 4s stun to all units in 3x3.
+    rarity: A
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+      '3':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+    triggers:
+      - on_enter
+    role_tags:
+      - utility
+      - opening
+  - id: inversion_slash
+    name:
+      ja: 逆位の裁断
+      en: Inversion Slash
+    description:
+      ja: 通常攻撃後、次通常攻速大幅UP＋エネルギー+3（CT 5秒）。
+      en: After normal attack, boost next normal SPD and gain 3 energy (5s CD).
+    rarity: S
+    set_size: 2
+    slots:
+      - 2
+      - 3
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: crit_dmg
+        value: 0.2
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - energy
+  - id: fading_impression
+    name:
+      ja: 消え去る心象
+    description:
+      ja: 【消え去る命】ダメージ発生時にエネルギー+3（CT 4秒）。
+      en: Gain 3 energy on Life Loss DMG (4s CD).
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: dmg_up
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - energy
+  - id: crimson_bloom
+    name:
+      ja: 真紅の開花
+    description:
+      ja: 味方HP累計1200回復ごとに通常ダメ+2%（最大25スタック）。
+      en: Normal DMG +2% per 1200 ally HP healed (max 25 stacks).
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+      - heal
+  - id: hall_of_the_rift
+    name:
+      ja: 狭間の殿堂
+    description:
+      ja: 被弾時、攻撃者の与ダメ-12%（8秒）。
+      en: When hit, attacker DMG -12% for 8s.
+    rarity: S
+    set_size: 1
+    slots:
+      - 3
+    slot_stats:
+      '3':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - defense
+      - debuff
+  - id: deep_pollution
+    name:
+      ja: 深度汚染
+      en: Deep Pollution
+    description:
+      ja: 局長権能使用時、8秒間自身の与ダメ+15%。
+      en: Gain +15% DMG for 8s when Chief Potestas is used.
+    rarity: S
+    set_size: 1
+    slots:
+      - 3
+    slot_stats:
+      '3':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - event: on_potestas
+        actor_filter: chief
+        delay_f: 0
+        cooldown_f: 0
+        duration_f: 120
+        max_stacks: 1
+        refresh_on_add: true
+        target_scope: self
+        modifiers:
+          - id: cb_deep_pollution_dmg
+            label:
+              ja: 深度汚染（権能連動 与ダメ+15% / 8秒）
+              en: Deep Pollution (On Potestas DMG +15% / 8s)
+            source_type: crimebrand
+            scope: self
+            bucket: dmg_up
+            value: 0.15
+    role_tags:
+      - damage
+  - id: deep_sea_prisoner
+    name:
+      ja: 深海の囚人
+    description:
+      ja: 攻速+30%・通常/スキルダメ+20%、ただし必殺発動不可。
+      en: ATK SPD +30%, Normal/Skill DMG +20%, but cannot cast Ultimate.
+    rarity: A
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+      '3':
+        stat: dmg_up
+        value: 0.08
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+    modifiers:
+      - id: cb_deep_sea_prisoner_dmg
+        label:
+          ja: 深海の囚人（必殺以外 与ダメ+20%）
+          en: Deep Sea Prisoner (Non-Ult DMG +20%)
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: 0.2
+        condition: action.category != 'ult'
+  - id: early_demise
+    name:
+      ja: 心の早世
+      en: Early Demise
+    description:
+      ja: コア破壊時、対象敵の被ダメ+20%（15秒）。
+      en: Core-breaking an enemy increases their DMG taken by 20% for 15s.
+    rarity: S
+    set_size: 2
+    slots:
+      - 1
+      - 2
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - event: on_core_break
+        actor_filter: bearer
+        delay_f: 0
+        cooldown_f: 0
+        duration_f: 225
+        max_stacks: 1
+        refresh_on_add: true
+        target_scope: trigger_target
+        modifiers:
+          - id: cb_early_demise_vuln
+            label:
+              ja: 心の早世（破核敵 被ダメ+20% / 15秒）
+              en: Early Demise (Broken Target DMG Taken +20% / 15s)
+            source_type: crimebrand
+            scope: enemy
+            bucket: dmg_taken_up
+            value: 0.2
+    role_tags:
+      - debuff
+      - core_break
+      - support
+  - id: asura
+    name:
+      ja: 修羅
+    description:
+      ja: 開幕＆20秒毎HP20%シールド（20秒）。シールド所持中、魔法ダメ+15%・スキルダメ+15%。
+      en: 20% Max HP shield every 20s; while shielded, Magic DMG +15% and Skill DMG +15%.
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: skill_dmg
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+      - defense
+    modifiers:
+      - id: cb_asura_magic
+        label:
+          ja: 修羅（シールド時 魔法ダメ+15%）
+          en: 'Asura (Shielded: Magic DMG +15%)'
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: 0.15
+        condition: event.defense_kind == 'magic'
+      - id: cb_asura_skill
+        label:
+          ja: 修羅（シールド時 スキルダメ+15%）
+          en: 'Asura (Shielded: Skill DMG +15%)'
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: 0.15
+        condition: action.category != 'normal'
+    notes:
+      ja: 戦闘開始即付与・20秒更新のシールド維持前提で魔法ダメ+15%・スキルダメ+15%を計上。
+      en: Assumes self-generated 20s shield remains active.
+  - id: rising_wind
+    name:
+      ja: 風立つ
+    description:
+      ja: 通常攻撃で【風立つ】付与、所持敵数ごとに物理ダメ+4%（レチクル+8%、最大4）。
+      en: Normal attacks mark enemies; +4% Physical DMG per marked enemy (+8% for Reticle, max 4).
+    rarity: S
+    set_size: 2
+    slots:
+      - 1
+      - 2
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+  - id: afterglow
+    name:
+      ja: 残照
+      en: Afterglow
+    description:
+      ja: 必殺発動時、周囲3×3の他味方ATK+10%（12秒・CT 20秒）。
+      en: Casting Ultimate grants other allies in 3x3 ATK +10% for 12s (20s CD).
+    rarity: S
+    set_size: 2
+    slots:
+      - 1
+      - 2
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - event: on_ult
+        actor_filter: bearer
+        delay_f: 0
+        cooldown_f: 300
+        duration_f: 180
+        max_stacks: 1
+        refresh_on_add: true
+        target_scope: other_allies_3x3
+        modifiers:
+          - id: cb_afterglow_atk
+            label:
+              ja: 残照（周囲3×3他味方 ATK+10% / 12秒）
+              en: Afterglow (3x3 Other Allies ATK +10% / 12s)
+            source_type: crimebrand
+            scope: other_allies
+            bucket: atk_pct
+            value: 0.1
+    role_tags:
+      - support
+      - damage
+  - id: imaginary_board
+    name:
+      ja: 虚数盤面
+    description:
+      ja: 残移動回数が奇数で与ダメ+27.1828%、偶数で2秒毎HP 3.1415%回復。
+      en: 'Odd remaining moves: DMG +27.1828%; even: heal 3.1415% HP every 2s.'
+    rarity: A
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+      '3':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+      - heal
+      - utility
+  - id: beneath_the_false_face
+    name:
+      ja: 虚顔の下
+    description:
+      ja: 物理貫通+100、必殺発動後10秒間さらに物理貫通+125。
+      en: Physical Pen +100; +125 more for 10s after Ultimate.
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: physical_dmg
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+  - id: dawn
+    name:
+      ja: 夜明け
+    description:
+      ja: 消費エネ30以上の必殺後6秒間、物理ダメ+12%・スキルダメ+12%（35以上で2倍）。
+      en: 'After Ult costing >=30 energy: Physical & Skill DMG +12% for 6s (x2 if >=35).'
+    rarity: S
+    set_size: 2
+    slots:
+      - 2
+      - 3
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+  - id: homecoming
+    name:
+      ja: 帰郷
+    description:
+      ja: 唯一：全味方召喚物のATK/HP/DEF/MDF +6%。
+      en: 'Unique: All ally summons gain +6% ATK/HP/DEF/MDF.'
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: summon_dmg
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    unique_in_team: true
+    role_tags:
+      - summon
+      - support
+  - id: path_to_death
+    name:
+      ja: 死への道
+    description:
+      ja: ユニット撃破ごとに10秒間スキルダメ+3%（最大10スタック）。
+      en: Skill DMG +3% for 10s per defeated unit (max 10 stacks).
+    rarity: S
+    set_size: 1
+    slots:
+      - 1
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - event: on_enemy_defeat
+        actor_filter: any
+        delay_f: 0
+        cooldown_f: 0
+        duration_f: 150
+        max_stacks: 10
+        refresh_on_add: true
+        target_scope: self
+        modifiers:
+          - id: cb_path_to_death_skill
+            label:
+              ja: 死への道（撃破連動 スキルダメ+3%/層）
+              en: Path to Death (On Defeat Skill DMG +3%/stack)
+            source_type: crimebrand
+            scope: self
+            bucket: dmg_up
+            value: 0.03
+            condition: action.category != 'normal'
+    role_tags:
+      - damage
+  - id: that_burning_star
+    name:
+      ja: あの燃える星
+    description:
+      ja: 開幕に精霊2体生成、味方が回収するとエネルギー+5。
+      en: Spawn 2 spirits at battle start; picking up grants 5 energy.
+    rarity: S
+    set_size: 1
+    slots:
+      - 2
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - battle_init
+    role_tags:
+      - energy
+      - support
+      - opening
+  - id: storm_of_nihility
+    name:
+      ja: 虚無の嵐
+    description:
+      ja: コアダメでM値+15、M値1点ごとに物理ダメ+1%（最大60%）。
+      en: Core DMG grants 15 M-Value; +1% Physical DMG per M-Value (max 60%).
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: dmg_up
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+      - core_break
+  - id: old_abyss
+    name:
+      ja: 旧淵
+    description:
+      ja: 未破壊の露出コア敵が撃破/消滅/コア隠蔽時、局長エネ+1（1戦闘2回）。
+      en: Gain 1 Chief Energy when unbroken exposed-core enemy dies/hides core (max 2).
+    rarity: S
+    set_size: 1
+    slots:
+      - 3
+    slot_stats:
+      '3':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - energy
+      - utility
+  - id: lightless_sea
+    name:
+      ja: 無光の海
+    description:
+      ja: 唯一：全員同一陣営なら味方全体のATK/DEF/MDF +10%。
+      en: 'Unique: If all allies share the same faction, team ATK/DEF/MDF +10%.'
+    rarity: A
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+      '3':
+        stat: dmg_reduction
+        value: 0.08
+        unit: pct
+    triggers:
+      - battle_init
+    scope: team
+    unique_in_team: true
+    role_tags:
+      - support
+      - damage
+      - defense
+    modifiers:
+      - id: cb_lightless_sea_atk
+        label:
+          ja: 無光の海（同一陣営 味方ATK+10%）
+          en: Lightless Sea (Same Faction Team ATK +10%)
+        source_type: crimebrand
+        scope: team
+        bucket: atk_pct
+        value: 0.1
+        condition: >-
+          count(team, u => u.profile.faction != null) == count(team, u => true) && count_unique(team, u =>
+          u.profile.faction) == 1
+  - id: judgment
+    name:
+      ja: 審判
+    description:
+      ja: 敵3体以下でクリダメ+70%、1体以下で+140%。
+      en: Crit DMG +70% when <=3 enemies remain (+140% when <=1).
+    rarity: S
+    set_size: 2
+    slots:
+      - 2
+      - 3
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: crit_rate
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - crit
+      - damage
+  - id: heart_reversal
+    name:
+      ja: 心の逆
+    description:
+      ja: コア破壊状態の敵へコアダメ時、ATK 400%の防御無視追加ダメ。
+      en: Dealing core DMG to a core-broken enemy adds 400% ATK true DMG.
+    rarity: S
+    set_size: 1
+    slots:
+      - 1
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - core_break
+      - damage
+  - id: oasis
+    name:
+      ja: オアシス
+    description:
+      ja: 唯一：周囲菱形マスの敵MDFを装備者MDFの12%分低下。
+      en: 'Unique: Enemies in diamond range lose MDF equal to 12% of wearer MDF.'
+    rarity: S
+    set_size: 1
+    slots:
+      - 2
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    unique_in_team: true
+    role_tags:
+      - debuff
+      - support
+  - id: backlight
+    name:
+      ja: 逆光
+    description:
+      ja: クリティカル発生時、3秒間攻速+18%・魔法ダメ+18%。
+      en: On crit, ATK SPD +18% and Magic DMG +18% for 3s.
+    rarity: S
+    set_size: 2
+    slots:
+      - 1
+      - 2
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - crit
+      - damage
+  - id: scar_of_remains
+    name:
+      ja: 骸の痕
+    description:
+      ja: コア破壊で精霊生成（CT 5秒・最大2）。回収した味方ATK+10%（10秒）。
+      en: Core break spawns spirit (5s CD, max 2); pickup grants ATK +10% for 10s.
+    rarity: S
+    set_size: 2
+    slots:
+      - 1
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '3':
+        stat: dmg_reduction
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - core_break
+      - support
+  - id: thing_in_the_coffin
+    name:
+      ja: 棺の中の物
+    description:
+      ja: 自身の召喚物の魔法ダメージ+30%。
+      en: Wearer summons deal +30% Magic DMG.
+    rarity: S
+    set_size: 2
+    slots:
+      - 1
+      - 2
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - summon
+      - damage
+  - id: shepherd
+    name:
+      ja: 牧者
+      en: Shepherd
+    description:
+      ja: 唯一：局長権能使用時、全敵の被ダメ+12%（5秒）。
+      en: 'Unique: Chief Potestas increases all enemies DMG taken by 12% for 5s.'
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - event: on_potestas
+        actor_filter: chief
+        delay_f: 0
+        cooldown_f: 0
+        duration_f: 75
+        max_stacks: 1
+        refresh_on_add: true
+        target_scope: enemies_all
+        modifiers:
+          - id: cb_shepherd_vuln
+            label:
+              ja: 牧者（全敵 被ダメ+12% / 5秒）
+              en: Shepherd (All Enemies DMG Taken +12% / 5s)
+            source_type: crimebrand
+            scope: all_enemies
+            bucket: dmg_taken_up
+            value: 0.12
+    unique_in_team: true
+    role_tags:
+      - debuff
+      - support
+  - id: dark_star
+    name:
+      ja: 暗星
+    description:
+      ja: 周囲十字マスに他味方不在時、【消え去る命】ダメ+40%。
+      en: If no other ally is in adjacent cross tiles, Life Loss DMG +40%.
+    rarity: S
+    set_size: 2
+    slots:
+      - 1
+      - 2
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+    modifiers:
+      - id: cb_dark_star_lifeloss
+        label:
+          ja: 暗星（十字孤立時 消え去る命ダメ+40%）
+          en: 'Dark Star (Isolated Cross: Life Loss DMG +40%)'
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: 0.4
+        condition: >-
+          count(team, u => u.id != bearer.id && is_within_manhattan(bearer.pos, u.pos, 1)) == 0 && ('life_loss' in
+          event.damage_tags || 'bleed' in event.damage_tags)
+  - id: proof_of_blood
+    name:
+      ja: 血の証
+    description:
+      ja: 回復効果+25%。HP50%未満の味方回復時、被ダメ-15%（8秒）。
+      en: Healing +25%; healing allies below 50% HP grants -15% DMG taken for 8s.
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: heal_effect
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - heal
+      - defense
+      - support
+  - id: tendency_resonance
+    name:
+      ja: 特化共感
+    description:
+      ja: 同特化3名以上で魔法ダメ+15%、4名以上で+30%。
+      en: Magic DMG +15% with >=3 same-tendency allies (+30% with >=4).
+    rarity: S
+    set_size: 2
+    slots:
+      - 2
+      - 3
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: crit_rate
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+    modifiers:
+      - id: cb_tendency_res_3
+        label:
+          ja: 特化共感（同特化3名 魔法ダメ+15%）
+          en: 'Tendency Resonance (3 Same Tendency: Magic DMG +15%)'
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: 0.15
+        condition: event.defense_kind == 'magic' && count(team, u => u.tendency == bearer.tendency) == 3
+      - id: cb_tendency_res_4
+        label:
+          ja: 特化共感（同特化4名+ 魔法ダメ+30%）
+          en: 'Tendency Resonance (4+ Same Tendency: Magic DMG +30%)'
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: 0.3
+        condition: event.defense_kind == 'magic' && count(team, u => u.tendency == bearer.tendency) >= 4
+  - id: kinship
+    name:
+      ja: 眷属
+    description:
+      ja: 開幕時に同特化他味方不在ならHP+20%・0.5秒毎HP80回復。
+      en: If sole unit of tendency at start, HP +20% and regen 80 HP/0.5s.
+    rarity: S
+    set_size: 1
+    slots:
+      - 3
+    slot_stats:
+      '3':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - battle_init
+    role_tags:
+      - defense
+      - heal
+  - id: aberration
+    name:
+      ja: 異形
+    description:
+      ja: 唯一：全ユニット被ダメ-10%・被回復-10%（HP50%未満で2倍）。
+      en: 'Unique: All units take -10% DMG and -10% healing received (x2 under 50% HP).'
+    rarity: A
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+      '3':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+    triggers:
+      - always
+    unique_in_team: true
+    role_tags:
+      - defense
+      - utility
+  - id: phantom_pain
+    name:
+      ja: 幻影の痛み
+    description:
+      ja: コアダメで物理ダメ+5%（最大6・アンブラは最大10）。
+      en: Core DMG stacks +5% Physical DMG (max 6; max 10 for Umbra).
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: dmg_up
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+      - core_break
+  - id: flame_of_reborn_summon
+    name:
+      ja: 新生召喚の焔
+    description:
+      ja: 唯一：必殺発動時、全味方召喚物の攻速+45%（10秒・CT 20秒）。
+      en: 'Unique: Casting Ultimate grants all ally summons ATK SPD +45% for 10s (20s CD).'
+    rarity: S
+    set_size: 2
+    slots:
+      - 1
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '3':
+        stat: energy_regen
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    unique_in_team: true
+    role_tags:
+      - summon
+      - support
+  - id: eroding_sand
+    name:
+      ja: 荒蝕の砂
+    description:
+      ja: 通常攻撃で【砂蝕】マーク付与（CT 6秒・被物理ダメ/被回復影響）。
+      en: Normal attacks apply Sand Erosion mark (6s CD).
+    rarity: S
+    set_size: 1
+    slots:
+      - 3
+    slot_stats:
+      '3':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - debuff
+  - id: otherworld_phantom_flower
+    name:
+      ja: 彼界幻花
+    description:
+      ja: 局長権能使用時、毎秒エネ+1×8秒（CT 20秒）。
+      en: On Chief Potestas, gain 1 energy/s for 8s (20s CD).
+    rarity: S
+    set_size: 1
+    slots:
+      - 1
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - event: on_potestas
+        actor_filter: chief
+        delay_f: 0
+        cooldown_f: 300
+        duration_f: 120
+        max_stacks: 1
+        refresh_on_add: true
+        target_scope: self
+        modifiers: []
+        energy_gain: 8
+    role_tags:
+      - energy
+    notes:
+      ja: タイムライン上は権能発動時に合計8点（毎秒1点×8秒相当）として記録。
+      en: Recorded as total +8 energy (1/s x 8s) on Potestas cast.
+  - id: murky_cavern
+    name:
+      ja: 暗濁の洞窟
+    description:
+      ja: 開幕DEF-150・MDF+150。必殺後20秒間MDF+150（CT 20秒）。
+      en: DEF -150, MDF +150 at start; +150 MDF for 20s after Ult (20s CD).
+    rarity: S
+    set_size: 1
+    slots:
+      - 1
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - defense
+  - id: darkest_light
+    name:
+      ja: 至暗の光
+    description:
+      ja: 3秒毎および必殺後（CT 3秒）に【暗光】スタック獲得（魔法貫通）。
+      en: Gain Dark Light stacks (Magic Pen) every 3s and on Ultimate (3s CD).
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: magic_dmg
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+  - id: end_of_the_road
+    name:
+      ja: 道の果て
+      en: End of the Road
+    description:
+      ja: 唯一：直近で移動した味方1名の魔法ダメ+12%。
+      en: 'Unique: The most recently moved ally gains Magic DMG +12%.'
+    rarity: S
+    set_size: 1
+    slots:
+      - 3
+    slot_stats:
+      '3':
+        stat: dmg_up
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    scope: team
+    unique_in_team: true
+    role_tags:
+      - support
+      - damage
+    modifiers:
+      - id: cb_end_of_road_mdmg
+        label:
+          ja: 道の果て（直近移動味方 魔法ダメ+12%）
+          en: End of the Road (Last Moved Ally Magic DMG +12%)
+        source_type: crimebrand
+        scope: team
+        bucket: dmg_up
+        value: 0.12
+        condition: caster_is_last_moved && event.defense_kind == 'magic'
+  - id: roaring_sandsea
+    name:
+      ja: 唸る砂の海
+    description:
+      ja: 10秒毎移動回数+1。必殺で非ボス敵移動速度-20%（3秒・CT 10秒）。
+      en: +1 move every 10s; Ult slows non-boss enemies by 20% for 3s (10s CD).
+    rarity: A
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+      '3':
+        stat: energy_regen
+        value: 0.08
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - utility
+  - id: golden_city
+    name:
+      ja: 黄金の城
+    description:
+      ja: コア破壊時12秒間、破核状態の敵への与ダメ+60%（CT 12秒・1戦闘3回）。
+      en: On core break, +60% DMG vs broken enemies for 12s (12s CD, max 3/battle).
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - event: on_core_break
+        actor_filter: bearer
+        delay_f: 0
+        cooldown_f: 180
+        duration_f: 180
+        max_stacks: 1
+        refresh_on_add: true
+        target_scope: self
+        modifiers:
+          - id: cb_golden_city_dmg
+            label:
+              ja: 黄金の城（破核連動 破核敵与ダメ+60% / 12秒）
+              en: Golden City (On Break DMG +60% vs Broken / 12s)
+            source_type: crimebrand
+            scope: self
+            bucket: dmg_up
+            value: 0.6
+            condition: target.core_state == 'broken'
+    role_tags:
+      - damage
+      - core_break
+  - id: bloom_in_ashes
+    name:
+      ja: 灰寂に咲く
+    description:
+      ja: ATK+100、防御無視ダメージ+20%。
+      en: ATK +100 and True DMG +20%.
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: normal_dmg
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+    modifiers:
+      - id: cb_bloom_in_ashes_true
+        label:
+          ja: 灰寂に咲く（防御無視ダメ+20%）
+          en: Bloom in Ashes (True DMG +20%)
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: 0.2
+        condition: event.defense_kind == 'true'
+  - id: revival_at_brink
+    name:
+      ja: 絶境蘇生
+    description:
+      ja: 重複不可：エネ消費1以上の局長権能使用時、局長エネ+1（1戦闘2回）。
+      en: 'Non-stacking: Using >=1 cost Chief Potestas refunds 1 Chief Energy (max 2).'
+    rarity: S
+    set_size: 2
+    slots:
+      - 1
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '3':
+        stat: dmg_reduction
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    unique_in_team: true
+    role_tags:
+      - energy
+      - utility
+  - id: dark_radiance_summon
+    name:
+      ja: 暗輝召喚
+    description:
+      ja: 5秒ごとに自身の召喚物の魔法ダメ+4%（最大10スタック）。
+      en: Wearer summons gain +4% Magic DMG every 5s (max 10 stacks).
+    rarity: S
+    set_size: 2
+    slots:
+      - 1
+      - 2
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - summon
+      - damage
+  - id: first_blade
+    name:
+      ja: 最初の利刃
+    description:
+      ja: 攻速+5%。通常攻撃で【最終防衛線】装備味方へ【守護の誓い】付与（CT 8秒）。
+      en: ATK SPD +5%; normal attacks buff Final Defense Line ally (8s CD).
+    rarity: S
+    set_size: 1
+    slots:
+      - 1
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - support
+      - utility
+  - id: final_defense_line
+    name:
+      ja: 最終防衛線
+    description:
+      ja: 被回復効果+20%。回復受領で【最初の利刃】装備味方へ【必勝の狂念】付与（CT 8秒）。
+      en: Healing received +20%; being healed buffs First Blade ally (8s CD).
+    rarity: A
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+      '3':
+        stat: dmg_reduction
+        value: 0.08
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - defense
+      - heal
+      - support
+  - id: verdict_of_broken_wings
+    name:
+      ja: 断翼宣告
+    description:
+      ja: 唯一：【破綻】マーク消費味方の通常ダメ+1.5%・クリダメ+2%（最大20・3秒毎-1）。
+      en: 'Unique: Consuming Weakspot grants Normal DMG +1.5% & Crit DMG +2% (max 20, -1/3s).'
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    unique_in_team: true
+    role_tags:
+      - damage
+      - crit
+      - support
+  - id: impregnable_city
+    name:
+      ja: 不落の街
+    description:
+      ja: DEF+6%、戦場の敵1体ごとに追加DEF+2%（最大5）。
+      en: DEF +6%, plus +2% DEF per enemy on field (max 5).
+    rarity: S
+    set_size: 1
+    slots:
+      - 3
+    slot_stats:
+      '3':
+        stat: def_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - defense
+  - id: rift_abyss
+    name:
+      ja: 裂界深淵
+      en: Rift Abyss
+    description:
+      ja: 唯一：味方全体の魔法ダメ+12%、さらに編成特化種類数×2%（最大6種・計+24%）。
+      en: 'Unique: Team Magic DMG +12%, plus +2% per unique ally tendency (max 6).'
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    scope: team
+    unique_in_team: true
+    role_tags:
+      - support
+      - damage
+    modifiers:
+      - id: cb_rift_abyss_mdmg
+        label:
+          ja: 裂界深淵（味方全体 魔法ダメ+12%+特化種×2%）
+          en: Rift Abyss (Team Magic DMG +12% + 2%xTendencies)
+        source_type: crimebrand
+        scope: team
+        bucket: dmg_up
+        formula: 0.12 + min(6, battle.team_profession_count) * 0.02
+        condition: event.defense_kind == 'magic'
+  - id: fungal_bed
+    name:
+      ja: 菌狩の温床
+    description:
+      ja: 必殺発動ごとに【寄生】獲得（最大4・灰の潮6）、1層ごとスキルダメ+6%。
+      en: 'Each Ultimate grants 1 Parasite stack (max 4; 6 in ToA): +6% Skill DMG/stack.'
+    rarity: S
+    set_size: 2
+    slots:
+      - 2
+      - 3
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: skill_dmg
+        value: 0.1
+        unit: pct
+    triggers:
+      - event: on_ult
+        actor_filter: bearer
+        delay_f: 0
+        cooldown_f: 0
+        duration_f: null
+        max_stacks: 4
+        refresh_on_add: true
+        target_scope: self
+        modifiers:
+          - id: cb_fungal_bed_skill
+            label:
+              ja: 菌狩の温床（必殺累積 スキルダメ+6%/層）
+              en: Fungal Bed (Per Ult Skill DMG +6%/stack)
+            source_type: crimebrand
+            scope: self
+            bucket: dmg_up
+            value: 0.06
+            condition: action.category != 'normal'
+    role_tags:
+      - damage
+  - id: torch_pursuer
+    name:
+      ja: 松明を掲げ追う
+    description:
+      ja: ボス敵与ダメ+10%。味方が【燃焼】付与時3秒間与ダメ+25%。
+      en: +10% DMG vs Boss; +25% DMG for 3s when allies apply Burn.
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+    modifiers:
+      - id: cb_torch_pursuer_boss
+        label:
+          ja: 松明を掲げ追う（ボス与ダメ+10%）
+          en: Torch Pursuer (Boss DMG +10%)
+        source_type: crimebrand
+        scope: self
+        bucket: dmg_up
+        value: 0.1
+        condition: target.classification == 'boss'
+    notes:
+      ja: 常駐ボス与ダメ+10%を計上（燃焼付与イベント連動+25%は将来トリガー対応予定）。
+      en: Applies constant +10% Boss DMG; Burn-apply trigger (+25%/3s) pending mark-event bus.
+  - id: into_the_fire
+    name:
+      ja: 火に赴く者
+    description:
+      ja: 局長エネ消費時、3×3敵へHP20%物理ダメ＋6秒間被物理ダメ+18%。
+      en: On Chief Energy use, 3x3 enemies take 20% HP physical DMG and +18% physical DMG taken for 6s.
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - event: on_potestas
+        actor_filter: chief
+        delay_f: 0
+        cooldown_f: 0
+        duration_f: 90
+        max_stacks: 1
+        refresh_on_add: true
+        target_scope: enemies_all
+        modifiers:
+          - id: cb_into_the_fire_pvuln
+            label:
+              ja: 火に赴く者（3×3敵 被物理ダメ+18% / 6秒）
+              en: Into the Fire (3x3 Enemies Phys DMG Taken +18% / 6s)
+            source_type: crimebrand
+            scope: all_enemies
+            bucket: dmg_taken_up
+            value: 0.18
+            condition: enemy_in_bearer_3x3 && event.defense_kind == 'physical'
+    role_tags:
+      - debuff
+      - support
+      - damage
+  - id: boundless_wail
+    name:
+      ja: 無界の哀鳴
+    description:
+      ja: 15秒毎移動回数+1。現在移動回数1点ごと与ダメ+2%（最大12%）。
+      en: +1 move every 15s; +2% DMG per current remaining move (max 12%).
+    rarity: S
+    set_size: 1
+    slots:
+      - 1
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+      - utility
+  - id: plum_immortal
+    name:
+      ja: 梅仙
+    description:
+      ja: 周囲3×3範囲内の敵に【梅跡】付与（被元素ダメ+8%）。
+      en: Enemies within wearer 3x3 take +8% Elemental DMG.
+    rarity: A
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+      '3':
+        stat: elemental_dmg
+        value: 0.08
+        unit: pct
+    triggers:
+      - always
+    scope: team
+    role_tags:
+      - debuff
+      - support
+    modifiers:
+      - id: cb_plum_immortal_evuln
+        label:
+          ja: 梅仙（周囲3×3敵 被元素ダメ+8%）
+          en: Plum Immortal (3x3 Enemy Elem Vuln +8%)
+        source_type: crimebrand
+        scope: all_enemies
+        bucket: elemental_vuln
+        value: 0.08
+        condition: enemy_in_bearer_3x3
+  - id: break_cause_set_effect
+    name:
+      ja: 因を破り果を定める
+    description:
+      ja: クリ率+18%・クリダメ+90%。同特化が単独なら追加クリ率+12%・クリダメ+60%。
+      en: Crit Rate +18%, Crit DMG +90%; +12% / +60% more if sole tendency on field.
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: magic_dmg
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - crit
+      - damage
+  - id: mist_under_clear_sky
+    name:
+      ja: 晴れ空の霧
+    description:
+      ja: 権能【限界突破】選択時、限界突破値累計200毎にエネ+4（CT 5秒）。
+      en: With Overdrive Potestas, restore 4 energy per 200 gauge gained (5s CD).
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: dmg_up
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - energy
+  - id: dreamwalker_guide
+    name:
+      ja: 夢渡りの導き
+    description:
+      ja: 敵スタン付与時3秒間、物理ダメ+40%・エリート/ボス与ダメ+20%。
+      en: Inflicting Stun grants Physical DMG +40% and +20% DMG vs Elite/Boss for 3s.
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: atk_speed
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - damage
+  - id: city_of_nonexistence
+    name:
+      ja: 存在しない都市
+      en: City of Nonexistence
+    description:
+      ja: 局長権能使用ごとに【記憶】獲得（最大8）。1層ごと全体魔法貫通+1.5%・破核敵与ダメ+2.5%。
+      en: 'Chief Potestas stacks Memory (max 8): Team Magic Pen +1.5% & +2.5% DMG vs broken per stack.'
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+    triggers:
+      - event: on_potestas
+        actor_filter: chief
+        delay_f: 0
+        cooldown_f: 0
+        duration_f: null
+        max_stacks: 8
+        refresh_on_add: true
+        target_scope: team
+        modifiers:
+          - id: cb_city_nonexist_broken
+            label:
+              ja: 存在しない都市（破核敵与ダメ+2.5%/層）
+              en: City of Nonexistence (+2.5% DMG vs Broken/stack)
+            source_type: crimebrand
+            scope: team
+            bucket: dmg_up
+            value: 0.025
+            condition: target.core_state == 'broken'
+    role_tags:
+      - support
+      - core_break
+      - damage
+  - id: chess_player
+    name:
+      ja: 棋士
+    description:
+      ja: エネ消費時2秒間【対局】獲得（最大4・灰の潮5）：全敵被魔法ダメ2/4/8/16/32%UP。
+      en: 'Energy use stacks Match for 2s (max 4; 5 in ToA): enemies take +2/4/8/16/32% Magic DMG.'
+    rarity: S
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.06
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+      '3':
+        stat: freeze_dmg
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    role_tags:
+      - debuff
+      - support
+  - id: dark_beacon
+    name:
+      ja: 暗潮の灯台
+      en: Dark Beacon
+    description:
+      ja: 唯一：前方1マスにいる味方の与ダメ+15%・被ダメ+25%。
+      en: 'Unique: Ally directly in front gains +15% DMG and takes +25% DMG.'
+    rarity: S
+    set_size: 1
+    slots:
+      - 2
+    slot_stats:
+      '2':
+        stat: hp_pct
+        value: 0.1
+        unit: pct
+    triggers:
+      - always
+    scope: other_allies
+    unique_in_team: true
+    role_tags:
+      - support
+      - damage
+    modifiers:
+      - id: cb_dark_beacon_front
+        label:
+          ja: 暗潮の灯台（前方味方 与ダメ+15%）
+          en: Dark Beacon (Front Ally DMG +15%)
+        source_type: crimebrand
+        scope: other_allies
+        bucket: dmg_up
+        value: 0.15
+        condition: is_in_front_of_bearer
+  - id: fire_chasing_butterfly
+    name:
+      ja: 逐火の蝶
+    description:
+      ja: 唯一：移動回数枯渇時に15回補充（1戦闘1回）。オート戦闘ON時、全体与ダメ+20%。
+      en: 'Unique: Refill 15 moves once when depleted; Auto-battle ON grants Team DMG +20%.'
+    rarity: A
+    set_size: 3
+    slots:
+      - 1
+      - 2
+      - 3
+    slot_stats:
+      '1':
+        stat: atk_pct
+        value: 0.048
+        unit: pct
+      '2':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+      '3':
+        stat: hp_pct
+        value: 0.08
+        unit: pct
+    triggers:
+      - always
+    unique_in_team: true
+    role_tags:
+      - utility
+      - support

@@ -6,7 +6,7 @@ description:
   ja: Wave 1 を +5F ロスで全滅湧き早め、Wave 2 を中ボス撃破＋護衛残存のタイマー満了で Wave 3 最終ボスへ接続する検証譜面
   en: Clears Wave 1 early (+5F loss), advances Wave 2 on timeout after defeating the mini-boss, and bursts the Wave 3 boss
 stage_id: black_abyss_waves_sample
-roster_id: sample_roster
+roster_id: yakuzo_requiem6_roster
 initial_positions:
   requiem: { x: 3, y: 2 }
   falulu: { x: 4, y: 1 }

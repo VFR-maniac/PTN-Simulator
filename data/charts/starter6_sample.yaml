@@ -1,0 +1,141 @@
+id: starter6_sample
+name:
+  ja: 初心者入門：初期配布 6 名 4 コア破壊チャート
+  en: Beginner Starter 6-Unit 4-Core Break Chart
+description:
+  ja: "初期配布 6 名（澈・ヘカテー・EMP・ヘラ・デモーリー・K.K.）だけで『封印崩しの厄像』4コア破壊を実演する入門チャート。澈の2コア破核＋【追跡】被ダメUP → EMP1コア＋ヘカテーの全体魔法貫通＆2コア破核（計4コア破壊）→ ヘラ・EMP・ヘカテー追撃の流れを1クリック再生で学べます。"
+  en: "Beginner chart demonstrating a 4-core break on Seal-Breaker Idol using only the 6 starter Sinners: Che 2-core break + Track DMG Taken Up -> EMP 1-core & Hecate team Magic Pen + 2-core break (4 cores total) -> Hella, EMP & Hecate follow-up burst."
+stage_id: black_abyss_yakuzo
+roster_id: starter6_roster
+initial_positions:
+  demolia: { x: 4, y: 1 }
+  che: { x: 4, y: 2 }
+  kk: { x: 4, y: 3 }
+  hella: { x: 3, y: 2 }
+  hecate: { x: 2, y: 1 }
+  emp: { x: 2, y: 3 }
+commands:
+  - id: scmd_1
+    input_f: 20
+    actor: chief
+    action_id: empower
+    target_unit: che
+    target_pos: { x: 4, y: 2 }
+    phase: { ja: 開幕準備, en: Opening Prep }
+    memo:
+      ja: 局長権能『能力付与』(+3F座標ロック)で澈へエネルギー+10供給
+      en: Chief Potestas Empower (+3F tile-lock) grants +10 Energy to Che
+  - id: scmd_2
+    input_f: 40
+    actor: kk
+    action_id: kk_ult
+    phase: { ja: 開幕準備, en: Opening Prep }
+    memo:
+      ja: K.K.必殺『防御姿勢』でDEF+30%(180F)＆挑発展開
+      en: K.K. casts Defensive Stance for DEF +30% (180F) and S1 Taunt
+  - id: scmd_3
+    input_f: 52
+    actor: hecate
+    action_id: hecate_normal
+    target_unit: boss_yakuzo
+    phase: { ja: 開幕準備, en: Opening Prep }
+    memo:
+      ja: 通常『虚構幻想』で厄像へ【夢路】マークを先行付与
+      en: Normal attack pre-applies [Dream Path] mark onto Seal-Breaker Idol
+  - id: scmd_4
+    input_f: 62
+    actor: hecate
+    action_id: hecate_ecb
+    target_pos: { x: 5, y: 1 }
+    phase: { ja: 開幕準備, en: Opening Prep }
+    memo:
+      ja: ヘカテー専属『死の舞踏』で前線へ2ブロック召喚物【悪夢】を配置
+      en: Hecate ECB Danse Macabre summons 2-block [Nightmare] on the frontline
+  - id: scmd_5
+    input_f: 88
+    actor: che
+    action_id: che_ult
+    target_pos: { x: 4, y: 2 }
+    phase: { ja: コアブレイク, en: Core Break }
+    depends_on: [scmd_1]
+    memo:
+      ja: "90Fコア露出直後の92Fに着弾：広範囲2コア削り(残2)＋【追跡】マーク付与"
+      en: "Lands at 92F right after 90F expose: AoE 2 Core DMG (2 left) + applies [Track]"
+  - id: scmd_6
+    input_f: 91
+    actor: emp
+    action_id: emp_ult
+    target_pos: { x: 4, y: 2 }
+    phase: { ja: コアブレイク, en: Core Break }
+    depends_on: [scmd_5]
+    memo:
+      ja: "95F着弾：EMP必殺『インフィニティアロー』で高倍率狙撃＋1コア削り(残1)"
+      en: "Lands at 95F: EMP Ultimate Bow high-multiplier snipe + 1 Core DMG (1 left)"
+  - id: scmd_7
+    input_f: 95
+    actor: hecate
+    action_id: hecate_ult
+    target_pos: { x: 4, y: 2 }
+    phase: { ja: コアブレイク, en: Core Break }
+    depends_on: [scmd_5, scmd_6]
+    memo:
+      ja: 99F着弾：P2全体魔法貫通＋残コア破壊で4コアブレイク成立！
+      en: Lands at 99F with P2 Team Magic Pen + final core break (4 cores broken!)
+  - id: scmd_8
+    input_f: 100
+    actor: che
+    action_id: che_normal
+    target_unit: boss_yakuzo
+    phase: { ja: デバフ＆バースト, en: Debuff & Burst }
+    depends_on: [scmd_5]
+    memo:
+      ja: "103F着弾：【追跡】中の厄像へP1被ダメUP（1層目）を付与"
+      en: "Lands at 103F: stacks P1 DMG Taken Up (#1) onto the Tracked Idol"
+  - id: scmd_9
+    input_f: 104
+    actor: hella
+    action_id: hella_ult
+    phase: { ja: デバフ＆バースト, en: Debuff & Burst }
+    memo:
+      ja: ヘラ必殺『熱血の町』発動（ATK+30%・強化通常へ移行）
+      en: Hella activates Frenzied Street (ATK +30% & enhanced basic attacks)
+  - id: scmd_10
+    input_f: 108
+    actor: che
+    action_id: che_normal_s3
+    target_unit: boss_yakuzo
+    phase: { ja: デバフ＆バースト, en: Debuff & Burst }
+    depends_on: [scmd_8]
+    memo:
+      ja: "111F着弾：3枷同時斬りでP1被ダメUPを2層目へスタック更新"
+      en: "Lands at 111F: S3 dual slash refreshes and stacks P1 DMG Taken Up (#2)"
+  - id: scmd_11
+    input_f: 114
+    actor: hella
+    action_id: hella_ult_bang
+    target_unit: boss_yakuzo
+    phase: { ja: デバフ＆バースト, en: Debuff & Burst }
+    depends_on: [scmd_9, scmd_7, scmd_10]
+    memo:
+      ja: "117F着弾：ATKバフ＆ブレイク×1.5＆澈被ダメUP 2層でヘラ強化通常追撃"
+      en: "Lands at 117F: Hella enhanced basic follow-up with ATK buff, Core Break, and 2-stack Che Vuln"
+  - id: scmd_12
+    input_f: 120
+    actor: emp
+    action_id: emp_normal
+    target_unit: boss_yakuzo
+    phase: { ja: デバフ＆バースト, en: Debuff & Burst }
+    depends_on: [scmd_7, scmd_10]
+    memo:
+      ja: "123F着弾：ブレイク×1.5＋澈被ダメUP 2層＋深化物理貫通15%でEMP追撃"
+      en: "Lands at 123F: EMP follow-up with Core Break, 2-stack Che Vuln, and 15% Phys Pen"
+  - id: scmd_13
+    input_f: 126
+    actor: hecate
+    action_id: hecate_normal
+    target_unit: boss_yakuzo
+    phase: { ja: デバフ＆バースト, en: Debuff & Burst }
+    depends_on: [scmd_7, scmd_10]
+    memo:
+      ja: "129F着弾：P2全体魔法貫通＋【夢路】＋ブレイク×1.5＋澈被ダメUPでヘカテー魔法追撃"
+      en: "Lands at 129F: Hecate magic follow-up with Team Magic Pen, [Dream Path], Core Break, and Che Vuln"

@@ -1,0 +1,51 @@
+id: starter6_roster
+name:
+  ja: 初期配布 6 名スターター編成
+  en: Starter 6-Unit Roster
+description:
+  ja: "ゲーム開始直後に揃う初期配布 6 名（ヘラ・ヘカテー・EMP・澈・デモーリー・K.K.）の現実的な序〜中盤育成（Lv70〜80・低〜中枷・入手しやすい B/A 刻印中心）サンプル編成。"
+  en: "Beginner-friendly roster using only the 6 initial starter Sinners (Hella, Hecate, EMP, Che, Demolia, K.K.) with realistic Lv70-80 builds and accessible B/A-rank Crimebrands."
+chief_potestas: empower
+entries:
+  - convict_id: hecate
+    level: 80
+    shackle: 2
+    compliance: 60
+    ecb_level: 1
+    skills: [7, 7, 7, 7]
+    crimebrands: [syndicate_glory]
+  - convict_id: che
+    level: 75
+    shackle: 3
+    compliance: 60
+    ecb_level: 1
+    skills: [7, 7, 7, 7]
+    crimebrands: [tuning_zero, hope]
+  - convict_id: emp
+    level: 80
+    shackle: 3
+    compliance: 60
+    ecb_level: 1
+    skills: [7, 7, 7, 7]
+    crimebrands: [fury, shattered_battlefront]
+  - convict_id: hella
+    level: 75
+    shackle: 3
+    compliance: 60
+    ecb_level: 1
+    skills: [7, 7, 7, 7]
+    crimebrands: [shackles_of_life]
+  - convict_id: demolia
+    level: 70
+    shackle: 2
+    compliance: 50
+    ecb_level: 0
+    skills: [5, 5, 5, 5]
+    crimebrands: [heavens_blessing]
+  - convict_id: kk
+    level: 70
+    shackle: 2
+    compliance: 50
+    ecb_level: 0
+    skills: [5, 5, 5, 5]
+    crimebrands: [justice]

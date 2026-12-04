@@ -387,3 +387,22 @@ export interface UploadedYamlFile {
   name: string;
   content: string;
 }
+
+export type BoardTargetingSource = 'click' | 'hotkey_f';
+
+export interface BoardTargetingState {
+  actorId: string;
+  actionId: string;
+  source: BoardTargetingSource;
+}
+
+export interface BoardSkillDragState {
+  actorId: string;
+  actionId: string;
+  actionLabel: string;
+  actorName: string;
+  accentColor: string;
+  clientX: number;
+  clientY: number;
+  hoveredTile: { x: number; y: number } | null;
+}

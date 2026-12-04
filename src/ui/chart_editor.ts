@@ -1,8 +1,17 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import yaml from 'js-yaml';
+import type { BattleSnapshot } from '../engine/index.ts';
 import type { Locale } from '../i18n/index.ts';
-import type { ChartCommand, ChartFile, GridPos, LocalizedText } from '../schema/index.ts';
+import type {
+  ActionSpec,
+  ChartCommand,
+  ChartFile,
+  GameDataset,
+  GridPos,
+  LocalizedText,
+  Stage,
+} from '../schema/index.ts';
 
 // React / DOM に一切依存しない純粋 TypeScript のチャート編集コントローラ。
 // Draft Chart・Undo/Redo スタック・ドメイン別イミュータブル編集ヘルパ・
@@ -613,6 +622,495 @@ export function setWaveClearFrame(
     [waveId]: clamped,
   };
   return next;
+}
+
+// ---- 2D 盤面ダイレクト操作用の純粋編集関数群 ----
+
+export interface MoveUnitOnBoardContext {
+  absF: number;
+  subF?: number;
+  maxFrame?: number;
+  currentAllyPositions?: Readonly<Record<string, GridPos>>;
+  dataset?: GameDataset;
+  purpose?: ChartCommand['purpose'];
+}
+
+export interface MoveUnitOnBoardResult {
+  chart: ChartFile;
+  changed: boolean;
+  swappedWithUnitId: string | null;
+  commandIds: string[];
+}
+
+export type ActionTargetMode = 'instant' | 'ally_tile' | 'enemy_tile' | 'area_tile';
+
+export interface ActionTargetingInfo {
+  action: ActionSpec | null;
+  targetMode: ActionTargetMode;
+  requiresTile: boolean;
+  isAllyTargeted: boolean;
+  previewArea:
+    | 'self'
+    | 'target_unit'
+    | 'tile'
+    | 'diamond_5'
+    | 'grid_3x3'
+    | 'row_col'
+    | 'all_enemy_tiles'
+    | 'global';
+  defaultPurpose: ChartCommand['purpose'];
+}
+
+export interface EnemyOccupancyLike {
+  instanceId: string;
+  appeared: boolean;
+  defeated: boolean;
+  footprint: readonly GridPos[];
+}
+
+export interface CastSkillOnBoardParams {
+  actorId: string;
+  actionId: string;
+  absF: number;
+  subF?: number;
+  maxFrame: number;
+  targetPos?: GridPos;
+  targetUnitId?: string;
+  purpose?: ChartCommand['purpose'];
+  tier?: ChartCommand['tier'];
+  dataset?: GameDataset;
+  snapshot?: BattleSnapshot;
+  allyPositions?: Readonly<Record<string, GridPos>>;
+  enemies?: readonly EnemyOccupancyLike[];
+}
+
+export interface CastSkillOnBoardResult {
+  chart: ChartFile;
+  commandId: string;
+  command: ChartCommand;
+}
+
+// 盤面範囲外・通行不可マス (blocked_tiles)・出怪口 (spawn_tiles)・局長マス (chief_pos) への配置・移動を拒否する純粋ガード
+export function canMoveUnitToTile(stage: Stage, pos: GridPos): boolean {
+  if (!Number.isInteger(pos.x) || !Number.isInteger(pos.y)) {
+    return false;
+  }
+  const { cols, rows, blocked_tiles, spawn_tiles, chief_pos } = stage.grid;
+  if (pos.x < 0 || pos.x >= cols || pos.y < 0 || pos.y >= rows) {
+    return false;
+  }
+  if (blocked_tiles.some((t) => t.x === pos.x && t.y === pos.y)) {
+    return false;
+  }
+  if (spawn_tiles.some((t) => t.x === pos.x && t.y === pos.y)) {
+    return false;
+  }
+  if (chief_pos && chief_pos.x === pos.x && chief_pos.y === pos.y) {
+    return false;
+  }
+  return true;
+}
+
+export function resolveMoveActionId(
+  dataset: GameDataset | undefined,
+  unitId: string
+): string {
+  const customMove = dataset?.convicts[unitId]?.actions.find((a) => a.category === 'move');
+  return customMove?.id ?? 'move';
+}
+
+// BattleSnapshot 非提供時でもチャート単体から (absF, subF) 時点の味方座標を決定論的に導出する
+export function deriveAllyPositionsAt(
+  chart: ChartFile,
+  absF: number,
+  subF = 0,
+  dataset?: GameDataset
+): Record<string, GridPos> {
+  const positions: Record<string, GridPos> = {};
+  for (const [uid, pos] of Object.entries(chart.initial_positions)) {
+    positions[uid] = { x: pos.x, y: pos.y };
+  }
+  const ordered = chart.commands
+    .map((cmd, idx) => ({ cmd, idx }))
+    .sort((a, b) => {
+      if (a.cmd.input_f !== b.cmd.input_f) return a.cmd.input_f - b.cmd.input_f;
+      if (a.cmd.sub_f !== b.cmd.sub_f) return a.cmd.sub_f - b.cmd.sub_f;
+      return a.idx - b.idx;
+    });
+
+  for (const { cmd } of ordered) {
+    if (cmd.input_f > absF || (cmd.input_f === absF && cmd.sub_f > subF)) {
+      break;
+    }
+    const moveActionId = resolveMoveActionId(dataset, cmd.actor);
+    if ((cmd.action_id === 'move' || cmd.action_id === moveActionId) && cmd.target_pos) {
+      positions[cmd.actor] = { x: cmd.target_pos.x, y: cmd.target_pos.y };
+    }
+  }
+  return positions;
+}
+
+function isMoveActionForActor(
+  cmd: ChartCommand,
+  actorId: string,
+  moveActionId: string
+): boolean {
+  return (
+    cmd.actor === actorId &&
+    (cmd.action_id === 'move' || cmd.action_id === moveActionId)
+  );
+}
+
+// 盤面上の味方ユニットを直接移動（0F は初期配置更新＆スワップ、absF > 0 は移動コマンド追加／同F上書き＆2人同時スワップ）
+export function moveUnitOnBoard(
+  chart: ChartFile,
+  stage: Stage,
+  unitId: string,
+  toPos: GridPos,
+  context: MoveUnitOnBoardContext
+): MoveUnitOnBoardResult {
+  const targetPos: GridPos = {
+    x: Number.isFinite(toPos.x) ? Math.round(toPos.x) : -1,
+    y: Number.isFinite(toPos.y) ? Math.round(toPos.y) : -1,
+  };
+  if (!canMoveUnitToTile(stage, targetPos)) {
+    return { chart, changed: false, swappedWithUnitId: null, commandIds: [] };
+  }
+
+  const rawAbsF = Number.isFinite(context.absF) ? Math.max(0, Math.round(context.absF)) : 0;
+  const targetAbsF =
+    context.maxFrame !== undefined ? clampFrameInt(rawAbsF, context.maxFrame) : rawAbsF;
+  const targetSubF = sanitizeNonNegativeInt(context.subF ?? 0, 0);
+
+  // 0F（開幕前）: initial_positions を直接更新（移動先に別味方がいれば初期座標をスワップ）
+  if (targetAbsF === 0) {
+    const fromPos = chart.initial_positions[unitId] ?? context.currentAllyPositions?.[unitId];
+    if (!fromPos || (fromPos.x === targetPos.x && fromPos.y === targetPos.y)) {
+      return { chart, changed: false, swappedWithUnitId: null, commandIds: [] };
+    }
+
+    const next = cloneChart(chart);
+    let swappedWithUnitId: string | null = null;
+    for (const [otherId, otherPos] of Object.entries(next.initial_positions)) {
+      if (otherId !== unitId && otherPos.x === targetPos.x && otherPos.y === targetPos.y) {
+        swappedWithUnitId = otherId;
+        break;
+      }
+    }
+
+    next.initial_positions[unitId] = { x: targetPos.x, y: targetPos.y };
+    if (swappedWithUnitId) {
+      next.initial_positions[swappedWithUnitId] = { x: fromPos.x, y: fromPos.y };
+    }
+    return {
+      chart: next,
+      changed: true,
+      swappedWithUnitId,
+      commandIds: [],
+    };
+  }
+
+  // 戦闘中（absF > 0）: 移動コマンドを追加／同フレーム既存移動を上書き。相手味方がいれば同時スワップを 1 ステップで生成
+  const livePositions =
+    context.currentAllyPositions ??
+    deriveAllyPositionsAt(chart, targetAbsF, targetSubF, context.dataset);
+  const fromPos = livePositions[unitId] ?? chart.initial_positions[unitId];
+  if (!fromPos || (fromPos.x === targetPos.x && fromPos.y === targetPos.y)) {
+    return { chart, changed: false, swappedWithUnitId: null, commandIds: [] };
+  }
+
+  let swappedWithUnitId: string | null = null;
+  for (const [otherId, otherPos] of Object.entries(livePositions)) {
+    if (otherId !== unitId && otherPos.x === targetPos.x && otherPos.y === targetPos.y) {
+      swappedWithUnitId = otherId;
+      break;
+    }
+  }
+
+  const next = cloneChart(chart);
+  const touchedCommandIds: string[] = [];
+  const movePurpose = context.purpose ?? 'reposition';
+
+  const upsertMoveCommand = (actorId: string, destPos: GridPos): void => {
+    const moveActionId = resolveMoveActionId(context.dataset, actorId);
+    const existingIdx = next.commands.findIndex(
+      (c) =>
+        c.input_f === targetAbsF &&
+        c.sub_f === targetSubF &&
+        isMoveActionForActor(c, actorId, moveActionId)
+    );
+    if (existingIdx >= 0) {
+      const existing = next.commands[existingIdx]!;
+      next.commands[existingIdx] = cleanCommand({
+        ...existing,
+        target_pos: { x: destPos.x, y: destPos.y },
+      });
+      touchedCommandIds.push(existing.id);
+      return;
+    }
+
+    const newId = generateUniqueCommandId(next.commands);
+    const created = cleanCommand({
+      id: newId,
+      input_f: targetAbsF,
+      sub_f: targetSubF,
+      actor: actorId,
+      action_id: moveActionId,
+      purpose: movePurpose,
+      target_pos: { x: destPos.x, y: destPos.y },
+      depends_on: [],
+      tier: 'core',
+    });
+    next.commands.push(created);
+    touchedCommandIds.push(created.id);
+  };
+
+  upsertMoveCommand(unitId, targetPos);
+  if (swappedWithUnitId) {
+    upsertMoveCommand(swappedWithUnitId, fromPos);
+  }
+
+  return {
+    chart: next,
+    changed: true,
+    swappedWithUnitId,
+    commandIds: touchedCommandIds,
+  };
+}
+
+// マスタ定義からアクションの対象種別（即時発動 / 味方指定 / 敵単体・マス指定 / 範囲指定）とプレビュー範囲を解決する
+export function inspectActionTargeting(
+  dataset: GameDataset,
+  actorId: string,
+  actionId: string
+): ActionTargetingInfo {
+  const action: ActionSpec | null =
+    actorId === 'chief'
+      ? (dataset.chiefPotestas[actionId]?.action ?? null)
+      : (dataset.convicts[actorId]?.actions.find((a) => a.id === actionId) ?? null);
+
+  if (!action) {
+    return {
+      action: null,
+      targetMode: actionId === 'move' ? 'area_tile' : 'instant',
+      requiresTile: actionId === 'move',
+      isAllyTargeted: false,
+      previewArea: 'tile',
+      defaultPurpose: actionId === 'move' ? 'reposition' : 'action',
+    };
+  }
+
+  const defaultPurpose: ChartCommand['purpose'] =
+    action.category === 'switch'
+      ? 'cancel'
+      : action.category === 'move'
+        ? 'reposition'
+        : 'action';
+
+  if (action.events.length === 0) {
+    return {
+      action,
+      targetMode: 'instant',
+      requiresTile: false,
+      isAllyTargeted: false,
+      previewArea: 'self',
+      defaultPurpose,
+    };
+  }
+
+  const firstEvent = action.events[0]!;
+  const allEffects = action.events.flatMap((ev) => ev.effects);
+
+  const hasAllyEnergy = allEffects.some(
+    (eff) => eff.type === 'energy' && eff.target === 'target_ally'
+  );
+  const hasAllyBuff = allEffects.some(
+    (eff) => eff.type === 'buff' && eff.modifier.scope === 'ally'
+  );
+  const hasHostileEffect = allEffects.some(
+    (eff) => eff.type === 'dmg' || eff.type === 'core' || eff.type === 'mark'
+  );
+
+  // 範囲プレビューは field 効果があればその area を優先し、無ければ先頭イベントの area を用いる
+  const fieldEffect = allEffects.find(
+    (eff): eff is Extract<typeof eff, { type: 'field' }> => eff.type === 'field'
+  );
+  const previewArea = fieldEffect?.area ?? firstEvent.area;
+
+  const isAllyTargeted =
+    hasAllyEnergy ||
+    hasAllyBuff ||
+    (firstEvent.area === 'target_unit' &&
+      !hasHostileEffect &&
+      allEffects.some(
+        (eff) =>
+          (eff.type === 'buff' &&
+            (eff.modifier.scope === 'ally' || eff.modifier.scope === 'target')) ||
+          eff.type === 'energy'
+      ));
+
+  if (isAllyTargeted) {
+    return {
+      action,
+      targetMode: 'ally_tile',
+      requiresTile: true,
+      isAllyTargeted: true,
+      previewArea: 'target_unit',
+      defaultPurpose,
+    };
+  }
+
+  if (previewArea === 'self' || previewArea === 'global' || previewArea === 'all_enemy_tiles') {
+    return {
+      action,
+      targetMode: 'instant',
+      requiresTile: false,
+      isAllyTargeted: false,
+      previewArea,
+      defaultPurpose,
+    };
+  }
+
+  if (previewArea === 'diamond_5' || previewArea === 'grid_3x3' || previewArea === 'row_col') {
+    return {
+      action,
+      targetMode: 'area_tile',
+      requiresTile: true,
+      isAllyTargeted: false,
+      previewArea,
+      defaultPurpose,
+    };
+  }
+
+  return {
+    action,
+    targetMode: 'enemy_tile',
+    requiresTile: true,
+    isAllyTargeted: false,
+    previewArea: previewArea === 'target_unit' ? 'target_unit' : 'tile',
+    defaultPurpose,
+  };
+}
+
+function resolveEnemyAtTile(
+  pos: GridPos,
+  enemies: readonly EnemyOccupancyLike[]
+): string | undefined {
+  const candidates = enemies.filter(
+    (enemy) =>
+      enemy.appeared &&
+      !enemy.defeated &&
+      enemy.footprint.some((tile) => tile.x === pos.x && tile.y === pos.y)
+  );
+  if (candidates.length === 0) {
+    return undefined;
+  }
+  // 盤面描画と同様に重複時は小サイズ（前面）を優先し、同面積なら安定ソートで決定論的に解決
+  candidates.sort((a, b) => {
+    const sizeDiff = a.footprint.length - b.footprint.length;
+    if (sizeDiff !== 0) return sizeDiff;
+    return a.instanceId.localeCompare(b.instanceId);
+  });
+  return candidates[0]?.instanceId;
+}
+
+// 盤面ドロップ／マスタップ／即時ボタン押下によるスキル・局長権能コマンド追加（対象味方・生存敵の自動解決付き）
+export function castSkillOnBoard(
+  chart: ChartFile,
+  params: CastSkillOnBoardParams
+): CastSkillOnBoardResult {
+  const targeting = params.dataset
+    ? inspectActionTargeting(params.dataset, params.actorId, params.actionId)
+    : null;
+  const stage = params.dataset?.stages[chart.stage_id];
+
+  let resolvedPos: GridPos | undefined;
+  if (params.targetPos) {
+    const rawX = Number.isFinite(params.targetPos.x) ? Math.round(params.targetPos.x) : 0;
+    const rawY = Number.isFinite(params.targetPos.y) ? Math.round(params.targetPos.y) : 0;
+    resolvedPos = stage
+      ? {
+          x: Math.max(0, Math.min(stage.grid.cols - 1, rawX)),
+          y: Math.max(0, Math.min(stage.grid.rows - 1, rawY)),
+        }
+      : { x: Math.max(0, rawX), y: Math.max(0, rawY) };
+  }
+
+  let resolvedTargetUnit =
+    params.targetUnitId && params.targetUnitId.trim().length > 0
+      ? params.targetUnitId.trim()
+      : undefined;
+
+  if (!resolvedTargetUnit && resolvedPos) {
+    if (targeting?.isAllyTargeted) {
+      const allyPosMap: Record<string, GridPos> = {};
+      if (params.allyPositions) {
+        for (const [uid, p] of Object.entries(params.allyPositions)) {
+          allyPosMap[uid] = p;
+        }
+      } else if (params.snapshot) {
+        for (const ally of Object.values(params.snapshot.allies)) {
+          allyPosMap[ally.convictId] = ally.pos;
+        }
+      } else {
+        Object.assign(
+          allyPosMap,
+          deriveAllyPositionsAt(chart, params.absF, params.subF ?? 0, params.dataset)
+        );
+      }
+
+      for (const [uid, pos] of Object.entries(allyPosMap)) {
+        if (pos.x === resolvedPos.x && pos.y === resolvedPos.y) {
+          resolvedTargetUnit = uid;
+          break;
+        }
+      }
+    } else if (targeting?.previewArea !== 'self' && targeting?.previewArea !== 'global') {
+      const enemies: EnemyOccupancyLike[] =
+        params.enemies !== undefined
+          ? [...params.enemies]
+          : params.snapshot
+            ? Object.values(params.snapshot.enemies).map((e) => ({
+                instanceId: e.instanceId,
+                appeared: e.appeared,
+                defeated: e.defeated,
+                footprint: e.footprint,
+              }))
+            : [];
+      resolvedTargetUnit = resolveEnemyAtTile(resolvedPos, enemies);
+    }
+  }
+
+  // 味方対象スキル（例: 賦与）で対象味方が自動解決できた場合は味方追従性を保つため target_unit を主とし、
+  // 味方がいない空マスへのドロップ時は target_pos のみを付与する。
+  // 座標／範囲指定スキルには target_pos を常に付与し、生存敵がいれば target_unit も併記する。
+  let finalTargetPos: GridPos | undefined = resolvedPos;
+  if (targeting?.isAllyTargeted && resolvedTargetUnit) {
+    finalTargetPos = undefined;
+  } else if (targeting?.previewArea === 'self') {
+    finalTargetPos = undefined;
+  }
+
+  const added = addCommand(
+    chart,
+    {
+      input_f: params.absF,
+      sub_f: params.subF ?? 0,
+      actor: params.actorId,
+      action_id: params.actionId,
+      purpose: params.purpose ?? targeting?.defaultPurpose ?? 'action',
+      target_pos: finalTargetPos,
+      target_unit: resolvedTargetUnit,
+      tier: params.tier ?? 'core',
+    },
+    params.maxFrame
+  );
+
+  return {
+    chart: added.chart,
+    commandId: added.command.id,
+    command: added.command,
+  };
 }
 
 // ---- ラウンドトリップ保証 YAML シリアライザ ----

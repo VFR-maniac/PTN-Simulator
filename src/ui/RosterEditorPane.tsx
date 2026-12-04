@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { SimulationTimeline } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
-import type { Crimebrand, RosterEntry, RosterFile } from '../schema/index.ts';
+import type { ChartFile, Crimebrand, RosterEntry, RosterFile } from '../schema/index.ts';
+import { CrimebrandFinderPane } from './CrimebrandFinderPane.tsx';
 import {
   extractCrimebrandTags,
   filterCrimebrands,
@@ -14,6 +15,11 @@ import {
   type RosterUnitParamsPatch,
 } from './roster_editor.ts';
 import { useTooltip } from './TooltipLayer.tsx';
+import type {
+  CrimebrandFinderPresetRequest,
+  RosterSubView,
+  TimeDisplayMode,
+} from './types.ts';
 import {
   getTendencyColor,
   getTendencyShort,
@@ -23,6 +29,20 @@ import {
 export interface RosterEditorPaneProps {
   sim: SimulationTimeline;
   draftRoster: RosterFile;
+  draftChart: ChartFile;
+  subView: RosterSubView;
+  onChangeSubView: (subView: RosterSubView) => void;
+  absF: number;
+  subF: number;
+  timeDisplayMode: TimeDisplayMode;
+  selectedEnemyId: string;
+  activeCasterId: string;
+  activeActionId: string;
+  activeCommandId?: string;
+  activeSeq?: number;
+  isAutoHit: boolean;
+  evalMaxPriority?: number;
+  finderPresetRequest?: CrimebrandFinderPresetRequest | null;
   isRosterDirty: boolean;
   canUndoRoster: boolean;
   canRedoRoster: boolean;
@@ -38,6 +58,7 @@ export interface RosterEditorPaneProps {
   onSetAllSkillLevels: (unitId: string, level: number) => void;
   onEquipCrimebrand: (unitId: string, crimebrandId: string) => void;
   onUnequipCrimebrand: (unitId: string, crimebrandId: string) => void;
+  onReplaceUnitCrimebrands: (unitId: string, crimebrandIds: readonly string[]) => void;
   onHoverSource: (unitId: string | null) => void;
 }
 
@@ -69,6 +90,20 @@ function formatSlotsRoman(slots: readonly number[]): string {
 export function RosterEditorPane({
   sim,
   draftRoster,
+  draftChart,
+  subView,
+  onChangeSubView,
+  absF,
+  subF,
+  timeDisplayMode,
+  selectedEnemyId,
+  activeCasterId,
+  activeActionId,
+  activeCommandId,
+  activeSeq,
+  isAutoHit,
+  evalMaxPriority,
+  finderPresetRequest,
   isRosterDirty,
   canUndoRoster,
   canRedoRoster,
@@ -84,6 +119,7 @@ export function RosterEditorPane({
   onSetAllSkillLevels,
   onEquipCrimebrand,
   onUnequipCrimebrand,
+  onReplaceUnitCrimebrands,
   onHoverSource,
 }: RosterEditorPaneProps) {
   const { locale, t, resolveText } = useLocale();
@@ -596,7 +632,29 @@ export function RosterEditorPane({
 
   return (
     <div className="roster-pane" aria-label={t('roster.aria')}>
-      {/* 1. 編成ヘッダ＆アクションバー */}
+      {/* 0. [編成] サブビュー切替（編成パラメータ ⇔ 最適刻印検索） */}
+      <div className="roster-subview-bar" role="tablist" aria-label={t('roster.subViewAria')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subView === 'params'}
+          className={`roster-subview-btn${subView === 'params' ? ' active' : ''}`}
+          onClick={() => onChangeSubView('params')}
+        >
+          {t('roster.subViewParams')}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subView === 'finder'}
+          className={`roster-subview-btn${subView === 'finder' ? ' active' : ''}`}
+          onClick={() => onChangeSubView('finder')}
+        >
+          ✦ {t('roster.subViewFinder')}
+        </button>
+      </div>
+
+      {/* 1. 編成ヘッダ＆アクションバー（両サブビュー共通で 1 クリック試着後の Undo/YAML 出力を即実行可能） */}
       <section className="editor-card roster-header-card">
         <div className="editor-card-head">
           <div className="header-group">
@@ -607,7 +665,9 @@ export function RosterEditorPane({
             )}
           </div>
         </div>
-        <div className="pane-subtitle roster-live-hint">{t('roster.liveHint')}</div>
+        {subView === 'params' && (
+          <div className="pane-subtitle roster-live-hint">{t('roster.liveHint')}</div>
+        )}
         <div className="roster-action-bar">
           <button
             type="button"
@@ -675,44 +735,67 @@ export function RosterEditorPane({
         </div>
       </section>
 
-      {/* 2. 装備中の局長権能（1 戦闘 1 種類・draftRoster.chief_potestas と完全単一ソース） */}
-      {sim.stage.chief_enabled && potestasList.length > 0 && (
-        <section
-          className="editor-potestas-bar roster-potestas-card"
-          {...tooltip.bind(
-            {
-              title: t('roster.potestasTitle'),
-              lines: [
-                t('roster.potestasSyncHint'),
-                ...(activePotestasNote ? [activePotestasNote] : []),
-              ],
-              badge: 'F',
-              accent: 'amber',
-            },
-            { includeFocus: false }
+      {subView === 'finder' ? (
+        <CrimebrandFinderPane
+          sim={sim}
+          draftRoster={draftRoster}
+          draftChart={draftChart}
+          absF={absF}
+          subF={subF}
+          timeDisplayMode={timeDisplayMode}
+          selectedEnemyId={selectedEnemyId}
+          activeCasterId={activeCasterId}
+          activeActionId={activeActionId}
+          activeCommandId={activeCommandId}
+          activeSeq={activeSeq}
+          isAutoHit={isAutoHit}
+          evalMaxPriority={evalMaxPriority}
+          presetRequest={finderPresetRequest}
+          onReplaceUnitCrimebrands={onReplaceUnitCrimebrands}
+          onHoverSource={onHoverSource}
+        />
+      ) : (
+        <>
+          {/* 2. 装備中の局長権能（1 戦闘 1 種類・draftRoster.chief_potestas と完全単一ソース） */}
+          {sim.stage.chief_enabled && potestasList.length > 0 && (
+            <section
+              className="editor-potestas-bar roster-potestas-card"
+              {...tooltip.bind(
+                {
+                  title: t('roster.potestasTitle'),
+                  lines: [
+                    t('roster.potestasSyncHint'),
+                    ...(activePotestasNote ? [activePotestasNote] : []),
+                  ],
+                  badge: 'F',
+                  accent: 'amber',
+                },
+                { includeFocus: false }
+              )}
+            >
+              <div className="editor-potestas-meta">
+                <span className="editor-potestas-label">★ {t('roster.potestasTitle')}</span>
+                <span className="badge badge-info">{t('roster.potestasSyncBadge')}</span>
+              </div>
+              <select
+                className="ui-select editor-potestas-select"
+                aria-label={t('roster.potestasTitle')}
+                value={activePotestasId}
+                onChange={(e) => onSelectPotestas(e.target.value)}
+              >
+                {potestasList.map((pot) => (
+                  <option key={pot.id} value={pot.id}>
+                    {resolveText(pot.name, pot.id)} ({pot.id})
+                  </option>
+                ))}
+              </select>
+            </section>
           )}
-        >
-          <div className="editor-potestas-meta">
-            <span className="editor-potestas-label">★ {t('roster.potestasTitle')}</span>
-            <span className="badge badge-info">{t('roster.potestasSyncBadge')}</span>
-          </div>
-          <select
-            className="ui-select editor-potestas-select"
-            aria-label={t('roster.potestasTitle')}
-            value={activePotestasId}
-            onChange={(e) => onSelectPotestas(e.target.value)}
-          >
-            {potestasList.map((pot) => (
-              <option key={pot.id} value={pot.id}>
-                {resolveText(pot.name, pot.id)} ({pot.id})
-              </option>
-            ))}
-          </select>
-        </section>
-      )}
 
-      {/* 3. コンビクト編成カード一覧 */}
-      <div className="roster-unit-list">{draftRoster.entries.map(renderUnitCard)}</div>
+          {/* 3. コンビクト編成カード一覧 */}
+          <div className="roster-unit-list">{draftRoster.entries.map(renderUnitCard)}</div>
+        </>
+      )}
     </div>
   );
 }

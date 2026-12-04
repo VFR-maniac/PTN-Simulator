@@ -35,6 +35,7 @@ import {
   createRosterEditorState,
   equipCrimebrand,
   redoRosterEdit,
+  replaceUnitCrimebrands,
   resetRosterEdits,
   serializeRosterToYaml,
   setAllSkillLevels,
@@ -727,6 +728,24 @@ export function useChartEditor({
     });
   }, []);
 
+  const handleReplaceUnitCrimebrands = useCallback(
+    (unitId: string, crimebrandIds: readonly string[]) => {
+      if (!dataset) return;
+      setRosterEditorState((prev) => {
+        const cur = prev ?? activeRosterStateRef.current;
+        if (!cur) return cur;
+        const outcome = replaceUnitCrimebrands(
+          cur.draftRoster,
+          unitId,
+          crimebrandIds,
+          dataset.crimebrands
+        );
+        return outcome.changed ? commitRosterEdit(cur, outcome.roster) : cur;
+      });
+    },
+    [dataset]
+  );
+
   const handleUndoRosterEdit = useCallback(() => {
     setRosterEditorState((prev) => {
       const cur = prev ?? activeRosterStateRef.current;
@@ -858,6 +877,7 @@ export function useChartEditor({
     handleSetAllSkillLevels,
     handleEquipCrimebrand,
     handleUnequipCrimebrand,
+    handleReplaceUnitCrimebrands,
     handleUndoRosterEdit,
     handleRedoRosterEdit,
     handleResetRosterEdits,

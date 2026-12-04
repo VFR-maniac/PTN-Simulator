@@ -62,6 +62,18 @@ export interface EquipCrimebrandResult {
   reason: 'equipped' | 'replaced' | 'duplicate' | 'unknown_unit' | 'unknown_crimebrand';
 }
 
+export interface ReplaceUnitCrimebrandsResult {
+  roster: RosterFile;
+  changed: boolean;
+  reason:
+    | 'replaced'
+    | 'unchanged'
+    | 'unknown_unit'
+    | 'unknown_crimebrand'
+    | 'duplicate'
+    | 'slot_conflict';
+}
+
 export interface CrimebrandFilterOptions {
   query?: string;
   slotFilter?: CrimebrandSlotFilter;
@@ -465,6 +477,58 @@ export function unequipCrimebrand(
   }
   entry.crimebrands = entry.crimebrands.filter((id) => id !== crimebrandId);
   return next;
+}
+
+// 1 クリック試着用：対象キャラの刻印配列をスロット I/II/III 整合検証の上で丸ごと安全置換する
+export function replaceUnitCrimebrands(
+  roster: RosterFile,
+  unitId: string,
+  crimebrandIds: readonly string[],
+  crimebrandMaster: Readonly<Record<string, Crimebrand>>
+): ReplaceUnitCrimebrandsResult {
+  const next = cloneRoster(roster);
+  const entry = next.entries.find((e) => e.convict_id === unitId);
+  if (!entry) {
+    return { roster: next, changed: false, reason: 'unknown_unit' };
+  }
+
+  const seenIds = new Set<string>();
+  const usedSlots = new Set<CrimebrandSlotNumber>();
+  const normalizedIds: string[] = [];
+
+  for (const rawId of crimebrandIds) {
+    const cbId = rawId.trim();
+    if (cbId.length === 0) continue;
+    if (seenIds.has(cbId)) {
+      return { roster: next, changed: false, reason: 'duplicate' };
+    }
+    const spec = crimebrandMaster[cbId];
+    if (!spec) {
+      return { roster: next, changed: false, reason: 'unknown_crimebrand' };
+    }
+    const slots = normalizeCrimebrandSlots(spec.slots);
+    for (const s of slots) {
+      if (usedSlots.has(s)) {
+        return { roster: next, changed: false, reason: 'slot_conflict' };
+      }
+      usedSlots.add(s);
+    }
+    if (usedSlots.size > 3) {
+      return { roster: next, changed: false, reason: 'slot_conflict' };
+    }
+    seenIds.add(cbId);
+    normalizedIds.push(cbId);
+  }
+
+  const unchanged =
+    entry.crimebrands.length === normalizedIds.length &&
+    entry.crimebrands.every((id, idx) => id === normalizedIds[idx]);
+  if (unchanged) {
+    return { roster: next, changed: false, reason: 'unchanged' };
+  }
+
+  entry.crimebrands = normalizedIds;
+  return { roster: next, changed: true, reason: 'replaced' };
 }
 
 // ---- 4. 刻印絞り込み検索ヘルパ ----

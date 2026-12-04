@@ -6,6 +6,24 @@ import type { ActionSpec, ChartCommand, Tendency } from '../schema/index.ts';
 export type TimeDisplayMode = 'remaining' | 'elapsed' | 'frame';
 export type ResolutionMode = 1 | 2 | 3;
 export type InspectorTab = 'log' | 'lint' | 'formula' | 'edit' | 'roster';
+export type RosterSubView = 'params' | 'finder';
+
+export interface CrimebrandFinderPresetRequest {
+  seq: number;
+  unitId: string;
+  mode: 'single_hit' | 'chart_total';
+  evaluationScope?: 'self' | 'team_total' | 'target_ally';
+  hitTarget?: {
+    enemyId: string;
+    absF: number;
+    subF?: number;
+    casterId?: string;
+    actionId?: string;
+    commandId?: string;
+    stepIndex?: number;
+    maxPriority?: number;
+  };
+}
 export type PlaybackSpeed = 0.25 | 0.5 | 1.0;
 export type EvalMomentMode = 'auto' | 'hit_pri20' | 'frame_end';
 export type UiScale = 1.0 | 1.15 | 1.3;

@@ -63,6 +63,17 @@ export interface FormulaInspectorProps {
   onHoverSource: (unitId: string | null) => void;
   hoveredCommandId: string | null;
   onHoverCommand: (commandId: string | null) => void;
+  onOpenCrimebrandFinderForHit?: (params: {
+    unitId: string;
+    enemyId: string;
+    absF: number;
+    subF: number;
+    casterId: string;
+    actionId: string;
+    commandId?: string;
+    stepIndex?: number;
+    maxPriority?: number;
+  }) => void;
 }
 
 export function FormulaInspector({
@@ -95,6 +106,7 @@ export function FormulaInspector({
   onHoverSource,
   hoveredCommandId,
   onHoverCommand,
+  onOpenCrimebrandFinderForHit,
 }: FormulaInspectorProps) {
   const { locale, t } = useLocale();
   // 空バケットは初期折りたたみ、エントリ有りバケットは初期展開（ユーザー手動切替を保持）
@@ -577,6 +589,39 @@ export function FormulaInspector({
               <span className="pane-subtitle">
                 {resolveActorName(sim.dataset, breakdown.casterId, locale)} / {breakdown.actionId}
               </span>
+              {onOpenCrimebrandFinderForHit && sim.roster.entries.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary formula-finder-btn"
+                  onClick={() => {
+                    const isRosterUnit = sim.roster.entries.some(
+                      (e) => e.convict_id === breakdown.casterId
+                    );
+                    const targetUnitId = isRosterUnit
+                      ? breakdown.casterId
+                      : (sim.roster.entries[0]?.convict_id ?? '');
+                    if (!targetUnitId) return;
+                    onOpenCrimebrandFinderForHit({
+                      unitId: targetUnitId,
+                      enemyId: breakdown.targetEnemyId,
+                      absF: breakdown.absF,
+                      subF: breakdown.subF,
+                      casterId: breakdown.casterId,
+                      actionId: breakdown.actionId,
+                      commandId: isManualAction ? undefined : activeCommandId,
+                      stepIndex: isManualAction ? undefined : activeSeq,
+                      maxPriority: evalSnapshot.maxPriority,
+                    });
+                  }}
+                  {...tooltip.bind({
+                    title: t('formula.findOptimalCbTipTitle'),
+                    lines: [t('formula.findOptimalCbTipLine')],
+                    accent: 'cyan',
+                  })}
+                >
+                  ✦ {t('formula.findOptimalCbBtn')}
+                </button>
+              )}
             </div>
           </div>
 

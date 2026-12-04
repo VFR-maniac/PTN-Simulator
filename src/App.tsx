@@ -36,10 +36,12 @@ import { TimelinePane } from './ui/TimelinePane.tsx';
 import { TooltipProvider } from './ui/TooltipLayer.tsx';
 import type {
   BoardTargetingState,
+  CrimebrandFinderPresetRequest,
   EvalMomentMode,
   InspectorTab,
   PlaybackSpeed,
   ResolutionMode,
+  RosterSubView,
   SkillPaletteMode,
   TimeDisplayMode,
   UiScale,
@@ -132,6 +134,9 @@ export function App() {
 
   // ペイン間連動状態
   const [activeTab, setActiveTab] = useState<InspectorTab>('log');
+  const [rosterSubView, setRosterSubView] = useState<RosterSubView>('params');
+  const [finderPresetRequest, setFinderPresetRequest] =
+    useState<CrimebrandFinderPresetRequest | null>(null);
   const [selectedEnemyId, setSelectedEnemyId] = useState<string | null>(null);
   const [selectedAllyId, setSelectedAllyId] = useState<string | null>(null);
   const [hoveredSourceUnitId, setHoveredSourceUnitId] = useState<string | null>(null);
@@ -156,6 +161,41 @@ export function App() {
   const handleOpenEditTab = useCallback(() => {
     setActiveTab('edit');
   }, []);
+
+  const handleOpenCrimebrandFinderForHit = useCallback(
+    (params: {
+      unitId: string;
+      enemyId: string;
+      absF: number;
+      subF: number;
+      casterId: string;
+      actionId: string;
+      commandId?: string;
+      stepIndex?: number;
+      maxPriority?: number;
+    }) => {
+      const isSelfHit = params.casterId === params.unitId;
+      setFinderPresetRequest((prev) => ({
+        seq: (prev?.seq ?? 0) + 1,
+        unitId: params.unitId,
+        mode: 'single_hit',
+        evaluationScope: isSelfHit ? 'self' : 'team_total',
+        hitTarget: {
+          enemyId: params.enemyId,
+          absF: params.absF,
+          subF: params.subF,
+          casterId: params.casterId,
+          actionId: params.actionId,
+          commandId: params.commandId,
+          stepIndex: params.stepIndex,
+          maxPriority: params.maxPriority,
+        },
+      }));
+      setRosterSubView('finder');
+      setActiveTab('roster');
+    },
+    []
+  );
 
   // GUI チャート編集コントローラフック（Draft Chart・Undo/Redo・盤面操作・オートホールド・YAML出力）
   const editorRuntimeRef = useRef<ChartEditorRuntimeContext>({
@@ -1079,6 +1119,11 @@ export function App() {
             onSetAllSkillLevels={editor.handleSetAllSkillLevels}
             onEquipCrimebrand={editor.handleEquipCrimebrand}
             onUnequipCrimebrand={editor.handleUnequipCrimebrand}
+            onReplaceUnitCrimebrands={editor.handleReplaceUnitCrimebrands}
+            rosterSubView={rosterSubView}
+            onChangeRosterSubView={setRosterSubView}
+            finderPresetRequest={finderPresetRequest}
+            onOpenCrimebrandFinderForHit={handleOpenCrimebrandFinderForHit}
           />
         </main>
 

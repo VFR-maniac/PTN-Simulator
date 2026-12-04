@@ -1,0 +1,757 @@
+// Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
+
+import { useEffect, useMemo, useState } from 'react';
+import {
+  findOptimalCrimebrands,
+  normalizeCrimebrandSlots,
+  type CrimebrandFinderHitTarget,
+  type CrimebrandFinderMode,
+  type CrimebrandFinderScope,
+  type SimulationTimeline,
+} from '../engine/index.ts';
+import { useLocale } from '../i18n/LocaleContext.tsx';
+import type { ChartFile, RosterFile } from '../schema/index.ts';
+import { formatShortTime } from './playback.ts';
+import { useTooltip } from './TooltipLayer.tsx';
+import type { CrimebrandFinderPresetRequest, TimeDisplayMode } from './types.ts';
+import {
+  formatMultiplier,
+  resolveActionLabel,
+  resolveActorName,
+} from './view_helpers.ts';
+
+export interface CrimebrandFinderPaneProps {
+  sim: SimulationTimeline;
+  draftRoster: RosterFile;
+  draftChart: ChartFile;
+  absF: number;
+  subF: number;
+  timeDisplayMode: TimeDisplayMode;
+  selectedEnemyId: string;
+  activeCasterId: string;
+  activeActionId: string;
+  activeCommandId?: string;
+  activeSeq?: number;
+  isAutoHit: boolean;
+  evalMaxPriority?: number;
+  presetRequest?: CrimebrandFinderPresetRequest | null;
+  onReplaceUnitCrimebrands: (unitId: string, crimebrandIds: readonly string[]) => void;
+  onHoverSource: (unitId: string | null) => void;
+}
+
+function slotToRoman(slot: number): string {
+  if (slot === 1) return 'I';
+  if (slot === 2) return 'II';
+  return 'III';
+}
+
+function formatSlotsRoman(slots: readonly number[]): string {
+  const normalized = normalizeCrimebrandSlots(slots);
+  return normalized.map((s) => slotToRoman(s)).join('/');
+}
+
+export function CrimebrandFinderPane({
+  sim,
+  draftRoster,
+  draftChart,
+  absF,
+  subF,
+  timeDisplayMode,
+  selectedEnemyId,
+  activeCasterId,
+  activeActionId,
+  activeCommandId,
+  activeSeq,
+  isAutoHit,
+  evalMaxPriority,
+  presetRequest,
+  onReplaceUnitCrimebrands,
+  onHoverSource,
+}: CrimebrandFinderPaneProps) {
+  const { locale, t, resolveText } = useLocale();
+  const tooltip = useTooltip();
+
+  const rosterUnitIds = useMemo(
+    () => draftRoster.entries.map((e) => e.convict_id),
+    [draftRoster.entries]
+  );
+
+  const [unitId, setUnitId] = useState<string>(() => {
+    if (presetRequest?.unitId && rosterUnitIds.includes(presetRequest.unitId)) {
+      return presetRequest.unitId;
+    }
+    return rosterUnitIds[0] ?? '';
+  });
+  const [mode, setMode] = useState<CrimebrandFinderMode>(() =>
+    presetRequest?.mode ?? (isAutoHit ? 'single_hit' : 'chart_total')
+  );
+  const [evaluationScope, setEvaluationScope] = useState<CrimebrandFinderScope>(
+    () => presetRequest?.evaluationScope ?? 'self'
+  );
+  const [targetAllyId, setTargetAllyId] = useState<string>(() => {
+    const other = rosterUnitIds.find((id) => id !== unitId);
+    return other ?? rosterUnitIds[0] ?? '';
+  });
+  const [excludeOtherAlliesEquipped, setExcludeOtherAlliesEquipped] = useState<boolean>(false);
+  const [pinnedHitTarget, setPinnedHitTarget] = useState<CrimebrandFinderHitTarget | null>(
+    () => presetRequest?.hitTarget ?? null
+  );
+  const [expandedDetailMap, setExpandedDetailMap] = useState<Record<string, boolean>>({});
+  const [utilityOpen, setUtilityOpen] = useState<boolean>(true);
+
+  // [計算式] タブからの「この1撃の最適刻印を探す」直結リクエストを反映
+  useEffect(() => {
+    if (!presetRequest) return;
+    const validUnit = rosterUnitIds.includes(presetRequest.unitId)
+      ? presetRequest.unitId
+      : (rosterUnitIds[0] ?? '');
+    if (validUnit) {
+      setUnitId(validUnit);
+    }
+    setMode(presetRequest.mode);
+    setEvaluationScope(presetRequest.evaluationScope ?? 'self');
+    setPinnedHitTarget(presetRequest.hitTarget ?? null);
+  }, [presetRequest?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 編成切替等で選択キャラが消えた場合の安全フォールバック
+  const effectiveUnitId = rosterUnitIds.includes(unitId) ? unitId : (rosterUnitIds[0] ?? '');
+  const effectiveTargetAllyId = rosterUnitIds.includes(targetAllyId)
+    ? targetAllyId
+    : (rosterUnitIds.find((id) => id !== effectiveUnitId) ?? effectiveUnitId);
+
+  // タイムライン位置やチャートが変わったらピン留めヒットを解除し最新フレームに追従
+  useEffect(() => {
+    if (
+      pinnedHitTarget &&
+      (pinnedHitTarget.absF !== absF || (pinnedHitTarget.subF ?? 0) !== subF)
+    ) {
+      setPinnedHitTarget(null);
+    }
+  }, [absF, subF, draftChart.id, pinnedHitTarget]);
+
+  const liveHitTarget = useMemo<CrimebrandFinderHitTarget | undefined>(() => {
+    if (!selectedEnemyId) return undefined;
+    return {
+      enemyId: selectedEnemyId,
+      absF,
+      subF,
+      casterId: activeCasterId || undefined,
+      actionId: activeActionId || undefined,
+      commandId: activeCommandId,
+      stepIndex: activeSeq,
+      maxPriority: evalMaxPriority,
+    };
+  }, [
+    selectedEnemyId,
+    absF,
+    subF,
+    activeCasterId,
+    activeActionId,
+    activeCommandId,
+    activeSeq,
+    evalMaxPriority,
+  ]);
+
+  const activeHitTarget = pinnedHitTarget ?? liveHitTarget;
+
+  const finderResult = useMemo(() => {
+    if (!effectiveUnitId) return null;
+    return findOptimalCrimebrands({
+      dataset: sim.dataset,
+      roster: draftRoster,
+      chart: draftChart,
+      locale,
+      unitId: effectiveUnitId,
+      mode,
+      evaluationScope,
+      targetAllyId: evaluationScope === 'target_ally' ? effectiveTargetAllyId : undefined,
+      hitTarget: mode === 'single_hit' ? activeHitTarget : undefined,
+      excludeOtherAlliesEquipped,
+      topN: 12,
+    });
+  }, [
+    sim.dataset,
+    draftRoster,
+    draftChart,
+    locale,
+    effectiveUnitId,
+    mode,
+    evaluationScope,
+    effectiveTargetAllyId,
+    activeHitTarget,
+    excludeOtherAlliesEquipped,
+  ]);
+
+  const getRoleTagLabel = (tag: string): string => {
+    switch (tag) {
+      case 'energy':
+        return t('finder.roleTagEnergy');
+      case 'damage':
+        return t('finder.roleTagDamage');
+      case 'debuff':
+        return t('finder.roleTagDebuff');
+      case 'support':
+        return t('finder.roleTagSupport');
+      case 'core_break':
+        return t('finder.roleTagCoreBreak');
+      case 'summon':
+        return t('finder.roleTagSummon');
+      case 'crit':
+        return t('finder.roleTagCrit');
+      case 'opening':
+        return t('finder.roleTagOpening');
+      default:
+        return tag;
+    }
+  };
+
+  const renderCrimebrandChips = (ids: readonly string[]) => {
+    if (ids.length === 0) {
+      return <span className="finder-empty-chip">{t('finder.emptyLoadoutName')}</span>;
+    }
+    return ids.map((cbId) => {
+      const cb = sim.dataset.crimebrands[cbId];
+      const name = cb ? resolveText(cb.name, cb.id) : cbId;
+      const slotsLabel = cb ? formatSlotsRoman(cb.slots) : 'I/II/III';
+      const descLines = cb
+        ? cb.modifiers.map((m) => resolveText(m.label, m.id)).filter((s) => s.length > 0)
+        : [];
+      return (
+        <span
+          key={cbId}
+          className="finder-cb-chip"
+          {...tooltip.bind(
+            {
+              title: `${name} [${slotsLabel}]`,
+              lines:
+                descLines.length > 0
+                  ? descLines
+                  : [resolveText(cb?.description ?? cb?.notes, cbId)],
+              badge: cb?.rarity,
+              accent: 'cyan',
+            },
+            { includeFocus: false }
+          )}
+        >
+          <span className="finder-cb-slot-tag">{slotsLabel}</span>
+          <span className="finder-cb-name">{name}</span>
+        </span>
+      );
+    });
+  };
+
+  const formatDeltaBadge = (deltaPct: number | null, deltaScore: number) => {
+    if (deltaPct === null) {
+      if (Math.abs(deltaScore) < 1e-6) {
+        return { text: t('finder.deltaZero'), cls: 'is-neutral' };
+      }
+      const sign = deltaScore > 0 ? '+' : '';
+      return {
+        text: `${sign}${deltaScore.toFixed(2)}x`,
+        cls: deltaScore > 0 ? 'is-positive' : 'is-negative',
+      };
+    }
+    if (Math.abs(deltaPct) < 0.05) {
+      return { text: t('finder.deltaZero'), cls: 'is-neutral' };
+    }
+    const sign = deltaPct > 0 ? '+' : '';
+    return {
+      text: `${sign}${deltaPct.toFixed(1)}%`,
+      cls: deltaPct > 0 ? 'is-positive' : 'is-negative',
+    };
+  };
+
+  // 単発モードの対象ヒット表示情報
+  const hitContextSummary = useMemo(() => {
+    if (mode !== 'single_hit' || !activeHitTarget) return null;
+    const enemySpec = sim.stage.enemies.find((e) => e.instance_id === activeHitTarget.enemyId);
+    const enemyName = enemySpec
+      ? resolveText(enemySpec.name, enemySpec.instance_id)
+      : activeHitTarget.enemyId;
+    const displayActorId =
+      evaluationScope === 'self'
+        ? effectiveUnitId
+        : evaluationScope === 'target_ally'
+          ? effectiveTargetAllyId
+          : (activeHitTarget.casterId ?? effectiveUnitId);
+    const actorName = resolveActorName(sim.dataset, displayActorId, locale);
+    const actionLabel = activeHitTarget.actionId
+      ? resolveActionLabel(sim.dataset, displayActorId, activeHitTarget.actionId, locale)
+      : '—';
+    const timeStr = formatShortTime(
+      activeHitTarget.absF,
+      activeHitTarget.subF ?? 0,
+      sim.timeLimitF,
+      sim.fps,
+      timeDisplayMode,
+      locale
+    );
+    return t('finder.hitContextSummary', {
+      actor: actorName,
+      action: actionLabel,
+      enemy: enemyName,
+      time: timeStr,
+      absF: activeHitTarget.absF,
+    });
+  }, [
+    mode,
+    activeHitTarget,
+    sim,
+    evaluationScope,
+    effectiveUnitId,
+    effectiveTargetAllyId,
+    locale,
+    timeDisplayMode,
+    resolveText,
+    t,
+  ]);
+
+  return (
+    <div className="finder-pane" aria-label={t('finder.aria')}>
+      {/* 1. 検索条件カード */}
+      <section className="editor-card finder-conditions-card">
+        <div className="editor-card-head">
+          <strong>{t('finder.conditionsTitle')}</strong>
+        </div>
+
+        <div className="finder-form">
+          {/* 対象キャラ選択 */}
+          <label className="roster-field">
+            <span className="editor-label">{t('finder.targetUnitLabel')}</span>
+            <select
+              className="ui-select editor-select"
+              aria-label={t('finder.targetUnitLabel')}
+              value={effectiveUnitId}
+              onChange={(e) => {
+                setUnitId(e.target.value);
+                setPinnedHitTarget(null);
+              }}
+              onMouseEnter={() => effectiveUnitId && onHoverSource(effectiveUnitId)}
+              onMouseLeave={() => onHoverSource(null)}
+            >
+              {draftRoster.entries.map((entry) => (
+                <option key={entry.convict_id} value={entry.convict_id}>
+                  {resolveActorName(sim.dataset, entry.convict_id, locale)} ({entry.convict_id})
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {/* 評価モード切替（選択ヒット単発 ⇔ 現行チャート全体） */}
+          <div className="roster-field">
+            <span className="editor-label">{t('finder.modeLabel')}</span>
+            <div className="roster-seg-group" role="group" aria-label={t('finder.modeLabel')}>
+              <button
+                type="button"
+                className={`roster-seg-btn${mode === 'single_hit' ? ' active' : ''}`}
+                aria-pressed={mode === 'single_hit'}
+                onClick={() => setMode('single_hit')}
+              >
+                {t('finder.modeSingleHit')}
+              </button>
+              <button
+                type="button"
+                className={`roster-seg-btn${mode === 'chart_total' ? ' active' : ''}`}
+                aria-pressed={mode === 'chart_total'}
+                onClick={() => setMode('chart_total')}
+              >
+                {t('finder.modeChartTotal')}
+              </button>
+            </div>
+            {mode === 'single_hit' && (
+              <div className="finder-hit-context">
+                {hitContextSummary && (
+                  <div className="finder-hit-pill">
+                    <span className="badge badge-info">{t('finder.hitContextLabel')}</span>
+                    <span>{hitContextSummary}</span>
+                  </div>
+                )}
+                {!pinnedHitTarget && !isAutoHit && (
+                  <div className="finder-fallback-note">{t('finder.hitFallbackNotice')}</div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 評価対象（スコープ）切替 */}
+          <div className="roster-field">
+            <span className="editor-label">{t('finder.scopeLabel')}</span>
+            <div className="roster-seg-group" role="group" aria-label={t('finder.scopeLabel')}>
+              <button
+                type="button"
+                className={`roster-seg-btn${evaluationScope === 'self' ? ' active' : ''}`}
+                aria-pressed={evaluationScope === 'self'}
+                onClick={() => setEvaluationScope('self')}
+              >
+                {t('finder.scopeSelf')}
+              </button>
+              <button
+                type="button"
+                className={`roster-seg-btn${evaluationScope === 'team_total' ? ' active' : ''}`}
+                aria-pressed={evaluationScope === 'team_total'}
+                onClick={() => setEvaluationScope('team_total')}
+              >
+                {t('finder.scopeTeamTotal')}
+              </button>
+              <button
+                type="button"
+                className={`roster-seg-btn${evaluationScope === 'target_ally' ? ' active' : ''}`}
+                aria-pressed={evaluationScope === 'target_ally'}
+                onClick={() => setEvaluationScope('target_ally')}
+              >
+                {t('finder.scopeTargetAlly')}
+              </button>
+            </div>
+          </div>
+
+          {/* 指定アタッカー選択（target_ally 時のみ表示） */}
+          {evaluationScope === 'target_ally' && (
+            <label className="roster-field">
+              <span className="editor-label">{t('finder.targetAllyLabel')}</span>
+              <select
+                className="ui-select editor-select"
+                aria-label={t('finder.targetAllyLabel')}
+                value={effectiveTargetAllyId}
+                onChange={(e) => setTargetAllyId(e.target.value)}
+              >
+                {draftRoster.entries.map((entry) => (
+                  <option key={entry.convict_id} value={entry.convict_id}>
+                    {resolveActorName(sim.dataset, entry.convict_id, locale)} ({entry.convict_id})
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          {/* 他キャラ装着中の刻印を除外 */}
+          <label
+            className="finder-checkbox-row"
+            {...tooltip.bind(
+              {
+                title: t('finder.excludeEquippedTipTitle'),
+                lines: [t('finder.excludeEquippedTipLine')],
+                accent: 'cyan',
+              },
+              { includeFocus: false }
+            )}
+          >
+            <input
+              type="checkbox"
+              checked={excludeOtherAlliesEquipped}
+              onChange={(e) => setExcludeOtherAlliesEquipped(e.target.checked)}
+            />
+            <span>{t('finder.excludeEquippedLabel')}</span>
+          </label>
+        </div>
+      </section>
+
+      {/* 2. 現行装備ベースライン＆探索メタバー */}
+      {finderResult && (
+        <>
+          <section className="editor-card finder-baseline-card">
+            <div className="finder-baseline-head">
+              <strong>{t('finder.baselineTitle')}</strong>
+              <span className="badge badge-info">
+                {t('finder.baselineScore', {
+                  score: finderResult.baseline.score.toFixed(2),
+                })}
+              </span>
+            </div>
+            <div className="finder-cb-chip-row">
+              {renderCrimebrandChips(finderResult.baseline.crimebrandIds)}
+            </div>
+            <div className="finder-meta-bar">
+              <span className="pane-subtitle">
+                {t('finder.metaStats', {
+                  count: finderResult.meta.evaluatedLoadouts,
+                  ms: finderResult.meta.elapsedMs.toFixed(1),
+                  hits: finderResult.meta.evaluatedHitCount,
+                })}
+              </span>
+              {finderResult.meta.wasPruned && (
+                <span
+                  className="badge badge-warning"
+                  {...tooltip.bind(
+                    {
+                      title: t('finder.prunedTipTitle'),
+                      lines: [
+                        t('finder.prunedTipLine', {
+                          total: finderResult.meta.totalLegalEstimate,
+                          evaluated: finderResult.meta.evaluatedLoadouts,
+                        }),
+                      ],
+                      accent: 'amber',
+                    },
+                    { includeFocus: false }
+                  )}
+                >
+                  {t('finder.prunedBadge')}
+                </span>
+              )}
+            </div>
+            {finderResult.meta.evaluatedHitCount === 0 && (
+              <div className="finder-fallback-note">{t('finder.noHitsNotice')}</div>
+            )}
+          </section>
+
+          {/* 3. ランキング一覧カード */}
+          <section className="finder-rankings-section">
+            <div className="finder-section-head">
+              <strong>
+                {t('finder.rankingsTitle', { count: finderResult.rankings.length })}
+              </strong>
+            </div>
+
+            <div className="finder-ranking-list">
+              {finderResult.rankings.map((cand) => {
+                const candKey = `${cand.rank}:${cand.crimebrandIds.join(',')}`;
+                const delta = formatDeltaBadge(cand.deltaPct, cand.deltaScore);
+                const detailCount =
+                  cand.activeHighlights.length + cand.inactiveReasons.length;
+                const isDetailsOpen = Boolean(expandedDetailMap[candKey]);
+
+                return (
+                  <div
+                    key={candKey}
+                    className={`finder-rank-card${cand.isCurrent ? ' is-current' : ''}${
+                      cand.rank === 1 && !cand.isCurrent ? ' is-top-pick' : ''
+                    }`}
+                  >
+                    <div className="finder-rank-main">
+                      <div className="finder-rank-left">
+                        <div className="finder-rank-top-row">
+                          <span
+                            className={`finder-rank-badge${
+                              cand.rank === 1
+                                ? ' is-gold'
+                                : cand.rank === 2
+                                  ? ' is-silver'
+                                  : cand.rank === 3
+                                    ? ' is-bronze'
+                                    : ''
+                            }`}
+                          >
+                            #{cand.rank}
+                          </span>
+                          <div className="finder-cb-chip-row">
+                            {renderCrimebrandChips(cand.crimebrandIds)}
+                          </div>
+                        </div>
+
+                        <div className="finder-score-row">
+                          <strong className="finder-score-val">
+                            {formatMultiplier(cand.score)}
+                          </strong>
+                          <span
+                            className={`finder-delta-badge ${delta.cls}`}
+                            {...tooltip.bind(
+                              {
+                                title: t('finder.deltaScoreTipTitle'),
+                                lines: [
+                                  t('finder.deltaScoreTipLine', {
+                                    score: cand.score.toFixed(2),
+                                    delta: `${cand.deltaScore >= 0 ? '+' : ''}${cand.deltaScore.toFixed(2)}x`,
+                                  }),
+                                ],
+                                accent:
+                                  delta.cls === 'is-positive'
+                                    ? 'emerald'
+                                    : delta.cls === 'is-negative'
+                                      ? 'dmg'
+                                      : 'cyan',
+                              },
+                              { includeFocus: false }
+                            )}
+                          >
+                            {delta.text}
+                          </span>
+                          {cand.roleTags.length > 0 && (
+                            <div className="finder-role-tags">
+                              {cand.roleTags.map((tg) => (
+                                <span key={tg} className="roster-mini-tag">
+                                  {getRoleTagLabel(tg)}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="finder-rank-action">
+                        {cand.isCurrent ? (
+                          <span className="badge badge-wave-optimal">
+                            {t('finder.equippedBadge')}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            onClick={() =>
+                              onReplaceUnitCrimebrands(effectiveUnitId, cand.crimebrandIds)
+                            }
+                            {...tooltip.bind({
+                              title: t('finder.tryOnTipTitle'),
+                              lines: [t('finder.tryOnTipLine')],
+                              accent: 'emerald',
+                            })}
+                          >
+                            {t('finder.tryOnBtn')}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 発動効果ハイライト ＆ 未発動理由（簡潔ピル＋折りたたみ展開） */}
+                    {detailCount > 0 && (
+                      <div className="finder-effects-box">
+                        <div className="finder-effects-preview">
+                          {cand.activeHighlights.slice(0, 2).map((h, i) => (
+                            <span key={`ah-${i}`} className="finder-effect-pill is-active">
+                              ✓ {h}
+                            </span>
+                          ))}
+                          {cand.activeHighlights.length === 0 &&
+                            cand.inactiveReasons.slice(0, 1).map((r, i) => (
+                              <span key={`ir-${i}`} className="finder-effect-pill is-inactive">
+                                ✕ {r}
+                              </span>
+                            ))}
+                          {(detailCount > 2 ||
+                            (cand.activeHighlights.length > 0 &&
+                              cand.inactiveReasons.length > 0)) && (
+                            <button
+                              type="button"
+                              className="finder-details-toggle"
+                              aria-expanded={isDetailsOpen}
+                              onClick={() =>
+                                setExpandedDetailMap((prev) => ({
+                                  ...prev,
+                                  [candKey]: !prev[candKey],
+                                }))
+                              }
+                            >
+                              {isDetailsOpen
+                                ? t('finder.detailsToggleClose')
+                                : t('finder.detailsToggleOpen', { count: detailCount })}
+                            </button>
+                          )}
+                        </div>
+
+                        {isDetailsOpen && (
+                          <div className="finder-effects-expanded">
+                            {cand.activeHighlights.length > 0 && (
+                              <div className="finder-effect-group">
+                                <span className="finder-effect-group-title is-active">
+                                  {t('finder.highlightsLabel')}
+                                </span>
+                                {cand.activeHighlights.map((h, i) => (
+                                  <div key={`ex-ah-${i}`} className="finder-effect-line is-active">
+                                    ✓ {h}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            {cand.inactiveReasons.length > 0 && (
+                              <div className="finder-effect-group">
+                                <span className="finder-effect-group-title is-inactive">
+                                  {t('finder.inactiveLabel')}
+                                </span>
+                                {cand.inactiveReasons.map((r, i) => (
+                                  <div
+                                    key={`ex-ir-${i}`}
+                                    className="finder-effect-line is-inactive"
+                                  >
+                                    ✕ {r}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* 4. 参考候補セクション（エネルギー回復・破核・召喚系など・折りたたみ可能） */}
+          {finderResult.utilityReferences.length > 0 && (
+            <section className="editor-card finder-utility-card">
+              <button
+                type="button"
+                className="finder-utility-head"
+                aria-expanded={utilityOpen}
+                onClick={() => setUtilityOpen((prev) => !prev)}
+              >
+                <span>{utilityOpen ? '▾' : '▸'}</span>
+                <strong>
+                  {t('finder.utilityTitle', {
+                    count: finderResult.utilityReferences.length,
+                  })}
+                </strong>
+              </button>
+
+              {utilityOpen && (
+                <div className="finder-utility-body">
+                  <div className="pane-subtitle">{t('finder.utilityDesc')}</div>
+                  <div className="finder-utility-list">
+                    {finderResult.utilityReferences.map((uRef) => {
+                      const cb = sim.dataset.crimebrands[uRef.crimebrandId];
+                      const cbName = cb ? resolveText(cb.name, cb.id) : uRef.crimebrandId;
+                      return (
+                        <div key={uRef.crimebrandId} className="finder-utility-row">
+                          <div className="finder-utility-info">
+                            <div className="finder-rank-top-row">
+                              <span className="finder-cb-slot-tag">
+                                {formatSlotsRoman(uRef.slots)}
+                              </span>
+                              <strong>{cbName}</strong>
+                              {uRef.roleTags.map((tg) => (
+                                <span key={tg} className="roster-mini-tag">
+                                  {getRoleTagLabel(tg)}
+                                </span>
+                              ))}
+                            </div>
+                            <div className="pane-subtitle">{uRef.slotCompatibilityNote}</div>
+                          </div>
+                          {uRef.isCurrentlyEquipped ? (
+                            <span className="badge badge-wave-optimal">
+                              {t('finder.equippedBadge')}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              onClick={() =>
+                                onReplaceUnitCrimebrands(
+                                  effectiveUnitId,
+                                  uRef.suggestedLoadoutIds
+                                )
+                              }
+                              {...tooltip.bind({
+                                title: t('finder.tryOnTipTitle'),
+                                lines: [
+                                  uRef.slotCompatibilityNote,
+                                  t('finder.tryOnTipLine'),
+                                ],
+                                accent: 'cyan',
+                              })}
+                            >
+                              {t('finder.tryOnBtn')}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

@@ -20,6 +20,7 @@ import { RosterEditorPane } from './RosterEditorPane.tsx';
 import { useTooltip } from './TooltipLayer.tsx';
 import type {
   CommandCausalIndex,
+  CrimebrandFinderPresetRequest,
   DamageActionOption,
   EvalMomentMode,
   InspectorTab,
@@ -28,6 +29,7 @@ import type {
   PhaseFlowGroup,
   PhaseFlowMilestone,
   ResolutionMode,
+  RosterSubView,
   TimeDisplayMode,
   UiScale,
 } from './types.ts';
@@ -114,6 +116,21 @@ export interface InspectorPaneProps {
   onSetAllSkillLevels: (unitId: string, level: number) => void;
   onEquipCrimebrand: (unitId: string, crimebrandId: string) => void;
   onUnequipCrimebrand: (unitId: string, crimebrandId: string) => void;
+  onReplaceUnitCrimebrands: (unitId: string, crimebrandIds: readonly string[]) => void;
+  rosterSubView: RosterSubView;
+  onChangeRosterSubView: (subView: RosterSubView) => void;
+  finderPresetRequest?: CrimebrandFinderPresetRequest | null;
+  onOpenCrimebrandFinderForHit: (params: {
+    unitId: string;
+    enemyId: string;
+    absF: number;
+    subF: number;
+    casterId: string;
+    actionId: string;
+    commandId?: string;
+    stepIndex?: number;
+    maxPriority?: number;
+  }) => void;
 }
 
 export function InspectorPane({
@@ -186,6 +203,11 @@ export function InspectorPane({
   onSetAllSkillLevels,
   onEquipCrimebrand,
   onUnequipCrimebrand,
+  onReplaceUnitCrimebrands,
+  rosterSubView,
+  onChangeRosterSubView,
+  finderPresetRequest,
+  onOpenCrimebrandFinderForHit,
 }: InspectorPaneProps) {
   const tooltip = useTooltip();
   const { locale, t, resolveText } = useLocale();
@@ -979,6 +1001,7 @@ export function InspectorPane({
             onHoverSource={onHoverSource}
             hoveredCommandId={hoveredCommandId}
             onHoverCommand={onHoverCommand}
+            onOpenCrimebrandFinderForHit={onOpenCrimebrandFinderForHit}
           />
         )}
 
@@ -1017,6 +1040,20 @@ export function InspectorPane({
           <RosterEditorPane
             sim={sim}
             draftRoster={draftRoster}
+            draftChart={draftChart}
+            subView={rosterSubView}
+            onChangeSubView={onChangeRosterSubView}
+            absF={absF}
+            subF={subF}
+            timeDisplayMode={timeDisplayMode}
+            selectedEnemyId={selectedEnemyId}
+            activeCasterId={activeCasterId}
+            activeActionId={activeActionId}
+            activeCommandId={isManualAction ? undefined : activeCommandId}
+            activeSeq={isManualAction ? undefined : activeSeq}
+            isAutoHit={isAutoHit}
+            evalMaxPriority={evalSnapshot.maxPriority}
+            finderPresetRequest={finderPresetRequest}
             isRosterDirty={isRosterDirty}
             canUndoRoster={canUndoRoster}
             canRedoRoster={canRedoRoster}
@@ -1032,6 +1069,7 @@ export function InspectorPane({
             onSetAllSkillLevels={onSetAllSkillLevels}
             onEquipCrimebrand={onEquipCrimebrand}
             onUnequipCrimebrand={onUnequipCrimebrand}
+            onReplaceUnitCrimebrands={onReplaceUnitCrimebrands}
             onHoverSource={onHoverSource}
           />
         )}

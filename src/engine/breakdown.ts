@@ -10,6 +10,7 @@ import {
 import type {
   ActionSpec,
   AppliedSlotStatEntry,
+  AppliedStatModifierEntry,
   BucketEntryTrace,
   BucketTrace,
   Convict,
@@ -40,6 +41,7 @@ import {
   collectEquippedCrimebrandSlotStats,
   resolveConvictEffectiveBaseStats,
   resolveSlotStatTargetBucket,
+  type WhiteStatSwapKind,
 } from './stats.ts';
 import { roundTo } from './time.ts';
 import { checkRequires, expandDamageTags, type StateProvenance } from './timeline.ts';
@@ -62,7 +64,40 @@ export function getSkillLevelFromRoster(
   }
 }
 
-// expr.ts 評価コンテキスト向けのユニット情報（level / shackle / ecb_level / skills / skill_levels / ecb_effects / pos / profession / ult_cast_count）を構築する
+// 味方のアクティブバフから白値入替（例: 離塵【破禁】の atk_mdf）を検出する純粋ヘルパ
+export function detectUnitWhiteStatSwap(
+  allySnap: AllySnapshot | undefined
+): WhiteStatSwapKind | null {
+  if (!allySnap) return null;
+  for (const buff of allySnap.activeBuffs) {
+    if (buff.modifier.swap_white_stats) {
+      return buff.modifier.swap_white_stats;
+    }
+  }
+  return null;
+}
+
+export interface UnitCombatStats {
+  baseHp: number;
+  baseAtk: number;
+  baseDef: number;
+  baseMdf: number;
+  effectiveAtk: number;
+  effectiveDef: number;
+  effectiveMdf: number;
+  whiteStatSwapped: boolean;
+}
+
+function buildBuffStacksMap(allySnap: AllySnapshot | undefined): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!allySnap) return out;
+  for (const buff of allySnap.activeBuffs) {
+    out[buff.modifier.id] = (out[buff.modifier.id] ?? 0) + buff.stacks;
+  }
+  return out;
+}
+
+// expr.ts 評価コンテキスト向けのユニット情報（level / shackle / ecb_level / skills / skill_levels / ecb_effects / pos / profession / ult_cast_count / base_* / effective_* / buff_stacks）を構築する
 export function buildUnitExprContext(
   rosterEntry: RosterEntry | undefined,
   convict: Convict | undefined,
@@ -71,6 +106,8 @@ export function buildUnitExprContext(
     lastUltId?: string | null;
     pos?: GridPos | null;
     ultCastCount?: number;
+    combatStats?: UnitCombatStats | null;
+    buffStacks?: Record<string, number>;
   }
 ): Record<string, unknown> {
   const skills = rosterEntry?.skills ?? [10, 10, 10, 10];
@@ -79,6 +116,7 @@ export function buildUnitExprContext(
     ecbLevel > 0 && convict?.ecb?.effects_by_level
       ? (convict.ecb.effects_by_level[String(ecbLevel)] ?? {})
       : {};
+  const cs = options?.combatStats;
   const ctx: Record<string, unknown> = {
     id: options?.idOverride ?? rosterEntry?.convict_id ?? convict?.id ?? '',
     profile: convict?.profile ?? {},
@@ -99,6 +137,15 @@ export function buildUnitExprContext(
     ecb_effects: ecbEffects,
     pos: options?.pos ? { x: options.pos.x, y: options.pos.y } : null,
     ult_cast_count: options?.ultCastCount ?? 0,
+    base_hp: cs?.baseHp ?? 0,
+    base_atk: cs?.baseAtk ?? 0,
+    base_def: cs?.baseDef ?? 0,
+    base_mdf: cs?.baseMdf ?? 0,
+    effective_atk: cs?.effectiveAtk ?? 0,
+    effective_def: cs?.effectiveDef ?? 0,
+    effective_mdf: cs?.effectiveMdf ?? 0,
+    white_stat_swapped: cs?.whiteStatSwapped ?? false,
+    buff_stacks: options?.buffStacks ?? {},
   };
   if (options && 'lastUltId' in options) {
     ctx.last_ult_id = options.lastUltId ?? null;
@@ -201,6 +248,8 @@ export interface DamageBreakdownOptions extends DamageEvalOptions {
   selectedModules?: readonly string[];
   extraModifiers?: readonly ExtraModifierInput[];
   locale?: Locale;
+  /** ファインダー等の高速一括評価向け：未使用の依存トレース（dependencies）構築を省略する（既定 false） */
+  skipDependencies?: boolean;
 }
 
 type CandidateOriginKind =
@@ -224,6 +273,256 @@ interface CandidateModifier {
   fieldLabel?: string;
   inactiveReason?: string;
   remainingF?: number | null;
+  transferTargetUnitId?: string;
+  snapshotWhiteStatSwapped?: WhiteStatSwapKind | null;
+}
+
+const STAT_CONTEXT_BUCKETS = new Set<string>([
+  'atk_pct',
+  'atk_down_pct',
+  'atk_flat',
+  'def_pct',
+  'def_flat',
+  'mdf_pct',
+  'mdf_flat',
+]);
+
+const PHYSICAL_ONLY_STAT_BUCKETS = new Set<string>([
+  'def_down_pct',
+  'phys_pen_pct',
+  'def_pen_flat',
+]);
+
+const MAGIC_ONLY_STAT_BUCKETS = new Set<string>([
+  'mdf_down_pct',
+  'magic_pen_pct',
+  'mdf_pen_flat',
+]);
+
+// 装備者（bearer）の白値・実効ステータス（ATK / DEF / MDF）を循環参照なしで純粋計算する。
+// オアシス（装備者MDF×12%減防）等のステータス依存刻印や、離塵【破禁】白値入替＋暗濁の洞窟(+300 MDF)の参照元。
+export function resolveUnitCombatStats(
+  unitId: string,
+  state: BattleSnapshot,
+  dataset: GameDataset,
+  includeSlotStats: boolean,
+  baseTeamMembers?: readonly Record<string, unknown>[],
+  battleExprCtx?: Record<string, unknown>
+): UnitCombatStats | null {
+  const convict = dataset.convicts[unitId];
+  const roster = dataset.rosters[state.rosterId];
+  const rosterEntry = roster?.entries.find((e) => e.convict_id === unitId);
+  const allySnap = state.allies[unitId];
+  const swapKind = detectUnitWhiteStatSwap(allySnap);
+  const resolved = resolveConvictEffectiveBaseStats(convict, rosterEntry, {
+    swapWhiteStats: swapKind,
+  });
+  if (!resolved) return null;
+
+  // 眼目の鍵（充溢）緑値は 4 ステータス（HP / ATK / DEF / MDF）すべてに掛かる
+  let atkPctUp = resolved.overflowBonusPct;
+  let atkPctDown = 0;
+  let atkFlat = 0;
+  let defPctUp = resolved.overflowBonusPct;
+  let defFlat = 0;
+  let mdfPctUp = resolved.overflowBonusPct;
+  let mdfFlat = 0;
+
+  if (includeSlotStats && rosterEntry) {
+    const equippedSlotStats = collectEquippedCrimebrandSlotStats(rosterEntry, dataset.crimebrands);
+    for (const item of equippedSlotStats.entries) {
+      if (item.stat === 'atk_pct') atkPctUp += item.value;
+      else if (item.stat === 'def_pct') defPctUp += item.value;
+      else if (item.stat === 'mdf_pct') mdfPctUp += item.value;
+    }
+  }
+
+  const baseOnlyStats: UnitCombatStats = {
+    baseHp: resolved.base.hp,
+    baseAtk: resolved.base.atk,
+    baseDef: resolved.base.def,
+    baseMdf: resolved.base.mdf,
+    effectiveAtk: resolved.base.atk,
+    effectiveDef: resolved.base.def,
+    effectiveMdf: resolved.base.mdf,
+    whiteStatSwapped: resolved.whiteStatSwapped,
+  };
+  const selfBuffStacks = buildBuffStacksMap(allySnap);
+  const selfExprCtx = buildUnitExprContext(rosterEntry, convict, {
+    idOverride: unitId,
+    lastUltId: allySnap?.lastUltId ?? null,
+    pos: allySnap?.pos ?? null,
+    ultCastCount: state.ultCastCountByUnit[unitId] ?? 0,
+    combatStats: baseOnlyStats,
+    buffStacks: selfBuffStacks,
+  });
+  const evalEnv: Record<string, unknown> = {
+    caster: selfExprCtx,
+    unit: selfExprCtx,
+    bearer: selfExprCtx,
+    team: baseTeamMembers ?? [],
+    battle: battleExprCtx ?? buildBattleExprContext(state),
+  };
+
+  const applyStatModifier = (
+    mod: ModifierSpec,
+    stacks: number,
+    srcRoster: RosterEntry | undefined,
+    srcConvict: Convict | undefined,
+    transferTargetUnitId?: string,
+    snapshotWhiteStatSwapped?: WhiteStatSwapKind | null
+  ): void => {
+    if (!STAT_CONTEXT_BUCKETS.has(mod.bucket)) return;
+    if (mod.condition !== undefined) {
+      const cRes = evaluateCondition(mod.condition, evalEnv);
+      if (!cRes.ok || !cRes.value) return;
+    }
+
+    let val = 0;
+    if (mod.stat_transfer) {
+      if (!transferTargetUnitId) return;
+      const tConvict = dataset.convicts[transferTargetUnitId];
+      const tEntry = roster?.entries.find((e) => e.convict_id === transferTargetUnitId);
+      const tSwap =
+        mod.stat_transfer.eval_mode === 'snapshot_on_cast'
+          ? (snapshotWhiteStatSwapped ?? null)
+          : detectUnitWhiteStatSwap(state.allies[transferTargetUnitId]);
+      const tStats = resolveConvictEffectiveBaseStats(tConvict, tEntry, { swapWhiteStats: tSwap });
+      if (!tStats) return;
+      const ratio =
+        mod.value !== undefined ||
+        mod.values_by_level !== undefined ||
+        mod.values_by_ecb_level !== undefined ||
+        mod.ecb_effect_key !== undefined
+          ? resolveModifierValue(mod, srcRoster, srcConvict)
+          : mod.stat_transfer.ratio;
+      const basisVal =
+        mod.stat_transfer.stat_basis === 'base_hp' || mod.stat_transfer.stat_basis === 'current_hp'
+          ? tStats.base.hp
+          : tStats.base.atk;
+      val = basisVal * ratio * stacks;
+    } else if (mod.formula !== undefined) {
+      const fRes = evaluateFormula(mod.formula, evalEnv);
+      if (!fRes.ok) return;
+      val = fRes.value * stacks;
+    } else {
+      val = resolveModifierValue(mod, srcRoster, srcConvict) * stacks;
+    }
+
+    switch (mod.bucket) {
+      case 'atk_pct':
+        if (val >= 0) atkPctUp += val;
+        else atkPctDown += -val;
+        break;
+      case 'atk_down_pct':
+        atkPctDown += Math.max(0, val);
+        break;
+      case 'atk_flat':
+        atkFlat += val;
+        break;
+      case 'def_pct':
+        defPctUp += val;
+        break;
+      case 'def_flat':
+        defFlat += val;
+        break;
+      case 'mdf_pct':
+        mdfPctUp += val;
+        break;
+      case 'mdf_flat':
+        mdfFlat += val;
+        break;
+    }
+  };
+
+  const appliedUniqueCbIds = new Set<string>();
+  for (const ally of Object.values(state.allies)) {
+    const isSelf = ally.convictId === unitId;
+    const srcRoster = roster?.entries.find((e) => e.convict_id === ally.convictId);
+    const srcConvict = dataset.convicts[ally.convictId];
+
+    for (const passive of ally.activePassives) {
+      if (!STAT_CONTEXT_BUCKETS.has(passive.bucket)) continue;
+      const applies =
+        (isSelf && passive.scope !== 'other_allies') ||
+        (!isSelf && passive.scope === 'other_allies') ||
+        passive.scope === 'team';
+      if (applies) {
+        applyStatModifier(passive, 1, srcRoster, srcConvict);
+      }
+    }
+
+    if (srcRoster) {
+      for (const cbId of srcRoster.crimebrands) {
+        const cb = dataset.crimebrands[cbId];
+        if (!cb) continue;
+        if (!cb.triggers.includes('always') && !cb.triggers.includes('battle_init')) continue;
+        if (cb.unique_in_team && appliedUniqueCbIds.has(cb.id)) continue;
+        const cbDefaultScope = cb.scope ?? 'self';
+        let appliedAny = false;
+        for (const mod of cb.modifiers) {
+          if (!STAT_CONTEXT_BUCKETS.has(mod.bucket)) continue;
+          if (!checkRequires(mod.requires, srcRoster).satisfied) continue;
+          const effectiveScope =
+            mod.scope === 'self' && cbDefaultScope !== 'self' ? cbDefaultScope : mod.scope;
+          const applies =
+            effectiveScope === 'team' ||
+            (effectiveScope === 'self' && isSelf) ||
+            (effectiveScope === 'other_allies' && !isSelf);
+          if (applies) {
+            applyStatModifier(mod, 1, srcRoster, srcConvict);
+            appliedAny = true;
+          }
+        }
+        if (cb.unique_in_team && appliedAny) {
+          appliedUniqueCbIds.add(cb.id);
+        }
+      }
+    }
+
+    if (isSelf) {
+      for (const buff of ally.activeBuffs) {
+        if (!STAT_CONTEXT_BUCKETS.has(buff.modifier.bucket)) continue;
+        const bRoster = roster?.entries.find((e) => e.convict_id === buff.sourceUnitId);
+        const bConvict = dataset.convicts[buff.sourceUnitId];
+        applyStatModifier(
+          buff.modifier,
+          buff.stacks,
+          bRoster,
+          bConvict,
+          buff.transferTargetUnitId,
+          buff.snapshotWhiteStatSwapped
+        );
+      }
+    }
+  }
+
+  if (allySnap) {
+    for (const field of state.fields) {
+      if (!posInTiles(allySnap.pos, field.tiles)) continue;
+      const fRoster = roster?.entries.find((e) => e.convict_id === field.sourceUnitId);
+      const fConvict = dataset.convicts[field.sourceUnitId];
+      for (const mod of field.modifiers) {
+        if (!STAT_CONTEXT_BUCKETS.has(mod.bucket)) continue;
+        if (mod.scope === 'enemy' || mod.scope === 'all_enemies' || mod.scope === 'target') continue;
+        applyStatModifier(mod, 1, fRoster, fConvict);
+      }
+    }
+  }
+
+  return {
+    baseHp: resolved.base.hp,
+    baseAtk: resolved.base.atk,
+    baseDef: resolved.base.def,
+    baseMdf: resolved.base.mdf,
+    effectiveAtk: roundTo(
+      Math.max(0, resolved.base.atk * (1 + atkPctUp) * Math.max(0, 1 - atkPctDown) + atkFlat),
+      4
+    ),
+    effectiveDef: roundTo(Math.max(0, resolved.base.def * (1 + defPctUp) + defFlat), 4),
+    effectiveMdf: roundTo(Math.max(0, resolved.base.mdf * (1 + mdfPctUp) + mdfFlat), 4),
+    whiteStatSwapped: resolved.whiteStatSwapped,
+  };
 }
 
 function resolveCandidateDependencies(
@@ -640,6 +939,8 @@ function collectCandidateModifiers(
           provenance: buff.latestProvenance ?? buff.firstProvenance,
           stateKey: `buff:${buff.uniqueGroupKey ?? buff.sourceUnitId}:${buff.modifier.id}`,
           remainingF: buff.remainingF,
+          transferTargetUnitId: buff.transferTargetUnitId,
+          snapshotWhiteStatSwapped: buff.snapshotWhiteStatSwapped,
         });
       }
     }
@@ -777,23 +1078,61 @@ export function evaluateDamageBreakdown(
     }
   }
 
-  const teamMembers = (roster?.entries ?? []).map((entry) => {
+  const battleExprCtx = buildBattleExprContext(state);
+  const slotStatsApplied = Boolean(options.includeCrimebrandSlotStats);
+  const baseTeamMembers = (roster?.entries ?? []).map((entry) => {
     const snap = state.allies[entry.convict_id];
     return buildUnitExprContext(entry, dataset.convicts[entry.convict_id], {
       lastUltId: snap?.lastUltId ?? null,
       pos: snap?.pos ?? null,
       ultCastCount: state.ultCastCountByUnit[entry.convict_id] ?? 0,
+      buffStacks: buildBuffStacksMap(snap),
     });
   });
 
-  const casterExprCtx = buildUnitExprContext(rosterEntry, caster, {
+  // 装備者ステータス（base_atk / base_mdf / effective_atk / effective_mdf 等）をユニット単位で遅延解決＆キャッシュ
+  const combatStatsCache = new Map<string, UnitCombatStats | null>();
+  const getUnitCombatStats = (uid: string): UnitCombatStats | null => {
+    if (combatStatsCache.has(uid)) {
+      return combatStatsCache.get(uid) ?? null;
+    }
+    const computed = resolveUnitCombatStats(
+      uid,
+      state,
+      dataset,
+      slotStatsApplied,
+      baseTeamMembers,
+      battleExprCtx
+    );
+    combatStatsCache.set(uid, computed);
+    return computed;
+  };
+
+  const teamMembers = baseTeamMembers;
+  const casterBuffStacks = buildBuffStacksMap(casterSnap);
+  const casterBaseExprCtx = buildUnitExprContext(rosterEntry, caster, {
     idOverride: casterId,
     lastUltId: casterSnap?.lastUltId ?? null,
     pos: casterSnap?.pos ?? null,
     ultCastCount: state.ultCastCountByUnit[casterId] ?? 0,
+    buffStacks: casterBuffStacks,
   });
+  let casterRichExprCtx: Record<string, unknown> | null = null;
+  const getCasterRichExprCtx = (): Record<string, unknown> => {
+    if (!casterRichExprCtx) {
+      casterRichExprCtx = buildUnitExprContext(rosterEntry, caster, {
+        idOverride: casterId,
+        lastUltId: casterSnap?.lastUltId ?? null,
+        pos: casterSnap?.pos ?? null,
+        ultCastCount: state.ultCastCountByUnit[casterId] ?? 0,
+        combatStats: getUnitCombatStats(casterId),
+        buffStacks: casterBuffStacks,
+      });
+    }
+    return casterRichExprCtx;
+  };
+  const casterExprCtx = casterBaseExprCtx;
 
-  const battleExprCtx = buildBattleExprContext(state);
   const casterUniqueProfession = Boolean(
     caster?.tendency && (professionCounts.get(caster.tendency) ?? 0) === 1
   );
@@ -933,8 +1272,11 @@ export function evaluateDamageBreakdown(
 
   const candidates = collectCandidateModifiers(state, dataset, casterId, targetEnemyId, options);
 
-  // 基礎ステータス（白値）および眼目の鍵・充溢（緑値）を解決する
-  const resolvedStats = resolveConvictEffectiveBaseStats(caster, rosterEntry);
+  // 基礎ステータス（白値・【破禁】等の白値入替含む）および眼目の鍵・充溢（緑値）を解決する
+  const casterSwapKind = detectUnitWhiteStatSwap(casterSnap);
+  const resolvedStats = resolveConvictEffectiveBaseStats(caster, rosterEntry, {
+    swapWhiteStats: casterSwapKind,
+  });
   if (resolvedStats && resolvedStats.overflowBonusPct > 0 && evaluatedByBucket.has('atk_pct')) {
     // 重要仕様：コンビクト充溢（眼目の鍵）は白値ではなく緑値（atk_pct 乗区）へ加算・希釈する
     const overflowLabel = translate(locale, 'engine.bd.overflowAtkLabel', {
@@ -963,7 +1305,6 @@ export function evaluateDamageBreakdown(
   }
 
   // 刻印部位ステータス（slot_stats）の合算（includeCrimebrandSlotStats === true 時のみ適用）
-  const slotStatsApplied = Boolean(options.includeCrimebrandSlotStats);
   const slotStatsBreakdown: AppliedSlotStatEntry[] = [];
   if (slotStatsApplied && rosterEntry) {
     const equippedSlotStats = collectEquippedCrimebrandSlotStats(rosterEntry, dataset.crimebrands);
@@ -1033,15 +1374,23 @@ export function evaluateDamageBreakdown(
     const sourceRosterEntry = roster?.entries.find((e) => e.convict_id === cand.sourceUnitId);
     const sourceConvict = dataset.convicts[cand.sourceUnitId];
     const bearerSnap = state.allies[cand.sourceUnitId];
+    const exprText = `${cand.modifier.formula ?? ''} ${cand.modifier.condition ?? ''}`;
+    const needsUnitStats =
+      exprText.includes('effective_') ||
+      exprText.includes('base_') ||
+      exprText.includes('white_stat_swapped');
+    const resolvedCasterExprCtx = needsUnitStats ? getCasterRichExprCtx() : casterExprCtx;
     const bearerExprCtx =
       cand.sourceUnitId === casterId
-        ? casterExprCtx
+        ? resolvedCasterExprCtx
         : sourceRosterEntry
           ? buildUnitExprContext(sourceRosterEntry, sourceConvict, {
               idOverride: cand.sourceUnitId,
               lastUltId: bearerSnap?.lastUltId ?? null,
               pos: bearerSnap?.pos ?? null,
               ultCastCount: state.ultCastCountByUnit[cand.sourceUnitId] ?? 0,
+              combatStats: needsUnitStats ? getUnitCombatStats(cand.sourceUnitId) : null,
+              buffStacks: buildBuffStacksMap(bearerSnap),
             })
           : null;
 
@@ -1063,17 +1412,27 @@ export function evaluateDamageBreakdown(
           (t) => Math.max(Math.abs(t.x - bearerSnap.pos.x), Math.abs(t.y - bearerSnap.pos.y)) <= 1
         )
     );
+    // 周囲菱形13マス（マンハッタン距離 <= 2：オアシス等の菱形範囲判定用）
+    const enemyInBearerDiamond = Boolean(
+      bearerSnap &&
+        enemySnap &&
+        enemySnap.footprint.some(
+          (t) => Math.abs(t.x - bearerSnap.pos.x) + Math.abs(t.y - bearerSnap.pos.y) <= 2
+        )
+    );
     const bearerUniqueProfession = Boolean(
       sourceConvict?.tendency && (professionCounts.get(sourceConvict.tendency) ?? 0) === 1
     );
 
     const candExprEnv: Record<string, unknown> = {
       ...exprEnv,
-      unit: bearerExprCtx ?? casterExprCtx,
+      caster: resolvedCasterExprCtx,
+      unit: bearerExprCtx ?? resolvedCasterExprCtx,
       bearer: bearerExprCtx,
       is_in_front_of_bearer: isInFrontOfBearer,
       caster_in_bearer_3x3: casterInBearer3x3,
       enemy_in_bearer_3x3: enemyInBearer3x3,
+      enemy_in_bearer_diamond: enemyInBearerDiamond,
       bearer_unique_profession: bearerUniqueProfession,
     };
 
@@ -1089,10 +1448,54 @@ export function evaluateDamageBreakdown(
       continue;
     }
 
-    // 数値解決（formula 優先、なければ Lv 別スケールまたは既存 value * stacks）
+    // 数値解決（stat_transfer 優先 → formula → Lv 別スケール／既存 value * stacks）
     let rawValue = 0;
     let formulaError: string | undefined;
-    if (cand.modifier.formula !== undefined) {
+    let statTransferMissingReason: string | undefined;
+    if (cand.modifier.stat_transfer !== undefined) {
+      const st = cand.modifier.stat_transfer;
+      const targetUid = cand.transferTargetUnitId;
+      const targetConvict = targetUid ? dataset.convicts[targetUid] : undefined;
+      const targetRoster = targetUid
+        ? roster?.entries.find((e) => e.convict_id === targetUid)
+        : undefined;
+      const targetSwap =
+        st.eval_mode === 'snapshot_on_cast'
+          ? (cand.snapshotWhiteStatSwapped ?? null)
+          : targetUid
+            ? detectUnitWhiteStatSwap(state.allies[targetUid])
+            : null;
+      const targetBaseStats = targetConvict
+        ? resolveConvictEffectiveBaseStats(targetConvict, targetRoster, {
+            swapWhiteStats: targetSwap,
+          })
+        : null;
+      if (!targetUid || !targetBaseStats) {
+        statTransferMissingReason = translate(locale, 'engine.bd.statTransferNoTarget');
+      } else {
+        const ratio =
+          cand.modifier.value !== undefined ||
+          cand.modifier.values_by_level !== undefined ||
+          cand.modifier.values_by_ecb_level !== undefined ||
+          cand.modifier.ecb_effect_key !== undefined
+            ? resolveModifierValue(cand.modifier, sourceRosterEntry, sourceConvict)
+            : st.ratio;
+        let basisVal = targetBaseStats.base.atk;
+        if (st.stat_basis === 'base_hp') {
+          basisVal = targetBaseStats.base.hp;
+        } else if (st.stat_basis === 'current_atk') {
+          basisVal = getUnitCombatStats(targetUid)?.effectiveAtk ?? targetBaseStats.base.atk;
+        } else if (st.stat_basis === 'current_hp') {
+          basisVal = targetBaseStats.base.hp;
+        }
+        let transferred = basisVal * ratio * cand.stacks;
+        if (st.cap_ratio !== undefined && resolvedStats) {
+          const capVal = resolvedStats.base.atk * st.cap_ratio;
+          transferred = Math.min(transferred, capVal);
+        }
+        rawValue = roundTo(transferred, 4);
+      }
+    } else if (cand.modifier.formula !== undefined) {
       const fRes = evaluateFormula(cand.modifier.formula, candExprEnv);
       if (!fRes.ok) {
         formulaError = fRes.error;
@@ -1104,13 +1507,21 @@ export function evaluateDamageBreakdown(
       rawValue = roundTo(resolvedVal * cand.stacks, 6);
     }
 
+    // 物理／魔法専用の減防・貫通バケットは対応する defenseKind 以外へ誤適用しない（防御無視は双方非適用）
+    const defKindMismatchReason =
+      (PHYSICAL_ONLY_STAT_BUCKETS.has(cand.modifier.bucket) && defenseKind !== 'physical') ||
+      (MAGIC_ONLY_STAT_BUCKETS.has(cand.modifier.bucket) && defenseKind !== 'magic')
+        ? translate(locale, 'engine.bd.defKindMismatch', { kind: defenseKind })
+        : undefined;
+
     // 枷数・専属未開放等の前提未達パッシブ、または ecb_level === 0 時の専属由来バフは
     // conditionExpr を付与せず inactive_condition として記録（因果ミニ図の誤ニアミス検出を防止）
     const ecbLockedReason =
       cand.sourceType === 'ecb' && sourceRosterEntry !== undefined && sourceRosterEntry.ecb_level <= 0
         ? translate(locale, 'engine.req.ecbLocked')
         : undefined;
-    const preInactiveReason = cand.inactiveReason ?? ecbLockedReason;
+    const preInactiveReason =
+      cand.inactiveReason ?? ecbLockedReason ?? statTransferMissingReason ?? defKindMismatchReason;
     if (preInactiveReason !== undefined) {
       bucketList.push({
         bucketId: cand.modifier.bucket,
@@ -1189,16 +1600,18 @@ export function evaluateDamageBreakdown(
       }
     }
 
-    const dependencies = resolveCandidateDependencies(
-      cand,
-      state,
-      casterId,
-      casterSnap,
-      enemySnap,
-      targetEnemyId,
-      rules,
-      locale
-    );
+    const dependencies = options.skipDependencies
+      ? undefined
+      : resolveCandidateDependencies(
+          cand,
+          state,
+          casterId,
+          casterSnap,
+          enemySnap,
+          targetEnemyId,
+          rules,
+          locale
+        );
 
     bucketList.push({
       bucketId: cand.modifier.bucket,
@@ -1219,14 +1632,22 @@ export function evaluateDamageBreakdown(
 
   // 各乗区の合成則（sum / mul / max / replace）・max_group 破棄・加算希釈伸び率を確定する
   // atk_pct の二重計上を防ぐため、atk_pct を除いた乗区積（totalBucketMultiplierWithoutAtk）も同時に算出する
+  // applies_to_multiplier: false の攻防ステータス専用バケットは乗区積へ一切乗算せず statContext のみへ接続する
   const buckets: BucketTrace[] = [];
   let totalBucketMultiplier = 1.0;
   let totalBucketMultiplierWithoutAtk = 1.0;
   let atkPctUpSum = 0;
   let atkPctDownSum = 0;
+  let atkFlatSum = 0;
+  let extraDefDownPctSum = 0;
+  let penetrationPctSum = 0;
+  let penetrationFlatSum = 0;
+  const statModifiersBreakdown: AppliedStatModifierEntry[] = [];
 
   for (const bucketRule of rules.buckets) {
     const items = evaluatedByBucket.get(bucketRule.id) ?? [];
+    const appliesToMultiplier = bucketRule.applies_to_multiplier !== false;
+    const valueUnit = bucketRule.value_unit ?? 'pct';
 
     // 1. max_group（または combine_override: 'max'）単位での MAX 参照破棄
     const groupMap = new Map<string, EvaluatedCandidate[]>();
@@ -1261,7 +1682,8 @@ export function evaluateDamageBreakdown(
     }
 
     // 2. バケット単位の合成則適用
-    let effectiveValue = 1.0;
+    let effectiveValue = appliesToMultiplier ? 1.0 : 0.0;
+    let statSumValue = 0;
 
     if (bucketRule.combine === 'max') {
       const actives = items.filter((it) => it.trace.status === 'active');
@@ -1282,8 +1704,13 @@ export function evaluateDamageBreakdown(
           }
         }
         if (winner) {
-          effectiveValue = roundTo(1 + winner.trace.rawValue, 6);
-          winner.trace.effectiveGainPct = roundTo(winner.trace.rawValue * 100, 2);
+          statSumValue = winner.trace.rawValue;
+          effectiveValue = appliesToMultiplier
+            ? roundTo(1 + winner.trace.rawValue, 6)
+            : roundTo(winner.trace.rawValue, 6);
+          if (appliesToMultiplier) {
+            winner.trace.effectiveGainPct = roundTo(winner.trace.rawValue * 100, 2);
+          }
         }
       }
     } else if (bucketRule.combine === 'replace') {
@@ -1299,22 +1726,30 @@ export function evaluateDamageBreakdown(
           }
         }
         if (winner) {
-          effectiveValue = roundTo(1 + winner.trace.rawValue, 6);
-          winner.trace.effectiveGainPct = roundTo(winner.trace.rawValue * 100, 2);
+          statSumValue = winner.trace.rawValue;
+          effectiveValue = appliesToMultiplier
+            ? roundTo(1 + winner.trace.rawValue, 6)
+            : roundTo(winner.trace.rawValue, 6);
+          if (appliesToMultiplier) {
+            winner.trace.effectiveGainPct = roundTo(winner.trace.rawValue * 100, 2);
+          }
         }
       }
     } else if (bucketRule.combine === 'sum') {
       const actives = items.filter((it) => it.trace.status === 'active');
       const totalSum = actives.reduce((acc, it) => acc + it.trace.rawValue, 0);
-      effectiveValue = roundTo(1 + totalSum, 6);
+      statSumValue = totalSum;
+      effectiveValue = appliesToMultiplier ? roundTo(1 + totalSum, 6) : roundTo(totalSum, 6);
 
-      // 加算希釈の実効伸び率: 当該エントリを抜いた乗区合計に対する実質増加率 (%)
-      for (const item of actives) {
-        const withoutSelf = 1 + (totalSum - item.trace.rawValue);
-        if (withoutSelf > 0) {
-          item.trace.effectiveGainPct = roundTo((item.trace.rawValue / withoutSelf) * 100, 2);
-        } else {
-          item.trace.effectiveGainPct = 0;
+      if (appliesToMultiplier) {
+        // 加算希釈の実効伸び率: 当該エントリを抜いた乗区合計に対する実質増加率 (%)
+        for (const item of actives) {
+          const withoutSelf = 1 + (totalSum - item.trace.rawValue);
+          if (withoutSelf > 0) {
+            item.trace.effectiveGainPct = roundTo((item.trace.rawValue / withoutSelf) * 100, 2);
+          } else {
+            item.trace.effectiveGainPct = 0;
+          }
         }
       }
     } else {
@@ -1323,32 +1758,130 @@ export function evaluateDamageBreakdown(
       let prod = 1.0;
       for (const item of actives) {
         prod *= 1 + item.trace.rawValue;
-        item.trace.effectiveGainPct = roundTo(item.trace.rawValue * 100, 2);
-      }
-      effectiveValue = roundTo(prod, 6);
-    }
-
-    totalBucketMultiplier *= effectiveValue;
-    if (bucketRule.id === 'atk_pct') {
-      for (const item of items) {
-        if (item.trace.status !== 'active') continue;
-        if (item.trace.rawValue >= 0) {
-          atkPctUpSum += item.trace.rawValue;
-        } else {
-          atkPctDownSum += -item.trace.rawValue;
+        if (appliesToMultiplier) {
+          item.trace.effectiveGainPct = roundTo(item.trace.rawValue * 100, 2);
         }
       }
-    } else {
-      totalBucketMultiplierWithoutAtk *= effectiveValue;
+      statSumValue = prod - 1;
+      effectiveValue = appliesToMultiplier ? roundTo(prod, 6) : roundTo(statSumValue, 6);
     }
 
-    buckets.push({
-      bucketId: bucketRule.id,
-      label: resolveLocalizedText(bucketRule.label, locale, undefined, bucketRule.id),
-      combine: bucketRule.combine,
-      effectiveValue,
-      entries: items.map((it) => it.trace),
-    });
+    if (appliesToMultiplier) {
+      totalBucketMultiplier *= effectiveValue;
+      if (bucketRule.id === 'atk_pct') {
+        for (const item of items) {
+          if (item.trace.status !== 'active') continue;
+          if (item.trace.rawValue >= 0) {
+            atkPctUpSum += item.trace.rawValue;
+          } else {
+            atkPctDownSum += -item.trace.rawValue;
+          }
+        }
+      } else {
+        totalBucketMultiplierWithoutAtk *= effectiveValue;
+      }
+
+      buckets.push({
+        bucketId: bucketRule.id,
+        label: resolveLocalizedText(bucketRule.label, locale, undefined, bucketRule.id),
+        combine: bucketRule.combine,
+        effectiveValue,
+        appliesToMultiplier: true,
+        valueUnit,
+        entries: items.map((it) => it.trace),
+      });
+    } else {
+      // ステータス専用バケットを DamageStatContext の攻防減算項へ振り分け（effectiveMultiplier には一切非干渉）
+      const activeItems = items.filter((it) => it.trace.status === 'active');
+      if (bucketRule.id === 'atk_flat') {
+        atkFlatSum += statSumValue;
+        for (const it of activeItems) {
+          if (it.trace.rawValue === 0) continue;
+          statModifiersBreakdown.push({
+            kind: 'atk_flat',
+            sourceUnitId: it.trace.sourceUnitId,
+            label: it.trace.label,
+            value: it.trace.rawValue,
+            unit: 'flat',
+            modifierId: it.trace.modifierId,
+          });
+        }
+      } else if (bucketRule.id === 'atk_down_pct') {
+        atkPctDownSum += Math.max(0, statSumValue);
+        for (const it of activeItems) {
+          if (it.trace.rawValue === 0) continue;
+          statModifiersBreakdown.push({
+            kind: 'atk_down_pct',
+            sourceUnitId: it.trace.sourceUnitId,
+            label: it.trace.label,
+            value: it.trace.rawValue,
+            unit: 'pct',
+            modifierId: it.trace.modifierId,
+          });
+        }
+      } else if (
+        (bucketRule.id === 'def_down_pct' && defenseKind === 'physical') ||
+        (bucketRule.id === 'mdf_down_pct' && defenseKind === 'magic')
+      ) {
+        extraDefDownPctSum += Math.max(0, statSumValue);
+        for (const it of activeItems) {
+          if (it.trace.rawValue === 0) continue;
+          statModifiersBreakdown.push({
+            kind: 'def_down_pct',
+            sourceUnitId: it.trace.sourceUnitId,
+            label: it.trace.label,
+            value: it.trace.rawValue,
+            unit: 'pct',
+            modifierId: it.trace.modifierId,
+          });
+        }
+      } else if (
+        (bucketRule.id === 'phys_pen_pct' && defenseKind === 'physical') ||
+        (bucketRule.id === 'magic_pen_pct' && defenseKind === 'magic')
+      ) {
+        penetrationPctSum += Math.max(0, statSumValue);
+        for (const it of activeItems) {
+          if (it.trace.rawValue === 0) continue;
+          statModifiersBreakdown.push({
+            kind: 'penetration_pct',
+            sourceUnitId: it.trace.sourceUnitId,
+            label: it.trace.label,
+            value: it.trace.rawValue,
+            unit: 'pct',
+            modifierId: it.trace.modifierId,
+          });
+        }
+      } else if (
+        (bucketRule.id === 'def_pen_flat' && defenseKind === 'physical') ||
+        (bucketRule.id === 'mdf_pen_flat' && defenseKind === 'magic')
+      ) {
+        penetrationFlatSum += Math.max(0, statSumValue);
+        for (const it of activeItems) {
+          if (it.trace.rawValue === 0) continue;
+          statModifiersBreakdown.push({
+            kind: 'penetration_flat',
+            sourceUnitId: it.trace.sourceUnitId,
+            label: it.trace.label,
+            value: it.trace.rawValue,
+            unit: 'flat',
+            modifierId: it.trace.modifierId,
+          });
+        }
+      }
+
+      // 空のステータス専用バケットで根拠ツリーを肥大化させない（エントリ存在時のみ根拠ツリーへ収録）
+      if (items.length > 0) {
+        buckets.push({
+          bucketId: bucketRule.id,
+          label: resolveLocalizedText(bucketRule.label, locale, undefined, bucketRule.id),
+          combine: bucketRule.combine,
+          effectiveValue,
+          appliesToMultiplier: false,
+          valueUnit,
+          entries: items.map((it) => it.trace),
+        });
+      }
+    }
   }
 
   // 防御・HP が未解析（null）の場合は防御減衰を省略した multiplier_only モードへフォールバックする
@@ -1368,9 +1901,9 @@ export function evaluateDamageBreakdown(
   if (resolvedStats !== null) {
     const atkPctUp = roundTo(atkPctUpSum, 6);
     const atkPctDown = roundTo(atkPctDownSum, 6);
-    const atkFlat = 0;
+    const atkFlat = roundTo(atkFlatSum, 4);
     const finalAtk = roundTo(
-      resolvedStats.base.atk * (1 + atkPctUp) * Math.max(0, 1 - atkPctDown) + atkFlat,
+      Math.max(0, resolvedStats.base.atk * (1 + atkPctUp) * Math.max(0, 1 - atkPctDown) + atkFlat),
       4
     );
 
@@ -1404,9 +1937,24 @@ export function evaluateDamageBreakdown(
         ? Math.min(5, Math.max(0, enemySnap.marks.freeze_mark.stacks))
         : 0;
     const freezeMdfDownPct = roundTo(freezeStacks * 0.02, 6);
-    const defDownPct = freezeMdfDownPct;
-    const penetrationPct = 0;
-    const penetrationFlat = 0;
+    const allStatModifiers: AppliedStatModifierEntry[] =
+      freezeMdfDownPct > 0
+        ? [
+            {
+              kind: 'def_down_pct',
+              sourceUnitId: enemySnap?.marks?.freeze_mark?.sourceUnitId ?? targetEnemyId,
+              label: translate(locale, 'engine.bd.freezeMdfSourceLabel', { stacks: freezeStacks }),
+              value: freezeMdfDownPct,
+              unit: 'pct',
+              modifierId: '__freeze_mdf_down__',
+            },
+            ...statModifiersBreakdown,
+          ]
+        : statModifiersBreakdown;
+    const defDownPct =
+      defenseKind === 'true' ? 0 : roundTo(freezeMdfDownPct + extraDefDownPctSum, 6);
+    const penetrationPct = defenseKind === 'true' ? 0 : roundTo(penetrationPctSum, 6);
+    const penetrationFlat = defenseKind === 'true' ? 0 : roundTo(penetrationFlatSum, 4);
 
     const finalDef =
       defenseKind === 'true'
@@ -1455,6 +2003,8 @@ export function evaluateDamageBreakdown(
       isMinimumGuaranteed,
       slotStatsApplied,
       slotStatsBreakdown,
+      whiteStatSwapped: resolvedStats.whiteStatSwapped,
+      statModifiersBreakdown: allStatModifiers,
     };
   }
 

@@ -29,7 +29,6 @@ import {
   type RosterFile,
 } from '../schema/index.ts';
 import { evaluateDamageBreakdown, type DamageEvalOptions } from './breakdown.ts';
-import { buildDamageLedger } from './damage_ledger.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareEventOrder, roundTo } from './time.ts';
 import { buildTimeline, type SimulationTimeline, type TimelineEvent } from './timeline.ts';
@@ -185,6 +184,13 @@ const DAMAGE_BUCKETS = new Set<string>([
   'normal_dmg',
   'ult_dmg',
   'penetration',
+  'def_down_pct',
+  'mdf_down_pct',
+  'phys_pen_pct',
+  'magic_pen_pct',
+  'def_pen_flat',
+  'mdf_pen_flat',
+  'atk_flat',
 ]);
 
 const DEBUFF_BUCKETS = new Set<string>([
@@ -192,6 +198,35 @@ const DEBUFF_BUCKETS = new Set<string>([
   'elemental_vuln',
   'def_shred',
   'res_shred',
+  'def_down_pct',
+  'mdf_down_pct',
+  'def_pen_flat',
+  'mdf_pen_flat',
+]);
+
+const STAT_SHRED_PEN_BUCKETS = new Set<string>([
+  'def_down_pct',
+  'mdf_down_pct',
+  'phys_pen_pct',
+  'magic_pen_pct',
+  'def_pen_flat',
+  'mdf_pen_flat',
+  'atk_flat',
+]);
+
+const BEARER_STAT_SYNERGY_BUCKETS = new Set<string>([
+  'mdf_flat',
+  'mdf_pct',
+  'def_flat',
+  'def_pct',
+]);
+
+const FLAT_STAT_BUCKETS = new Set<string>([
+  'def_pen_flat',
+  'mdf_pen_flat',
+  'atk_flat',
+  'def_flat',
+  'mdf_flat',
 ]);
 
 const UTILITY_ROLE_TAGS = new Set<string>(['energy', 'core_break', 'summon']);
@@ -246,6 +281,57 @@ function formatSignedPct(rawValue: number): string {
   const pct = roundTo(rawValue * 100, 1);
   const sign = pct >= 0 ? '+' : '';
   return `${sign}${pct.toFixed(1)}%`;
+}
+
+function formatHighlightValue(
+  bucketId: string,
+  rawValue: number,
+  locale: Locale,
+  effectiveScope?: ModifierSpec['scope']
+): string {
+  if (bucketId === 'def_down_pct') {
+    const pct = roundTo(Math.abs(rawValue) * 100, 1);
+    return locale === 'ja' ? `敵DEF -${pct.toFixed(1)}%` : `Enemy DEF -${pct.toFixed(1)}%`;
+  }
+  if (bucketId === 'mdf_down_pct') {
+    const pct = roundTo(Math.abs(rawValue) * 100, 1);
+    return locale === 'ja' ? `敵MDF -${pct.toFixed(1)}%` : `Enemy MDF -${pct.toFixed(1)}%`;
+  }
+  if (bucketId === 'phys_pen_pct') {
+    const pct = roundTo(rawValue * 100, 1);
+    return locale === 'ja' ? `物理貫通 +${pct.toFixed(1)}%` : `Phys Pen +${pct.toFixed(1)}%`;
+  }
+  if (bucketId === 'magic_pen_pct') {
+    const pct = roundTo(rawValue * 100, 1);
+    return locale === 'ja' ? `魔法貫通 +${pct.toFixed(1)}%` : `Magic Pen +${pct.toFixed(1)}%`;
+  }
+  if (bucketId === 'def_pen_flat') {
+    const val = roundTo(rawValue, 1);
+    if (effectiveScope === 'enemy' || effectiveScope === 'all_enemies') {
+      return locale === 'ja' ? `敵DEF -${val}` : `Enemy DEF -${val}`;
+    }
+    return locale === 'ja' ? `物理貫通 +${val}` : `Phys Pen +${val}`;
+  }
+  if (bucketId === 'mdf_pen_flat') {
+    const val = roundTo(rawValue, 1);
+    if (effectiveScope === 'enemy' || effectiveScope === 'all_enemies') {
+      return locale === 'ja' ? `敵MDF -${val}` : `Enemy MDF -${val}`;
+    }
+    return locale === 'ja' ? `魔法貫通 +${val}` : `Magic Pen +${val}`;
+  }
+  if (bucketId === 'atk_flat') {
+    const val = roundTo(rawValue, 1);
+    return `ATK ${val >= 0 ? '+' : ''}${val}`;
+  }
+  if (bucketId === 'mdf_flat') {
+    const val = roundTo(rawValue, 1);
+    return `MDF ${val >= 0 ? '+' : ''}${val}`;
+  }
+  if (bucketId === 'def_flat') {
+    const val = roundTo(rawValue, 1);
+    return `DEF ${val >= 0 ? '+' : ''}${val}`;
+  }
+  return formatSignedPct(rawValue);
 }
 
 function triggerTargetScopeToModifierScope(
@@ -313,6 +399,10 @@ export interface ChartEventPresence {
   hasMoveAnyAlly: boolean;
   hasMoveByBearer: boolean;
   hasEnemyDefeat: boolean;
+  hasDamageAnyAlly: boolean;
+  hasDamageByBearer: boolean;
+  hasNormalAttackAnyAlly: boolean;
+  hasNormalAttackByBearer: boolean;
 }
 
 function collectChartEventPresence(
@@ -327,6 +417,10 @@ function collectChartEventPresence(
   let hasMoveAnyAlly = false;
   let hasMoveByBearer = false;
   let hasEnemyDefeat = false;
+  let hasDamageAnyAlly = false;
+  let hasDamageByBearer = false;
+  let hasNormalAttackAnyAlly = false;
+  let hasNormalAttackByBearer = false;
 
   for (const ev of sim.events) {
     if (ev.kind === 'command_input') {
@@ -350,6 +444,17 @@ function collectChartEventPresence(
       if (ev.sourceActor === unitId) {
         hasCoreBreakByBearer = true;
       }
+    } else if (ev.kind === 'effect_hit' && ev.effect.type === 'dmg' && ev.targetEnemyIds.length > 0) {
+      hasDamageAnyAlly = true;
+      if (ev.actor === unitId) {
+        hasDamageByBearer = true;
+      }
+      if (ev.actionCategory === 'normal') {
+        hasNormalAttackAnyAlly = true;
+        if (ev.actor === unitId) {
+          hasNormalAttackByBearer = true;
+        }
+      }
     }
   }
 
@@ -362,6 +467,10 @@ function collectChartEventPresence(
     hasMoveAnyAlly,
     hasMoveByBearer,
     hasEnemyDefeat,
+    hasDamageAnyAlly,
+    hasDamageByBearer,
+    hasNormalAttackAnyAlly,
+    hasNormalAttackByBearer,
   };
 }
 
@@ -374,6 +483,8 @@ function defaultTriggerActorFilter(event: CrimebrandTriggerEvent): CrimebrandTri
     case 'on_ult':
     case 'on_core_break':
     case 'on_move':
+    case 'on_damage_dealt':
+    case 'on_normal_attack':
       return 'bearer';
   }
 }
@@ -405,7 +516,19 @@ function canStructuredTriggerFireInChart(
           ? false
           : presence.hasMoveAnyAlly;
     case 'on_enemy_defeat':
-      return presence.hasEnemyDefeat && (actorFilter === 'any');
+      return presence.hasEnemyDefeat && actorFilter === 'any';
+    case 'on_damage_dealt':
+      return actorFilter === 'bearer'
+        ? presence.hasDamageByBearer
+        : actorFilter === 'chief'
+          ? false
+          : presence.hasDamageAnyAlly;
+    case 'on_normal_attack':
+      return actorFilter === 'bearer'
+        ? presence.hasNormalAttackByBearer
+        : actorFilter === 'chief'
+          ? false
+          : presence.hasNormalAttackAnyAlly;
   }
 }
 
@@ -543,7 +666,8 @@ function scoreCrimebrandPotential(
   cb: Crimebrand,
   evaluationScope: CrimebrandFinderScope,
   eventPresence?: ChartEventPresence,
-  includeSlotStats = false
+  includeSlotStats = false,
+  scoreMetric: CrimebrandFinderScoreMetric = 'multiplier'
 ): number {
   let potential = 0;
 
@@ -552,8 +676,19 @@ function scoreCrimebrandPotential(
     effectiveScope: ModifierSpec['scope'],
     maxStacks: number
   ): void => {
+    const isStatShredPen = STAT_SHRED_PEN_BUCKETS.has(mod.bucket);
+    const isBearerStatSynergy = BEARER_STAT_SYNERGY_BUCKETS.has(mod.bucket);
+
+    // 倍率モードではステータス専用バケット（減防・貫通・固定ATK・装備者MDF/DEF）は倍率を変えないため 0 扱い
+    if (scoreMetric === 'multiplier' && (isStatShredPen || isBearerStatSynergy)) {
+      return;
+    }
+
     let scopeWeight = 1.0;
-    if (evaluationScope === 'self') {
+    if (isBearerStatSynergy && scoreMetric === 'estimated_damage') {
+      // 暗濁の洞窟(+300 MDF)等、オアシス(装備者MDF×12%減防)とシナジーする装備者ステ刻印は team_total / target_ally でも枝刈り脱落を防ぐ
+      scopeWeight = evaluationScope === 'self' ? 0.5 : 0.9;
+    } else if (evaluationScope === 'self') {
       scopeWeight =
         effectiveScope === 'other_allies'
           ? 0.0
@@ -584,13 +719,26 @@ function scoreCrimebrandPotential(
     }
     if (scopeWeight <= 0) return;
 
-    const bucketWeight = DAMAGE_BUCKETS.has(mod.bucket) ? 1.2 : 0.4;
-    const baseVal =
-      typeof mod.value === 'number' && Number.isFinite(mod.value)
-        ? Math.max(0, mod.value)
-        : mod.formula
-          ? 0.25
-          : 0.1;
+    const bucketWeight =
+      isStatShredPen && scoreMetric === 'estimated_damage'
+        ? 1.9
+        : isBearerStatSynergy && scoreMetric === 'estimated_damage'
+          ? 1.15
+          : DAMAGE_BUCKETS.has(mod.bucket)
+            ? 1.2
+            : 0.4;
+
+    let baseVal: number;
+    if (typeof mod.value === 'number' && Number.isFinite(mod.value)) {
+      const posVal = Math.max(0, mod.value);
+      baseVal = FLAT_STAT_BUCKETS.has(mod.bucket) ? posVal / 500 : posVal;
+    } else if (mod.formula) {
+      baseVal = isStatShredPen ? 0.3 : 0.25;
+    } else {
+      baseVal = 0.1;
+    }
+    if (baseVal <= 0) return;
+
     const stackFactor = maxStacks > 1 ? 1 + Math.log2(maxStacks) : 1;
 
     potential += baseVal * stackFactor * scopeWeight * bucketWeight;
@@ -1133,6 +1281,7 @@ function summarizeLoadoutTraces(
   const totalHits = breakdowns.length;
   interface ModSummary {
     label: string;
+    bucketId: string;
     activeHits: number;
     rawValue: number;
     inactiveReason?: string;
@@ -1153,6 +1302,7 @@ function summarizeLoadoutTraces(
             if (!sRec) {
               sRec = {
                 label: entry.label,
+                bucketId: bucket.bucketId,
                 activeHits: 0,
                 rawValue: entry.rawValue,
                 seenAny: true,
@@ -1171,6 +1321,7 @@ function summarizeLoadoutTraces(
         if (!rec) {
           rec = {
             label: entry.label,
+            bucketId: bucket.bucketId,
             activeHits: 0,
             rawValue: entry.rawValue,
             seenAny: true,
@@ -1189,6 +1340,24 @@ function summarizeLoadoutTraces(
 
   const activeHighlights: string[] = [];
   const inactiveReasons: string[] = [];
+
+  // ロードアウト内に装備者ステータス参照式（例: オアシスの bearer.effective_mdf * 0.12）が有効発動しているかを判定
+  let hasActiveBearerMdfRef = false;
+  let hasActiveBearerDefRef = false;
+  for (const cbId of loadoutIds) {
+    const cb = dataset.crimebrands[cbId];
+    if (!cb) continue;
+    for (const { mod } of collectAllCrimebrandModifiersWithScope(cb)) {
+      const rec = byModId.get(mod.id);
+      if (!rec || rec.activeHits <= 0 || !mod.formula) continue;
+      if (mod.formula.includes('effective_mdf') || mod.formula.includes('base_mdf')) {
+        hasActiveBearerMdfRef = true;
+      }
+      if (mod.formula.includes('effective_def') || mod.formula.includes('base_def')) {
+        hasActiveBearerDefRef = true;
+      }
+    }
+  }
 
   // 他味方が既に装着している unique_in_team 刻印を明示検知（順序に依らず重複無効を正確に説明）
   const uniqueDupCbIds = new Set<string>();
@@ -1211,12 +1380,12 @@ function summarizeLoadoutTraces(
     for (const { mod, effectiveScope, fromStructuredTrigger } of collectAllCrimebrandModifiersWithScope(cb)) {
       const rec = byModId.get(mod.id);
       if (rec && rec.activeHits > 0) {
-        const pct = formatSignedPct(rec.rawValue);
+        const valText = formatHighlightValue(rec.bucketId, rec.rawValue, locale, effectiveScope);
         if (totalHits > 1 && rec.activeHits < totalHits) {
           activeHighlights.push(
             translate(locale, 'engine.cbFinder.highlightHitRatio', {
               label: rec.label,
-              pct,
+              pct: valText,
               active: rec.activeHits,
               total: totalHits,
             })
@@ -1225,10 +1394,47 @@ function summarizeLoadoutTraces(
           activeHighlights.push(
             translate(locale, 'engine.cbFinder.highlightFull', {
               label: rec.label,
-              pct,
+              pct: valText,
             })
           );
         }
+      } else if (
+        hasActiveBearerMdfRef &&
+        (mod.bucket === 'mdf_flat' || mod.bucket === 'mdf_pct') &&
+        typeof mod.value === 'number' &&
+        mod.value > 0
+      ) {
+        // オアシス等の MDF 参照刻印へ間接寄与している装備者 MDF 強化（暗濁の洞窟等）をハイライト表示
+        const modLabel = resolveLocalizedText(mod.label, locale, undefined, mod.id);
+        const valText = formatHighlightValue(mod.bucket, mod.value, locale, effectiveScope);
+        activeHighlights.push(
+          translate(locale, 'engine.cbFinder.highlightBearerStat', {
+            label: modLabel,
+            val: valText,
+          })
+        );
+      } else if (
+        hasActiveBearerDefRef &&
+        (mod.bucket === 'def_flat' || mod.bucket === 'def_pct') &&
+        typeof mod.value === 'number' &&
+        mod.value > 0
+      ) {
+        const modLabel = resolveLocalizedText(mod.label, locale, undefined, mod.id);
+        const valText = formatHighlightValue(mod.bucket, mod.value, locale, effectiveScope);
+        activeHighlights.push(
+          translate(locale, 'engine.cbFinder.highlightBearerStat', {
+            label: modLabel,
+            val: valText,
+          })
+        );
+      } else if (
+        (hasActiveBearerMdfRef || hasActiveBearerDefRef) &&
+        BEARER_STAT_SYNERGY_BUCKETS.has(mod.bucket) &&
+        typeof mod.value === 'number' &&
+        mod.value <= 0
+      ) {
+        // 暗濁の洞窟の DEF-150 等のデメリット項は対象範囲外ノイズとして重複表示しない
+        continue;
       } else if (rec && rec.inactiveReason) {
         inactiveReasons.push(
           translate(locale, 'engine.cbFinder.inactiveReason', {
@@ -1467,14 +1673,20 @@ export function findOptimalCrimebrands(
   const eventPresence = collectChartEventPresence(neutralSim, unitId);
   const hasCbRequires = unitHasCrimebrandRequires(dataset, unitId);
 
-  // 2. 合法3枠組み合わせ生成（一次イベント有無を加味した枝刈り＋レアリティフィルタ＋現行装備必ず含有）
+  // 2. 合法3枠組み合わせ生成（一次イベント有無・評価指標を加味した枝刈り＋レアリティフィルタ＋現行装備必ず含有）
   const gen = generateValidCrimebrandLoadouts(dataset.crimebrands, {
     baselineIds: currentCrimebrandIds,
     excludeCrimebrandIds: combinedExcludeIds,
     allowedRarities: options.allowedRarities,
     maxLoadouts,
     scorer: (cb) =>
-      scoreCrimebrandPotential(cb, evaluationScope, eventPresence, includeCrimebrandSlotStats),
+      scoreCrimebrandPotential(
+        cb,
+        evaluationScope,
+        eventPresence,
+        includeCrimebrandSlotStats,
+        scoreMetric
+      ),
   });
 
   // 評価対象ヒット計画の事前解決
@@ -1519,9 +1731,9 @@ export function findOptimalCrimebrands(
     mult: number;
   }
 
-  const neutralChartHits: ChartHitEvalItem[] = [];
-  if (mode === 'chart_total') {
-    const sortedEvents = [...neutralSim.events].sort(compareEventOrder);
+  const extractChartHitsFromSim = (simObj: SimulationTimeline): ChartHitEvalItem[] => {
+    const hitsOut: ChartHitEvalItem[] = [];
+    const sortedEvents = [...simObj.events].sort(compareEventOrder);
     const snapCache = new Map<string, BattleSnapshot>();
     for (const ev of sortedEvents) {
       if (ev.kind !== 'effect_hit' || ev.effect.type !== 'dmg') continue;
@@ -1531,7 +1743,7 @@ export function findOptimalCrimebrands(
       const tKey = `${ev.abs_f}:${ev.sub_f}`;
       let snap = snapCache.get(tKey);
       if (!snap) {
-        snap = getStateAt(neutralSim, ev.abs_f, ev.sub_f, { maxPriority: 20, locale });
+        snap = getStateAt(simObj, ev.abs_f, ev.sub_f, { maxPriority: 20, locale });
         snapCache.set(tKey, snap);
       }
 
@@ -1540,7 +1752,7 @@ export function findOptimalCrimebrands(
         if (!enemySnap || !enemySnap.appeared || !enemySnap.targetable || enemySnap.defeated) {
           continue;
         }
-        neutralChartHits.push({
+        hitsOut.push({
           snapshot: snap,
           casterId: ev.actor,
           actionId: ev.actionId,
@@ -1552,7 +1764,17 @@ export function findOptimalCrimebrands(
         });
       }
     }
-  }
+    return hitsOut;
+  };
+
+  const neutralChartHits: ChartHitEvalItem[] =
+    mode === 'chart_total' ? extractChartHitsFromSim(neutralSim) : [];
+
+  // タイムライン展開結果に影響する刻印サブセット（simKey）単位でタイムラインとスナップショットをキャッシュする。
+  // 例: 暗濁の洞窟 [I] × 任意の常駐 [II]/[III]（オアシス等）50通りの組み合わせで buildTimeline/getStateAt を 1 回のみ実行し
+  // 100% 数値同一性を保ったまま大幅に高速化する。
+  const triggeredSingleSnapCache = new Map<string, Map<string, BattleSnapshot>>();
+  const triggeredChartHitsCache = new Map<string, ChartHitEvalItem[]>();
 
   let fullSimCount = 0;
   let fastPathCount = 0;
@@ -1573,15 +1795,11 @@ export function findOptimalCrimebrands(
       unitId,
       loadout.crimebrandIds
     );
-    const hasActiveTriggeredCb = loadout.crimebrandIds.some((cbId) =>
+    const triggeredIds = loadout.crimebrandIds.filter((cbId) =>
       crimebrandRequiresFullSimulation(dataset.crimebrands[cbId], eventPresence)
     );
-    const needsRebuild = hasCbRequires || hasActiveTriggeredCb;
-    if (needsRebuild) {
-      fullSimCount += 1;
-    } else {
-      fastPathCount += 1;
-    }
+    const needsRebuild = hasCbRequires || triggeredIds.length > 0;
+    const simKey = hasCbRequires ? loadout.key : triggeredIds.join('\0');
 
     const finalizeMetrics = (
       breakdowns: DamageBreakdown[]
@@ -1619,20 +1837,43 @@ export function findOptimalCrimebrands(
       if (singleHitSpecs.length === 0) {
         return { score: 0, multiplierScore: 0, estimatedDamage: null, breakdowns: [], hitCount: 0 };
       }
-      const simForEval = needsRebuild ? buildTimeline(candDataset, chart.id, locale) : neutralSim;
-      const breakdowns: DamageBreakdown[] = [];
+      let snapMap = neutralSingleSnapshots;
+      if (needsRebuild) {
+        const cached = triggeredSingleSnapCache.get(simKey);
+        if (cached) {
+          snapMap = cached;
+          fastPathCount += 1;
+        } else {
+          fullSimCount += 1;
+          const simForKey = buildTimeline(candDataset, chart.id, locale);
+          const builtMap = new Map<string, BattleSnapshot>();
+          for (const spec of singleHitSpecs) {
+            const snapKey = `${spec.absF}:${spec.subF}:${spec.maxPriority ?? 'end'}`;
+            if (!builtMap.has(snapKey)) {
+              builtMap.set(
+                snapKey,
+                getStateAt(
+                  simForKey,
+                  spec.absF,
+                  spec.subF,
+                  spec.maxPriority !== undefined
+                    ? { maxPriority: spec.maxPriority, locale }
+                    : { locale }
+                )
+              );
+            }
+          }
+          triggeredSingleSnapCache.set(simKey, builtMap);
+          snapMap = builtMap;
+        }
+      } else {
+        fastPathCount += 1;
+      }
 
+      const breakdowns: DamageBreakdown[] = [];
       for (const spec of singleHitSpecs) {
         const snapKey = `${spec.absF}:${spec.subF}:${spec.maxPriority ?? 'end'}`;
-        const snap = needsRebuild
-          ? getStateAt(
-              simForEval,
-              spec.absF,
-              spec.subF,
-              spec.maxPriority !== undefined ? { maxPriority: spec.maxPriority, locale } : { locale }
-            )
-          : neutralSingleSnapshots.get(snapKey)!;
-
+        const snap = snapMap.get(snapKey)!;
         const bd = evaluateDamageBreakdown(
           snap,
           candDataset.rules,
@@ -1646,6 +1887,7 @@ export function findOptimalCrimebrands(
             defenseKindOverride: spec.defenseKindOverride,
             baseMultiplierOverride: spec.baseMultiplierOverride,
             locale,
+            skipDependencies: true,
             ...evalDamageOptions,
           }
         );
@@ -1656,25 +1898,24 @@ export function findOptimalCrimebrands(
     }
 
     // mode === 'chart_total'
+    let chartHitsToEval = neutralChartHits;
     if (needsRebuild) {
-      const candSim = buildTimeline(candDataset, chart.id, locale);
-      const ledger = buildDamageLedger(
-        candSim,
-        candDataset.rules,
-        candDataset,
-        locale,
-        evalDamageOptions
-      );
-      const filtered = ledger.hits.filter((h) => {
-        if (evaluationScope === 'self') return h.casterId === unitId;
-        if (evaluationScope === 'target_ally') return h.casterId === effectiveTargetAllyId;
-        return true;
-      });
-      return finalizeMetrics(filtered.map((h) => h.breakdown));
+      const cachedHits = triggeredChartHitsCache.get(simKey);
+      if (cachedHits) {
+        chartHitsToEval = cachedHits;
+        fastPathCount += 1;
+      } else {
+        fullSimCount += 1;
+        const candSim = buildTimeline(candDataset, chart.id, locale);
+        chartHitsToEval = extractChartHitsFromSim(candSim);
+        triggeredChartHitsCache.set(simKey, chartHitsToEval);
+      }
+    } else {
+      fastPathCount += 1;
     }
 
     const breakdowns: DamageBreakdown[] = [];
-    for (const item of neutralChartHits) {
+    for (const item of chartHitsToEval) {
       const bd = evaluateDamageBreakdown(
         item.snapshot,
         candDataset.rules,
@@ -1688,6 +1929,7 @@ export function findOptimalCrimebrands(
           defenseKindOverride: item.defenseKind,
           baseMultiplierOverride: item.mult,
           locale,
+          skipDependencies: true,
           ...evalDamageOptions,
         }
       );

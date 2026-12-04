@@ -23,6 +23,13 @@ export const OVERFLOW_STAT_BONUS_TABLE = [0, 0.03, 0.06, 0.1] as const;
 
 export type OverflowLevel = 0 | 1 | 2 | 3;
 
+export type WhiteStatSwapKind = 'atk_mdf' | 'atk_def';
+
+export interface ResolveBaseStatsOptions {
+  /** 白値入替指定（例: 離塵【破禁】中の 'atk_mdf'）。入替は白値のみに行い緑値へは混入しない */
+  swapWhiteStats?: WhiteStatSwapKind | null;
+}
+
 export interface StatGrowthAnchor {
   readonly level: number;
   /** Lv1 = 0.0, Lv90 = 1.0 に正規化した単調増加成長係数 */
@@ -68,6 +75,8 @@ export interface ConvictEffectiveBaseStats {
   overflowBonusPct: number;
   /** UI パネル単独表示用の目安 ATK 加算値（実計算では必ず overflowBonusPct を緑値 atk_pct へ合算） */
   overflowBonusAtk: number;
+  /** 白値入替（例: 離塵【破禁】の白値 ATK ⇔ MDF 入替）が適用されているか */
+  whiteStatSwapped: boolean;
   attackSpeed: number;
   block: number;
 }
@@ -128,7 +137,8 @@ export function interpolateBaseStat(lv1Value: number, lv90Value: number, level: 
  */
 export function resolveConvictEffectiveBaseStats(
   convict: Convict | undefined,
-  rosterEntry: RosterEntry | undefined
+  rosterEntry: RosterEntry | undefined,
+  options?: ResolveBaseStatsOptions
 ): ConvictEffectiveBaseStats | null {
   if (!convict?.base_stats) {
     return null;
@@ -154,7 +164,7 @@ export function resolveConvictEffectiveBaseStats(
   );
 
   // 白値（base）：stat_override が明示された場合は優先、通常は Lv補間 + 服従 + 再構築（充溢は絶対に混ぜない）
-  const baseAtk =
+  const preSwapBaseAtk =
     typeof rosterEntry?.stat_override?.atk === 'number' &&
     Number.isFinite(rosterEntry.stat_override.atk)
       ? rosterEntry.stat_override.atk
@@ -165,11 +175,28 @@ export function resolveConvictEffectiveBaseStats(
       ? rosterEntry.stat_override.hp
       : rawLevel.hp;
 
+  const swapKind = options?.swapWhiteStats ?? null;
+  let baseAtk = preSwapBaseAtk;
+  let baseDef = rawLevel.def;
+  let baseMdf = rawLevel.mdf;
+  let whiteStatSwapped = false;
+
+  // 白値入替（例: 離塵【破禁】は白値 ATK ⇔ 白値 MDF を入替。眼目の鍵・2/5枷等の緑値バフは入替後の白値へ掛かる）
+  if (swapKind === 'atk_mdf') {
+    baseAtk = rawLevel.mdf;
+    baseMdf = preSwapBaseAtk;
+    whiteStatSwapped = true;
+  } else if (swapKind === 'atk_def') {
+    baseAtk = rawLevel.def;
+    baseDef = preSwapBaseAtk;
+    whiteStatSwapped = true;
+  }
+
   const base: StatQuad = {
     hp: baseHp,
     atk: baseAtk,
-    def: rawLevel.def,
-    mdf: rawLevel.mdf,
+    def: baseDef,
+    mdf: baseMdf,
   };
 
   // コンビクト充溢（眼目の鍵）：Lv90 到達時のみ緑値%加算を有効化、Lv90 未満時は強制 0
@@ -188,6 +215,7 @@ export function resolveConvictEffectiveBaseStats(
     overflowLevel,
     overflowBonusPct,
     overflowBonusAtk,
+    whiteStatSwapped,
     attackSpeed,
     block,
   };

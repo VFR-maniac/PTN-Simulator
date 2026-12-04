@@ -24,6 +24,7 @@ export const CrimebrandTriggerSchema = z.enum([
   'on_move',
   'on_enemy_defeat',
   'on_damage_dealt',
+  'on_normal_attack',
   'periodic',
 ]);
 
@@ -34,6 +35,8 @@ export const CrimebrandTriggerEventSchema = z.enum([
   'on_core_break',
   'on_move',
   'on_enemy_defeat',
+  'on_damage_dealt',
+  'on_normal_attack',
 ]);
 
 export const CrimebrandTriggerActorFilterSchema = z.enum([

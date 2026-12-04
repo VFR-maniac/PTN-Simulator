@@ -46,6 +46,10 @@ export interface BucketTrace {
   label: string;
   combine: CombineRule;
   effectiveValue: number;
+  /** false の場合は effectiveMultiplier に乗算せず攻防ステータス計算のみへ接続する */
+  appliesToMultiplier?: boolean;
+  /** 数値表示単位（既定 'pct'） */
+  valueUnit?: 'pct' | 'flat';
   entries: BucketEntryTrace[];
 }
 
@@ -57,6 +61,15 @@ export interface AppliedSlotStatEntry {
   unit: 'pct' | 'flat';
   bucketId: string | null;
   applied: boolean;
+}
+
+export interface AppliedStatModifierEntry {
+  kind: 'def_down_pct' | 'penetration_pct' | 'penetration_flat' | 'atk_flat' | 'atk_down_pct';
+  sourceUnitId: string;
+  label: string;
+  value: number;
+  unit: 'pct' | 'flat';
+  modifierId?: string;
 }
 
 export interface DamageStatContext {
@@ -102,6 +115,10 @@ export interface DamageStatContext {
   slotStatsApplied: boolean;
   /** 反映された刻印部位ステの明細配列 */
   slotStatsBreakdown: AppliedSlotStatEntry[];
+  /** 白値入替（例: 離塵【破禁】の白値 ATK ⇔ MDF 入替）が発動しているか */
+  whiteStatSwapped?: boolean;
+  /** 適用された減防・貫通・固定ATK・ATKダウンの由来明細（凍結マーク分含む） */
+  statModifiersBreakdown?: AppliedStatModifierEntry[];
 }
 
 export interface DamageBreakdown {

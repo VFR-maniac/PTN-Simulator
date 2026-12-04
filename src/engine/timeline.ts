@@ -1042,6 +1042,8 @@ export function buildTimeline(
       case 'on_ult':
       case 'on_core_break':
       case 'on_move':
+      case 'on_damage_dealt':
+      case 'on_normal_attack':
         return 'bearer';
     }
   };
@@ -1203,7 +1205,13 @@ export function buildTimeline(
             });
           }
 
-          const buffPriority = triggerEvent === 'on_core_break' && trig.delay_f === 0 ? 40 : 15;
+          const buffPriority =
+            (triggerEvent === 'on_core_break' ||
+              triggerEvent === 'on_damage_dealt' ||
+              triggerEvent === 'on_normal_attack') &&
+            trig.delay_f === 0
+              ? 40
+              : 15;
           const resolvedTargets = resolveTriggerTargetUnits(
             trig.target_scope,
             bearerId,
@@ -1474,7 +1482,35 @@ export function buildTimeline(
       finalEvents.push(ev);
       const eff = ev.effect;
 
-      if (eff.type === 'core') {
+      if (eff.type === 'dmg') {
+        // ダメージ命中起点（on_damage_dealt / on_normal_attack）のイベント起動型刻印トリガーを生存敵ごとに展開
+        for (const enemyId of ev.targetEnemyIds) {
+          const rt = enemyRuntime.get(enemyId);
+          if (!rt || rt.defeated || !rt.targetable) {
+            continue;
+          }
+          fireCrimebrandTriggers(
+            'on_damage_dealt',
+            ev.abs_f,
+            ev.sub_f,
+            ev.actor,
+            ev.commandId,
+            ev.actionId,
+            enemyId
+          );
+          if (ev.actionCategory === 'normal') {
+            fireCrimebrandTriggers(
+              'on_normal_attack',
+              ev.abs_f,
+              ev.sub_f,
+              ev.actor,
+              ev.commandId,
+              ev.actionId,
+              enemyId
+            );
+          }
+        }
+      } else if (eff.type === 'core') {
         for (const enemyId of ev.targetEnemyIds) {
           const rt = enemyRuntime.get(enemyId);
           if (!rt || rt.defeated || !rt.targetable || rt.coreState !== 'exposed') {

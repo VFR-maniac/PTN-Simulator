@@ -185,6 +185,8 @@ export const ModifierSpecSchema = z.object({
   condition: z.string().optional(),
   // ステータス変換型バフ用（例: 発動時スナップショットまたは動的ATK変換）
   stat_transfer: StatTransferSchema.optional(),
+  // 白値入替バフ用（例: 離塵【破禁】の基礎ATK⇔基礎MDF白値入替）
+  swap_white_stats: z.enum(['atk_mdf', 'atk_def']).optional(),
   // スキルクリティカル解放条件フィルタ用
   enable_crit_filter: z.string().optional(),
   // MAX 参照比較グループ（同一グループ内で最大値のみ採用し他を破棄記録）

@@ -58,6 +58,10 @@ export interface ActiveBuffInstance {
   triggerEvent?: CrimebrandTriggerEvent;
   firstProvenance?: StateProvenance;
   latestProvenance?: StateProvenance;
+  /** ステータス変換（stat_transfer）の参照対象味方ユニット ID（例: 曜『災祭』の飲み込み対象） */
+  transferTargetUnitId?: string;
+  /** snapshot_on_cast 時点で対象味方に白値入替が発動していたかのスナップショット */
+  snapshotWhiteStatSwapped?: 'atk_mdf' | 'atk_def' | null;
 }
 
 export interface ExpiredBuffRecord {
@@ -84,6 +88,10 @@ export interface ActiveMarkInstance {
   sourceUnitId: string;
   firstProvenance?: StateProvenance;
   latestProvenance?: StateProvenance;
+  /** ステータス変換（stat_transfer）の参照対象味方ユニット ID（例: 曜『災祭』の飲み込み対象） */
+  transferTargetUnitId?: string;
+  /** snapshot_on_cast 時点で対象味方に白値入替が発動していたかのスナップショット */
+  snapshotWhiteStatSwapped?: 'atk_mdf' | 'atk_def' | null;
 }
 
 export interface ActiveFieldInstance {
@@ -212,6 +220,8 @@ function upsertBuff(
     uniqueGroupKey?: string;
     crimebrandId?: string;
     triggerEvent?: CrimebrandTriggerEvent;
+    transferTargetUnitId?: string;
+    snapshotWhiteStatSwapped?: 'atk_mdf' | 'atk_def' | null;
   }
 ): void {
   const key = makeBuffStateKey(sourceUnitId, modifier.id, meta?.uniqueGroupKey);
@@ -232,6 +242,8 @@ function upsertBuff(
       triggerEvent: meta?.triggerEvent,
       firstProvenance: provenance ? { ...provenance } : undefined,
       latestProvenance: provenance ? { ...provenance } : undefined,
+      transferTargetUnitId: meta?.transferTargetUnitId,
+      snapshotWhiteStatSwapped: meta?.snapshotWhiteStatSwapped,
     });
     return;
   }
@@ -257,6 +269,11 @@ function upsertBuff(
     triggerEvent: meta?.triggerEvent ?? existing.triggerEvent,
     firstProvenance: existing.firstProvenance ?? (provenance ? { ...provenance } : undefined),
     latestProvenance: provenance ? { ...provenance } : existing.latestProvenance,
+    transferTargetUnitId: meta?.transferTargetUnitId ?? existing.transferTargetUnitId,
+    snapshotWhiteStatSwapped:
+      meta?.snapshotWhiteStatSwapped !== undefined
+        ? meta.snapshotWhiteStatSwapped
+        : existing.snapshotWhiteStatSwapped,
   });
 }
 
@@ -778,19 +795,70 @@ export function getStateAt(
           const expiresAtF =
             duration !== undefined && duration < PERMANENT_DURATION_F ? ev.abs_f + duration : null;
 
+          // stat_transfer バフ（例: 曜『災祭』）の参照対象味方および発動時点の白値入替状態をスナップショット
+          let transferMeta:
+            | {
+                transferTargetUnitId?: string;
+                snapshotWhiteStatSwapped?: 'atk_mdf' | 'atk_def' | null;
+              }
+            | undefined;
+          if (mod.stat_transfer && ev.targetUnit && allyStates.has(ev.targetUnit)) {
+            const targetAllyState = allyStates.get(ev.targetUnit);
+            let swappedKind: 'atk_mdf' | 'atk_def' | null = null;
+            if (targetAllyState) {
+              for (const b of targetAllyState.buffs.values()) {
+                if (b.modifier.swap_white_stats) {
+                  swappedKind = b.modifier.swap_white_stats;
+                  break;
+                }
+              }
+            }
+            transferMeta = {
+              transferTargetUnitId: ev.targetUnit,
+              snapshotWhiteStatSwapped: swappedKind,
+            };
+          }
+
           if (mod.scope === 'self') {
             const ally = allyStates.get(ev.actor);
             if (ally) {
-              upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
+              upsertBuff(
+                ally.buffs,
+                ev.actor,
+                sourceType,
+                mod,
+                ev.abs_f,
+                expiresAtF,
+                hitProv,
+                transferMeta
+              );
             }
           } else if (mod.scope === 'team') {
             for (const ally of allyStates.values()) {
-              upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
+              upsertBuff(
+                ally.buffs,
+                ev.actor,
+                sourceType,
+                mod,
+                ev.abs_f,
+                expiresAtF,
+                hitProv,
+                transferMeta
+              );
             }
           } else if (mod.scope === 'other_allies') {
             for (const ally of allyStates.values()) {
               if (ally.convictId !== ev.actor) {
-                upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
+                upsertBuff(
+                  ally.buffs,
+                  ev.actor,
+                  sourceType,
+                  mod,
+                  ev.abs_f,
+                  expiresAtF,
+                  hitProv,
+                  transferMeta
+                );
               }
             }
           } else if (mod.scope === 'ally') {
@@ -798,14 +866,32 @@ export function getStateAt(
               if (ev.resolvedAllyId) {
                 const ally = allyStates.get(ev.resolvedAllyId);
                 if (ally) {
-                  upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
+                  upsertBuff(
+                    ally.buffs,
+                    ev.actor,
+                    sourceType,
+                    mod,
+                    ev.abs_f,
+                    expiresAtF,
+                    hitProv,
+                    transferMeta
+                  );
                 }
               }
             } else {
               const targetAllyId = ev.targetUnit ?? ev.actor;
               const ally = allyStates.get(targetAllyId);
               if (ally) {
-                upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
+                upsertBuff(
+                  ally.buffs,
+                  ev.actor,
+                  sourceType,
+                  mod,
+                  ev.abs_f,
+                  expiresAtF,
+                  hitProv,
+                  transferMeta
+                );
               }
             }
           } else if (mod.scope === 'all_enemies') {

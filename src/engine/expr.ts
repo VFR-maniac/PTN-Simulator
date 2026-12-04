@@ -30,6 +30,7 @@ const ALLOWED_FUNCTIONS = new Set<string>([
   'is_within_3x3',
   'is_within_manhattan',
   'is_in_front_of',
+  'buff_stacks',
 ]);
 
 type TokenKind =
@@ -514,13 +515,23 @@ class Parser {
   }
 }
 
+const PARSED_EXPR_CACHE = new Map<string, ExprResult<ExprNode>>();
+const MAX_PARSED_EXPR_CACHE = 1024;
+
 export function parseExpr(source: string): ExprResult<ExprNode> {
-  const tokensRes = tokenize(source);
-  if (!tokensRes.ok) {
-    return tokensRes;
+  const cached = PARSED_EXPR_CACHE.get(source);
+  if (cached !== undefined) {
+    return cached;
   }
-  const parser = new Parser(tokensRes.value);
-  return parser.parseRoot();
+  const tokensRes = tokenize(source);
+  const result: ExprResult<ExprNode> = tokensRes.ok
+    ? new Parser(tokensRes.value).parseRoot()
+    : tokensRes;
+  if (PARSED_EXPR_CACHE.size >= MAX_PARSED_EXPR_CACHE) {
+    PARSED_EXPR_CACHE.clear();
+  }
+  PARSED_EXPR_CACHE.set(source, result);
+  return result;
 }
 
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
@@ -958,6 +969,28 @@ function evalCall(callee: string, args: readonly ExprNode[], env: ExprEnv): Expr
       return { ok: true, value: false };
     }
     return { ok: true, value: computeMinGridDistance(ptsA, ptsB, 'chebyshev') <= 1 };
+  }
+
+  if (callee === 'buff_stacks') {
+    if (args.length !== 2 || !args[0] || !args[1]) {
+      return { ok: false, error: "Function 'buff_stacks' requires exactly 2 arguments (unit, modifierId)." };
+    }
+    const unitRes = evalNode(args[0], env);
+    if (!unitRes.ok) return unitRes;
+    const idRes = evalNode(args[1], env);
+    if (!idRes.ok) return idRes;
+    if (!isPlainRecord(unitRes.value) || typeof idRes.value !== 'string') {
+      return { ok: true, value: 0 };
+    }
+    if (FORBIDDEN_KEYS.has(idRes.value)) {
+      return { ok: false, error: `Access to forbidden buff key '${idRes.value}' is blocked.` };
+    }
+    const stacksMap = unitRes.value.buff_stacks;
+    if (!isPlainRecord(stacksMap) || !Object.prototype.hasOwnProperty.call(stacksMap, idRes.value)) {
+      return { ok: true, value: 0 };
+    }
+    const val = stacksMap[idRes.value];
+    return { ok: true, value: typeof val === 'number' && Number.isFinite(val) ? val : 0 };
   }
 
   if (callee === 'is_within_manhattan') {

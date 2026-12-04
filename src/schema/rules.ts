@@ -7,6 +7,10 @@ export const BucketRuleSchema = z.object({
   id: z.string().min(1),
   label: LocalizedTextSchema,
   combine: CombineRuleSchema,
+  // false の場合は effectiveMultiplier へ乗算せず、DamageStatContext の攻防ステータス減算項のみへ接続する（未指定時 true）
+  applies_to_multiplier: z.boolean().optional(),
+  // 数値表示単位（pct = %、flat = 固定値ポイント、未指定時 'pct'）
+  value_unit: z.enum(['pct', 'flat']).optional(),
   description: LocalizedTextSchema.optional(),
 });
 

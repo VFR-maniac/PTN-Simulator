@@ -231,13 +231,29 @@ crimebrands:
         value: 0.1
         unit: pct
     triggers:
-      - always
+      - event: on_normal_attack
+        actor_filter: bearer
+        delay_f: 0
+        cooldown_f: 0
+        duration_f: 75
+        max_stacks: 3
+        refresh_on_add: true
+        target_scope: trigger_target
+        modifiers:
+          - id: cb_soul_rift_def_down
+            label:
+              ja: 魂の亀裂（通常命中 敵DEF-4%/層・最大3層）
+              en: Soul Rift (Normal Hit Enemy DEF -4%/stack, Max 3)
+            source_type: crimebrand
+            scope: enemy
+            bucket: def_down_pct
+            value: 0.04
     role_tags:
       - debuff
       - support
     notes:
-      ja: I/II/IIIの任意2部位でセット発動可（既定スロットは実戦標準のI/II）。DEF低下は基礎防御計算未実装のため参考登録。
-      en: Any 2 of I/II/III activate the set (defaulted to standard I/II).
+      ja: I/II/IIIの任意2部位でセット発動可（既定スロットは実戦標準のI/II）。通常攻撃命中で敵DEF-4%×5秒（最大3層=-12%）。
+      en: Any 2 of I/II/III activate the set (defaulted to standard I/II). Normal attacks shred enemy DEF by 4% for 5s (max 3 stacks = -12%).
   - id: nightmare_revelation
     name:
       ja: ナイトメアの啓示
@@ -1731,6 +1747,7 @@ crimebrands:
   - id: beneath_the_false_face
     name:
       ja: 虚顔の下
+      en: Beneath the False Face
     description:
       ja: 物理貫通+100、必殺発動後10秒間さらに物理貫通+125。
       en: Physical Pen +100; +125 more for 10s after Ultimate.
@@ -1756,6 +1773,32 @@ crimebrands:
         unit: pct
     triggers:
       - always
+      - event: on_ult
+        actor_filter: bearer
+        delay_f: 0
+        cooldown_f: 0
+        duration_f: 150
+        max_stacks: 1
+        refresh_on_add: true
+        target_scope: self
+        modifiers:
+          - id: cb_beneath_false_face_ult_pen
+            label:
+              ja: 虚顔の下（必殺後10秒 物理貫通+125）
+              en: Beneath the False Face (Post-Ult 10s Phys Pen +125)
+            source_type: crimebrand
+            scope: self
+            bucket: def_pen_flat
+            value: 125
+    modifiers:
+      - id: cb_beneath_false_face_base_pen
+        label:
+          ja: 虚顔の下（常駐 物理貫通+100）
+          en: Beneath the False Face (Base Phys Pen +100)
+        source_type: crimebrand
+        scope: self
+        bucket: def_pen_flat
+        value: 100
     role_tags:
       - damage
   - id: dawn
@@ -1972,6 +2015,28 @@ crimebrands:
         condition: >-
           count(team, u => u.profile.faction != null) == count(team, u => true) && count_unique(team, u =>
           u.profile.faction) == 1
+      - id: cb_lightless_sea_def
+        label:
+          ja: 無光の海（同一陣営 味方DEF+10%）
+          en: Lightless Sea (Same Faction Team DEF +10%)
+        source_type: crimebrand
+        scope: team
+        bucket: def_pct
+        value: 0.1
+        condition: >-
+          count(team, u => u.profile.faction != null) == count(team, u => true) && count_unique(team, u =>
+          u.profile.faction) == 1
+      - id: cb_lightless_sea_mdf
+        label:
+          ja: 無光の海（同一陣営 味方MDF+10%）
+          en: Lightless Sea (Same Faction Team MDF +10%)
+        source_type: crimebrand
+        scope: team
+        bucket: mdf_pct
+        value: 0.1
+        condition: >-
+          count(team, u => u.profile.faction != null) == count(team, u => true) && count_unique(team, u =>
+          u.profile.faction) == 1
   - id: judgment
     name:
       ja: 審判
@@ -2022,6 +2087,7 @@ crimebrands:
   - id: oasis
     name:
       ja: オアシス
+      en: Oasis
     description:
       ja: 唯一：周囲菱形マスの敵MDFを装備者MDFの12%分低下。
       en: 'Unique: Enemies in diamond range lose MDF equal to 12% of wearer MDF.'
@@ -2037,7 +2103,18 @@ crimebrands:
         unit: pct
     triggers:
       - always
+    scope: team
     unique_in_team: true
+    modifiers:
+      - id: cb_oasis_mdf_down
+        label:
+          ja: オアシス（周囲菱形敵 MDF-装備者MDF×12%）
+          en: Oasis (Diamond Enemies MDF -12% of Bearer MDF)
+        source_type: crimebrand
+        scope: all_enemies
+        bucket: mdf_pen_flat
+        formula: bearer.effective_mdf * 0.12
+        condition: enemy_in_bearer_diamond
     role_tags:
       - debuff
       - support
@@ -2441,6 +2518,7 @@ crimebrands:
   - id: murky_cavern
     name:
       ja: 暗濁の洞窟
+      en: Murky Cavern
     description:
       ja: 開幕DEF-150・MDF+150。必殺後20秒間MDF+150（CT 20秒）。
       en: DEF -150, MDF +150 at start; +150 MDF for 20s after Ult (20s CD).
@@ -2456,14 +2534,50 @@ crimebrands:
         unit: pct
     triggers:
       - always
+      - event: on_ult
+        actor_filter: bearer
+        delay_f: 0
+        cooldown_f: 300
+        duration_f: 300
+        max_stacks: 1
+        refresh_on_add: true
+        target_scope: self
+        modifiers:
+          - id: cb_murky_cavern_ult_mdf
+            label:
+              ja: 暗濁の洞窟（必殺後20秒 装備者MDF+150）
+              en: Murky Cavern (Post-Ult 20s Bearer MDF +150)
+            source_type: crimebrand
+            scope: self
+            bucket: mdf_flat
+            value: 150
+    modifiers:
+      - id: cb_murky_cavern_init_def
+        label:
+          ja: 暗濁の洞窟（開幕 装備者DEF-150）
+          en: Murky Cavern (Init Bearer DEF -150)
+        source_type: crimebrand
+        scope: self
+        bucket: def_flat
+        value: -150
+      - id: cb_murky_cavern_init_mdf
+        label:
+          ja: 暗濁の洞窟（開幕 装備者MDF+150）
+          en: Murky Cavern (Init Bearer MDF +150)
+        source_type: crimebrand
+        scope: self
+        bucket: mdf_flat
+        value: 150
     role_tags:
       - defense
+      - support
   - id: darkest_light
     name:
       ja: 至暗の光
+      en: Darkest Light
     description:
-      ja: 3秒毎および必殺後（CT 3秒）に【暗光】スタック獲得（魔法貫通）。
-      en: Gain Dark Light stacks (Magic Pen) every 3s and on Ultimate (3s CD).
+      ja: 3秒毎および必殺後（CT 3秒）に【暗光】スタック獲得（1層魔法貫通+14・最大15層=+210）。
+      en: Gain Dark Light stacks (+14 Magic Pen/stack, max 15 = +210) every 3s (+1) and on Ultimate (+5, 3s CD).
     rarity: S
     max_copies: 1
     set_size: 3
@@ -2486,6 +2600,36 @@ crimebrands:
         unit: pct
     triggers:
       - always
+      - event: on_ult
+        actor_filter: bearer
+        delay_f: 0
+        cooldown_f: 45
+        duration_f: null
+        max_stacks: 15
+        refresh_on_add: true
+        target_scope: self
+        modifiers:
+          - id: cb_darkest_light_ult
+            label:
+              ja: 至暗の光（必殺連動 暗光+5層 魔法貫通+14/層）
+              en: Darkest Light (On Ult +5 Dark Light, Magic Pen +14/stack)
+            source_type: crimebrand
+            scope: self
+            bucket: mdf_pen_flat
+            value: 14
+            stack:
+              max: 15
+              refresh_on_add: true
+              add_stacks: 5
+    modifiers:
+      - id: cb_darkest_light_time
+        label:
+          ja: 至暗の光（3秒毎 暗光+1層 魔法貫通+14/層・合計上限210）
+          en: Darkest Light (Periodic +1 Dark Light/3s, Magic Pen +14/stack, Cap 210)
+        source_type: crimebrand
+        scope: self
+        bucket: mdf_pen_flat
+        formula: max(0, min(210 - buff_stacks(bearer, 'cb_darkest_light_ult') * 14, floor(battle.abs_f / 45) * 14))
     role_tags:
       - damage
   - id: end_of_the_road
@@ -2631,6 +2775,14 @@ crimebrands:
     role_tags:
       - damage
     modifiers:
+      - id: cb_bloom_in_ashes_atk_flat
+        label:
+          ja: 灰寂に咲く（固定ATK+100）
+          en: Bloom in Ashes (Flat ATK +100)
+        source_type: crimebrand
+        scope: self
+        bucket: atk_flat
+        value: 100
       - id: cb_bloom_in_ashes_true
         label:
           ja: 灰寂に咲く（防御無視ダメ+20%）
@@ -2782,6 +2934,7 @@ crimebrands:
   - id: impregnable_city
     name:
       ja: 不落の街
+      en: Impregnable City
     description:
       ja: DEF+6%、戦場の敵1体ごとに追加DEF+2%（最大5）。
       en: DEF +6%, plus +2% DEF per enemy on field (max 5).
@@ -2797,6 +2950,15 @@ crimebrands:
         unit: pct
     triggers:
       - always
+    modifiers:
+      - id: cb_impregnable_city_def
+        label:
+          ja: 不落の街（DEF+6%+敵数×2%・最大+16%）
+          en: Impregnable City (DEF +6% + 2%xEnemies, Max +16%)
+        source_type: crimebrand
+        scope: self
+        bucket: def_pct
+        formula: 0.06 + min(5, battle.alive_enemy_count) * 0.02
     role_tags:
       - defense
   - id: rift_abyss
@@ -3177,6 +3339,14 @@ crimebrands:
             bucket: dmg_up
             value: 0.025
             condition: target.core_state == 'broken'
+          - id: cb_city_nonexist_mpen
+            label:
+              ja: 存在しない都市（全体 魔法貫通+1.5%/層）
+              en: City of Nonexistence (Team Magic Pen +1.5%/stack)
+            source_type: crimebrand
+            scope: team
+            bucket: magic_pen_pct
+            value: 0.015
     role_tags:
       - support
       - core_break

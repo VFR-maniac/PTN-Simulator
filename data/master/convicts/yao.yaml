@@ -27,8 +27,8 @@ description:
   ja: "味方飲み込みで破格のATKを獲得し、脱手5段ヒット必殺『堕日』とチーム全体燃焼強化で短期決戦火力を牽引するフューリー燃焼アタッカー。"
   en: "Fury Burn carry devouring an ally for massive flat ATK and unleashing off-hand 5-hit Sinking Sun while amplifying team-wide Burn damage."
 notes:
-  ja: "特性：エネ満タン時攻速+50%。1枷：飲み込み基礎ATK獲得割合+20%（40%→60%が60%→80%へ）。4枷：開幕エネ+18。5枷：ATK+5%（2枷と合わせ+10%）。※味方飲み込みの固定ATK加算およびグローバル版実装済みの極域再構築差分は次フェーズのステータス計算＆再構築エンジン接続時に対応。"
-  en: "Trait: +50% ATK Speed at full energy. S1: +20% devoured ally base ATK ratio (60% to 80%). S4: +18 initial energy. S5: ATK +5% (+10% total with S2). Ally-devour flat ATK transfer and Global Reconstruction upgrades connect in the next stat/reconstruction engine phase."
+  ja: "特性：エネ満タン時攻速+50%。1枷：飲み込み基礎ATK獲得割合+20%（40%→60%が60%→80%へ）。4枷：開幕エネ+18。5枷：ATK+5%（2枷と合わせ+10%）。"
+  en: "Trait: +50% ATK Speed at full energy. S1: +20% devoured ally base ATK ratio (60% to 80%). S4: +18 initial energy. S5: ATK +5% (+10% total with S2)."
 
 ecb:
   name: { ja: 熾灼の約束, en: Scorching Promise }
@@ -155,9 +155,50 @@ actions:
     cancel_mode: after_lock
     energy_cost: 18
     notes:
-      ja: "味方1名を飲み込み対象基礎ATKの40%→60%（1枷60%→80%）を固定ATKとして15秒(225F)獲得、即エネ満タン＆『堕日』へ切替（離塵【帝鐘】所持時は死亡無効化可）。※固定ATK変換は次フェーズのステータス計算接続時に対応。"
-      en: "Devours 1 ally to gain 40% to 60% (S1: 60% to 80%) of their base ATK as flat ATK for 15s (225F), refills energy, and switches to Sinking Sun (Lichen's Bell negates ally death)."
-    events: []
+      ja: "味方1名を飲み込み対象白値基礎ATKの40%→60%（1枷60%→80%）を固定ATKとして15秒(225F)獲得、即エネ満タン＆『堕日』へ切替（離塵【帝鐘】所持時は死亡無効化可）。"
+      en: "Devours 1 ally to gain 40% to 60% (S1: 60% to 80%) of their pure white base ATK as flat ATK for 15s (225F), refills energy, and switches to Sinking Sun (Lichen's Bell negates ally death)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 0 }
+        area: self
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            modifier:
+              id: yao_calamity_devour_atk
+              label: { ja: 必殺①『災祭』味方基礎ATK加算, en: Ult 1 Calamity (Devoured Ally Base ATK) }
+              source_type: convict
+              scope: self
+              bucket: atk_flat
+              skill_slot: ult
+              value: 0.60
+              values_by_level: [0.40, 0.422, 0.444, 0.467, 0.489, 0.511, 0.533, 0.556, 0.578, 0.60]
+              stat_transfer:
+                stat_basis: base_atk
+                eval_mode: snapshot_on_cast
+                ratio: 0.60
+              duration_f: 225
+      - seq: 2
+        timing: { mode: fixed, offset_f: 0 }
+        area: self
+        requires: { min_shackle: 1 }
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            modifier:
+              id: yao_s1_calamity_bonus
+              label: { ja: 1枷『災祭』基礎ATK加算+20%, en: S1 Calamity (+20% Devoured Base ATK) }
+              source_type: convict
+              scope: self
+              bucket: atk_flat
+              value: 0.20
+              stat_transfer:
+                stat_basis: base_atk
+                eval_mode: snapshot_on_cast
+                ratio: 0.20
+              duration_f: 225
 
   - id: yao_ult_sun
     name: { ja: 必殺②『堕日』（3×3脱手5段・計3000%）, en: Ult 2 (Sinking Sun — 5-Hit 3x3) }

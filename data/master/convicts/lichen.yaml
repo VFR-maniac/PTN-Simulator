@@ -27,8 +27,8 @@ description:
   ja: "霊感60消費で【破禁】へ突入し、3×3の1コア破壊・被スキルダメUP・【炎の符文】スキルダメバフと【帝鐘】死亡無効を提供するエンデュア支援役。"
   en: "Endura support consuming 60 Inspiration to enter Unsealed state, delivering 3x3 1-core break, enemy skill DMG vulnerability, Flame Rune skill buffs, and fatal-hit/devour immunity."
 notes:
-  ja: "特性：霊感60で必殺→12秒(180F)【破禁】（基礎ATK/MDF白値入替、破禁中は霊感回復不可）、非破禁は【禁錮】。深化：禁錮MDF+10%・破禁ATK+5%。P1禁錮シールド：MDF 20%→40%。2/5枷：MDF+10%/+10%。専属『天地自然』：開幕霊感30/45/60（Lv3開幕即必殺可）＋破禁時【帝鐘】+1層。※霊感ゲージ・ATK/MDF白値入替は次フェーズのステータス計算接続時に対応。"
-  en: "Trait: 60 Inspiration triggers 12s (180F) Unsealed (swaps base ATK/MDF; no Inspiration gain while Unsealed). Deepen: Sealed MDF+10%, Unsealed ATK+5%. S2/S5: MDF+10%/+10%. ECB Lv1/2/3: +30/45/60 initial Inspiration (instant Ult at Lv3) and +1 Bell stack. Inspiration gauge and ATK/MDF swap connect in the next stat-engine phase."
+  ja: "特性：霊感60で必殺→12秒(180F)【破禁】（基礎ATK/MDF白値入替、破禁中は霊感回復不可）、非破禁は【禁錮】。深化：禁錮MDF+10%・破禁ATK+5%。P1禁錮シールド：MDF 20%→40%。2/5枷：MDF+10%/+10%。専属『天地自然』：開幕霊感30/45/60（Lv3開幕即必殺可）＋破禁時【帝鐘】+1層。"
+  en: "Trait: 60 Inspiration triggers 12s (180F) Unsealed (swaps base white ATK/MDF; no Inspiration gain while Unsealed). Deepen: Sealed MDF+10%, Unsealed ATK+5%. S2/S5: MDF+10%/+10%. ECB Lv1/2/3: +30/45/60 initial Inspiration (instant Ult at Lv3) and +1 Bell stack."
 
 ecb:
   name: { ja: 天地自然, en: Way of Heaven and Earth }
@@ -39,6 +39,30 @@ ecb:
     3: { initial_inspiration: 60, extra_bell_stacks: 1 }
 
 passives:
+  - id: lichen_deepen_sealed_mdf
+    label:
+      ja: 深化【禁錮】MDF+10%
+      en: "Deepen [Sealed] MDF +10%"
+    scope: self
+    bucket: mdf_pct
+    value: 0.10
+    condition: "buff_stacks(bearer, 'lichen_deepen_unsealed_atk') == 0"
+  - id: lichen_s2_mdf
+    label:
+      ja: 2枷『枷共鳴Ⅰ』（MDF+10%）
+      en: "S2 (MDF +10%)"
+    scope: self
+    bucket: mdf_pct
+    value: 0.10
+    requires: { min_shackle: 2 }
+  - id: lichen_s5_mdf
+    label:
+      ja: 5枷『枷共鳴Ⅱ』（MDF+10%）
+      en: "S5 (MDF +10%)"
+    scope: self
+    bucket: mdf_pct
+    value: 0.10
+    requires: { min_shackle: 5 }
   - id: lichen_s4_burn_mark_scale
     label:
       ja: 4枷（味方燃焼マーク係数×1.5）
@@ -112,11 +136,12 @@ actions:
             pri: 40
             modifier:
               id: lichen_deepen_unsealed_atk
-              label: { ja: 深化【破禁】ATK+5%, en: "Deepen [Unsealed] ATK +5%" }
+              label: { ja: 深化【破禁】ATK+5%（白値ATK⇔MDF入替）, en: "Deepen [Unsealed] ATK +5% (White ATK⇔MDF Swap)" }
               source_type: convict
               scope: self
               bucket: atk_pct
               value: 0.05
+              swap_white_stats: atk_mdf
               duration_f: 180
       - seq: 2
         timing: { mode: fixed, offset_f: 3 }

@@ -73,6 +73,19 @@ export const CrimebrandTriggerEntrySchema = z.union([
   CrimebrandTriggerSpecSchema,
 ]);
 
+// 部位（I / II / III）ごとの最大強化基礎ステータス受け皿
+export const CrimebrandSlotStatSchema = z.object({
+  stat: z.string().min(1),
+  value: z.number(),
+  unit: z.enum(['pct', 'flat']).default('pct'),
+});
+
+export const CrimebrandSlotStatsSchema = z.object({
+  '1': CrimebrandSlotStatSchema.optional(),
+  '2': CrimebrandSlotStatSchema.optional(),
+  '3': CrimebrandSlotStatSchema.optional(),
+});
+
 export const CrimebrandSchema = z.object({
   id: z.string().min(1),
   name: LocalizedTextSchema,
@@ -80,6 +93,8 @@ export const CrimebrandSchema = z.object({
   rarity: RaritySchema.default('S'),
   set_size: z.number().int().min(1).max(3).default(3),
   slots: z.array(z.number().int().min(1).max(3)).default([1, 2, 3]),
+  // 部位 I / II / III の最大強化ステータス（ツールチップ表示・将来ステ合算用）
+  slot_stats: CrimebrandSlotStatsSchema.optional(),
   triggers: z.array(CrimebrandTriggerEntrySchema).default(['always']),
   // サポーター／デバッファー向け刻印の既定適用範囲（未指定時は 'self' 扱い）
   scope: CrimebrandScopeSchema.optional(),
@@ -136,6 +151,8 @@ export type CrimebrandTriggerActorFilter = z.infer<typeof CrimebrandTriggerActor
 export type CrimebrandTriggerTargetScope = z.infer<typeof CrimebrandTriggerTargetScopeSchema>;
 export type CrimebrandTriggerSpec = z.infer<typeof CrimebrandTriggerSpecSchema>;
 export type CrimebrandTriggerEntry = z.infer<typeof CrimebrandTriggerEntrySchema>;
+export type CrimebrandSlotStat = z.infer<typeof CrimebrandSlotStatSchema>;
+export type CrimebrandSlotStats = z.infer<typeof CrimebrandSlotStatsSchema>;
 export type Crimebrand = z.infer<typeof CrimebrandSchema>;
 export type CrimebrandsFile = z.infer<typeof CrimebrandsFileSchema>;
 export type ChiefPotestas = z.infer<typeof ChiefPotestasSchema>;

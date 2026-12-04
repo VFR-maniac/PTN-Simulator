@@ -5,6 +5,7 @@ rarity: S
 tendency: endura
 combat_tags: [burn, core_break, support, shield]
 ult_resource: inspiration
+max_energy: 60
 ignores_attack_speed: true
 no_normal_attack: true
 profile:
@@ -112,6 +113,7 @@ actions:
     cancel_guard_f: 3
     cancel_mode: after_lock
     energy_cost: 60
+    cost_resource: inspiration
     notes:
       ja: "霊感60消費。3×3全敵へ1点ダメ＋1コアダメ＋被スキルダメ+15%→+30%、12秒(180F)【破禁】突入＆【帝鐘】獲得。1枷で味方全員与ダメ+20%×180F。"
       en: "Costs 60 Inspiration. 3x3 1-core break + enemy skill DMG taken +15% to +30%, enters Unsealed (180F) with Bell stack. S1 adds team DMG +20% for 180F."

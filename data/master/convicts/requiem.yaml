@@ -5,6 +5,7 @@ rarity: S
 tendency: arcane
 combat_tags: [skill_dmg, burn, freeze]
 ult_resource: energy
+max_energy: 20
 ignores_attack_speed: true
 no_normal_attack: true
 profile:
@@ -23,7 +24,7 @@ base_stats_lv90:
   def: 223
   mdf: 227
   block: 1
-  max_energy: 24
+  max_energy: 20
 frame_accuracy: measured_cn
 frame_notes:
   ja: "必殺4『挽歌-憤怒の炎』は 1.60s (24F) 座標ロック遅延着弾＆楽章空切替キャンセル（大陸検証済み）。手元実機確定（measured_gl）：必殺1『挽歌-永遠の安息』本体ダメージ着弾は 8F（約0.53s、既存検証サンプル互換維持のためアクション offset_f は 4 を保持）、1枷『永遠の極寒』力場（8s=120F）の新規出現敵への自動追撃は敵出現から +2F 目発生（出現同F即死＝暗域理論値オート処理不可）。必殺2・必殺3・専属の細部着弾Fは暫定。"
@@ -110,7 +111,7 @@ actions:
     input_lock_f: 3
     cancel_guard_f: 3
     cancel_mode: after_lock
-    energy_cost: 24
+    energy_cost: 20
     notes:
       ja: "全体凍結ダメージ＋【凍結】付与。手元実機確定（measured_gl）：本体ダメージ着弾は 8F（約0.53s、既存サンプル互換のため offset_f=4 を維持）。1枷『永遠の極寒』力場（8s=120F）の新規出現敵への追撃は入場+2F目発生（出現同F即死不可）。"
       en: "Global Freeze DMG + Freeze mark. Global live-measured (measured_gl): main hit lands at 8F (~0.53s; offset_f=4 retained for sample compatibility). S1 Eternal Frost field (8s=120F) follow-up against newly spawned enemies triggers at spawn +2F (cannot frame-0 spawn-kill)."
@@ -230,7 +231,7 @@ actions:
     cancel_guard_f: 24
     cancel_mode: movement_switch_cancel
     snapshot_mode: on_cast_tile
-    energy_cost: 24
+    energy_cost: 20
     notes:
       ja: "発動瞬間に敵占有マスをロックし 1.60秒 (24F) 後に着弾。連打時は楽章空切替でキャンセル必須。"
       en: "Locks occupied enemy tiles on cast and hits 1.60s (24F) later. Cancel via Movement Switch before recasting."
@@ -269,6 +270,7 @@ actions:
     energy_cost: 0
     reset_on_enter: false
     uses_per_battle: 1
+    max_uses: 1
     events:
       - seq: 1
         timing: { mode: fixed, offset_f: 3 }

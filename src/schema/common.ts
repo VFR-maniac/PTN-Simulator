@@ -84,6 +84,14 @@ export const CritModeSchema = z.enum(['allowed', 'requires_enable', 'forbidden']
 export const CombineRuleSchema = z.enum(['sum', 'mul', 'max', 'replace']);
 export const SkillSlotSchema = z.enum(['normal', 'ult', 'passive1', 'passive2']);
 export const ConfidenceSchema = z.enum(['measured', 'cn_verified', 'assumed']).default('assumed');
+export const CostResourceSchema = z.enum([
+  'energy',
+  'm_value',
+  'inspiration',
+  'chief_energy',
+  'mark',
+  'none',
+]);
 
 export const ModifierSourceTypeSchema = z.enum([
   'convict',
@@ -297,11 +305,15 @@ export const ActionSpecSchema = z.object({
     .default('after_lock'),
   snapshot_mode: z.enum(['on_cast_tile', 'on_cast_unit', 'on_hit']).default('on_hit'),
   speed_scaling: z.enum(['fixed', 'atk_speed']).default('fixed'),
-  energy_cost: z.number().default(0),
+  energy_cost: z.number().min(0).default(0),
+  cost_resource: CostResourceSchema.optional(),
   energy_refund_base: z.number().optional(),
   // 専属など戦闘通し回数管理のアクションは false として蘇生時リセット対象から除外する
   reset_on_enter: z.boolean().default(true),
   uses_per_battle: z.number().int().min(1).optional(),
+  // アクションの使用回数上限・クールタイム（15fps 整数フレーム）
+  max_uses: z.number().int().min(1).optional(),
+  cooldown_f: z.number().int().min(0).optional(),
   events: z.array(ActionEventStepSchema).default([]),
   requires: RequiresSchema,
   notes: LocalizedTextSchema.optional(),
@@ -363,6 +375,7 @@ export type CritMode = z.infer<typeof CritModeSchema>;
 export type CombineRule = z.infer<typeof CombineRuleSchema>;
 export type SkillSlot = z.infer<typeof SkillSlotSchema>;
 export type Confidence = z.infer<typeof ConfidenceSchema>;
+export type CostResource = z.infer<typeof CostResourceSchema>;
 export type ModifierSourceType = z.infer<typeof ModifierSourceTypeSchema>;
 export type Timing = z.infer<typeof TimingSchema>;
 export type Requires = z.infer<typeof RequiresSchema>;

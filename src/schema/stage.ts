@@ -130,6 +130,7 @@ export const StageSchema = z.object({
   grid: StageGridSchema,
   time_limit_f: z.number().int().min(1).default(2250), // 既定 150s = 2250F
   chief_enabled: z.boolean().default(true),
+  initial_chief_energy: z.number().min(0).optional(),
   waves: z.array(StageWaveSchema).optional(),
   stage_modifiers: z.array(ModifierSpecSchema).default([]),
   enemies: z.array(EnemyInstanceSchema),

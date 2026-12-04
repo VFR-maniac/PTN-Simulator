@@ -5,6 +5,7 @@ rarity: S
 tendency: fury
 combat_tags: [skill_dmg, burn, core_break]
 ult_resource: energy
+max_energy: 18
 profile:
   height_cm: null
   gender: female
@@ -288,6 +289,7 @@ actions:
     energy_cost: 0
     reset_on_enter: false
     uses_per_battle: 1
+    max_uses: 1
     notes:
       ja: "ATK 500%/750%/1000%の3×3魔法ダメ＋1コアダメ＋燃焼付与。"
       en: "Deals 500%/750%/1000% ATK 3x3 magic DMG + 1 core DMG + applies Burn."

@@ -55,6 +55,8 @@ export const ChartCommandSchema = z.object({
   target_unit: z.string().min(1).optional(),
   max_seq: z.number().int().min(1).optional(),
   override_hit_f: z.number().int().min(0).optional(),
+  // 局長権能『限界突破』発動時の任意消費局長 EG（1..10、未指定時は既定 3）
+  potestas_spend_eg: z.number().int().min(1).max(10).optional(),
   // タイムライン構造化・ガイド表示用メタデータ
   phase: LocalizedTextSchema.optional(),
   depends_on: z.array(z.string().min(1)).default([]),

@@ -3,12 +3,15 @@
 import { z } from 'zod';
 import {
   ActionSpecSchema,
+  CostResourceSchema,
   ListenerSpecSchema,
   LocalizedTextSchema,
   ModifierSpecSchema,
   RaritySchema,
   ReconstructionPatchSchema,
   TendencySchema,
+  type ActionSpec,
+  type CostResource,
 } from './common.ts';
 
 // 図鑑プロフィール（すべて任意・未解析や不明値は null を正常値として許容）
@@ -55,14 +58,7 @@ export const ConvictBaseStatsRangeSchema = z
 export const FrameAccuracySchema = z.enum(['measured_gl', 'measured_cn', 'provisional']);
 
 // 2 軸リソース定義（主消費リソース ＋ 併用サブリソース：不朽 M 値・限界突破値・霊感値・マーク等）
-export const UltResourceSchema = z.enum([
-  'energy',
-  'm_value',
-  'inspiration',
-  'chief_energy',
-  'mark',
-  'none',
-]);
+export const UltResourceSchema = CostResourceSchema;
 
 export const SecondaryResourceSchema = z.enum([
   'm_value',
@@ -98,6 +94,9 @@ export const ConvictSchema = z.object({
   combat_tags: z.array(z.string().min(1)).default([]),
   ult_resource: UltResourceSchema.optional(),
   secondary_resources: z.array(SecondaryResourceSchema).optional(),
+  max_energy: z.number().min(0).optional(),
+  initial_energy: z.number().min(0).optional(),
+  overlimit_gain_per_sec: z.number().min(0).optional(),
   ignores_attack_speed: z.boolean().optional(),
   no_normal_attack: z.boolean().optional(),
   profile: ConvictProfileSchema,
@@ -140,6 +139,22 @@ export function usesResource(
   const primary: UltResource = convict.ult_resource ?? 'energy';
   if (primary === resource) return true;
   return (convict.secondary_resources ?? []).includes(resource as SecondaryResource);
+}
+
+// アクションの実効消費リソース種別を解決する純粋ヘルパ
+// 未指定時は ecb なら 'none'、それ以外は convict.ult_resource ?? 'energy'
+export function resolveActionCostResource(
+  action: Pick<ActionSpec, 'category' | 'cost_resource'> | undefined,
+  convict: Pick<Convict, 'ult_resource'> | undefined
+): CostResource {
+  if (!action) return 'none';
+  if (action.cost_resource !== undefined) {
+    return action.cost_resource;
+  }
+  if (action.category === 'ecb') {
+    return 'none';
+  }
+  return convict?.ult_resource ?? 'energy';
 }
 
 // コンビクト識別コード（文字列・オブジェクト両対応）を表示用文字列へ正規化する純粋ヘルパ

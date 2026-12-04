@@ -5,6 +5,7 @@ rarity: S
 tendency: umbra
 combat_tags: [skill_dmg, freeze]
 ult_resource: energy
+max_energy: 24
 profile:
   height_cm: null
   gender: female
@@ -116,8 +117,8 @@ actions:
     cancel_guard_f: 3
     cancel_mode: after_lock
     energy_cost: 24
+    cost_resource: energy
     reset_on_enter: false
-    uses_per_battle: 1
     notes:
       ja: "専属『輝きの方程式』で解放される第二必殺（消費24）。大陸15fps実測：前隙3F(0.20s)→直接起爆5F(0.33s・専属連鎖バフ非適用)→7F以降+2F(+0.13s)刻みで連鎖起爆（専属独立枠+40%/+50%/+60%適用）。ダメ(pri20)＆2コアダメ(pri30)と同F後付けで凍結付与(pri40)、敵出現同Fは不発。"
       en: "2nd Ult unlocked by ECB 'Equation of Radiance' (cost 24). CN 15fps measured: 3F (0.20s) windup -> 5F (0.33s) direct blast (no ECB chain buff) -> +2F (+0.13s) chain intervals at 7F, 9F... (ECB +40%/+50%/+60% independent buff). DMG (pri 20) & 2 Core DMG (pri 30) precede same-frame Freeze mark (pri 40); fizzles on enemy spawn frame."

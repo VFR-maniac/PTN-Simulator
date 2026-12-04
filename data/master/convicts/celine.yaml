@@ -5,6 +5,7 @@ rarity: S
 tendency: catalyst
 combat_tags: [support, atk_speed, core_break, heal]
 ult_resource: mark
+max_energy: 0
 ignores_attack_speed: false
 no_normal_attack: false
 profile:
@@ -97,7 +98,8 @@ actions:
     input_lock_f: 3
     cancel_guard_f: 3
     cancel_mode: after_lock
-    energy_cost: 0
+    energy_cost: 1
+    cost_resource: mark
     notes:
       ja: "消費エネ0・【書籍】1層消費で指定味方へ1層転移（最大2層・1枷で3層）。1層毎攻速+15%→+30%（2/5枷各+3%）、P1基礎与ダメ+3%→+6%、3枷ATK+10%。"
       en: "0 energy, consumes 1 Tome to transfer to target ally (max 2 stacks, 3 at S1). Grants +15% to +30% ATK Speed (+3% at S2/S5), P1 +3% to +6% DMG Up, and S3 +10% ATK per stack."
@@ -147,6 +149,8 @@ actions:
     energy_cost: 0
     reset_on_enter: false
     uses_per_battle: 3
+    max_uses: 3
+    cooldown_f: 450
     notes:
       ja: "CT 30秒(450F)・最大3回。12秒(180F)【心流】突入し全【書籍】バフ（攻速・P1背水・3枷ATK）を+20%/+30%/+40%増幅＋全【書籍】所持者周囲3×3敵へATK 400%/600%/800%魔法＆1コアダメ（同敵最大2コアダメ）。"
       en: "CD 30s (450F), max 3 uses. Enters Flow for 12s (180F) amplifying all Tome buffs by +20%/+30%/+40%, and deals 400%/600%/800% ATK magic DMG + 1 core DMG in 3x3 around Tome holders (max 2 core DMG per enemy)."

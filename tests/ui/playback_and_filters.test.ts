@@ -2,7 +2,13 @@
 
 import { describe, expect, it } from 'vitest';
 import { getBundledRawFiles } from '../../src/data/loader.ts';
-import { buildDamageLedger, buildTimeline } from '../../src/engine/index.ts';
+import {
+  buildDamageLedger,
+  buildTimeline,
+  evaluateDamageBreakdown,
+  getStateAt,
+} from '../../src/engine/index.ts';
+import { moveUnitOnBoard } from '../../src/ui/chart_editor.ts';
 import {
   buildSubFrameIndex,
   cycleTimeDisplayMode,
@@ -19,11 +25,14 @@ import {
 } from '../../src/ui/playback.ts';
 import { APP_VERSION } from '../../src/ui/version.ts';
 import {
+  assignBuffBandSubRows,
   buildLogRows,
   buildPhaseFlowGroups,
   buildTimelineLanes,
   computeCausalMiniTimelineLayout,
+  deriveConditionalCrimebrandBuffSpans,
   filterLogRows,
+  filterTimelineBandsForResolution,
   layoutTimelinePins,
   resolveBreakdownMaxPriority,
 } from '../../src/ui/view_helpers.ts';
@@ -370,7 +379,199 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
     expect(layout.nearMissLaneYs[0]! - layout.nearMissDividerY!).toBeGreaterThanOrEqual(30);
   });
 
+  it('derives conditional crimebrand buff spans (End of the Road / Dark Beacon) with zero double-counting and preserves buff/debuff bars in resolution 1', () => {
+    const dataset = loadClonedSampleDataset();
+    const stage = dataset.stages.black_abyss_yakuzo!;
+
+    // 1. 「道の果て」をファルルへ装備し、54F でファルル -> レクイエムへスワップ
+    dataset.rosters.sample_roster.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [
+      'end_of_the_road',
+    ];
+    const swapFalToReq = moveUnitOnBoard(dataset.charts.yakuzo_sample, stage, 'falulu', { x: 3, y: 2 }, {
+      absF: 54,
+      subF: 0,
+      maxFrame: 2250,
+      dataset,
+    });
+    dataset.charts.yakuzo_sample = swapFalToReq.chart;
+    const sim1 = buildTimeline(dataset, 'yakuzo_sample');
+
+    const spans1 = deriveConditionalCrimebrandBuffSpans(sim1, sim1.timeLimitF, 'ja');
+    expect(spans1).toHaveLength(1);
+    expect(spans1[0]?.crimebrandId).toBe('end_of_the_road');
+    expect(spans1[0]?.bearerUnitId).toBe('falulu');
+    expect(spans1[0]?.targetUnitId).toBe('requiem');
+    expect(spans1[0]?.startF).toBe(54);
+    expect(spans1[0]?.endF).toBe(sim1.timeLimitF);
+    expect(spans1[0]?.tooltip).toContain('道の果て');
+    expect(spans1[0]?.tooltip).toContain('ファルル');
+    expect(spans1[0]?.tooltip).toContain('レクイエム');
+
+    const lanes1 = buildTimelineLanes(sim1, sim1.timeLimitF, undefined, undefined, 'ja');
+    const reqLane1 = lanes1.find((l) => l.unitId === 'requiem')!;
+    const falLane1 = lanes1.find((l) => l.unitId === 'falulu')!;
+    expect(reqLane1.bands.filter((b) => b.crimebrandId === 'end_of_the_road')).toHaveLength(1);
+    expect(falLane1.bands.filter((b) => b.crimebrandId === 'end_of_the_road')).toHaveLength(0);
+
+    // 二重加算厳禁検証: evaluateDamageBreakdown で道の果ては +12% が 1 件のみ active
+    const st96 = getStateAt(sim1, 96, 0, { maxPriority: 20 });
+    const bd96 = evaluateDamageBreakdown(st96, dataset.rules, dataset, 'requiem', 'req_ult4', 'boss_yakuzo');
+    const eorEntries = bd96.buckets
+      .find((b) => b.bucketId === 'dmg_up')
+      ?.entries.filter((e) => e.modifierId === 'cb_end_of_road_mdmg');
+    expect(eorEntries).toHaveLength(1);
+    expect(eorEntries?.[0]?.status).toBe('active');
+    expect(eorEntries?.[0]?.rawValue).toBeCloseTo(0.12, 6);
+
+    // 2. さらに 80F でファルルが空きマス (5,1) へ移動 → 54..80F がレクイエム、80..endF がファルルへ切替
+    const moveFal80 = moveUnitOnBoard(dataset.charts.yakuzo_sample, stage, 'falulu', { x: 5, y: 1 }, {
+      absF: 80,
+      subF: 0,
+      maxFrame: 2250,
+      dataset,
+    });
+    const datasetSwitched = {
+      ...dataset,
+      charts: { ...dataset.charts, yakuzo_sample: moveFal80.chart },
+    };
+    const simSwitched = buildTimeline(datasetSwitched, 'yakuzo_sample');
+    const switchedSpans = deriveConditionalCrimebrandBuffSpans(simSwitched, simSwitched.timeLimitF, 'ja');
+    expect(switchedSpans).toHaveLength(2);
+    expect(switchedSpans[0]).toMatchObject({ targetUnitId: 'requiem', startF: 54, endF: 80 });
+    expect(switchedSpans[1]).toMatchObject({
+      targetUnitId: 'falulu',
+      startF: 80,
+      endF: simSwitched.timeLimitF,
+    });
+
+    // unique_in_team: true を 2 人へ同時装備しても対象トラックに二重生成されないこと
+    const dupDataset = loadClonedSampleDataset();
+    dupDataset.rosters.sample_roster.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [
+      'end_of_the_road',
+    ];
+    dupDataset.rosters.sample_roster.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
+      'end_of_the_road',
+    ];
+    dupDataset.charts.yakuzo_sample = swapFalToReq.chart;
+    const dupSim = buildTimeline(dupDataset, 'yakuzo_sample');
+    expect(deriveConditionalCrimebrandBuffSpans(dupSim, dupSim.timeLimitF, 'ja')).toHaveLength(1);
+
+    // 3. 逆スワップ（レクイエム -> ファルル）時はファルル側トラックのみに道の果てバフ区間が生成される
+    const revDataset = loadClonedSampleDataset();
+    revDataset.rosters.sample_roster.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [
+      'end_of_the_road',
+    ];
+    const swapReqToFal = moveUnitOnBoard(
+      revDataset.charts.yakuzo_sample,
+      stage,
+      'requiem',
+      { x: 4, y: 1 },
+      { absF: 54, subF: 0, maxFrame: 2250, dataset: revDataset }
+    );
+    revDataset.charts.yakuzo_sample = swapReqToFal.chart;
+    const revSim = buildTimeline(revDataset, 'yakuzo_sample');
+    const revSpans = deriveConditionalCrimebrandBuffSpans(revSim, revSim.timeLimitF, 'ja');
+    expect(revSpans).toHaveLength(1);
+    expect(revSpans[0]).toMatchObject({ targetUnitId: 'falulu', startF: 54, endF: revSim.timeLimitF });
+
+    // 4. 「暗潮の灯台」前方1マス (bx + 1, by) 区間導出 ＆ 非二重加算検証 (+15%)
+    const beaconDataset = loadClonedSampleDataset();
+    beaconDataset.charts.yakuzo_sample.initial_positions = {
+      falulu: { x: 3, y: 1 },
+      requiem: { x: 4, y: 1 }, // falulu の前方1マス (3+1, 1)
+    };
+    beaconDataset.rosters.sample_roster.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [
+      'dark_beacon',
+    ];
+    // 50F でレクイエムが (4,2) へ離脱し、70F で再び (4,1) へ復帰
+    let beaconChart = moveUnitOnBoard(beaconDataset.charts.yakuzo_sample, stage, 'requiem', { x: 4, y: 2 }, {
+      absF: 50,
+      subF: 0,
+      maxFrame: 2250,
+      dataset: beaconDataset,
+    }).chart;
+    beaconChart = moveUnitOnBoard(beaconChart, stage, 'requiem', { x: 4, y: 1 }, {
+      absF: 70,
+      subF: 0,
+      maxFrame: 2250,
+      dataset: beaconDataset,
+    }).chart;
+    beaconDataset.charts.yakuzo_sample = beaconChart;
+    const beaconSim = buildTimeline(beaconDataset, 'yakuzo_sample');
+
+    const beaconSpans = deriveConditionalCrimebrandBuffSpans(beaconSim, beaconSim.timeLimitF, 'ja');
+    expect(beaconSpans).toHaveLength(2);
+    expect(beaconSpans[0]).toMatchObject({
+      crimebrandId: 'dark_beacon',
+      bearerUnitId: 'falulu',
+      targetUnitId: 'requiem',
+      startF: 0,
+      endF: 50,
+    });
+    expect(beaconSpans[1]).toMatchObject({
+      crimebrandId: 'dark_beacon',
+      bearerUnitId: 'falulu',
+      targetUnitId: 'requiem',
+      startF: 70,
+      endF: beaconSim.timeLimitF,
+    });
+
+    const stBeacon96 = getStateAt(beaconSim, 96, 0, { maxPriority: 20 });
+    const bdBeacon = evaluateDamageBreakdown(
+      stBeacon96,
+      beaconDataset.rules,
+      beaconDataset,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo'
+    );
+    const beaconEntries = bdBeacon.buckets
+      .find((b) => b.bucketId === 'dmg_up')
+      ?.entries.filter((e) => e.modifierId === 'cb_dark_beacon_front');
+    expect(beaconEntries).toHaveLength(1);
+    expect(beaconEntries?.[0]?.status).toBe('active');
+    expect(beaconEntries?.[0]?.rawValue).toBeCloseTo(0.15, 6);
+
+    // 5. 解像度 1（かんたんリプレイ）で通常バフ・状態連動刻印バフ・敵デバフバーが省略されず保持されること
+    const res1Dataset = loadClonedSampleDataset();
+    res1Dataset.rosters.sample_roster.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
+      'belltower',
+    ];
+    res1Dataset.rosters.sample_roster.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [
+      'early_demise',
+      'end_of_the_road',
+    ];
+    res1Dataset.charts.yakuzo_sample = swapFalToReq.chart;
+    const res1Sim = buildTimeline(res1Dataset, 'yakuzo_sample');
+    const res1Lanes = buildTimelineLanes(res1Sim, res1Sim.timeLimitF, undefined, undefined, 'ja');
+    const res1ReqLane = res1Lanes.find((l) => l.unitId === 'requiem')!;
+    const res1BossLane = res1Lanes.find((l) => l.unitId === 'boss_yakuzo')!;
+
+    // requiem には 奏鳴鐘塔 (on_enter) と 道の果て (conditional) の両方が存在し、解像度 1 でも両方残る
+    const reqBandsRes1 = filterTimelineBandsForResolution(res1ReqLane.bands, 1);
+    expect(reqBandsRes1.some((b) => b.crimebrandId === 'belltower')).toBe(true);
+    expect(reqBandsRes1.some((b) => b.crimebrandId === 'end_of_the_road')).toBe(true);
+    // 入力ロック帯・効果保証帯は解像度 1・2 では省略され、解像度 3 では残る
+    expect(reqBandsRes1.some((b) => b.kind === 'input_lock' || b.kind === 'cancel_guard')).toBe(false);
+    expect(
+      filterTimelineBandsForResolution(res1ReqLane.bands, 3).some(
+        (b) => b.kind === 'input_lock' || b.kind === 'cancel_guard'
+      )
+    ).toBe(true);
+
+    // 重複バフ（奏鳴鐘塔 0..450F & 道の果て 54..2250F）は縦サブ行へ非衝突分離される
+    const subRows = assignBuffBandSubRows(reqBandsRes1);
+    const bellBand = reqBandsRes1.find((b) => b.crimebrandId === 'belltower')!;
+    const eorBand = reqBandsRes1.find((b) => b.crimebrandId === 'end_of_the_road')!;
+    expect(subRows.get(bellBand.id)?.rowCount).toBeGreaterThanOrEqual(2);
+    expect(subRows.get(bellBand.id)?.row).not.toBe(subRows.get(eorBand.id)?.row);
+
+    // 敵トラックの「心の早世」デバフバーも解像度 1 で非省略保持される
+    const bossBandsRes1 = filterTimelineBandsForResolution(res1BossLane.bands, 1);
+    expect(bossBandsRes1.some((b) => b.isDebuff && b.crimebrandId === 'early_demise')).toBe(true);
+  });
+
   it('syncs APP_VERSION automatically from package.json', () => {
-    expect(APP_VERSION).toBe('0.17.0');
+    expect(APP_VERSION).toBe('0.17.1');
   });
 });

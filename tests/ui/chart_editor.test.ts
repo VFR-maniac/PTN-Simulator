@@ -13,6 +13,7 @@ import {
   commitChartEdit,
   createChartEditorState,
   deleteCommand,
+  deriveAllyPositionsAt,
   duplicateCommand,
   finalizeChartDragEdit,
   findNearestCommandIdForActor,
@@ -23,6 +24,7 @@ import {
   previewChartEdit,
   redoChartEdit,
   resetChartEdits,
+  resolveBoardOccupantAtTile,
   serializeChartToYaml,
   setEnemyDefeatFrame,
   setWaveClearFrame,
@@ -694,5 +696,153 @@ describe('Chart editor state & Undo/Redo invariants (src/ui/chart_editor.ts)', (
     // 4. 該当キャラのコマンドが 0 件なら null
     expect(findNearestCommandIdForActor(commands, 'chief', 50, 0)).toBeNull();
     expect(findNearestCommandIdForActor([], 'requiem', 50, 0)).toBeNull();
+  });
+
+  it('resolves 54F yakuzo_sample falulu->requiem swap atomically without same-tile overlap, updates lastMovedAllyId, and handles 0F / re-swap / sequential moves', () => {
+    const dataset = loadClonedSampleDataset();
+    const stage = dataset.stages.black_abyss_yakuzo!;
+    const baseChart = dataset.charts.yakuzo_sample!;
+
+    // 初期配置確認: requiem=(3,2), falulu=(4,1)
+    expect(baseChart.initial_positions.requiem).toEqual({ x: 3, y: 2 });
+    expect(baseChart.initial_positions.falulu).toEqual({ x: 4, y: 1 });
+
+    // 純粋占有解決ヘルパの単体ロック
+    expect(
+      resolveBoardOccupantAtTile(baseChart.initial_positions, { x: 3, y: 2 }, 'falulu')
+    ).toBe('requiem');
+    expect(
+      resolveBoardOccupantAtTile(baseChart.initial_positions, { x: 3, y: 2 }, 'requiem')
+    ).toBeNull();
+    expect(
+      resolveBoardOccupantAtTile(baseChart.initial_positions, { x: 2, y: 2 }, 'falulu')
+    ).toBeNull();
+
+    // 1. 再現シナリオ: 54F で falulu(4,1) を requiem(3,2) のマスへドロップ
+    let editorState = createChartEditorState(baseChart);
+    const swap54 = moveUnitOnBoard(editorState.draftChart, stage, 'falulu', { x: 3, y: 2 }, {
+      absF: 54,
+      subF: 0,
+      maxFrame: 2250,
+      dataset,
+    });
+    expect(swap54.changed).toBe(true);
+    expect(swap54.swappedWithUnitId).toBe('requiem');
+    expect(swap54.commandIds).toHaveLength(2);
+
+    const falCmd = swap54.chart.commands.find((c) => c.id === swap54.commandIds[0])!;
+    const reqCmd = swap54.chart.commands.find((c) => c.id === swap54.commandIds[1])!;
+    expect(falCmd.actor).toBe('falulu');
+    expect(falCmd.input_f).toBe(54);
+    expect(falCmd.sub_f).toBe(0);
+    expect(falCmd.target_pos).toEqual({ x: 3, y: 2 });
+    expect(reqCmd.actor).toBe('requiem');
+    expect(reqCmd.input_f).toBe(54);
+    expect(reqCmd.sub_f).toBe(1);
+    expect(reqCmd.target_pos).toEqual({ x: 4, y: 1 });
+
+    // 2. タイムライン解決後 getStateAt(sim, 54)（既定 subF=0）で同マス重複ゼロ＆ lastMovedAllyId === 'requiem'
+    const swappedDataset = {
+      ...dataset,
+      charts: { ...dataset.charts, yakuzo_sample: swap54.chart },
+    };
+    const sim54 = buildTimeline(swappedDataset, 'yakuzo_sample');
+    const st54 = getStateAt(sim54, 54);
+    expect(st54.allies.falulu?.pos).toEqual({ x: 3, y: 2 });
+    expect(st54.allies.requiem?.pos).toEqual({ x: 4, y: 1 });
+    expect(st54.allies.falulu?.pos).not.toEqual(st54.allies.requiem?.pos);
+    expect(st54.lastMovedAllyId).toBe('requiem');
+
+    // subF=1 および次フレーム 55F でも同様に重複ゼロ・整合一致
+    const st54s1 = getStateAt(sim54, 54, 1);
+    expect(st54s1.allies.falulu?.pos).toEqual({ x: 3, y: 2 });
+    expect(st54s1.allies.requiem?.pos).toEqual({ x: 4, y: 1 });
+    expect(st54s1.lastMovedAllyId).toBe('requiem');
+    const st55 = getStateAt(sim54, 55);
+    expect(st55.allies.falulu?.pos).toEqual({ x: 3, y: 2 });
+    expect(st55.allies.requiem?.pos).toEqual({ x: 4, y: 1 });
+
+    // deriveAllyPositionsAt(chart, 54, 0) も不可分スワップを解決して重複ゼロ
+    const derived54 = deriveAllyPositionsAt(swap54.chart, 54, 0, dataset);
+    expect(derived54.falulu).toEqual({ x: 3, y: 2 });
+    expect(derived54.requiem).toEqual({ x: 4, y: 1 });
+
+    // 3. 1 回の Undo で 2 人分の移動コマンドが丸ごと元に戻る
+    editorState = commitChartEdit(editorState, swap54.chart);
+    const undone = undoChartEdit(editorState);
+    expect(areChartsEqual(undone.draftChart, baseChart)).toBe(true);
+    expect(undone.draftChart.commands.some((c) => c.input_f === 54)).toBe(false);
+
+    // 4. 同一フレーム (54F) でスワップ後にさらに再スワップ（requiem -> falulu）しても孤立コマンドや重複が出ない
+    const reSwap54 = moveUnitOnBoard(swap54.chart, stage, 'requiem', { x: 3, y: 2 }, {
+      absF: 54,
+      subF: 0,
+      maxFrame: 2250,
+      currentAllyPositions: { falulu: st54.allies.falulu!.pos, requiem: st54.allies.requiem!.pos },
+      dataset,
+    });
+    expect(reSwap54.changed).toBe(true);
+    expect(reSwap54.swappedWithUnitId).toBe('falulu');
+    expect(reSwap54.chart.commands.filter((c) => c.input_f === 54 && c.action_id === 'move')).toHaveLength(2);
+    const reSwapSim = buildTimeline(
+      { ...dataset, charts: { ...dataset.charts, yakuzo_sample: reSwap54.chart } },
+      'yakuzo_sample'
+    );
+    const reSwapSt54 = getStateAt(reSwapSim, 54);
+    expect(reSwapSt54.allies.requiem?.pos).toEqual({ x: 3, y: 2 });
+    expect(reSwapSt54.allies.falulu?.pos).toEqual({ x: 4, y: 1 });
+    expect(reSwapSt54.lastMovedAllyId).toBe('falulu');
+
+    // 5. 途中フレーム移動後の現在占有座標ベースでのスワップ（30F で requiem->(2,2), 54F で falulu->(2,2)）
+    const move30 = moveUnitOnBoard(baseChart, stage, 'requiem', { x: 2, y: 2 }, {
+      absF: 30,
+      subF: 0,
+      maxFrame: 2250,
+      dataset,
+    });
+    const simAfter30 = buildTimeline(
+      { ...dataset, charts: { ...dataset.charts, yakuzo_sample: move30.chart } },
+      'yakuzo_sample'
+    );
+    const pre54 = getStateAt(simAfter30, 54);
+    expect(pre54.allies.requiem?.pos).toEqual({ x: 2, y: 2 });
+    const swapAfterMove = moveUnitOnBoard(move30.chart, stage, 'falulu', { x: 2, y: 2 }, {
+      absF: 54,
+      subF: 0,
+      maxFrame: 2250,
+      currentAllyPositions: {
+        falulu: pre54.allies.falulu!.pos,
+        requiem: pre54.allies.requiem!.pos,
+      },
+      dataset,
+    });
+    expect(swapAfterMove.swappedWithUnitId).toBe('requiem');
+    const simAfterSeqSwap = buildTimeline(
+      { ...dataset, charts: { ...dataset.charts, yakuzo_sample: swapAfterMove.chart } },
+      'yakuzo_sample'
+    );
+    const stSeq54 = getStateAt(simAfterSeqSwap, 54);
+    expect(stSeq54.allies.falulu?.pos).toEqual({ x: 2, y: 2 });
+    expect(stSeq54.allies.requiem?.pos).toEqual({ x: 4, y: 1 });
+    expect(stSeq54.lastMovedAllyId).toBe('requiem');
+
+    // 6. 0F 初期配置スワップでも同マス重複ゼロ
+    const swap0F = moveUnitOnBoard(baseChart, stage, 'falulu', { x: 3, y: 2 }, {
+      absF: 0,
+      subF: 0,
+      maxFrame: 2250,
+      dataset,
+    });
+    expect(swap0F.changed).toBe(true);
+    expect(swap0F.swappedWithUnitId).toBe('requiem');
+    expect(swap0F.chart.initial_positions.falulu).toEqual({ x: 3, y: 2 });
+    expect(swap0F.chart.initial_positions.requiem).toEqual({ x: 4, y: 1 });
+    const sim0F = buildTimeline(
+      { ...dataset, charts: { ...dataset.charts, yakuzo_sample: swap0F.chart } },
+      'yakuzo_sample'
+    );
+    const st0F = getStateAt(sim0F, 0);
+    expect(st0F.allies.falulu?.pos).toEqual({ x: 3, y: 2 });
+    expect(st0F.allies.requiem?.pos).toEqual({ x: 4, y: 1 });
   });
 });

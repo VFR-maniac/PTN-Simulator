@@ -1098,4 +1098,14 @@ export const enMessages: Record<MessageKey, string> = {
   'board.previewPinPrefix': 'PIN',
   'board.previewSwapBadge': 'SWAP',
   'board.previewMoveBadge': 'MOVE',
+
+  // Conditional / Spatial Crimebrand Visual Buff Spans & Timeline Debuff Bands
+  'timeline.condCbTipTitle': 'Conditional Crimebrand Buff "{cb}"',
+  'timeline.condCbBearerTarget': 'Bearer: {bearer} → Target: {target}',
+  'timeline.condCbReason': 'Trigger Basis: {reason}',
+  'timeline.condCbReasonLastMoved': 'Most recently moved ally (displaced ally on 2-unit swap)',
+  'timeline.condCbReasonInFront': 'Positioned 1 tile directly in front of bearer (x+1, y)',
+  'timeline.condCbEffect': 'Effect: {effect}',
+  'timeline.laneDebuffTip': 'Debuff "{label}"',
+  'timeline.laneBuffSourceTarget': 'Source: {source} → Target: {target}',
 };

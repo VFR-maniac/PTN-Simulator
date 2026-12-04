@@ -320,6 +320,23 @@ export interface PhaseFlowGroup {
   milestones?: PhaseFlowMilestone[];
 }
 
+export type ConditionalCrimebrandConditionKind = 'last_moved' | 'in_front_of_bearer';
+
+export interface ConditionalCrimebrandBuffSpan {
+  id: string;
+  crimebrandId: string;
+  crimebrandName: string;
+  modifierId: string;
+  bearerUnitId: string;
+  targetUnitId: string;
+  conditionKind: ConditionalCrimebrandConditionKind;
+  startF: number;
+  endF: number;
+  label: string;
+  effectSummary: string;
+  tooltip: string;
+}
+
 export interface TimelineBand {
   id: string;
   kind:
@@ -336,6 +353,11 @@ export interface TimelineBand {
   label: string;
   tooltip: string;
   sourceUnitId?: string;
+  targetUnitId?: string;
+  crimebrandId?: string;
+  isConditionalCrimebrand?: boolean;
+  isDebuff?: boolean;
+  conditionKind?: ConditionalCrimebrandConditionKind;
   waveId?: string;
   waveOrder?: number;
   waveAdvanceReason?: WaveAdvanceReason;

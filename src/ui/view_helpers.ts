@@ -1,11 +1,13 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import {
+  checkRequires,
   compareTimePoint,
   DEFAULT_FPS,
   formatElapsedTime,
   formatFrameLabel,
   formatRemainingTime,
+  referencesLastMovedAlly,
   resolveWaveDisplayName,
   type BattleSnapshot,
   type DamageHitRecord,
@@ -27,6 +29,8 @@ import type {
   ChartCommand,
   EnemyInstance,
   GameDataset,
+  GridPos,
+  ModifierSpec,
   RosterFile,
   Tendency,
 } from '../schema/index.ts';
@@ -47,6 +51,8 @@ import type {
   CausalMiniTimelineLayoutInput,
   CommandCausalEntry,
   CommandCausalIndex,
+  ConditionalCrimebrandBuffSpan,
+  ConditionalCrimebrandConditionKind,
   DamageActionOption,
   EvalMomentMode,
   FormulaTargetSelection,
@@ -1264,6 +1270,343 @@ export function buildPhaseFlowGroups(
   return groups;
 }
 
+function detectConditionalCrimebrandKind(
+  condition: string | undefined
+): ConditionalCrimebrandConditionKind | null {
+  if (!condition) {
+    return null;
+  }
+  if (referencesLastMovedAlly(condition)) {
+    return 'last_moved';
+  }
+  if (/\bis_in_front_of_bearer\b/.test(condition) || /\bis_in_front_of\s*\(/.test(condition)) {
+    return 'in_front_of_bearer';
+  }
+  return null;
+}
+
+// 状態／位置連動型の常駐刻印（例: 「道の果て」caster_is_last_moved、「暗潮の灯台」is_in_front_of_bearer）について、
+// 計算エンジン側のイベント列やダメージ計算へ副作用を一切与えずに、タイムライン描画専用の有効区間（Visual Buff Span）を導出する純粋関数。
+// ・0F 初期配置 + 全 unit_move 時刻（同フレームのスワップは sub_f 昇順で不可分解決）+ maxFrame に沿って走査する。
+// ・unique_in_team: true 刻印は複数人装備時でも対象トラック上で二重生成しない。
+export function deriveConditionalCrimebrandBuffSpans(
+  sim: SimulationTimeline,
+  maxFrame: number,
+  locale: Locale = DEFAULT_LOCALE
+): ConditionalCrimebrandBuffSpan[] {
+  const safeMaxF = Math.max(0, Math.floor(maxFrame));
+  if (safeMaxF <= 0) {
+    return [];
+  }
+
+  interface CandidateRule {
+    bearerUnitId: string;
+    crimebrandId: string;
+    crimebrandName: string;
+    uniqueInTeam: boolean;
+    effectiveScope: ModifierSpec['scope'];
+    modifier: ModifierSpec;
+    conditionKind: ConditionalCrimebrandConditionKind;
+    effectSummary: string;
+  }
+
+  const rules: CandidateRule[] = [];
+  for (const entry of sim.roster.entries) {
+    for (const cbId of entry.crimebrands) {
+      const cb = sim.dataset.crimebrands[cbId];
+      if (!cb) continue;
+      if (!cb.triggers.includes('always') && !cb.triggers.includes('battle_init')) {
+        continue;
+      }
+      const cbDefaultScope = cb.scope ?? 'self';
+      const cbName = resolveLocalizedText(cb.name, locale, undefined, cb.id);
+      for (const mod of cb.modifiers) {
+        if (!checkRequires(mod.requires, entry, locale).satisfied) {
+          continue;
+        }
+        const effectiveScope =
+          mod.scope === 'self' && cbDefaultScope !== 'self' ? cbDefaultScope : mod.scope;
+        if (
+          effectiveScope === 'enemy' ||
+          effectiveScope === 'all_enemies' ||
+          effectiveScope === 'target'
+        ) {
+          continue;
+        }
+        const conditionKind = detectConditionalCrimebrandKind(mod.condition);
+        if (!conditionKind) {
+          continue;
+        }
+        const effectSummary = resolveLocalizedText(mod.label, locale, undefined, cbName);
+        rules.push({
+          bearerUnitId: entry.convict_id,
+          crimebrandId: cb.id,
+          crimebrandName: cbName,
+          uniqueInTeam: Boolean(cb.unique_in_team),
+          effectiveScope,
+          modifier: mod,
+          conditionKind,
+          effectSummary,
+        });
+      }
+    }
+  }
+
+  if (rules.length === 0) {
+    return [];
+  }
+
+  const allyIds = sim.roster.entries.map((e) => e.convict_id);
+  const allyPositions: Record<string, GridPos> = {};
+  for (const entry of sim.roster.entries) {
+    const init = sim.chart.initial_positions[entry.convict_id] ?? { x: 0, y: 0 };
+    allyPositions[entry.convict_id] = { x: init.x, y: init.y };
+  }
+
+  // 全 unit_move イベントを abs_f ごとにグループ化（同 F の 2 人スワップを sub_f 昇順で一括反映し、0F 中間バーを防ぐ）
+  type MoveEv = Extract<TimelineEvent, { kind: 'unit_move' }>;
+  const movesByFrame = new Map<number, MoveEv[]>();
+  const moveFrames: number[] = [];
+  for (const ev of sim.events) {
+    if (ev.kind !== 'unit_move' || ev.abs_f < 0 || ev.abs_f > safeMaxF) {
+      continue;
+    }
+    let list = movesByFrame.get(ev.abs_f);
+    if (!list) {
+      list = [];
+      movesByFrame.set(ev.abs_f, list);
+      moveFrames.push(ev.abs_f);
+    }
+    list.push(ev);
+  }
+  moveFrames.sort((a, b) => a - b);
+
+  let lastMovedAllyId: string | null = null;
+
+  interface ActiveRuleMatch {
+    rule: CandidateRule;
+    targetUnitId: string;
+  }
+
+  const evaluateActiveMatches = (): Map<string, ActiveRuleMatch> => {
+    const active = new Map<string, ActiveRuleMatch>();
+    for (const rule of rules) {
+      for (const targetUnitId of allyIds) {
+        if (rule.effectiveScope === 'other_allies' && targetUnitId === rule.bearerUnitId) {
+          continue;
+        }
+        if (rule.effectiveScope === 'self' && targetUnitId !== rule.bearerUnitId) {
+          continue;
+        }
+
+        let matched = false;
+        if (rule.conditionKind === 'last_moved') {
+          matched = lastMovedAllyId !== null && targetUnitId === lastMovedAllyId;
+        } else if (rule.conditionKind === 'in_front_of_bearer') {
+          const bearerPos = allyPositions[rule.bearerUnitId];
+          const targetPos = allyPositions[targetUnitId];
+          matched = Boolean(
+            bearerPos &&
+              targetPos &&
+              targetPos.x === bearerPos.x + 1 &&
+              targetPos.y === bearerPos.y
+          );
+        }
+
+        if (!matched) {
+          continue;
+        }
+
+        const dedupScopeKey = rule.uniqueInTeam
+          ? `unique:${rule.crimebrandId}:${rule.modifier.id}`
+          : `${rule.bearerUnitId}:${rule.crimebrandId}:${rule.modifier.id}`;
+        const activeKey = `${targetUnitId}::${dedupScopeKey}`;
+        if (!active.has(activeKey)) {
+          active.set(activeKey, { rule, targetUnitId });
+        }
+      }
+    }
+    return active;
+  };
+
+  interface OpenSpan {
+    startF: number;
+    match: ActiveRuleMatch;
+  }
+
+  const openSpans = new Map<string, OpenSpan>();
+  const closedSpans: Array<{ startF: number; endF: number; match: ActiveRuleMatch }> = [];
+
+  const syncCheckpoint = (frameF: number): void => {
+    const nextActive = evaluateActiveMatches();
+    for (const [key, open] of Array.from(openSpans.entries())) {
+      const nextMatch = nextActive.get(key);
+      if (!nextMatch || nextMatch.rule.bearerUnitId !== open.match.rule.bearerUnitId) {
+        if (frameF > open.startF) {
+          closedSpans.push({ startF: open.startF, endF: frameF, match: open.match });
+        }
+        openSpans.delete(key);
+      }
+    }
+    for (const [key, match] of nextActive.entries()) {
+      if (!openSpans.has(key)) {
+        openSpans.set(key, { startF: frameF, match });
+      }
+    }
+  };
+
+  // 0F 時点（もし 0F に unit_move があれば適用後）の初期状態を評価
+  const zeroMoves = movesByFrame.get(0);
+  if (zeroMoves) {
+    for (const mv of zeroMoves) {
+      allyPositions[mv.actor] = { x: mv.toPos.x, y: mv.toPos.y };
+      lastMovedAllyId = mv.actor;
+    }
+  }
+  syncCheckpoint(0);
+
+  for (const frameF of moveFrames) {
+    if (frameF === 0) continue;
+    const moves = movesByFrame.get(frameF);
+    if (!moves) continue;
+    for (const mv of moves) {
+      allyPositions[mv.actor] = { x: mv.toPos.x, y: mv.toPos.y };
+      lastMovedAllyId = mv.actor;
+    }
+    syncCheckpoint(frameF);
+  }
+
+  for (const open of openSpans.values()) {
+    if (safeMaxF > open.startF) {
+      closedSpans.push({ startF: open.startF, endF: safeMaxF, match: open.match });
+    }
+  }
+
+  const remPrefix = translate(locale, 'header.clockRemPrefix');
+  const fmtTipTime = (absF: number): string =>
+    `${remPrefix} ${formatRemainingTime(absF, sim.timeLimitF, sim.fps)} / ${absF}F`;
+
+  return closedSpans
+    .sort((a, b) => {
+      if (a.startF !== b.startF) return a.startF - b.startF;
+      if (a.endF !== b.endF) return a.endF - b.endF;
+      const tCmp = a.match.targetUnitId.localeCompare(b.match.targetUnitId);
+      if (tCmp !== 0) return tCmp;
+      return a.match.rule.crimebrandId.localeCompare(b.match.rule.crimebrandId);
+    })
+    .map(({ startF, endF, match }, idx) => {
+      const { rule, targetUnitId } = match;
+      const bearerName = resolveActorName(sim.dataset, rule.bearerUnitId, locale);
+      const targetName = resolveActorName(sim.dataset, targetUnitId, locale);
+      const reasonText =
+        rule.conditionKind === 'last_moved'
+          ? translate(locale, 'timeline.condCbReasonLastMoved')
+          : translate(locale, 'timeline.condCbReasonInFront');
+
+      const tooltipLines = [
+        translate(locale, 'timeline.condCbTipTitle', { cb: rule.crimebrandName }),
+        translate(locale, 'timeline.condCbBearerTarget', {
+          bearer: bearerName,
+          target: targetName,
+        }),
+        translate(locale, 'timeline.condCbReason', { reason: reasonText }),
+        translate(locale, 'timeline.condCbEffect', { effect: rule.effectSummary }),
+        translate(locale, 'timeline.lanePeriod', {
+          start: fmtTipTime(startF),
+          end: fmtTipTime(endF),
+        }),
+        translate(locale, 'timeline.laneDuration', { frames: endF - startF }),
+      ];
+
+      return {
+        id: `cond_cb_${rule.crimebrandId}_${rule.modifier.id}_${targetUnitId}_${startF}_${endF}_${idx}`,
+        crimebrandId: rule.crimebrandId,
+        crimebrandName: rule.crimebrandName,
+        modifierId: rule.modifier.id,
+        bearerUnitId: rule.bearerUnitId,
+        targetUnitId,
+        conditionKind: rule.conditionKind,
+        startF,
+        endF,
+        label: rule.effectSummary,
+        effectSummary: rule.effectSummary,
+        tooltip: tooltipLines.join('\n'),
+      };
+    });
+}
+
+// 解像度モード（1: かんたんリプレイ / 2: バフ帯 / 3: 15fps詳細）に応じたタイムライン帯フィルタ。
+// 解像度 1 でも刻印バフ・通常バフ・デバフバー・力場・コア帯を省略せず常時表示し、
+// 入力ロック帯・効果保証帯のみ解像度 3（15fps詳細）専用とする。
+export function filterTimelineBandsForResolution(
+  bands: readonly TimelineBand[],
+  resolutionMode: ResolutionMode
+): TimelineBand[] {
+  return bands.filter((b) => {
+    if (
+      b.kind === 'wave' ||
+      b.kind === 'enemy_alive' ||
+      b.kind === 'core_expose' ||
+      b.kind === 'core_break' ||
+      b.kind === 'field' ||
+      b.kind === 'buff'
+    ) {
+      return true;
+    }
+    if (resolutionMode === 1 || resolutionMode === 2) {
+      return b.kind !== 'input_lock' && b.kind !== 'cancel_guard';
+    }
+    return true;
+  });
+}
+
+export interface TimelineBandSubRowSlot {
+  row: number;
+  rowCount: number;
+}
+
+// 同一トラック上で時間区間が重なるバフ／デバフ／力場帯を縦サブ行 (0, 1, ...) へ自動分離する純粋ヘルパ
+export function assignBuffBandSubRows(
+  bands: readonly TimelineBand[]
+): Map<string, TimelineBandSubRowSlot> {
+  const result = new Map<string, TimelineBandSubRowSlot>();
+  const stackable = bands
+    .filter((b) => b.kind === 'buff' || b.kind === 'field')
+    .sort((a, b) => (a.startF !== b.startF ? a.startF - b.startF : b.endF - a.endF));
+
+  if (stackable.length === 0) {
+    return result;
+  }
+
+  const rowEndFrames: number[] = [];
+  const assignedRow = new Map<string, number>();
+
+  for (const band of stackable) {
+    let placedRow = -1;
+    for (let r = 0; r < rowEndFrames.length; r += 1) {
+      if (rowEndFrames[r]! <= band.startF) {
+        placedRow = r;
+        rowEndFrames[r] = band.endF;
+        break;
+      }
+    }
+    if (placedRow < 0) {
+      placedRow = rowEndFrames.length;
+      rowEndFrames.push(band.endF);
+    }
+    assignedRow.set(band.id, placedRow);
+  }
+
+  const totalRows = Math.max(1, rowEndFrames.length);
+  for (const band of stackable) {
+    result.set(band.id, {
+      row: assignedRow.get(band.id) ?? 0,
+      rowCount: totalRows,
+    });
+  }
+  return result;
+}
+
 // タイムラインの各トラック（ダメージサマリ・敵・局長・各味方）の帯・ピンを構築する
 export function buildTimelineLanes(
   sim: SimulationTimeline,
@@ -1681,6 +2024,89 @@ export function buildTimelineLanes(
           sourceUnitId: enemy.instance_id,
         });
       }
+
+      // 対象敵へ付与されたデバフ（例: 心の早世・牧者などのイベント起動型刻印デバフおよびスキルデバフ）を敵トラックへ描画
+      for (const ev of sim.events) {
+        if (ev.abs_f >= aliveEndF) continue;
+        if (ev.kind === 'buff_apply') {
+          const isEnemyDebuff =
+            ev.targetScope === 'enemy' ||
+            ev.targetScope === 'all_enemies' ||
+            ev.targetScope === 'target';
+          if (!isEnemyDebuff || !ev.targetUnitIds.includes(enemy.instance_id)) {
+            continue;
+          }
+          const rawEndF = ev.expiresAtF !== null ? Math.min(maxFrame, ev.expiresAtF) : maxFrame;
+          const endF = Math.min(aliveEndF, rawEndF);
+          if (endF <= ev.abs_f) continue;
+          const modLbl = resolveLocalizedText(ev.modifier.label, locale, undefined, ev.modifier.id);
+          const sourceName = resolveActorName(sim.dataset, ev.sourceUnitId, locale);
+          bands.push({
+            id: `enemy_debuff_${ev.id}_${enemy.instance_id}`,
+            kind: 'buff',
+            startF: ev.abs_f,
+            endF,
+            label: modLbl,
+            tooltip: [
+              translate(locale, 'timeline.laneDebuffTip', { label: modLbl }),
+              translate(locale, 'timeline.laneBuffSourceTarget', {
+                source: sourceName,
+                target: enemyName,
+              }),
+              translate(locale, 'timeline.lanePeriod', {
+                start: fmtTipTime(ev.abs_f),
+                end: fmtTipTime(endF),
+              }),
+              translate(locale, 'timeline.laneDuration', { frames: endF - ev.abs_f }),
+            ].join('\n'),
+            sourceUnitId: ev.sourceUnitId,
+            targetUnitId: enemy.instance_id,
+            crimebrandId: ev.crimebrandId,
+            isDebuff: true,
+          });
+        } else if (ev.kind === 'effect_hit' && ev.effect.type === 'buff') {
+          const effScope = ev.effect.modifier.scope;
+          const isEnemyDebuff =
+            effScope === 'enemy' || effScope === 'all_enemies' || effScope === 'target';
+          if (!isEnemyDebuff || !ev.targetEnemyIds.includes(enemy.instance_id)) {
+            continue;
+          }
+          const dur = ev.effect.modifier.duration_f;
+          const rawEndF =
+            dur !== undefined && dur < 9999 ? Math.min(maxFrame, ev.abs_f + dur) : maxFrame;
+          const endF = Math.min(aliveEndF, rawEndF);
+          if (endF <= ev.abs_f) continue;
+          const modLbl = resolveLocalizedText(
+            ev.effect.modifier.label,
+            locale,
+            undefined,
+            ev.effect.modifier.id
+          );
+          const sourceName = resolveActorName(sim.dataset, ev.actor, locale);
+          bands.push({
+            id: `enemy_hit_debuff_${ev.id}_${enemy.instance_id}`,
+            kind: 'buff',
+            startF: ev.abs_f,
+            endF,
+            label: modLbl,
+            tooltip: [
+              translate(locale, 'timeline.laneDebuffTip', { label: modLbl }),
+              translate(locale, 'timeline.laneBuffSourceTarget', {
+                source: sourceName,
+                target: enemyName,
+              }),
+              translate(locale, 'timeline.lanePeriod', {
+                start: fmtTipTime(ev.abs_f),
+                end: fmtTipTime(endF),
+              }),
+              translate(locale, 'timeline.laneDuration', { frames: endF - ev.abs_f }),
+            ].join('\n'),
+            sourceUnitId: ev.actor,
+            targetUnitId: enemy.instance_id,
+            isDebuff: true,
+          });
+        }
+      }
     }
 
     const baseSub = enemy.classification === 'boss' ? `BOSS ${enemy.size}` : enemy.size;
@@ -2092,45 +2518,71 @@ export function buildTimelineLanes(
             sourceUnitId: entry.convict_id,
           });
         } else if (eff.type === 'buff') {
-          const dur = eff.modifier.duration_f;
-          const endF = dur !== undefined && dur < 9999 ? Math.min(maxFrame, ev.abs_f + dur) : maxFrame;
-          const modLbl = resolveLocalizedText(eff.modifier.label, locale, undefined, eff.modifier.id);
-          bands.push({
-            id: `buff_${ev.id}`,
-            kind: 'buff',
-            startF: ev.abs_f,
-            endF,
-            label: modLbl,
-            tooltip: [
+          const effScope = eff.modifier.scope;
+          const isEnemyDebuff =
+            effScope === 'enemy' || effScope === 'all_enemies' || effScope === 'target';
+          if (!isEnemyDebuff) {
+            const dur = eff.modifier.duration_f;
+            const endF = dur !== undefined && dur < 9999 ? Math.min(maxFrame, ev.abs_f + dur) : maxFrame;
+            const modLbl = resolveLocalizedText(eff.modifier.label, locale, undefined, eff.modifier.id);
+            bands.push({
+              id: `buff_${ev.id}`,
+              kind: 'buff',
+              startF: ev.abs_f,
+              endF,
+              label: modLbl,
+              tooltip: [
+                translate(locale, 'timeline.laneBuffTip', { label: modLbl }),
+                translate(locale, 'timeline.lanePeriod', {
+                  start: fmtTipTime(ev.abs_f),
+                  end: fmtTipTime(endF),
+                }),
+                translate(locale, 'timeline.laneDuration', { frames: endF - ev.abs_f }),
+              ].join('\n'),
+              sourceUnitId: entry.convict_id,
+              targetUnitId: entry.convict_id,
+            });
+          }
+        }
+      } else if (ev.kind === 'buff_apply') {
+        const isEnemyDebuff =
+          ev.targetScope === 'enemy' ||
+          ev.targetScope === 'all_enemies' ||
+          ev.targetScope === 'target';
+        if (!isEnemyDebuff && ev.targetUnitIds.includes(entry.convict_id)) {
+          const endF = ev.expiresAtF !== null ? Math.min(maxFrame, ev.expiresAtF) : maxFrame;
+          if (endF > ev.abs_f) {
+            const modLbl = resolveLocalizedText(ev.modifier.label, locale, undefined, ev.modifier.id);
+            const sourceName = resolveActorName(sim.dataset, ev.sourceUnitId, locale);
+            const tipLines = [
               translate(locale, 'timeline.laneBuffTip', { label: modLbl }),
+              ...(ev.sourceUnitId !== entry.convict_id
+                ? [
+                    translate(locale, 'timeline.laneBuffSourceTarget', {
+                      source: sourceName,
+                      target: convictName,
+                    }),
+                  ]
+                : []),
               translate(locale, 'timeline.lanePeriod', {
                 start: fmtTipTime(ev.abs_f),
                 end: fmtTipTime(endF),
               }),
               translate(locale, 'timeline.laneDuration', { frames: endF - ev.abs_f }),
-            ].join('\n'),
-            sourceUnitId: entry.convict_id,
-          });
+            ];
+            bands.push({
+              id: `cb_buff_${ev.id}_${entry.convict_id}`,
+              kind: 'buff',
+              startF: ev.abs_f,
+              endF,
+              label: modLbl,
+              tooltip: tipLines.join('\n'),
+              sourceUnitId: ev.sourceUnitId,
+              targetUnitId: entry.convict_id,
+              crimebrandId: ev.crimebrandId,
+            });
+          }
         }
-      } else if (ev.kind === 'buff_apply' && ev.sourceUnitId === entry.convict_id) {
-        const endF = ev.expiresAtF !== null ? Math.min(maxFrame, ev.expiresAtF) : maxFrame;
-        const modLbl = resolveLocalizedText(ev.modifier.label, locale, undefined, ev.modifier.id);
-        bands.push({
-          id: `cb_buff_${ev.id}`,
-          kind: 'buff',
-          startF: ev.abs_f,
-          endF,
-          label: modLbl,
-          tooltip: [
-            translate(locale, 'timeline.laneBuffTip', { label: modLbl }),
-            translate(locale, 'timeline.lanePeriod', {
-              start: fmtTipTime(ev.abs_f),
-              end: fmtTipTime(endF),
-            }),
-            translate(locale, 'timeline.laneDuration', { frames: endF - ev.abs_f }),
-          ].join('\n'),
-          sourceUnitId: entry.convict_id,
-        });
       }
     }
 
@@ -2147,6 +2599,34 @@ export function buildTimelineLanes(
       bands,
       pins,
     });
+  }
+
+  // 4. 状態／位置連動型の常駐刻印バフ（道の果て・暗潮の灯台 等）を副作用ゼロの純粋区間導出で各対象味方トラックへ統合描画
+  const conditionalSpans = deriveConditionalCrimebrandBuffSpans(sim, maxFrame, locale);
+  if (conditionalSpans.length > 0) {
+    const allyLaneByUnitId = new Map<string, TimelineLane>();
+    for (const lane of lanes) {
+      if (lane.kind === 'ally') {
+        allyLaneByUnitId.set(lane.unitId, lane);
+      }
+    }
+    for (const span of conditionalSpans) {
+      const targetLane = allyLaneByUnitId.get(span.targetUnitId);
+      if (!targetLane) continue;
+      targetLane.bands.push({
+        id: span.id,
+        kind: 'buff',
+        startF: span.startF,
+        endF: span.endF,
+        label: span.label,
+        tooltip: span.tooltip,
+        sourceUnitId: span.bearerUnitId,
+        targetUnitId: span.targetUnitId,
+        crimebrandId: span.crimebrandId,
+        isConditionalCrimebrand: true,
+        conditionKind: span.conditionKind,
+      });
+    }
   }
 
   return lanes;

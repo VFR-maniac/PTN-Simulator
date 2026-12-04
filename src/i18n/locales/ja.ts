@@ -1096,6 +1096,16 @@ export const jaMessages = {
   'board.previewPinPrefix': '固定',
   'board.previewSwapBadge': '入替',
   'board.previewMoveBadge': '移動',
+
+  // Conditional / Spatial Crimebrand Visual Buff Spans & Timeline Debuff Bands
+  'timeline.condCbTipTitle': '常駐刻印バフ「{cb}」',
+  'timeline.condCbBearerTarget': '装備者: {bearer} → 対象: {target}',
+  'timeline.condCbReason': '発動根拠: {reason}',
+  'timeline.condCbReasonLastMoved': '直近で移動した味方（2人スワップ時は押し出された側）',
+  'timeline.condCbReasonInFront': '装備者の前方1マス (x+1, y) に配置',
+  'timeline.condCbEffect': '効果: {effect}',
+  'timeline.laneDebuffTip': 'デバフ「{label}」',
+  'timeline.laneBuffSourceTarget': '付与元: {source} → 対象: {target}',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

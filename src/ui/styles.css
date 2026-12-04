@@ -1811,6 +1811,27 @@ input {
   color: #d1fae5;
 }
 
+.tl-band.kind-buff.is-conditional {
+  background: rgba(20, 184, 166, 0.26);
+  border-color: rgba(45, 212, 191, 0.85);
+  border-style: dashed;
+  color: #ccfbf1;
+}
+
+.tl-band.kind-buff.is-debuff {
+  top: calc(34px * var(--ui-scale));
+  height: calc(20px * var(--ui-scale));
+  background: rgba(244, 63, 94, 0.28);
+  border-color: rgba(251, 113, 133, 0.82);
+  color: #ffe4e6;
+  z-index: 4;
+}
+
+.tl-band.is-stacked {
+  font-size: 0.78rem;
+  line-height: 1;
+}
+
 .tl-band.kind-input_lock {
   top: calc(3px * var(--ui-scale));
   height: calc(13px * var(--ui-scale));

@@ -26,7 +26,9 @@ import type {
   UiScale,
 } from './types.ts';
 import {
+  assignBuffBandSubRows,
   chooseTickSteps,
+  filterTimelineBandsForResolution,
   getTimelineHeaderWidth,
   layoutTimelinePins,
   normalizeTooltipContent,
@@ -77,8 +79,11 @@ const DRAG_THRESHOLD_PX = 3;
 const MIN_PX_PER_FRAME = 0.45;
 const MAX_PX_PER_FRAME = 34;
 
-function getBandTooltipAccent(kind: TimelineBand['kind']): TooltipAccent {
-  switch (kind) {
+function getBandTooltipAccent(band: TimelineBand): TooltipAccent {
+  if (band.isDebuff) {
+    return 'dmg';
+  }
+  switch (band.kind) {
     case 'wave':
     case 'core_break':
       return 'cyan';
@@ -89,7 +94,7 @@ function getBandTooltipAccent(kind: TimelineBand['kind']): TooltipAccent {
     case 'field':
       return 'violet';
     case 'buff':
-      return 'emerald';
+      return band.isConditionalCrimebrand ? 'cyan' : 'emerald';
     case 'input_lock':
       return 'dmg';
   }
@@ -630,18 +635,8 @@ export function TimelinePane({
             const isDamageSummaryLane = lane.kind === 'damage_summary';
             const isHighlighted =
               !isWaveLane && !isDamageSummaryLane && hoveredSourceUnitId === lane.unitId;
-            const visibleBands = lane.bands.filter((b) => {
-              if (b.kind === 'wave' || b.kind === 'enemy_alive') {
-                return true;
-              }
-              if (resolutionMode === 1) {
-                return b.kind === 'core_expose' || b.kind === 'core_break' || b.kind === 'field';
-              }
-              if (resolutionMode === 2) {
-                return b.kind !== 'input_lock' && b.kind !== 'cancel_guard';
-              }
-              return true;
-            });
+            const visibleBands = filterTimelineBandsForResolution(lane.bands, resolutionMode);
+            const bandSubRows = assignBuffBandSubRows(visibleBands);
 
             const visiblePins = lane.pins.filter((p) => {
               if (isDamageSummaryLane || p.kind === 'enemy_defeat') {
@@ -879,11 +874,41 @@ export function TimelinePane({
                     const waveInfo =
                       band.waveId !== undefined ? sim.waveResolution.waveById[band.waveId] : undefined;
 
+                    const subRowSlot = bandSubRows.get(band.id);
+                    let bandVerticalStyle: { top?: string; height?: string } = {};
+                    if (subRowSlot && subRowSlot.rowCount > 1) {
+                      const baseTop =
+                        lane.kind === 'enemy'
+                          ? 34 * uiScale
+                          : resolutionMode === 2
+                            ? 8 * uiScale
+                            : 30 * uiScale;
+                      const availH =
+                        lane.kind === 'enemy'
+                          ? 22 * uiScale
+                          : resolutionMode === 2
+                            ? 44 * uiScale
+                            : 26 * uiScale;
+                      const gap = Math.max(1, Math.round(1.5 * uiScale));
+                      const rowH = Math.max(
+                        8,
+                        (availH - gap * (subRowSlot.rowCount - 1)) / subRowSlot.rowCount
+                      );
+                      bandVerticalStyle = {
+                        top: `${(baseTop + subRowSlot.row * (rowH + gap)).toFixed(1)}px`,
+                        height: `${rowH.toFixed(1)}px`,
+                      };
+                    }
+
                     return (
                       <div
                         key={band.id}
-                        className={`tl-band kind-${band.kind}${waveColorClass}`}
-                        style={{ left: `${left}px`, width: `${width}px` }}
+                        className={`tl-band kind-${band.kind}${waveColorClass}${
+                          band.isConditionalCrimebrand ? ' is-conditional' : ''
+                        }${band.isDebuff ? ' is-debuff' : ''}${
+                          subRowSlot && subRowSlot.rowCount > 1 ? ' is-stacked' : ''
+                        }`}
+                        style={{ left: `${left}px`, width: `${width}px`, ...bandVerticalStyle }}
                         onClick={(e) => {
                           e.stopPropagation();
                           onSeek(band.startF, 0);
@@ -891,7 +916,7 @@ export function TimelinePane({
                         {...tooltip.bind(
                           {
                             ...bandTip,
-                            accent: getBandTooltipAccent(band.kind),
+                            accent: getBandTooltipAccent(band),
                           },
                           { stopPropagation: true, includeFocus: false }
                         )}

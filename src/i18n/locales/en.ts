@@ -934,4 +934,30 @@ export const enMessages: Record<MessageKey, string> = {
   'finder.roleTagSummon': 'Summon',
   'finder.roleTagCrit': 'Crit',
   'finder.roleTagOpening': 'Opening',
+
+  // Potestas +3F Coordinate Lock & Event-Triggered Crimebrands
+  'engine.lint.potestasMissed':
+    "Chief Potestas '{action}' (cast at {castF}F, locked tile ({x},{y})) missed on impact ({hitF}F): intended ally '{intended}' left the tile.",
+  'engine.lint.potestasMissedNoTarget':
+    "Chief Potestas '{action}' (cast at {castF}F, locked tile ({x},{y})) missed on impact ({hitF}F): no ally on the locked tile.",
+  'engine.lint.potestasRetargeted':
+    "Chief Potestas '{action}' (cast at {castF}F, locked tile ({x},{y})) retargeted on impact ({hitF}F): hit '{actual}' instead of intended '{intended}'.",
+  'engine.bd.depLastMoved': 'Last Moved ({actor})',
+  'engine.bd.depCbTrigger': 'Crimebrand Trigger: {label}',
+  'engine.bd.expiredBuffReason': 'Expired at {expiredF}F ({deltaF}F before hit)',
+  'engine.cg.nmExpiredBuffBadge': 'Expired -{deltaF}F',
+  'engine.cg.nmExpiredBuffDetail': 'Timed effect "{label}" expired {deltaF}F before hit (at {expiredF}F)',
+  'engine.cg.shortExpiredBuff': 'Expired:{label}',
+  'inspector.logHitEnergyTarget': '{action} hit → {target} (EN +{amount})',
+  'inspector.logHitEnergyMissed': '{action} missed (empty tile)',
+  'inspector.logHitEnergyRetargeted': '{action} retargeted → {actual} (intended: {intended} / EN +{amount})',
+  'inspector.logCbEnergyGain': 'Crimebrand "{cb}" Energy +{amount}',
+  'timeline.laneChiefHitLabel': 'Hit→{target}',
+  'timeline.laneChiefHitMissedLabel': 'Missed',
+  'timeline.laneChiefHitRetargetedLabel': 'Misfire→{actual}',
+  'timeline.laneChiefHitTip': 'Chief Potestas "{action}" Impact',
+  'timeline.laneChiefHitLockedPos': 'Locked tile: ({x}, {y})',
+  'timeline.laneChiefHitResultOk': 'Result: Hit → {target}',
+  'timeline.laneChiefHitResultMissed': 'Result: Missed (locked tile empty on impact)',
+  'timeline.laneChiefHitResultRetargeted': 'Result: Retargeted → {actual} (intended: {intended})',
 };

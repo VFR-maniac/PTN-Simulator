@@ -7,6 +7,7 @@
 
 import {
   DEFAULT_LOCALE,
+  resolveLocalizedText,
   resolveMarkLabel,
   translate,
   type Locale,
@@ -28,14 +29,17 @@ import {
   referencesCasterLastUlt,
   referencesTargetCoreState,
 } from './expr.ts';
-import { buildUnitExprContext } from './breakdown.ts';
+import { buildBattleExprContext, buildUnitExprContext } from './breakdown.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareTimePoint } from './time.ts';
 import { expandDamageTags, type SimulationTimeline, type TimelineEvent } from './timeline.ts';
 
 export type DynamicDependencyKind = Exclude<DependencyKind, 'passive_always'>;
 
-export type NearMissTimingKind = 'same_frame_after_hit' | 'upcoming_after_hit';
+export type NearMissTimingKind =
+  | 'same_frame_after_hit'
+  | 'upcoming_after_hit'
+  | 'expired_before_hit';
 
 export interface CausalContributedEntry {
   bucketId: string;
@@ -257,17 +261,25 @@ function buildBaseExprEnv(
     ? Object.fromEntries(Object.entries(enemySnap.marks).map(([k, v]) => [k, v.stacks]))
     : {};
 
-  const teamMembers = (roster?.entries ?? []).map((entry) =>
-    buildUnitExprContext(entry, dataset.convicts[entry.convict_id])
-  );
+  const teamMembers = (roster?.entries ?? []).map((entry) => {
+    const snap = snapshot.allies[entry.convict_id];
+    return buildUnitExprContext(entry, dataset.convicts[entry.convict_id], {
+      lastUltId: snap?.lastUltId ?? null,
+      pos: snap?.pos ?? null,
+      ultCastCount: snapshot.ultCastCountByUnit[entry.convict_id] ?? 0,
+    });
+  });
   const casterCtx = buildUnitExprContext(rosterEntry, caster, {
     idOverride: casterId,
     lastUltId: casterSnap?.lastUltId ?? null,
+    pos: casterSnap?.pos ?? null,
+    ultCastCount: snapshot.ultCastCountByUnit[casterId] ?? 0,
   });
 
   return {
     caster: casterCtx,
     unit: casterCtx,
+    bearer: casterCtx,
     action: {
       id: actionId,
       category: action?.category ?? null,
@@ -280,6 +292,8 @@ function buildBaseExprEnv(
       stats: enemySnap?.stats ?? { hp: null, def: null, mdf: null },
       core_state: enemySnap?.coreState ?? 'none',
       current_cores: enemySnap?.currentCores ?? 0,
+      pos: enemySnap ? { x: enemySnap.gridPos.x, y: enemySnap.gridPos.y } : null,
+      footprint: enemySnap ? enemySnap.footprint.map((t) => ({ x: t.x, y: t.y })) : [],
       marks: currentMarks,
       mark_stacks: markStacks,
     },
@@ -289,6 +303,7 @@ function buildBaseExprEnv(
       seq: resolvedSeq,
     },
     team: teamMembers,
+    battle: buildBattleExprContext(snapshot),
   };
 }
 
@@ -785,10 +800,8 @@ export function buildBreakdownCausalTimeline(
   const hasInactiveEntries = breakdown.buckets.some((b) =>
     b.entries.some((e) => e.status === 'inactive_condition')
   );
-  const evalSnapshot = hasInactiveEntries
-    ? getStateAt(sim, hitAbsF, hitSubF, { maxPriority: evalMaxPriority, locale })
-    : null;
-  const baseExprEnv = evalSnapshot
+  const evalSnapshot = getStateAt(sim, hitAbsF, hitSubF, { maxPriority: evalMaxPriority, locale });
+  const baseExprEnv = hasInactiveEntries
     ? buildBaseExprEnv(
         evalSnapshot,
         rules,
@@ -917,6 +930,81 @@ export function buildBreakdownCausalTimeline(
         sourceType: entry.sourceType,
         rawValue: entry.rawValue,
         reason: entry.reason,
+      });
+    }
+  }
+
+  // 2.5. 着弾直前（horizonF 以内）に期限切れとなった時限刻印・バフ／デバフを expired_before_hit ニアミスとして抽出
+  const activeBuffStateKeys = new Set<string>(
+    activeDependencies.map((d) => d.stateKey).filter((k): k is string => Boolean(k))
+  );
+  for (const exp of evalSnapshot.expiredBuffs) {
+    const appliesToHit = exp.isEnemyDebuff
+      ? exp.targetUnitId === breakdown.targetEnemyId
+      : exp.targetUnitId === breakdown.casterId;
+    if (!appliesToHit) continue;
+    const deltaF = hitAbsF - exp.expiredAtF;
+    if (deltaF < 0 || deltaF > horizonF) continue;
+
+    // 同一修飾子が着弾時点で再適用されて有効な場合は期限切れニアミスにしない
+    const activeStateKey = exp.isEnemyDebuff
+      ? `debuff:${breakdown.targetEnemyId}:${exp.uniqueGroupKey ?? exp.sourceUnitId}:${exp.modifier.id}`
+      : `buff:${exp.uniqueGroupKey ?? exp.sourceUnitId}:${exp.modifier.id}`;
+    if (activeBuffStateKeys.has(activeStateKey)) continue;
+
+    const bucketRule = rules.buckets.find((b) => b.id === exp.modifier.bucket);
+    const modLabel = resolveLocalizedText(exp.modifier.label, locale, undefined, exp.modifier.id);
+    const bucketLabel = bucketRule
+      ? resolveLocalizedText(bucketRule.label, locale, undefined, bucketRule.id)
+      : exp.modifier.bucket;
+    const displayDeltaF = Math.max(0, deltaF);
+    const nmKey = [
+      'buff',
+      'expired_before_hit',
+      activeStateKey,
+      exp.provenance?.commandId ?? '',
+      exp.expiredAtF,
+    ].join('|');
+
+    if (!nearMissMap.has(nmKey)) {
+      nearMissMap.set(nmKey, {
+        id: `nearmiss:${nmKey}`,
+        kind: 'buff',
+        timing: 'expired_before_hit',
+        label: modLabel,
+        shortLabel: translate(locale, 'engine.cg.shortExpiredBuff', { label: modLabel }),
+        timingBadge: translate(locale, 'engine.cg.nmExpiredBuffBadge', { deltaF: displayDeltaF }),
+        sourceUnitId: exp.sourceUnitId,
+        commandId: exp.provenance?.commandId,
+        actionId: exp.provenance?.actionId,
+        castAbsF: exp.provenance?.castAbsF ?? exp.appliedAtF,
+        castSubF: exp.provenance?.castSubF ?? 0,
+        effectAbsF: exp.expiredAtF,
+        effectSubF: 0,
+        effectPriority: 9,
+        deltaF: displayDeltaF,
+        stateKey: activeStateKey,
+        detail: translate(locale, 'engine.cg.nmExpiredBuffDetail', {
+          deltaF: displayDeltaF,
+          expiredF: exp.expiredAtF,
+          label: modLabel,
+        }),
+        bucketIds: [exp.modifier.bucket],
+        entryLabels: [modLabel],
+        contributedEntries: [
+          {
+            bucketId: exp.modifier.bucket,
+            bucketLabel,
+            entryLabel: modLabel,
+            sourceUnitId: exp.sourceUnitId,
+            sourceType: exp.sourceType,
+            rawValue: exp.modifier.value ?? 0,
+            reason: translate(locale, 'engine.bd.expiredBuffReason', {
+              expiredF: exp.expiredAtF,
+              deltaF: displayDeltaF,
+            }),
+          },
+        ],
       });
     }
   }

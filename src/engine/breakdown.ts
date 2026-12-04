@@ -30,6 +30,7 @@ import {
   extractReferencedTargetMarks,
   extractReferencedTargetMarkStacks,
   referencesCasterLastUlt,
+  referencesLastMovedAlly,
   referencesTargetCoreState,
 } from './expr.ts';
 import type { AllySnapshot, BattleSnapshot, EnemySnapshot } from './state.ts';
@@ -54,11 +55,16 @@ export function getSkillLevelFromRoster(
   }
 }
 
-// expr.ts 評価コンテキスト向けのユニット情報（level / shackle / ecb_level / skills / skill_levels / ecb_effects）を構築する
+// expr.ts 評価コンテキスト向けのユニット情報（level / shackle / ecb_level / skills / skill_levels / ecb_effects / pos / profession / ult_cast_count）を構築する
 export function buildUnitExprContext(
   rosterEntry: RosterEntry | undefined,
   convict: Convict | undefined,
-  options?: { idOverride?: string; lastUltId?: string | null }
+  options?: {
+    idOverride?: string;
+    lastUltId?: string | null;
+    pos?: GridPos | null;
+    ultCastCount?: number;
+  }
 ): Record<string, unknown> {
   const skills = rosterEntry?.skills ?? [10, 10, 10, 10];
   const ecbLevel = rosterEntry?.ecb_level ?? 0;
@@ -70,6 +76,7 @@ export function buildUnitExprContext(
     id: options?.idOverride ?? rosterEntry?.convict_id ?? convict?.id ?? '',
     profile: convict?.profile ?? {},
     tendency: convict?.tendency ?? null,
+    profession: convict?.tendency ?? null,
     rarity: convict?.rarity ?? null,
     combat_tags: convict?.combat_tags ?? [],
     level: rosterEntry?.level ?? 90,
@@ -83,11 +90,30 @@ export function buildUnitExprContext(
       passive2: skills[3],
     },
     ecb_effects: ecbEffects,
+    pos: options?.pos ? { x: options.pos.x, y: options.pos.y } : null,
+    ult_cast_count: options?.ultCastCount ?? 0,
   };
   if (options && 'lastUltId' in options) {
     ctx.last_ult_id = options.lastUltId ?? null;
   }
   return ctx;
+}
+
+// expr.ts 評価コンテキスト向けの戦闘状態（直近移動味方・権能回数・撃破数・特化種類数・生存敵数・必殺回数）を構築する
+export function buildBattleExprContext(state: BattleSnapshot): Record<string, unknown> {
+  const aliveEnemyCount = Object.values(state.enemies).filter(
+    (e) => e.appeared && !e.defeated
+  ).length;
+  return {
+    abs_f: state.absF,
+    sub_f: state.subF,
+    last_moved_ally_id: state.lastMovedAllyId,
+    potestas_cast_count: state.potestasCastCount,
+    defeated_enemy_count: state.defeatedEnemyCount,
+    team_profession_count: state.teamProfessionCount,
+    alive_enemy_count: aliveEnemyCount,
+    ult_cast_count: { ...state.ultCastCountByUnit },
+  };
 }
 
 // スキル Lv 1..10 / 専属 Lv 1..3 別倍率定義があれば現在編成から解決し、未定義時は既存 mult を返す（100% 後方互換）
@@ -181,10 +207,12 @@ interface CandidateModifier {
   stateKey?: string;
   fieldLabel?: string;
   inactiveReason?: string;
+  remainingF?: number | null;
 }
 
 function resolveCandidateDependencies(
   cand: CandidateModifier,
+  state: BattleSnapshot,
   casterId: string,
   casterSnap: AllySnapshot | undefined,
   enemySnap: EnemySnapshot | undefined,
@@ -224,16 +252,25 @@ function resolveCandidateDependencies(
     });
   }
 
-  // 2. 時限バフ／デバフ由来
+  // 2. 時限バフ／デバフ・イベント起動型刻印由来
   if ((cand.originKind === 'buff' || cand.originKind === 'debuff') && cand.provenance) {
     const p = cand.provenance;
+    const detailParts: string[] = [];
+    if (cand.stacks > 1) {
+      detailParts.push(`×${cand.stacks}`);
+    }
+    if (cand.remainingF !== null && cand.remainingF !== undefined) {
+      detailParts.push(`${cand.remainingF}F`);
+    }
+    const labelKey =
+      cand.sourceType === 'crimebrand' && (p.commandId || p.actionId)
+        ? 'engine.bd.depCbTrigger'
+        : cand.originKind === 'debuff'
+          ? 'engine.bd.depDebuff'
+          : 'engine.bd.depBuff';
     pushUnique({
       kind: 'buff',
-      label: translate(
-        locale,
-        cand.originKind === 'debuff' ? 'engine.bd.depDebuff' : 'engine.bd.depBuff',
-        { label: resolvedModLabel }
-      ),
+      label: translate(locale, labelKey, { label: resolvedModLabel }),
       sourceUnitId: p.sourceUnitId,
       commandId: p.commandId,
       actionId: p.actionId,
@@ -244,6 +281,7 @@ function resolveCandidateDependencies(
       effectPriority: p.effectPriority,
       seq: p.seq,
       stateKey: cand.stateKey ?? `${cand.originKind}:${p.sourceUnitId}:${cand.modifier.id}`,
+      detail: detailParts.length > 0 ? detailParts.join(' / ') : undefined,
     });
   }
 
@@ -340,6 +378,25 @@ function resolveCandidateDependencies(
         detail: translate(locale, 'engine.bd.coreBreakRemainDetail', {
           frames: enemySnap.breakRemainingF,
         }),
+      });
+    }
+
+    // 3e. `battle.last_moved_ally_id` / `caster_is_last_moved` 参照 -> 直近移動コマンド由来
+    if (referencesLastMovedAlly(cond) && state.lastMovedAllyId && state.lastMovedAllyProvenance) {
+      const mp = state.lastMovedAllyProvenance;
+      const movedName = state.allies[state.lastMovedAllyId]?.name ?? state.lastMovedAllyId;
+      pushUnique({
+        kind: 'buff',
+        label: translate(locale, 'engine.bd.depLastMoved', { actor: movedName }),
+        sourceUnitId: mp.sourceUnitId,
+        commandId: mp.commandId,
+        actionId: mp.actionId,
+        castAbsF: mp.castAbsF,
+        castSubF: mp.castSubF,
+        effectAbsF: mp.effectAbsF,
+        effectSubF: mp.effectSubF,
+        effectPriority: mp.effectPriority,
+        stateKey: `last_moved:${state.lastMovedAllyId}:${mp.commandId ?? mp.effectAbsF}`,
       });
     }
   }
@@ -564,8 +621,9 @@ function collectCandidateModifiers(
           modifier: buff.modifier,
           stacks: buff.stacks,
           originKind: 'buff',
-          provenance: buff.firstProvenance ?? buff.latestProvenance,
-          stateKey: `buff:${buff.sourceUnitId}:${buff.modifier.id}`,
+          provenance: buff.latestProvenance ?? buff.firstProvenance,
+          stateKey: `buff:${buff.uniqueGroupKey ?? buff.sourceUnitId}:${buff.modifier.id}`,
+          remainingF: buff.remainingF,
         });
       }
     }
@@ -580,8 +638,9 @@ function collectCandidateModifiers(
         modifier: debuff.modifier,
         stacks: debuff.stacks,
         originKind: 'debuff',
-        provenance: debuff.firstProvenance ?? debuff.latestProvenance,
-        stateKey: `debuff:${targetEnemyId}:${debuff.sourceUnitId}:${debuff.modifier.id}`,
+        provenance: debuff.latestProvenance ?? debuff.firstProvenance,
+        stateKey: `debuff:${targetEnemyId}:${debuff.uniqueGroupKey ?? debuff.sourceUnitId}:${debuff.modifier.id}`,
+        remainingF: debuff.remainingF,
       });
     }
   }
@@ -694,18 +753,39 @@ export function evaluateDamageBreakdown(
     options.baseMultiplierOverride ?? resolveDamageMultiplier(dmgEffect, action, rosterEntry);
 
   const currentMarks = enemySnap ? Object.keys(enemySnap.marks) : [];
-  const teamMembers = (roster?.entries ?? []).map((entry) =>
-    buildUnitExprContext(entry, dataset.convicts[entry.convict_id])
-  );
+  const professionCounts = new Map<string, number>();
+  for (const entry of roster?.entries ?? []) {
+    const t = dataset.convicts[entry.convict_id]?.tendency;
+    if (t) {
+      professionCounts.set(t, (professionCounts.get(t) ?? 0) + 1);
+    }
+  }
+
+  const teamMembers = (roster?.entries ?? []).map((entry) => {
+    const snap = state.allies[entry.convict_id];
+    return buildUnitExprContext(entry, dataset.convicts[entry.convict_id], {
+      lastUltId: snap?.lastUltId ?? null,
+      pos: snap?.pos ?? null,
+      ultCastCount: state.ultCastCountByUnit[entry.convict_id] ?? 0,
+    });
+  });
 
   const casterExprCtx = buildUnitExprContext(rosterEntry, caster, {
     idOverride: casterId,
     lastUltId: casterSnap?.lastUltId ?? null,
+    pos: casterSnap?.pos ?? null,
+    ultCastCount: state.ultCastCountByUnit[casterId] ?? 0,
   });
+
+  const battleExprCtx = buildBattleExprContext(state);
+  const casterUniqueProfession = Boolean(
+    caster?.tendency && (professionCounts.get(caster.tendency) ?? 0) === 1
+  );
 
   const exprEnv: Record<string, unknown> = {
     caster: casterExprCtx,
     unit: casterExprCtx,
+    bearer: casterExprCtx,
     action: {
       id: actionId,
       category: action?.category ?? null,
@@ -718,6 +798,8 @@ export function evaluateDamageBreakdown(
       stats: enemySnap?.stats ?? { hp: null, def: null, mdf: null },
       core_state: enemySnap?.coreState ?? 'none',
       current_cores: enemySnap?.currentCores ?? 0,
+      pos: enemySnap ? { x: enemySnap.gridPos.x, y: enemySnap.gridPos.y } : null,
+      footprint: enemySnap ? enemySnap.footprint.map((t) => ({ x: t.x, y: t.y })) : [],
       marks: currentMarks,
       mark_stacks: enemySnap
         ? Object.fromEntries(Object.entries(enemySnap.marks).map(([k, v]) => [k, v.stacks]))
@@ -729,6 +811,9 @@ export function evaluateDamageBreakdown(
       seq,
     },
     team: teamMembers,
+    battle: battleExprCtx,
+    caster_is_last_moved: state.lastMovedAllyId !== null && casterId === state.lastMovedAllyId,
+    caster_unique_profession: casterUniqueProfession,
   };
 
   // 全候補モディファイアを評価し、バケットごとに振り分ける
@@ -846,18 +931,50 @@ export function evaluateDamageBreakdown(
 
     const sourceRosterEntry = roster?.entries.find((e) => e.convict_id === cand.sourceUnitId);
     const sourceConvict = dataset.convicts[cand.sourceUnitId];
-    const candExprEnv: Record<string, unknown> =
+    const bearerSnap = state.allies[cand.sourceUnitId];
+    const bearerExprCtx =
       cand.sourceUnitId === casterId
-        ? exprEnv
-        : {
-            ...exprEnv,
-            unit: sourceRosterEntry
-              ? buildUnitExprContext(sourceRosterEntry, sourceConvict, {
-                  idOverride: cand.sourceUnitId,
-                  lastUltId: state.allies[cand.sourceUnitId]?.lastUltId ?? null,
-                })
-              : casterExprCtx,
-          };
+        ? casterExprCtx
+        : sourceRosterEntry
+          ? buildUnitExprContext(sourceRosterEntry, sourceConvict, {
+              idOverride: cand.sourceUnitId,
+              lastUltId: bearerSnap?.lastUltId ?? null,
+              pos: bearerSnap?.pos ?? null,
+              ultCastCount: state.ultCastCountByUnit[cand.sourceUnitId] ?? 0,
+            })
+          : null;
+
+    const isInFrontOfBearer = Boolean(
+      bearerSnap &&
+        casterSnap &&
+        casterSnap.pos.x === bearerSnap.pos.x + 1 &&
+        casterSnap.pos.y === bearerSnap.pos.y
+    );
+    const casterInBearer3x3 = Boolean(
+      bearerSnap &&
+        casterSnap &&
+        Math.max(Math.abs(casterSnap.pos.x - bearerSnap.pos.x), Math.abs(casterSnap.pos.y - bearerSnap.pos.y)) <= 1
+    );
+    const enemyInBearer3x3 = Boolean(
+      bearerSnap &&
+        enemySnap &&
+        enemySnap.footprint.some(
+          (t) => Math.max(Math.abs(t.x - bearerSnap.pos.x), Math.abs(t.y - bearerSnap.pos.y)) <= 1
+        )
+    );
+    const bearerUniqueProfession = Boolean(
+      sourceConvict?.tendency && (professionCounts.get(sourceConvict.tendency) ?? 0) === 1
+    );
+
+    const candExprEnv: Record<string, unknown> = {
+      ...exprEnv,
+      unit: bearerExprCtx ?? casterExprCtx,
+      bearer: bearerExprCtx,
+      is_in_front_of_bearer: isInFrontOfBearer,
+      caster_in_bearer_3x3: casterInBearer3x3,
+      enemy_in_bearer_3x3: enemyInBearer3x3,
+      bearer_unique_profession: bearerUniqueProfession,
+    };
 
     // 数値解決（formula 優先、なければ Lv 別スケールまたは既存 value * stacks）
     let rawValue = 0;
@@ -961,6 +1078,7 @@ export function evaluateDamageBreakdown(
 
     const dependencies = resolveCandidateDependencies(
       cand,
+      state,
       casterId,
       casterSnap,
       enemySnap,

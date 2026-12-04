@@ -25,6 +25,11 @@ const ALLOWED_FUNCTIONS = new Set<string>([
   'ceil',
   'round',
   'clamp',
+  'manhattan_dist',
+  'chebyshev_dist',
+  'is_within_3x3',
+  'is_within_manhattan',
+  'is_in_front_of',
 ]);
 
 type TokenKind =
@@ -522,6 +527,54 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val) && !(val instanceof Set);
 }
 
+interface GridPointLike {
+  x: number;
+  y: number;
+}
+
+function extractSinglePoint(val: unknown): GridPointLike | null {
+  if (!isPlainRecord(val)) return null;
+  const x = val.x;
+  const y = val.y;
+  if (typeof x !== 'number' || !Number.isFinite(x) || typeof y !== 'number' || !Number.isFinite(y)) {
+    return null;
+  }
+  return { x, y };
+}
+
+function extractGridPoints(val: unknown): GridPointLike[] | null {
+  if (val === null || val === undefined) return null;
+  if (Array.isArray(val)) {
+    const pts: GridPointLike[] = [];
+    for (const item of val) {
+      const p = extractSinglePoint(item);
+      if (p) pts.push(p);
+    }
+    return pts.length > 0 ? pts : null;
+  }
+  const single = extractSinglePoint(val);
+  return single ? [single] : null;
+}
+
+function computeMinGridDistance(
+  a: readonly GridPointLike[],
+  b: readonly GridPointLike[],
+  metric: 'manhattan' | 'chebyshev'
+): number {
+  let best = Number.POSITIVE_INFINITY;
+  for (const pa of a) {
+    for (const pb of b) {
+      const dx = Math.abs(pa.x - pb.x);
+      const dy = Math.abs(pa.y - pb.y);
+      const dist = metric === 'manhattan' ? dx + dy : Math.max(dx, dy);
+      if (dist < best) {
+        best = dist;
+      }
+    }
+  }
+  return best;
+}
+
 function expectFiniteNumber(val: unknown, context: string): ExprResult<number> {
   if (typeof val !== 'number' || !Number.isFinite(val)) {
     return {
@@ -874,6 +927,83 @@ function evalCall(callee: string, args: readonly ExprNode[], env: ExprEnv): Expr
     return { ok: true, value: uniq.size };
   }
 
+  if (callee === 'manhattan_dist' || callee === 'chebyshev_dist') {
+    if (args.length !== 2 || !args[0] || !args[1]) {
+      return { ok: false, error: `Function '${callee}' requires exactly 2 arguments (posA, posB).` };
+    }
+    const aRes = evalNode(args[0], env);
+    if (!aRes.ok) return aRes;
+    const bRes = evalNode(args[1], env);
+    if (!bRes.ok) return bRes;
+    const ptsA = extractGridPoints(aRes.value);
+    const ptsB = extractGridPoints(bRes.value);
+    if (!ptsA || !ptsB) {
+      return { ok: true, value: null };
+    }
+    const metric = callee === 'manhattan_dist' ? 'manhattan' : 'chebyshev';
+    return { ok: true, value: computeMinGridDistance(ptsA, ptsB, metric) };
+  }
+
+  if (callee === 'is_within_3x3') {
+    if (args.length !== 2 || !args[0] || !args[1]) {
+      return { ok: false, error: "Function 'is_within_3x3' requires exactly 2 arguments (posA, posB)." };
+    }
+    const aRes = evalNode(args[0], env);
+    if (!aRes.ok) return aRes;
+    const bRes = evalNode(args[1], env);
+    if (!bRes.ok) return bRes;
+    const ptsA = extractGridPoints(aRes.value);
+    const ptsB = extractGridPoints(bRes.value);
+    if (!ptsA || !ptsB) {
+      return { ok: true, value: false };
+    }
+    return { ok: true, value: computeMinGridDistance(ptsA, ptsB, 'chebyshev') <= 1 };
+  }
+
+  if (callee === 'is_within_manhattan') {
+    if (args.length !== 3 || !args[0] || !args[1] || !args[2]) {
+      return {
+        ok: false,
+        error: "Function 'is_within_manhattan' requires exactly 3 arguments (posA, posB, radius).",
+      };
+    }
+    const aRes = evalNode(args[0], env);
+    if (!aRes.ok) return aRes;
+    const bRes = evalNode(args[1], env);
+    if (!bRes.ok) return bRes;
+    const rRes = evalNode(args[2], env);
+    if (!rRes.ok) return rRes;
+    const radius = expectFiniteNumber(rRes.value, 'is_within_manhattan()');
+    if (!radius.ok) return radius;
+    const ptsA = extractGridPoints(aRes.value);
+    const ptsB = extractGridPoints(bRes.value);
+    if (!ptsA || !ptsB) {
+      return { ok: true, value: false };
+    }
+    return { ok: true, value: computeMinGridDistance(ptsA, ptsB, 'manhattan') <= radius.value };
+  }
+
+  if (callee === 'is_in_front_of') {
+    if (args.length !== 2 || !args[0] || !args[1]) {
+      return {
+        ok: false,
+        error: "Function 'is_in_front_of' requires exactly 2 arguments (targetPos, refPos).",
+      };
+    }
+    const tRes = evalNode(args[0], env);
+    if (!tRes.ok) return tRes;
+    const rRes = evalNode(args[1], env);
+    if (!rRes.ok) return rRes;
+    const targetPts = extractGridPoints(tRes.value);
+    const refPt = extractSinglePoint(rRes.value);
+    if (!targetPts || !refPt) {
+      return { ok: true, value: false };
+    }
+    const frontX = refPt.x + 1;
+    const frontY = refPt.y;
+    return { ok: true, value: targetPts.some((p) => p.x === frontX && p.y === frontY) };
+  }
+
   return { ok: false, error: `Unhandled function '${callee}'.` };
 }
 
@@ -1075,6 +1205,128 @@ export function referencesTargetCoreState(source: string): boolean {
         break;
       case 'literal':
       case 'ident':
+        break;
+    }
+  };
+  walk(parsed.value);
+  return found;
+}
+
+// AST 走査により条件式が直近移動味方（battle.last_moved_ally_id / caster_is_last_moved）を参照しているかを判定する
+export function referencesLastMovedAlly(source: string): boolean {
+  const parsed = parseExpr(source);
+  if (!parsed.ok) {
+    return false;
+  }
+  let found = false;
+  const walk = (node: ExprNode): void => {
+    if (found) return;
+    switch (node.kind) {
+      case 'ident':
+        if (node.name === 'caster_is_last_moved') {
+          found = true;
+        }
+        break;
+      case 'member':
+        if (
+          node.property === 'last_moved_ally_id' &&
+          node.object.kind === 'ident' &&
+          node.object.name === 'battle'
+        ) {
+          found = true;
+          return;
+        }
+        walk(node.object);
+        break;
+      case 'binary':
+        walk(node.left);
+        walk(node.right);
+        break;
+      case 'unary':
+        walk(node.operand);
+        break;
+      case 'call':
+        for (const arg of node.args) {
+          walk(arg);
+        }
+        break;
+      case 'arrow':
+        walk(node.body);
+        break;
+      case 'literal':
+        break;
+    }
+  };
+  walk(parsed.value);
+  return found;
+}
+
+// AST 走査により式が動的な戦闘状態・空間・回数コンテキストを参照するかを判定する
+export function referencesDynamicBattleContext(source: string): boolean {
+  const parsed = parseExpr(source);
+  if (!parsed.ok) {
+    return false;
+  }
+  const DYNAMIC_IDENTS = new Set<string>([
+    'battle',
+    'is_in_front_of_bearer',
+    'caster_in_bearer_3x3',
+    'enemy_in_bearer_3x3',
+    'caster_is_last_moved',
+  ]);
+  const DYNAMIC_FUNCS = new Set<string>([
+    'manhattan_dist',
+    'chebyshev_dist',
+    'is_within_3x3',
+    'is_within_manhattan',
+    'is_in_front_of',
+  ]);
+  const DYNAMIC_MEMBER_PROPS = new Set<string>([
+    'pos',
+    'footprint',
+    'ult_cast_count',
+    'last_moved_ally_id',
+    'potestas_cast_count',
+    'defeated_enemy_count',
+    'alive_enemy_count',
+  ]);
+
+  let found = false;
+  const walk = (node: ExprNode): void => {
+    if (found) return;
+    switch (node.kind) {
+      case 'ident':
+        if (DYNAMIC_IDENTS.has(node.name)) {
+          found = true;
+        }
+        break;
+      case 'member':
+        if (DYNAMIC_MEMBER_PROPS.has(node.property)) {
+          found = true;
+          return;
+        }
+        walk(node.object);
+        break;
+      case 'call':
+        if (DYNAMIC_FUNCS.has(node.callee)) {
+          found = true;
+          return;
+        }
+        for (const arg of node.args) {
+          walk(arg);
+        }
+        break;
+      case 'binary':
+        walk(node.left);
+        walk(node.right);
+        break;
+      case 'unary':
+        walk(node.operand);
+        break;
+      case 'arrow':
+        walk(node.body);
+        break;
+      case 'literal':
         break;
     }
   };

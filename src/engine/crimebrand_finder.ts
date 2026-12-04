@@ -11,17 +11,21 @@ import {
   translate,
   type Locale,
 } from '../i18n/index.ts';
-import type {
-  ChartFile,
-  Crimebrand,
-  DamageBreakdown,
-  EffectAtom,
-  GameDataset,
-  LocalizedText,
-  RosterFile,
+import {
+  getStructuredCrimebrandTriggers,
+  type ChartFile,
+  type Crimebrand,
+  type CrimebrandTriggerTargetScope,
+  type DamageBreakdown,
+  type EffectAtom,
+  type GameDataset,
+  type LocalizedText,
+  type ModifierSpec,
+  type RosterFile,
 } from '../schema/index.ts';
 import { evaluateDamageBreakdown } from './breakdown.ts';
 import { buildDamageLedger } from './damage_ledger.ts';
+import { referencesDynamicBattleContext } from './expr.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareEventOrder, roundTo } from './time.ts';
 import { buildTimeline, type SimulationTimeline, type TimelineEvent } from './timeline.ts';
@@ -205,6 +209,90 @@ function formatSignedPct(rawValue: number): string {
   return `${sign}${pct.toFixed(1)}%`;
 }
 
+function triggerTargetScopeToModifierScope(
+  scope: CrimebrandTriggerTargetScope
+): ModifierSpec['scope'] {
+  switch (scope) {
+    case 'self':
+      return 'self';
+    case 'team':
+      return 'team';
+    case 'other_allies':
+    case 'other_allies_3x3':
+      return 'other_allies';
+    case 'enemies_all':
+      return 'all_enemies';
+    case 'trigger_target':
+      return 'enemy';
+  }
+}
+
+function collectAllCrimebrandModifiersWithScope(
+  cb: Crimebrand
+): Array<{ mod: ModifierSpec; effectiveScope: ModifierSpec['scope']; maxStacks: number; fromStructuredTrigger: boolean }> {
+  const out: Array<{
+    mod: ModifierSpec;
+    effectiveScope: ModifierSpec['scope'];
+    maxStacks: number;
+    fromStructuredTrigger: boolean;
+  }> = [];
+  const cbDefaultScope = cb.scope ?? 'self';
+
+  for (const mod of cb.modifiers) {
+    const effectiveScope =
+      mod.scope === 'self' && cbDefaultScope !== 'self' ? cbDefaultScope : mod.scope;
+    out.push({
+      mod,
+      effectiveScope,
+      maxStacks: mod.stack?.max ?? 1,
+      fromStructuredTrigger: false,
+    });
+  }
+
+  for (const trig of getStructuredCrimebrandTriggers(cb)) {
+    const trigScope = triggerTargetScopeToModifierScope(trig.target_scope);
+    for (const mod of trig.modifiers) {
+      out.push({
+        mod,
+        effectiveScope: trigScope,
+        maxStacks: mod.stack?.max ?? trig.max_stacks ?? 1,
+        fromStructuredTrigger: true,
+      });
+    }
+  }
+
+  return out;
+}
+
+const EVENT_TRIGGER_TAGS = new Set<string>([
+  'on_enter',
+  'on_cast',
+  'on_potestas',
+  'on_ult',
+  'on_core_break',
+  'on_move',
+  'on_enemy_defeat',
+  'on_damage_dealt',
+  'periodic',
+]);
+
+// イベント起動型トリガーまたは動的状態／空間依存の式を持つ刻印はフル再シミュレーション経路を通す
+function crimebrandRequiresFullSimulation(cb: Crimebrand | undefined): boolean {
+  if (!cb) return false;
+  if (cb.listeners.length > 0) return true;
+  if (getStructuredCrimebrandTriggers(cb).length > 0) return true;
+  for (const trig of cb.triggers) {
+    if (typeof trig === 'string' && EVENT_TRIGGER_TAGS.has(trig)) {
+      return true;
+    }
+  }
+  for (const mod of cb.modifiers) {
+    if (mod.condition && referencesDynamicBattleContext(mod.condition)) return true;
+    if (mod.formula && referencesDynamicBattleContext(mod.formula)) return true;
+  }
+  return false;
+}
+
 // 刻印のロールタグを解決する（role_tags 明示時はそれを優先し、未指定時はトリガー・モディファイア・説明から自動推定）
 export function resolveCrimebrandRoleTags(cb: Crimebrand): string[] {
   if (cb.role_tags && cb.role_tags.length > 0) {
@@ -230,21 +318,40 @@ export function resolveCrimebrandRoleTags(cb: Crimebrand): string[] {
     tags.add('core_break');
   }
 
-  for (const mod of cb.modifiers) {
+  for (const trig of getStructuredCrimebrandTriggers(cb)) {
+    if (trig.event === 'on_core_break') {
+      tags.add('core_break');
+    }
+    if (trig.energy_gain !== undefined && trig.energy_gain > 0) {
+      tags.add('energy');
+    }
+    if (
+      trig.target_scope === 'team' ||
+      trig.target_scope === 'other_allies' ||
+      trig.target_scope === 'other_allies_3x3'
+    ) {
+      tags.add('support');
+    }
+    if (trig.target_scope === 'enemies_all' || trig.target_scope === 'trigger_target') {
+      tags.add('debuff');
+    }
+  }
+
+  for (const { mod, effectiveScope } of collectAllCrimebrandModifiersWithScope(cb)) {
     if (DAMAGE_BUCKETS.has(mod.bucket)) {
       tags.add('damage');
     }
     if (
-      mod.scope === 'team' ||
-      mod.scope === 'other_allies' ||
-      mod.scope === 'ally'
+      effectiveScope === 'team' ||
+      effectiveScope === 'other_allies' ||
+      effectiveScope === 'ally'
     ) {
       tags.add('support');
     }
     if (
-      mod.scope === 'enemy' ||
-      mod.scope === 'all_enemies' ||
-      mod.scope === 'target' ||
+      effectiveScope === 'enemy' ||
+      effectiveScope === 'all_enemies' ||
+      effectiveScope === 'target' ||
       DEBUFF_BUCKETS.has(mod.bucket)
     ) {
       tags.add('debuff');
@@ -294,13 +401,9 @@ function scoreCrimebrandPotential(
   cb: Crimebrand,
   evaluationScope: CrimebrandFinderScope
 ): number {
-  const cbDefaultScope = cb.scope ?? 'self';
   let potential = 0;
 
-  for (const mod of cb.modifiers) {
-    const effectiveScope =
-      mod.scope === 'self' && cbDefaultScope !== 'self' ? cbDefaultScope : mod.scope;
-
+  for (const { mod, effectiveScope, maxStacks } of collectAllCrimebrandModifiersWithScope(cb)) {
     let scopeWeight = 1.0;
     if (evaluationScope === 'self') {
       scopeWeight =
@@ -333,8 +436,9 @@ function scoreCrimebrandPotential(
         : mod.formula
           ? 0.25
           : 0.1;
+    const stackFactor = maxStacks > 1 ? 1 + Math.log2(maxStacks) : 1;
 
-    potential += baseVal * scopeWeight * bucketWeight;
+    potential += baseVal * stackFactor * scopeWeight * bucketWeight;
   }
 
   // レアリティと修飾子存在の微小タイブレーク
@@ -823,7 +927,7 @@ function summarizeLoadoutTraces(
     for (const tag of resolveCrimebrandRoleTags(cb)) {
       roleTagSet.add(tag);
     }
-    for (const mod of cb.modifiers) {
+    for (const { mod } of collectAllCrimebrandModifiersWithScope(cb)) {
       modOwnerMap.set(mod.id, cb);
     }
   }
@@ -888,9 +992,8 @@ function summarizeLoadoutTraces(
     const cb = dataset.crimebrands[cbId];
     if (!cb || uniqueDupCbIds.has(cbId)) continue;
     const cbName = resolveLocalizedText(cb.name, locale, undefined, cb.id);
-    const cbDefaultScope = cb.scope ?? 'self';
 
-    for (const mod of cb.modifiers) {
+    for (const { mod, effectiveScope, fromStructuredTrigger } of collectAllCrimebrandModifiersWithScope(cb)) {
       const rec = byModId.get(mod.id);
       if (rec && rec.activeHits > 0) {
         const pct = formatSignedPct(rec.rawValue);
@@ -919,10 +1022,8 @@ function summarizeLoadoutTraces(
           })
         );
       } else if (totalHits > 0) {
-        // ブレイクダウンに登場しなかった理由（期限切れ on_enter や scope 対象外）を判定
-        const effectiveScope =
-          mod.scope === 'self' && cbDefaultScope !== 'self' ? cbDefaultScope : mod.scope;
-        if (cb.triggers.includes('on_enter')) {
+        // ブレイクダウンに登場しなかった理由（期限切れ・未発火トリガーや scope 対象外）を判定
+        if (fromStructuredTrigger || cb.triggers.includes('on_enter')) {
           inactiveReasons.push(
             translate(locale, 'engine.cbFinder.inactiveExpiredOrUnfired', { name: cbName })
           );
@@ -1157,10 +1258,10 @@ export function findOptimalCrimebrands(
       unitId,
       loadout.crimebrandIds
     );
-    const hasOnEnterCb = loadout.crimebrandIds.some((cbId) =>
-      Boolean(dataset.crimebrands[cbId]?.triggers.includes('on_enter'))
+    const hasDynamicOrTriggeredCb = loadout.crimebrandIds.some((cbId) =>
+      crimebrandRequiresFullSimulation(dataset.crimebrands[cbId])
     );
-    const needsRebuild = hasCbRequires || hasOnEnterCb;
+    const needsRebuild = hasCbRequires || hasDynamicOrTriggeredCb;
 
     if (mode === 'single_hit') {
       if (singleHitSpecs.length === 0) {

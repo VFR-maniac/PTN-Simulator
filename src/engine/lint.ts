@@ -9,7 +9,7 @@ import {
 import { getFootprintTiles } from '../safety/safety_guard.ts';
 import type { ActionSpec, GridPos, ModifierSpec } from '../schema/index.ts';
 import { evaluateCondition, extractReferencedTargetMarks } from './expr.ts';
-import { buildUnitExprContext } from './breakdown.ts';
+import { buildBattleExprContext, buildUnitExprContext } from './breakdown.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareTimePoint } from './time.ts';
 import {
@@ -31,7 +31,9 @@ export type LintCode =
   | 'MISSING_SYNERGY_MARK'
   | 'TARGET_ALREADY_DEFEATED'
   | 'DEFEAT_BEFORE_APPEAR'
-  | 'ECB_NOT_UNLOCKED';
+  | 'ECB_NOT_UNLOCKED'
+  | 'POTESTAS_MISSED'
+  | 'POTESTAS_RETARGETED';
 
 export interface LintDiagnostic {
   abs_f: number;
@@ -149,15 +151,26 @@ function buildLintExprEnv(
   const enemy = snapshot.enemies[targetEnemyId];
   const rosterEntry = sim.roster.entries.find((e) => e.convict_id === casterId);
 
-  const team = sim.roster.entries.map((e) =>
-    buildUnitExprContext(e, sim.dataset.convicts[e.convict_id])
-  );
+  const team = sim.roster.entries.map((e) => {
+    const snap = snapshot.allies[e.convict_id];
+    return buildUnitExprContext(e, sim.dataset.convicts[e.convict_id], {
+      lastUltId: snap?.lastUltId ?? null,
+      pos: snap?.pos ?? null,
+      ultCastCount: snapshot.ultCastCountByUnit[e.convict_id] ?? 0,
+    });
+  });
+
+  const casterCtx = buildUnitExprContext(rosterEntry, caster, {
+    idOverride: casterId,
+    lastUltId: ally?.lastUltId ?? null,
+    pos: ally?.pos ?? null,
+    ultCastCount: snapshot.ultCastCountByUnit[casterId] ?? 0,
+  });
 
   return {
-    caster: buildUnitExprContext(rosterEntry, caster, {
-      idOverride: casterId,
-      lastUltId: ally?.lastUltId ?? null,
-    }),
+    caster: casterCtx,
+    unit: casterCtx,
+    bearer: casterCtx,
     action: {
       id: actionId,
     },
@@ -169,6 +182,8 @@ function buildLintExprEnv(
       stats: enemy?.stats ?? { hp: null, def: null, mdf: null },
       core_state: enemy?.coreState ?? 'none',
       current_cores: enemy?.currentCores ?? 0,
+      pos: enemy ? { x: enemy.gridPos.x, y: enemy.gridPos.y } : null,
+      footprint: enemy ? enemy.footprint.map((t) => ({ x: t.x, y: t.y })) : [],
       marks: overrideMarks ? [...overrideMarks] : enemy ? Object.keys(enemy.marks) : [],
     },
     event: {
@@ -176,6 +191,7 @@ function buildLintExprEnv(
       defense_kind: defenseKind,
     },
     team,
+    battle: buildBattleExprContext(snapshot),
   };
 }
 
@@ -206,6 +222,7 @@ export function lintTimeline(
   // 重複診断抑止キー（同一コマンド・対象・フレーム・コードの二重報告を防止）
   const reportedTargetable = new Set<string>();
   const reportedDefeated = new Set<string>();
+  const reportedPotestas = new Set<string>();
 
   // 0. Wave・撃破タイミングの物理矛盾診断（出現前の撃破指定 / 最終敵出現前の全滅指定）
   for (const re of sim.waveResolution.enemies) {
@@ -450,6 +467,82 @@ export function lintTimeline(
 
     if (ev.kind !== 'effect_hit') {
       continue;
+    }
+
+    // 局長権能（賦与等）の +3F 座標ロック着弾結果診断（空振り / 別味方誤爆）
+    if (ev.lockedPos && (ev.potestasOutcome === 'missed' || ev.potestasOutcome === 'retargeted')) {
+      const potKey = `${ev.potestasOutcome}:${ev.commandId}:${ev.seq}:${ev.abs_f}`;
+      if (!reportedPotestas.has(potKey)) {
+        reportedPotestas.add(potKey);
+        const potActionName = resolveLocalizedText(
+          sim.dataset.chiefPotestas[ev.actionId]?.name,
+          locale,
+          undefined,
+          ev.actionId
+        );
+        const intendedName = ev.intendedTargetUnit
+          ? resolveLocalizedText(
+              sim.dataset.convicts[ev.intendedTargetUnit]?.name,
+              locale,
+              undefined,
+              ev.intendedTargetUnit
+            )
+          : undefined;
+        if (ev.potestasOutcome === 'missed') {
+          diagnostics.push({
+            abs_f: ev.abs_f,
+            sub_f: ev.sub_f,
+            severity: 'warning',
+            code: 'POTESTAS_MISSED',
+            commandId: ev.commandId,
+            actor: ev.actor,
+            actionId: ev.actionId,
+            targetId: ev.intendedTargetUnit,
+            message: intendedName
+              ? translate(locale, 'engine.lint.potestasMissed', {
+                  action: potActionName,
+                  castF: ev.castAbsF,
+                  hitF: ev.abs_f,
+                  x: ev.lockedPos.x,
+                  y: ev.lockedPos.y,
+                  intended: intendedName,
+                })
+              : translate(locale, 'engine.lint.potestasMissedNoTarget', {
+                  action: potActionName,
+                  castF: ev.castAbsF,
+                  hitF: ev.abs_f,
+                  x: ev.lockedPos.x,
+                  y: ev.lockedPos.y,
+                }),
+          });
+        } else if (ev.resolvedAllyId) {
+          const actualName = resolveLocalizedText(
+            sim.dataset.convicts[ev.resolvedAllyId]?.name,
+            locale,
+            undefined,
+            ev.resolvedAllyId
+          );
+          diagnostics.push({
+            abs_f: ev.abs_f,
+            sub_f: ev.sub_f,
+            severity: 'warning',
+            code: 'POTESTAS_RETARGETED',
+            commandId: ev.commandId,
+            actor: ev.actor,
+            actionId: ev.actionId,
+            targetId: ev.resolvedAllyId,
+            message: translate(locale, 'engine.lint.potestasRetargeted', {
+              action: potActionName,
+              castF: ev.castAbsF,
+              hitF: ev.abs_f,
+              x: ev.lockedPos.x,
+              y: ev.lockedPos.y,
+              intended: intendedName ?? ev.intendedTargetUnit ?? '',
+              actual: actualName,
+            }),
+          });
+        }
+      }
     }
 
     const eff = ev.effect;

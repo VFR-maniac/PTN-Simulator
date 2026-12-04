@@ -932,6 +932,32 @@ export const jaMessages = {
   'finder.roleTagSummon': '召喚',
   'finder.roleTagCrit': 'クリティカル',
   'finder.roleTagOpening': '開幕',
+
+  // Potestas +3F Coordinate Lock & Event-Triggered Crimebrands
+  'engine.lint.potestasMissed':
+    "局長権能 '{action}'（{castF}F発動・座標 ({x},{y}) ロック）は着弾時 ({hitF}F) に対象 '{intended}' がマスに不在のため空振りしました。",
+  'engine.lint.potestasMissedNoTarget':
+    "局長権能 '{action}'（{castF}F発動・座標 ({x},{y}) ロック）は着弾時 ({hitF}F) に味方がマスに不在のため空振りしました。",
+  'engine.lint.potestasRetargeted':
+    "局長権能 '{action}'（{castF}F発動・座標 ({x},{y}) ロック）は着弾時 ({hitF}F) に意図した '{intended}' ではなく別味方 '{actual}' へ誤爆しました。",
+  'engine.bd.depLastMoved': '直近移動 ({actor})',
+  'engine.bd.depCbTrigger': '刻印発動: {label}',
+  'engine.bd.expiredBuffReason': '{expiredF}F で効果終了（着弾の {deltaF}F 前）',
+  'engine.cg.nmExpiredBuffBadge': '{deltaF}F前に期限切れ',
+  'engine.cg.nmExpiredBuffDetail': '着弾の {deltaF}F 前 ({expiredF}F) に時限効果「{label}」が期限切れ',
+  'engine.cg.shortExpiredBuff': '期限切れ:{label}',
+  'inspector.logHitEnergyTarget': '{action} 着弾 → {target} (EN +{amount})',
+  'inspector.logHitEnergyMissed': '{action} 空振り（対象不在）',
+  'inspector.logHitEnergyRetargeted': '{action} 誤爆 → {actual}（意図: {intended} / EN +{amount}）',
+  'inspector.logCbEnergyGain': '刻印「{cb}」エネルギー +{amount}',
+  'timeline.laneChiefHitLabel': '着弾→{target}',
+  'timeline.laneChiefHitMissedLabel': '空振り',
+  'timeline.laneChiefHitRetargetedLabel': '誤爆→{actual}',
+  'timeline.laneChiefHitTip': '局長権能「{action}」着弾',
+  'timeline.laneChiefHitLockedPos': 'ロック座標: ({x}, {y})',
+  'timeline.laneChiefHitResultOk': '結果: 正常着弾 → {target}',
+  'timeline.laneChiefHitResultMissed': '結果: 空振り（着弾時に対象マスが空のため不発）',
+  'timeline.laneChiefHitResultRetargeted': '結果: 誤爆 → {actual}（意図した対象: {intended}）',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

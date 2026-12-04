@@ -9,6 +9,7 @@ import {
 import { getFootprintTiles } from '../safety/safety_guard.ts';
 import type {
   ActionSpec,
+  CrimebrandTriggerEvent,
   EnemyInstance,
   GridPos,
   GridSize,
@@ -19,6 +20,7 @@ import { compareTimePoint } from './time.ts';
 import {
   checkRequires,
   getEnemyPositionAt,
+  makeBuffStateKey,
   PERMANENT_DURATION_F,
   toGridPos,
   type ContinuousPos,
@@ -49,8 +51,25 @@ export interface ActiveBuffInstance {
   expiresAtF: number | null;
   remainingF: number | null;
   stacks: number;
+  uniqueGroupKey?: string;
+  crimebrandId?: string;
+  triggerEvent?: CrimebrandTriggerEvent;
   firstProvenance?: StateProvenance;
   latestProvenance?: StateProvenance;
+}
+
+export interface ExpiredBuffRecord {
+  targetUnitId: string;
+  isEnemyDebuff: boolean;
+  sourceUnitId: string;
+  sourceType: ModifierSourceType;
+  modifier: ModifierSpec;
+  appliedAtF: number;
+  expiredAtF: number;
+  uniqueGroupKey?: string;
+  crimebrandId?: string;
+  triggerEvent?: CrimebrandTriggerEvent;
+  provenance?: StateProvenance;
 }
 
 export interface ActiveMarkInstance {
@@ -133,6 +152,14 @@ export interface BattleSnapshot {
   enemies: Record<string, EnemySnapshot>;
   fields: ActiveFieldInstance[];
   activeEvents: TimelineEvent[];
+  // 戦闘状態・行動回数・直近移動コンテキスト
+  lastMovedAllyId: string | null;
+  lastMovedAllyProvenance: StateProvenance | null;
+  potestasCastCount: number;
+  ultCastCountByUnit: Record<string, number>;
+  defeatedEnemyCount: number;
+  teamProfessionCount: number;
+  expiredBuffs: ExpiredBuffRecord[];
 }
 
 export interface GetStateOptions {
@@ -176,9 +203,14 @@ function upsertBuff(
   modifier: ModifierSpec,
   appliedAtF: number,
   expiresAtF: number | null,
-  provenance?: StateProvenance
+  provenance?: StateProvenance,
+  meta?: {
+    uniqueGroupKey?: string;
+    crimebrandId?: string;
+    triggerEvent?: CrimebrandTriggerEvent;
+  }
 ): void {
-  const key = `${sourceUnitId}:${modifier.id}`;
+  const key = makeBuffStateKey(sourceUnitId, modifier.id, meta?.uniqueGroupKey);
   const existing = map.get(key);
   if (!existing) {
     map.set(key, {
@@ -189,6 +221,9 @@ function upsertBuff(
       expiresAtF,
       remainingF: null,
       stacks: 1,
+      uniqueGroupKey: meta?.uniqueGroupKey,
+      crimebrandId: meta?.crimebrandId,
+      triggerEvent: meta?.triggerEvent,
       firstProvenance: provenance ? { ...provenance } : undefined,
       latestProvenance: provenance ? { ...provenance } : undefined,
     });
@@ -212,6 +247,9 @@ function upsertBuff(
     appliedAtF,
     expiresAtF: nextExpiresAtF,
     stacks: nextStacks,
+    uniqueGroupKey: meta?.uniqueGroupKey ?? existing.uniqueGroupKey,
+    crimebrandId: meta?.crimebrandId ?? existing.crimebrandId,
+    triggerEvent: meta?.triggerEvent ?? existing.triggerEvent,
     firstProvenance: existing.firstProvenance ?? (provenance ? { ...provenance } : undefined),
     latestProvenance: provenance ? { ...provenance } : existing.latestProvenance,
   });
@@ -297,6 +335,33 @@ export function getStateAt(
 
   const activeFields: ActiveFieldInstance[] = [];
   const activeEvents: TimelineEvent[] = [];
+  const expiredBuffs: ExpiredBuffRecord[] = [];
+  const expiredBuffKeySet = new Set<string>();
+  const recordExpiredBuff = (rec: ExpiredBuffRecord): void => {
+    const dedupKey = `${rec.isEnemyDebuff ? 'E' : 'A'}:${rec.targetUnitId}:${makeBuffStateKey(
+      rec.sourceUnitId,
+      rec.modifier.id,
+      rec.uniqueGroupKey
+    )}:${rec.expiredAtF}`;
+    if (expiredBuffKeySet.has(dedupKey)) return;
+    expiredBuffKeySet.add(dedupKey);
+    expiredBuffs.push(rec);
+  };
+
+  let lastMovedAllyId: string | null = null;
+  let lastMovedAllyProvenance: StateProvenance | null = null;
+  let potestasCastCount = 0;
+  let defeatedEnemyCount = 0;
+  const ultCastCountByUnit: Record<string, number> = {};
+  const uniqueProfessions = new Set<string>();
+  for (const entry of sim.roster.entries) {
+    ultCastCountByUnit[entry.convict_id] = 0;
+    const tendency = sim.dataset.convicts[entry.convict_id]?.tendency;
+    if (tendency) {
+      uniqueProfessions.add(tendency);
+    }
+  }
+  const teamProfessionCount = uniqueProfessions.size;
 
   for (const ev of sim.events) {
     const cmp = compareTimePoint(ev, targetTime);
@@ -314,9 +379,11 @@ export function getStateAt(
       case 'wave_start':
       case 'enemy_appear':
       case 'enemy_targetable':
+      case 'energy_gain':
         break;
 
       case 'enemy_defeat': {
+        defeatedEnemyCount += 1;
         const enemy = enemyStates.get(ev.enemyId);
         if (enemy) {
           enemy.defeated = true;
@@ -387,11 +454,16 @@ export function getStateAt(
       }
 
       case 'command_input': {
+        if (ev.command.actor === 'chief') {
+          potestasCastCount += 1;
+          break;
+        }
         const ally = allyStates.get(ev.command.actor);
         if (!ally) break;
 
         // 楽章空切替（category: 'switch'）や移動では直前使用必殺ID (lastUltId) を上書きしない
         if (ev.actionCategory === 'ult') {
+          ultCastCountByUnit[ev.command.actor] = (ultCastCountByUnit[ev.command.actor] ?? 0) + 1;
           ally.lastUltId = ev.command.action_id;
           ally.lastUlt = {
             actionId: ev.command.action_id,
@@ -424,6 +496,19 @@ export function getStateAt(
         const ally = allyStates.get(ev.actor);
         if (ally) {
           ally.pos = { x: ev.toPos.x, y: ev.toPos.y };
+          // スワップ移動時は操作主体 (sub_f) -> 押し出された側 (sub_f + 1) の順に解決されるため、
+          // 最後に解決された移動コマンドのアクターが直近移動味方となる
+          lastMovedAllyId = ev.actor;
+          lastMovedAllyProvenance = {
+            commandId: ev.commandId,
+            sourceUnitId: ev.actor,
+            actionId: 'move',
+            castAbsF: ev.abs_f,
+            castSubF: ev.sub_f,
+            effectAbsF: ev.abs_f,
+            effectSubF: ev.sub_f,
+            effectPriority: ev.priority,
+          };
         }
         break;
       }
@@ -443,6 +528,11 @@ export function getStateAt(
           effectSubF: ev.sub_f,
           effectPriority: ev.priority,
         };
+        const buffMeta = {
+          uniqueGroupKey: ev.uniqueGroupKey,
+          crimebrandId: ev.crimebrandId,
+          triggerEvent: ev.triggerEvent,
+        };
         for (const targetId of ev.targetUnitIds) {
           if (isEnemyDebuff) {
             const enemy = enemyStates.get(targetId);
@@ -454,7 +544,8 @@ export function getStateAt(
                 ev.modifier,
                 ev.abs_f,
                 ev.expiresAtF,
-                buffProv
+                buffProv,
+                buffMeta
               );
             }
           } else {
@@ -467,7 +558,8 @@ export function getStateAt(
                 ev.modifier,
                 ev.abs_f,
                 ev.expiresAtF,
-                buffProv
+                buffProv,
+                buffMeta
               );
             }
           }
@@ -476,17 +568,43 @@ export function getStateAt(
       }
 
       case 'buff_expire': {
-        const key = `${ev.sourceUnitId}:${ev.modifierId}`;
+        const key = makeBuffStateKey(ev.sourceUnitId, ev.modifierId, ev.uniqueGroupKey);
         if (ev.isEnemyDebuff) {
           const enemy = enemyStates.get(ev.targetUnitId);
           const cur = enemy?.debuffs.get(key);
           if (enemy && cur && cur.expiresAtF === ev.abs_f) {
+            recordExpiredBuff({
+              targetUnitId: ev.targetUnitId,
+              isEnemyDebuff: true,
+              sourceUnitId: cur.sourceUnitId,
+              sourceType: cur.sourceType,
+              modifier: cur.modifier,
+              appliedAtF: cur.appliedAtF,
+              expiredAtF: ev.abs_f,
+              uniqueGroupKey: cur.uniqueGroupKey,
+              crimebrandId: cur.crimebrandId,
+              triggerEvent: cur.triggerEvent,
+              provenance: cur.latestProvenance ?? cur.firstProvenance,
+            });
             enemy.debuffs.delete(key);
           }
         } else {
           const ally = allyStates.get(ev.targetUnitId);
           const cur = ally?.buffs.get(key);
           if (ally && cur && cur.expiresAtF === ev.abs_f) {
+            recordExpiredBuff({
+              targetUnitId: ev.targetUnitId,
+              isEnemyDebuff: false,
+              sourceUnitId: cur.sourceUnitId,
+              sourceType: cur.sourceType,
+              modifier: cur.modifier,
+              appliedAtF: cur.appliedAtF,
+              expiredAtF: ev.abs_f,
+              uniqueGroupKey: cur.uniqueGroupKey,
+              crimebrandId: cur.crimebrandId,
+              triggerEvent: cur.triggerEvent,
+              provenance: cur.latestProvenance ?? cur.firstProvenance,
+            });
             ally.buffs.delete(key);
           }
         }
@@ -598,10 +716,19 @@ export function getStateAt(
               }
             }
           } else if (mod.scope === 'ally') {
-            const targetAllyId = ev.targetUnit ?? ev.actor;
-            const ally = allyStates.get(targetAllyId);
-            if (ally) {
-              upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
+            if (ev.lockedPos) {
+              if (ev.resolvedAllyId) {
+                const ally = allyStates.get(ev.resolvedAllyId);
+                if (ally) {
+                  upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
+                }
+              }
+            } else {
+              const targetAllyId = ev.targetUnit ?? ev.actor;
+              const ally = allyStates.get(targetAllyId);
+              if (ally) {
+                upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
+              }
             }
           } else if (mod.scope === 'all_enemies') {
             for (const enemy of enemyStates.values()) {
@@ -776,5 +903,12 @@ export function getStateAt(
     enemies,
     fields,
     activeEvents,
+    lastMovedAllyId,
+    lastMovedAllyProvenance,
+    potestasCastCount,
+    ultCastCountByUnit,
+    defeatedEnemyCount,
+    teamProfessionCount,
+    expiredBuffs,
   };
 }

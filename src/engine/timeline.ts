@@ -2,24 +2,28 @@
 
 import { DEFAULT_LOCALE, translate, type Locale } from '../i18n/index.ts';
 import { getFootprintTiles } from '../safety/safety_guard.ts';
-import type {
-  ActionSpec,
-  ChartCommand,
-  ChartFile,
-  DefenseKind,
-  EffectAtom,
-  EnemyInstance,
-  GameDataset,
-  GridPos,
-  LocalizedText,
-  ModifierSourceType,
-  ModifierSpec,
-  Requires,
-  RosterEntry,
-  RosterFile,
-  RulesFile,
-  Stage,
-  Timing,
+import {
+  getStructuredCrimebrandTriggers,
+  type ActionSpec,
+  type ChartCommand,
+  type ChartFile,
+  type CrimebrandTriggerActorFilter,
+  type CrimebrandTriggerEvent,
+  type CrimebrandTriggerTargetScope,
+  type DefenseKind,
+  type EffectAtom,
+  type EnemyInstance,
+  type GameDataset,
+  type GridPos,
+  type LocalizedText,
+  type ModifierSourceType,
+  type ModifierSpec,
+  type Requires,
+  type RosterEntry,
+  type RosterFile,
+  type RulesFile,
+  type Stage,
+  type Timing,
 } from '../schema/index.ts';
 import { compareEventOrder, type EventOrderKey } from './time.ts';
 import {
@@ -31,6 +35,17 @@ import {
 
 // 永続扱いとみなす持続フレーム閾値（schema 規約: 未指定または 9999 以上は永続）
 export const PERMANENT_DURATION_F = 9999;
+
+export type PotestasImpactOutcome = 'hit' | 'missed' | 'retargeted';
+
+// バフ／デバフの状態管理キーを一元生成（unique_in_team 刻印は編成内単一枠へ統合）
+export function makeBuffStateKey(
+  sourceUnitId: string,
+  modifierId: string,
+  uniqueGroupKey?: string
+): string {
+  return uniqueGroupKey ? `unique:${uniqueGroupKey}:${modifierId}` : `${sourceUnitId}:${modifierId}`;
+}
 
 export interface ContinuousPos {
   x: number;
@@ -153,6 +168,11 @@ export type TimelineEvent =
       affectedTiles: GridPos[];
       targetEnemyIds: string[];
       effect: EffectAtom;
+      // 局長権能（賦与等）の発動時座標ロック＆着弾結果メタデータ
+      lockedPos?: GridPos;
+      intendedTargetUnit?: string;
+      resolvedAllyId?: string | null;
+      potestasOutcome?: PotestasImpactOutcome;
     })
   | (EventOrderKey & {
       id: string;
@@ -163,6 +183,10 @@ export type TimelineEvent =
       castSubF?: number;
       sourceUnitId: string;
       sourceType: ModifierSourceType;
+      crimebrandId?: string;
+      triggerEvent?: CrimebrandTriggerEvent;
+      uniqueGroupKey?: string;
+      resolveEnemiesAtApply?: boolean;
       targetScope: ModifierSpec['scope'];
       targetUnitIds: string[];
       modifier: ModifierSpec;
@@ -173,8 +197,25 @@ export type TimelineEvent =
       kind: 'buff_expire';
       sourceUnitId: string;
       modifierId: string;
+      uniqueGroupKey?: string;
+      crimebrandId?: string;
       targetUnitId: string;
       isEnemyDebuff: boolean;
+    })
+  | (EventOrderKey & {
+      id: string;
+      kind: 'energy_gain';
+      sourceUnitId: string;
+      sourceType: ModifierSourceType;
+      crimebrandId?: string;
+      triggerEvent?: CrimebrandTriggerEvent;
+      commandId?: string;
+      actionId?: string;
+      castAbsF?: number;
+      castSubF?: number;
+      targetUnitIds: string[];
+      amount: number;
+      label?: LocalizedText;
     })
   | (EventOrderKey & {
       id: string;
@@ -693,6 +734,8 @@ export function buildTimeline(
           kind: 'buff_apply',
           sourceUnitId: entry.convict_id,
           sourceType: 'crimebrand',
+          crimebrandId: cb.id,
+          uniqueGroupKey: cb.unique_in_team ? cb.id : undefined,
           targetScope: effectiveScope,
           targetUnitIds,
           modifier: mod,
@@ -811,10 +854,22 @@ export function buildTimeline(
       .filter((step) => cmd.max_seq === undefined || step.seq <= cmd.max_seq)
       .sort((a, b) => a.seq - b.seq);
 
+    const chiefPot = cmd.actor === 'chief' ? dataset.chiefPotestas[cmd.action_id] : undefined;
+    const resolveStepHitF = (timing: Timing): number => {
+      const base = resolveHitFrame(timing, cmd.input_f, casterPos, targetPos);
+      if (
+        chiefPot?.delay_f !== undefined &&
+        chiefPot.delay_f > 0 &&
+        timing.mode === 'fixed' &&
+        timing.offset_f === 0
+      ) {
+        return cmd.input_f + chiefPot.delay_f;
+      }
+      return base;
+    };
+
     const firstStep = eligibleSteps[0];
-    const firstBaseHitF = firstStep
-      ? resolveHitFrame(firstStep.timing, cmd.input_f, casterPos, targetPos)
-      : cmd.input_f;
+    const firstBaseHitF = firstStep ? resolveStepHitF(firstStep.timing) : cmd.input_f;
 
     for (const step of eligibleSteps) {
       const stepReq = checkRequires(step.requires, rosterEntry, locale);
@@ -829,7 +884,7 @@ export function buildTimeline(
         continue;
       }
 
-      const rawHitF = resolveHitFrame(step.timing, cmd.input_f, casterPos, targetPos);
+      const rawHitF = resolveStepHitF(step.timing);
       // override_hit_f が指定されている場合はそれを優先（多段ステップでは初段からの相対間隔を維持）
       const hitF =
         cmd.override_hit_f !== undefined
@@ -871,6 +926,20 @@ export function buildTimeline(
         .sort((a, b) => (a.eff.pri !== b.eff.pri ? a.eff.pri - b.eff.pri : a.idx - b.idx));
 
       for (const { eff } of sortedEffects) {
+        // 対象味方／対象マス指定型の局長権能（賦与等）は発動フレーム t で盤面座標をロックし、
+        // 着弾フレーム t + delay_f 時点でその座標にいる味方を判定する（移動空振り・誤爆を再現）
+        const isAllyTilePotestas =
+          cmd.actor === 'chief' &&
+          ((eff.type === 'energy' && eff.target === 'target_ally') ||
+            (eff.type === 'buff' && eff.modifier.scope === 'ally'));
+        const lockedPos: GridPos | undefined = isAllyTilePotestas
+          ? { x: targetPos.x, y: targetPos.y }
+          : undefined;
+        const intendedTargetUnit: string | undefined =
+          isAllyTilePotestas && cmd.target_unit && rosterMap.has(cmd.target_unit)
+            ? cmd.target_unit
+            : undefined;
+
         pendingQueue.push({
           id: allocId('hit'),
           kind: 'effect_hit',
@@ -888,6 +957,8 @@ export function buildTimeline(
           affectedTiles,
           targetEnemyIds,
           effect: eff,
+          lockedPos,
+          intendedTargetUnit,
           abs_f: hitF,
           sub_f: hitSubF,
           priority: eff.pri,
@@ -929,8 +1000,13 @@ export function buildTimeline(
     });
   }
 
+  const liveAllyPosMap = new Map<string, GridPos>();
+  for (const [unitId, pos] of Object.entries(chart.initial_positions)) {
+    liveAllyPosMap.set(unitId, { x: pos.x, y: pos.y });
+  }
   const buffExpiry = new Map<string, number | null>();
   const fieldQueueByKey = new Map<string, Array<{ instanceId: string; expiresAtF: number | null }>>();
+  const lastCrimebrandTriggerF = new Map<string, number>();
   const finalEvents: TimelineEvent[] = [];
 
   const insertSorted = (ev: TimelineEvent): void => {
@@ -938,11 +1014,304 @@ export function buildTimeline(
     pendingQueue.sort(compareEventOrder);
   };
 
+  const getAliveTargetableEnemyIdsAt = (absF: number): string[] =>
+    waveResolution.enemies
+      .filter((re) => {
+        const rt = enemyRuntime.get(re.instanceId);
+        return (
+          re.reachable &&
+          absF >= re.appearF &&
+          absF >= re.targetableF &&
+          (re.defeatedF === null || absF < re.defeatedF) &&
+          (!rt || (!rt.defeated && rt.targetable))
+        );
+      })
+      .map((re) => re.instanceId);
+
+  const defaultActorFilterForEvent = (
+    event: CrimebrandTriggerEvent
+  ): CrimebrandTriggerActorFilter => {
+    switch (event) {
+      case 'on_potestas':
+        return 'chief';
+      case 'on_enemy_defeat':
+        return 'any';
+      case 'on_ult':
+      case 'on_core_break':
+      case 'on_move':
+        return 'bearer';
+    }
+  };
+
+  const matchesTriggerActor = (
+    filter: CrimebrandTriggerActorFilter,
+    triggerActorId: string,
+    bearerId: string
+  ): boolean => {
+    switch (filter) {
+      case 'chief':
+        return triggerActorId === 'chief';
+      case 'bearer':
+        return triggerActorId === bearerId;
+      case 'any_ally':
+        return triggerActorId !== 'chief' && rosterMap.has(triggerActorId);
+      case 'any':
+        return true;
+    }
+  };
+
+  const resolveTriggerTargetUnits = (
+    scope: CrimebrandTriggerTargetScope,
+    bearerId: string,
+    triggerTargetId: string | undefined,
+    evalF: number
+  ): { targetScope: ModifierSpec['scope']; targetUnitIds: string[]; resolveEnemiesAtApply?: boolean } => {
+    switch (scope) {
+      case 'self':
+        return { targetScope: 'self', targetUnitIds: [bearerId] };
+      case 'team':
+        return {
+          targetScope: 'team',
+          targetUnitIds: roster.entries.map((r) => r.convict_id),
+        };
+      case 'other_allies':
+        return {
+          targetScope: 'other_allies',
+          targetUnitIds: roster.entries
+            .filter((r) => r.convict_id !== bearerId)
+            .map((r) => r.convict_id),
+        };
+      case 'other_allies_3x3': {
+        const bearerPos = liveAllyPosMap.get(bearerId);
+        if (!bearerPos) {
+          return { targetScope: 'other_allies', targetUnitIds: [] };
+        }
+        const inRange: string[] = [];
+        for (const r of roster.entries) {
+          if (r.convict_id === bearerId) continue;
+          const pos = liveAllyPosMap.get(r.convict_id);
+          if (!pos) continue;
+          if (Math.max(Math.abs(pos.x - bearerPos.x), Math.abs(pos.y - bearerPos.y)) <= 1) {
+            inRange.push(r.convict_id);
+          }
+        }
+        return { targetScope: 'other_allies', targetUnitIds: inRange };
+      }
+      case 'enemies_all':
+        return {
+          targetScope: 'all_enemies',
+          targetUnitIds: getAliveTargetableEnemyIdsAt(evalF),
+          resolveEnemiesAtApply: true,
+        };
+      case 'trigger_target': {
+        if (!triggerTargetId) {
+          return { targetScope: 'enemy', targetUnitIds: [] };
+        }
+        if (waveResolution.enemyById[triggerTargetId]) {
+          return { targetScope: 'enemy', targetUnitIds: [triggerTargetId] };
+        }
+        if (rosterMap.has(triggerTargetId)) {
+          return { targetScope: 'ally', targetUnitIds: [triggerTargetId] };
+        }
+        return { targetScope: 'enemy', targetUnitIds: [] };
+      }
+    }
+  };
+
+  // イベント起動型刻印トリガーを検査・展開する（生成イベントから再帰発火させないことで無限連鎖を遮断）
+  const fireCrimebrandTriggers = (
+    triggerEvent: CrimebrandTriggerEvent,
+    evAbsF: number,
+    evSubF: number,
+    triggerActorId: string,
+    triggerCommandId: string | undefined,
+    triggerActionId: string | undefined,
+    triggerTargetId: string | undefined
+  ): void => {
+    const firedUniqueThisEvent = new Set<string>();
+
+    for (const entry of roster.entries) {
+      const bearerId = entry.convict_id;
+      for (const cbId of entry.crimebrands) {
+        const cb = dataset.crimebrands[cbId];
+        if (!cb) continue;
+        const structuredTriggers = getStructuredCrimebrandTriggers(cb);
+        if (structuredTriggers.length === 0) continue;
+
+        for (let tIdx = 0; tIdx < structuredTriggers.length; tIdx += 1) {
+          const trig = structuredTriggers[tIdx];
+          if (!trig || trig.event !== triggerEvent) continue;
+          if (!checkRequires(trig.requires, entry).satisfied) continue;
+
+          const actorFilter = trig.actor_filter ?? defaultActorFilterForEvent(trig.event);
+          if (!matchesTriggerActor(actorFilter, triggerActorId, bearerId)) continue;
+
+          const cdKey = `${bearerId}:${cb.id}:${tIdx}`;
+          const prevFiredF = lastCrimebrandTriggerF.get(cdKey);
+          if (trig.cooldown_f > 0 && prevFiredF !== undefined && evAbsF - prevFiredF < trig.cooldown_f) {
+            continue;
+          }
+
+          const uniqueEventKey = `${cb.id}:${tIdx}`;
+          if (cb.unique_in_team && firedUniqueThisEvent.has(uniqueEventKey)) {
+            continue;
+          }
+
+          lastCrimebrandTriggerF.set(cdKey, evAbsF);
+          if (cb.unique_in_team) {
+            firedUniqueThisEvent.add(uniqueEventKey);
+          }
+
+          const applyF = evAbsF + trig.delay_f;
+          const applySubF = trig.delay_f === 0 ? evSubF : 0;
+          const uniqueGroupKey = cb.unique_in_team ? cb.id : undefined;
+
+          if (trig.energy_gain !== undefined && trig.energy_gain !== 0) {
+            const energyScope: CrimebrandTriggerTargetScope =
+              trig.target_scope === 'enemies_all' ? 'self' : trig.target_scope;
+            const resolvedEnergyTargets = resolveTriggerTargetUnits(
+              energyScope,
+              bearerId,
+              triggerTargetId,
+              applyF
+            );
+            const targetUnitIds =
+              resolvedEnergyTargets.targetUnitIds.length > 0
+                ? resolvedEnergyTargets.targetUnitIds
+                : [bearerId];
+            insertSorted({
+              id: allocId('cb_en'),
+              kind: 'energy_gain',
+              sourceUnitId: bearerId,
+              sourceType: 'crimebrand',
+              crimebrandId: cb.id,
+              triggerEvent,
+              commandId: triggerCommandId,
+              actionId: triggerActionId,
+              castAbsF: evAbsF,
+              castSubF: evSubF,
+              targetUnitIds,
+              amount: trig.energy_gain,
+              label: cb.name,
+              abs_f: applyF,
+              sub_f: applySubF,
+              priority: 50,
+              seqOrder: allocSeq(),
+            });
+          }
+
+          const buffPriority = triggerEvent === 'on_core_break' && trig.delay_f === 0 ? 40 : 15;
+          const resolvedTargets = resolveTriggerTargetUnits(
+            trig.target_scope,
+            bearerId,
+            triggerTargetId,
+            applyF
+          );
+
+          for (const mod of trig.modifiers) {
+            if (!checkRequires(mod.requires, entry).satisfied) continue;
+            const rawDuration =
+              trig.duration_f !== undefined ? trig.duration_f : mod.duration_f;
+            const expiresAtF =
+              rawDuration !== null && rawDuration !== undefined && rawDuration < PERMANENT_DURATION_F
+                ? applyF + rawDuration
+                : null;
+            const effectiveMod: ModifierSpec = {
+              ...mod,
+              source_type: mod.source_type ?? 'crimebrand',
+              scope: resolvedTargets.targetScope,
+              duration_f:
+                rawDuration === null
+                  ? PERMANENT_DURATION_F
+                  : rawDuration !== undefined
+                    ? rawDuration
+                    : mod.duration_f,
+              stack:
+                mod.stack ??
+                (trig.max_stacks > 1
+                  ? { max: trig.max_stacks, refresh_on_add: trig.refresh_on_add }
+                  : { max: 1, refresh_on_add: trig.refresh_on_add }),
+            };
+
+            if (resolvedTargets.targetUnitIds.length === 0 && !resolvedTargets.resolveEnemiesAtApply) {
+              continue;
+            }
+
+            insertSorted({
+              id: allocId('cb_trig'),
+              kind: 'buff_apply',
+              commandId: triggerCommandId,
+              actionId: triggerActionId,
+              castAbsF: evAbsF,
+              castSubF: evSubF,
+              sourceUnitId: bearerId,
+              sourceType: 'crimebrand',
+              crimebrandId: cb.id,
+              triggerEvent,
+              uniqueGroupKey,
+              resolveEnemiesAtApply: trig.delay_f > 0 ? resolvedTargets.resolveEnemiesAtApply : false,
+              targetScope: resolvedTargets.targetScope,
+              targetUnitIds: resolvedTargets.targetUnitIds,
+              modifier: effectiveMod,
+              expiresAtF,
+              abs_f: applyF,
+              sub_f: applySubF,
+              priority: buffPriority,
+              seqOrder: allocSeq(),
+            });
+          }
+        }
+      }
+    }
+  };
+
   pendingQueue.sort(compareEventOrder);
 
   while (pendingQueue.length > 0) {
     const ev = pendingQueue.shift();
     if (!ev) break;
+
+    if (ev.kind === 'command_input') {
+      finalEvents.push(ev);
+      if (ev.command.actor === 'chief') {
+        // 権能トリガー（on_potestas）は着弾成否に関わらず発動フレーム t を起点に発火する
+        fireCrimebrandTriggers(
+          'on_potestas',
+          ev.abs_f,
+          ev.sub_f,
+          'chief',
+          ev.command.id,
+          ev.command.action_id,
+          ev.command.target_unit
+        );
+      } else if (ev.actionCategory === 'ult') {
+        fireCrimebrandTriggers(
+          'on_ult',
+          ev.abs_f,
+          ev.sub_f,
+          ev.command.actor,
+          ev.command.id,
+          ev.command.action_id,
+          ev.command.target_unit
+        );
+      }
+      continue;
+    }
+
+    if (ev.kind === 'unit_move') {
+      liveAllyPosMap.set(ev.actor, { x: ev.toPos.x, y: ev.toPos.y });
+      finalEvents.push(ev);
+      fireCrimebrandTriggers(
+        'on_move',
+        ev.abs_f,
+        ev.sub_f,
+        ev.actor,
+        ev.commandId,
+        'move',
+        undefined
+      );
+      continue;
+    }
 
     if (ev.kind === 'enemy_targetable') {
       const rt = enemyRuntime.get(ev.enemyId);
@@ -965,6 +1334,15 @@ export function buildTimeline(
         rt.markExpiry.clear();
       }
       finalEvents.push(ev);
+      fireCrimebrandTriggers(
+        'on_enemy_defeat',
+        ev.abs_f,
+        ev.sub_f,
+        'stage',
+        undefined,
+        'enemy_defeat',
+        ev.enemyId
+      );
       continue;
     }
 
@@ -976,6 +1354,20 @@ export function buildTimeline(
         rt.coreContributors = [];
       }
       finalEvents.push(ev);
+      continue;
+    }
+
+    if (ev.kind === 'core_break_start') {
+      finalEvents.push(ev);
+      fireCrimebrandTriggers(
+        'on_core_break',
+        ev.abs_f,
+        ev.sub_f,
+        ev.sourceActor,
+        ev.sourceCommandId,
+        ev.sourceActionId,
+        ev.enemyId
+      );
       continue;
     }
 
@@ -1001,20 +1393,29 @@ export function buildTimeline(
     }
 
     if (ev.kind === 'buff_apply') {
+      if (ev.resolveEnemiesAtApply && ev.targetScope === 'all_enemies') {
+        ev.targetUnitIds = getAliveTargetableEnemyIdsAt(ev.abs_f);
+      }
+      if (ev.targetUnitIds.length === 0) {
+        continue;
+      }
       finalEvents.push(ev);
       if (ev.expiresAtF !== null) {
         const isEnemyDebuff =
           ev.targetScope === 'enemy' ||
           ev.targetScope === 'all_enemies' ||
           ev.targetScope === 'target';
+        const stateKey = makeBuffStateKey(ev.sourceUnitId, ev.modifier.id, ev.uniqueGroupKey);
         for (const targetId of ev.targetUnitIds) {
-          const key = `${isEnemyDebuff ? 'E' : 'A'}:${targetId}:${ev.sourceUnitId}:${ev.modifier.id}`;
+          const key = `${isEnemyDebuff ? 'E' : 'A'}:${targetId}:${stateKey}`;
           buffExpiry.set(key, ev.expiresAtF);
           insertSorted({
             id: allocId('buff_exp'),
             kind: 'buff_expire',
             sourceUnitId: ev.sourceUnitId,
             modifierId: ev.modifier.id,
+            uniqueGroupKey: ev.uniqueGroupKey,
+            crimebrandId: ev.crimebrandId,
             targetUnitId: targetId,
             isEnemyDebuff,
             abs_f: ev.expiresAtF,
@@ -1028,7 +1429,8 @@ export function buildTimeline(
     }
 
     if (ev.kind === 'buff_expire') {
-      const key = `${ev.isEnemyDebuff ? 'E' : 'A'}:${ev.targetUnitId}:${ev.sourceUnitId}:${ev.modifierId}`;
+      const stateKey = makeBuffStateKey(ev.sourceUnitId, ev.modifierId, ev.uniqueGroupKey);
+      const key = `${ev.isEnemyDebuff ? 'E' : 'A'}:${ev.targetUnitId}:${stateKey}`;
       if (buffExpiry.get(key) === ev.abs_f) {
         buffExpiry.delete(key);
         finalEvents.push(ev);
@@ -1047,6 +1449,25 @@ export function buildTimeline(
     }
 
     if (ev.kind === 'effect_hit') {
+      // 局長権能（賦与等）の着弾時座標ロック判定：着弾フレーム時点で lockedPos にいる味方を確定する
+      if (ev.lockedPos) {
+        let occupantId: string | null = null;
+        for (const [allyId, pos] of liveAllyPosMap.entries()) {
+          if (pos.x === ev.lockedPos.x && pos.y === ev.lockedPos.y) {
+            occupantId = allyId;
+            break;
+          }
+        }
+        ev.resolvedAllyId = occupantId;
+        if (occupantId === null) {
+          ev.potestasOutcome = 'missed';
+        } else if (ev.intendedTargetUnit !== undefined && occupantId !== ev.intendedTargetUnit) {
+          ev.potestasOutcome = 'retargeted';
+        } else {
+          ev.potestasOutcome = 'hit';
+        }
+      }
+
       finalEvents.push(ev);
       const eff = ev.effect;
 
@@ -1145,17 +1566,13 @@ export function buildTimeline(
             .filter((r) => r.convict_id !== ev.actor)
             .map((r) => r.convict_id);
         } else if (mod.scope === 'ally') {
-          targets = ev.targetUnit ? [ev.targetUnit] : [ev.actor];
+          if (ev.lockedPos) {
+            targets = ev.resolvedAllyId ? [ev.resolvedAllyId] : [];
+          } else {
+            targets = ev.targetUnit ? [ev.targetUnit] : [ev.actor];
+          }
         } else if (mod.scope === 'all_enemies') {
-          targets = waveResolution.enemies
-            .filter(
-              (re) =>
-                re.reachable &&
-                ev.abs_f >= re.appearF &&
-                ev.abs_f >= re.targetableF &&
-                (re.defeatedF === null || ev.abs_f < re.defeatedF)
-            )
-            .map((re) => re.instanceId);
+          targets = getAliveTargetableEnemyIdsAt(ev.abs_f);
         } else {
           targets = ev.targetEnemyIds.filter((eid) => {
             const rt = enemyRuntime.get(eid);
@@ -1164,8 +1581,9 @@ export function buildTimeline(
         }
 
         if (expiresAtF !== null) {
+          const stateKey = makeBuffStateKey(ev.actor, mod.id);
           for (const targetId of targets) {
-            const key = `${isEnemyDebuff ? 'E' : 'A'}:${targetId}:${ev.actor}:${mod.id}`;
+            const key = `${isEnemyDebuff ? 'E' : 'A'}:${targetId}:${stateKey}`;
             buffExpiry.set(key, expiresAtF);
             insertSorted({
               id: allocId('buff_exp'),

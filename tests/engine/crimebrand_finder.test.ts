@@ -992,4 +992,166 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
       expect(cand.crimebrandIds).not.toContain('belltower');
     }
   });
+
+  it('enforces max_copies by default (excluding other-ally 1-set crimebrands while allowing farmable duplicates, own 1-set, baseline preservation, and opt-out)', () => {
+    // 1. 他味方（ファルル）が 1 セット限定（belltower, believer）と常設複数可（embrace_of_the_dead, tuning_zero）を装着しているケース
+    const ds1 = loadClonedSampleDataset();
+    // ファルルへ 1限定(belltower) + 1限定ユーティリティ(believer: [1], energy) を個別テスト
+    ds1.rosters.sample_roster!.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [
+      'belltower',
+    ];
+    const resDefault = findOptimalCrimebrands({
+      dataset: ds1,
+      roster: ds1.rosters.sample_roster!,
+      chart: ds1.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    expect(resDefault.meta.excludedCopyLimitCount).toBe(1);
+    expect(resDefault.rankings.some((r) => r.crimebrandIds.includes('belltower'))).toBe(false);
+
+    // 1セット限定ユーティリティ刻印（believer: [1], role_tags: energy, max_copies: 1）も他味方装着中は utilityReferences から除外される
+    const dsUtil = loadClonedSampleDataset();
+    dsUtil.rosters.sample_roster!.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [
+      'believer',
+      'corridor_echo',
+    ];
+    const resUtil = findOptimalCrimebrands({
+      dataset: dsUtil,
+      roster: dsUtil.rosters.sample_roster!,
+      chart: dsUtil.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    // believer (max_copies: 1) は除外されるが、corridor_echo (max_copies 未指定) は候補に残る
+    expect(resUtil.meta.excludedCopyLimitCount).toBe(1);
+    expect(resUtil.utilityReferences.some((u) => u.crimebrandId === 'believer')).toBe(false);
+    expect(resUtil.rankings.some((r) => r.crimebrandIds.includes('believer'))).toBe(false);
+
+    // 2. 常設複数所持可刻印（embrace_of_the_dead / tuning_zero）は他味方が装着中でも enforceCopyLimit: true で候補に残る
+    const dsFarmable = loadClonedSampleDataset();
+    dsFarmable.rosters.sample_roster!.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [
+      'embrace_of_the_dead',
+    ];
+    const resFarmable = findOptimalCrimebrands({
+      dataset: dsFarmable,
+      roster: dsFarmable.rosters.sample_roster!,
+      chart: dsFarmable.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    expect(resFarmable.meta.excludedCopyLimitCount).toBe(0);
+    expect(resFarmable.rankings.some((r) => r.crimebrandIds.includes('embrace_of_the_dead'))).toBe(
+      true
+    );
+
+    // 3. 対象キャラ本人のみが 1 セット限定（belltower）を装着中で他味方は未装着 -> 候補およびランキングに残る
+    const dsSelf = loadClonedSampleDataset();
+    dsSelf.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
+      'belltower',
+    ];
+    const resSelf = findOptimalCrimebrands({
+      dataset: dsSelf,
+      roster: dsSelf.rosters.sample_roster!,
+      chart: dsSelf.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    expect(resSelf.meta.excludedCopyLimitCount).toBe(0);
+    expect(resSelf.rankings.some((r) => r.crimebrandIds.includes('belltower'))).toBe(true);
+
+    // 4. 本人と他味方の双方がすでに max_copies: 1（belltower）を重複装着している場合：
+    //    baseline スコアは壊さず維持しつつ、ランキングからは除外して重複解消の代替案を提案する
+    const dsOverlap = loadClonedSampleDataset();
+    dsOverlap.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
+      'belltower',
+    ];
+    dsOverlap.rosters.sample_roster!.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [
+      'belltower',
+    ];
+    const resOverlap = findOptimalCrimebrands({
+      dataset: dsOverlap,
+      roster: dsOverlap.rosters.sample_roster!,
+      chart: dsOverlap.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    expect(resOverlap.meta.excludedCopyLimitCount).toBe(1);
+    expect(resOverlap.baseline.crimebrandIds).toEqual(['belltower']);
+    expect(resOverlap.baseline.score).toBeCloseTo(38.55375 * 1.4, 3);
+    expect(resOverlap.rankings.length).toBeGreaterThan(0);
+    expect(resOverlap.rankings.some((r) => r.crimebrandIds.includes('belltower'))).toBe(false);
+
+    // 5. enforceCopyLimit: false で 1 セット制限制約を解除できること
+    const resRelaxed = findOptimalCrimebrands({
+      dataset: ds1,
+      roster: ds1.rosters.sample_roster!,
+      chart: ds1.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      enforceCopyLimit: false,
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    expect(resRelaxed.meta.excludedCopyLimitCount).toBe(0);
+    expect(resRelaxed.rankings.some((r) => r.crimebrandIds.includes('belltower'))).toBe(true);
+  });
 });

@@ -136,4 +136,56 @@ describe('Tactical timeline linter (lint.ts)', () => {
       )
     ).toBe(true);
   });
+
+  it('emits CRIMEBRAND_COPY_LIMIT_EXCEEDED warning in JA/EN only when max_copies is exceeded across the roster', () => {
+    // 1. max_copies: 1 刻印（belltower）を 2 味方同時装着 -> JA / EN 両方で warning 発報
+    const dupDataset = loadClonedSampleDataset();
+    dupDataset.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
+      'belltower',
+    ];
+    dupDataset.rosters.sample_roster!.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [
+      'belltower',
+    ];
+    const dupSim = buildTimeline(dupDataset, 'yakuzo_sample', 'ja');
+    const diagsJa = lintTimeline(dupSim, 'ja');
+    const copyWarnJa = diagsJa.find((d) => d.code === 'CRIMEBRAND_COPY_LIMIT_EXCEEDED');
+    expect(copyWarnJa).toBeDefined();
+    expect(copyWarnJa?.severity).toBe('warning');
+    expect(copyWarnJa?.targetId).toBe('belltower');
+    expect(copyWarnJa?.message).toContain('奏鳴鐘塔');
+    expect(copyWarnJa?.message).toContain('レクイエム');
+    expect(copyWarnJa?.message).toContain('ファルル');
+    expect(copyWarnJa?.message).toContain('1');
+
+    const dupSimEn = buildTimeline(dupDataset, 'yakuzo_sample', 'en');
+    const diagsEn = lintTimeline(dupSimEn, 'en');
+    const copyWarnEn = diagsEn.find((d) => d.code === 'CRIMEBRAND_COPY_LIMIT_EXCEEDED');
+    expect(copyWarnEn).toBeDefined();
+    expect(copyWarnEn?.severity).toBe('warning');
+    expect(copyWarnEn?.message).toContain('Chiming Belltower');
+    expect(copyWarnEn?.message).toContain('Requiem');
+    expect(copyWarnEn?.message).toContain('Falulu');
+    expect(copyWarnEn?.message).toContain('2/1');
+
+    // 2. 1 名のみ装着時は発報しない
+    const singleDataset = loadClonedSampleDataset();
+    singleDataset.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
+      'belltower',
+    ];
+    const singleDiags = lintTimeline(buildTimeline(singleDataset, 'yakuzo_sample'), 'ja');
+    expect(singleDiags.some((d) => d.code === 'CRIMEBRAND_COPY_LIMIT_EXCEEDED')).toBe(false);
+
+    // 3. max_copies 未指定の常設刻印（embrace_of_the_dead / corridor_echo / tuning_zero）は 2 名重複装着でも発報しない
+    const multiDataset = loadClonedSampleDataset();
+    multiDataset.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
+      'tuning_zero',
+      'corridor_echo',
+    ];
+    multiDataset.rosters.sample_roster!.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [
+      'tuning_zero',
+      'corridor_echo',
+    ];
+    const multiDiags = lintTimeline(buildTimeline(multiDataset, 'yakuzo_sample'), 'ja');
+    expect(multiDiags.some((d) => d.code === 'CRIMEBRAND_COPY_LIMIT_EXCEEDED')).toBe(false);
+  });
 });

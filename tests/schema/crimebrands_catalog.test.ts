@@ -142,4 +142,55 @@ describe('Bundled Global Crimebrands Master Catalog (data/master/crimebrands.yam
     expect(cbs.end_of_the_road?.slot_stats?.['3']).toMatchObject({ stat: 'dmg_up', value: 0.1 });
     expect(cbs.dark_beacon?.slot_stats?.['2']).toMatchObject({ stat: 'hp_pct', value: 0.1 });
   });
+
+  it('assigns max_copies: 1 strictly to 1-set-limited crimebrands and leaves farmable/BOX crimebrands unlimited', () => {
+    const bundled = loadBundledDataset();
+    expect(bundled.ok).toBe(true);
+    if (!bundled.ok) return;
+
+    const cbs = bundled.data.crimebrands;
+    const allList = Object.values(cbs);
+    const limited = allList.filter((cb) => cb.max_copies === 1);
+    const unlimited = allList.filter((cb) => cb.max_copies === undefined);
+
+    // 一次情報（監察交換16 + 灰の交換/古銭交換32 + 霧境残音20 = 68件）と常設/BOX（36件）の内訳一致
+    expect(limited).toHaveLength(68);
+    expect(unlimited).toHaveLength(36);
+
+    // 代表的 1 セット限定刻印に max_copies: 1 が設定されていること
+    const expectedOneCopyIds = [
+      'belltower',
+      'deep_pollution',
+      'early_demise',
+      'afterglow',
+      'asura',
+      'city_of_madness',
+      'believer',
+      'ground_zero',
+      'advent',
+      'mob_syndicate',
+      'end_of_the_road',
+      'dark_beacon',
+    ];
+    for (const id of expectedOneCopyIds) {
+      expect(cbs[id]?.max_copies, `crimebrand '${id}' should have max_copies: 1`).toBe(1);
+    }
+
+    // 複数所持可能な常設ドロップ／BOX刻印は max_copies 未指定であること
+    const expectedUnlimitedIds = [
+      'corridor_echo',
+      'tuning_zero',
+      'hope',
+      'embrace_of_the_dead',
+      'nightmare_revelation',
+      'soul_rift',
+      'pandora_cage',
+      'paradise_regained',
+      'shattered_battlefront',
+      'justice',
+    ];
+    for (const id of expectedUnlimitedIds) {
+      expect(cbs[id]?.max_copies, `crimebrand '${id}' should not set max_copies`).toBeUndefined();
+    }
+  });
 });

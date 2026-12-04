@@ -21,6 +21,7 @@ import {
   filterCrimebrands,
   formatCrimebrandSlotStats,
   getConflictingCrimebrandIds,
+  getOtherAlliesEquippingCrimebrand,
   getUnitCrimebrandSlots,
   redoRosterEdit,
   replaceUnitCrimebrands,
@@ -28,6 +29,7 @@ import {
   serializeRosterToYaml,
   setAllSkillLevels,
   setRosterChiefPotestas,
+  transferCrimebrand,
   undoRosterEdit,
   unequipCrimebrand,
   updateRosterUnitParams,
@@ -419,6 +421,61 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
     expect(cleared.changed).toBe(true);
     expect(cleared.reason).toBe('replaced');
     expect(cleared.roster.entries.find((e) => e.convict_id === 'requiem')?.crimebrands).toEqual([]);
+  });
+
+  it('detects other allies equipping a crimebrand and transfers 1-set crimebrands with slot swap in 1 Undo step', () => {
+    const dataset = loadClonedSampleDataset();
+    const master = dataset.crimebrands;
+
+    // 初期状態: requiem = [tuning_zero, paradise_regained], falulu = [belltower] (max_copies: 1)
+    let base = equipCrimebrand(dataset.rosters.sample_roster!, 'requiem', 'tuning_zero', master).roster;
+    base = equipCrimebrand(base, 'requiem', 'paradise_regained', master).roster;
+    base = equipCrimebrand(base, 'falulu', 'belltower', master).roster;
+
+    // getOtherAlliesEquippingCrimebrand は自分以外の装着中味方 ID を返す
+    expect(getOtherAlliesEquippingCrimebrand(base, 'requiem', 'belltower')).toEqual(['falulu']);
+    expect(getOtherAlliesEquippingCrimebrand(base, 'falulu', 'belltower')).toEqual([]);
+    expect(getOtherAlliesEquippingCrimebrand(base, 'falulu', 'tuning_zero')).toEqual(['requiem']);
+
+    let state = createRosterEditorState(base);
+
+    // transferCrimebrand: falulu から belltower を外しつつ requiem の [tuning_zero, paradise_regained] を入替装着
+    const transferred = transferCrimebrand(state.draftRoster, 'requiem', 'belltower', master);
+    expect(transferred.changed).toBe(true);
+    expect(transferred.reason).toBe('transferred');
+    expect(transferred.removedFromUnitIds).toEqual(['falulu']);
+    expect(transferred.replacedIds).toEqual(['tuning_zero', 'paradise_regained']);
+
+    // イミュータブル更新（元 state.draftRoster は未改変）
+    expect(state.draftRoster.entries.find((e) => e.convict_id === 'falulu')?.crimebrands).toEqual([
+      'belltower',
+    ]);
+    expect(transferred.roster.entries.find((e) => e.convict_id === 'falulu')?.crimebrands).toEqual(
+      []
+    );
+    expect(transferred.roster.entries.find((e) => e.convict_id === 'requiem')?.crimebrands).toEqual(
+      ['belltower']
+    );
+
+    // 1 回の commitRosterEdit -> 1 Undo で falulu と requiem の双方が完全に元通りになること
+    state = commitRosterEdit(state, transferred.roster);
+    expect(state.past).toHaveLength(1);
+    expect(state.isDirty).toBe(true);
+    state = undoRosterEdit(state);
+    expect(state.past).toHaveLength(0);
+    expect(state.isDirty).toBe(false);
+    expect(state.draftRoster.entries.find((e) => e.convict_id === 'falulu')?.crimebrands).toEqual([
+      'belltower',
+    ]);
+    expect(state.draftRoster.entries.find((e) => e.convict_id === 'requiem')?.crimebrands).toEqual([
+      'tuning_zero',
+      'paradise_regained',
+    ]);
+
+    // ガード検証（重複・不明キャラ・不明刻印）
+    expect(transferCrimebrand(base, 'falulu', 'belltower', master).reason).toBe('duplicate');
+    expect(transferCrimebrand(base, 'unknown_unit', 'belltower', master).reason).toBe('unknown_unit');
+    expect(transferCrimebrand(base, 'requiem', 'unknown_cb', master).reason).toBe('unknown_crimebrand');
   });
 
   it('round-trips edited Roster YAML through parseAndValidateYaml and loadDatasetFromRawFiles with zero errors', () => {

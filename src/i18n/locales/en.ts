@@ -35,7 +35,6 @@ export const enMessages: Record<MessageKey, string> = {
   'shortcut.resolution': 'Detail mode (Flow / Buff Bands / 15fps Detail)',
 
   // Header
-  'header.unofficialTag': 'Unofficial',
   'header.brandTipTitle': 'ptn_simulator v{version} (Unofficial Fan Tool)',
   'header.brandTipLine1': 'Unofficial Path to Nowhere 15fps analyzer · No official assets bundled',
   'header.brandTipLine2': 'Scope: Released Global-version specs only (no unreleased/leaked data)',

@@ -152,9 +152,7 @@ export function HeaderBar({
             )}
           >
             <span>ptn_simulator</span>
-            <span className="brand-version">
-              v{APP_VERSION} · {t('header.unofficialTag')}
-            </span>
+            <span className="brand-version">v{APP_VERSION}</span>
           </div>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
             <span className="pane-subtitle">{t('header.chart')}</span>

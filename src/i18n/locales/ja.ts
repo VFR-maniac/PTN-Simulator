@@ -33,7 +33,6 @@ export const jaMessages = {
   'shortcut.resolution': '解像度切替（フロー / バフ帯 / 15fps詳細）',
 
   // Header
-  'header.unofficialTag': '非公式',
   'header.brandTipTitle': 'ptn_simulator v{version}（非公式ファンツール）',
   'header.brandTipLine1': '『無期迷途』非公式15fps戦術解析SPA・公式アセット非同梱',
   'header.brandTipLine2': '対象範囲：グローバル版実装済み仕様のみ（未実装・リーク非収録）',

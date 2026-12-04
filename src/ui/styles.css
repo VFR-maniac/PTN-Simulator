@@ -384,16 +384,44 @@ input {
   color: var(--text-secondary);
 }
 
-/* 2Dタクティカル盤面ペイン */
+/* 2Dタクティカル盤面ペイン: 固定高さヘッダ＆フッタにより状態遷移時の盤面縮小(レイアウトシフト)を0pxに封じ込める */
 .pane-left .pane-header {
-  flex-wrap: nowrap;
+  flex: 0 0 auto;
+  height: calc(38px * var(--ui-scale));
   min-height: calc(38px * var(--ui-scale));
+  max-height: calc(38px * var(--ui-scale));
+  padding: 0 0.75rem;
+  flex-wrap: nowrap;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.pane-left .pane-header .btn-sm {
+  min-height: 0;
+  height: calc(24px * var(--ui-scale));
+  padding: 0 0.48rem;
+  line-height: 1;
+  font-size: 0.84rem;
+  flex-shrink: 0;
+}
+
+.pane-left .pane-header .badge {
+  padding: 0.08rem 0.42rem;
+  line-height: 1.15;
+  flex-shrink: 0;
 }
 
 .pane-left .pane-title {
   flex-wrap: nowrap;
+  white-space: nowrap;
   min-width: 0;
   overflow: hidden;
+}
+
+.pane-left .pane-title .pane-subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .board-header-status {
@@ -432,13 +460,33 @@ input {
   align-items: center;
   justify-content: space-between;
   gap: 0.6rem;
-  padding: 0.42rem 0.8rem;
+  height: calc(32px * var(--ui-scale));
+  min-height: calc(32px * var(--ui-scale));
+  max-height: calc(32px * var(--ui-scale));
+  padding: 0 0.75rem;
   background: var(--bg-panel-alt);
   border-top: 1px solid var(--border-subtle);
-  font-size: 0.9rem;
+  font-size: 0.86rem;
   color: var(--text-secondary);
-  flex-wrap: wrap;
-  flex-shrink: 0;
+  flex-wrap: nowrap;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.board-footer > .header-group {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.board-footer-hint {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex-shrink: 1;
 }
 
 .legend-item {
@@ -3295,4 +3343,22 @@ input {
   padding-top: 0.4rem;
   border-top: 1px dashed var(--border-subtle);
   margin-top: 0.55rem;
+}
+
+.editor-actor-sync-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.7rem 0.75rem;
+  border-radius: 6px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px dashed rgba(56, 189, 248, 0.42);
+}
+
+.editor-actor-sync-desc {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
 }

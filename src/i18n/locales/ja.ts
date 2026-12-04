@@ -794,6 +794,10 @@ export const jaMessages = {
   'editor.targetNone': '未指定',
   'editor.advancedToggle': '詳細オプション',
   'editor.defeatsToggle': '敵撃破 ＆ Wave 全滅設定',
+  'editor.activeActorNoticeTitle': '現在「{actor}」を選択中',
+  'editor.activeActorEmptyDesc': 'このキャラのコマンドはまだありません。盤面ポップアップ（または下ドック）からスキルを発動してください。',
+  'editor.activeActorMismatchDesc': '現在選択中のコマンドは別キャラのものです。下のボタンから全コマンド一覧へ切り替えられます。',
+  'editor.showAllCommandsBtn': '全コマンドから選んで編集',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

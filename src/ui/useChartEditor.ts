@@ -11,6 +11,7 @@ import {
   deleteCommand,
   duplicateCommand,
   finalizeChartDragEdit,
+  findNearestCommandIdForActor,
   INITIAL_LIVE_AUTO_HOLD_STATE,
   moveCommandFrame,
   moveUnitOnBoard,
@@ -84,6 +85,7 @@ export function useChartEditor({
     () => baseChart?.commands[0]?.id ?? null
   );
   const [activeEditorActorId, setActiveEditorActorId] = useState<string | null>(null);
+  const [explicitCommandSelectSeq, setExplicitCommandSelectSeq] = useState<number>(0);
   const [potestasOverride, setPotestasOverride] = useState<{
     chartId: string;
     rosterId: string;
@@ -282,22 +284,40 @@ export function useChartEditor({
         dispatchAutoHold({ type: 'deactivate_actor' });
         return;
       }
-      dispatchAutoHold({
+      const nextHold = dispatchAutoHold({
         type: 'activate_actor',
         actorId,
         isPlaying: runtimeRef.current.isPlaying,
       });
+      // 盤面／ドックでキャラを明示アクティブ化した瞬間、右ペイン [編集] タブの選択コマンドを
+      // 当該キャラの現在フレーム最寄りコマンド（同F優先→直前F→最寄りF、0件時は null）へ自動同期する
+      if (nextHold.activeActorId) {
+        const cur = activeEditorStateRef.current;
+        if (cur) {
+          const nearestId = findNearestCommandIdForActor(
+            cur.draftChart.commands,
+            nextHold.activeActorId,
+            runtimeRef.current.absF,
+            runtimeRef.current.subF
+          );
+          setSelectedCommandId(nearestId);
+        }
+      }
     },
     [dispatchAutoHold, runtimeRef]
   );
 
   const handleSelectCommand = useCallback((commandId: string | null) => {
     setSelectedCommandId(commandId);
+    if (commandId !== null) {
+      setExplicitCommandSelectSeq((n) => n + 1);
+    }
   }, []);
 
   const handleSelectCommandForEdit = useCallback(
     (commandId: string, openEditTab = false) => {
       setSelectedCommandId(commandId);
+      setExplicitCommandSelectSeq((n) => n + 1);
       if (openEditTab) {
         onOpenEditTab();
       }
@@ -640,6 +660,7 @@ export function useChartEditor({
     workingDataset,
     selectedCommandId,
     setSelectedCommandId: handleSelectCommand,
+    explicitCommandSelectSeq,
     activeEditorActorId,
     deactivateEditorActor,
     handleToggleActiveEditorActor,

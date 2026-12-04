@@ -3116,7 +3116,19 @@ export function TacticalBoard({
             {t('board.legendDmgFlash')}
           </span>
         </div>
-        <span>{isEditMode ? t('board.footerEditHint') : t('board.footerHint')}</span>
+        <span
+          className="board-footer-hint"
+          {...tooltip.bind(
+            {
+              title: t('board.title'),
+              lines: [isEditMode ? t('board.footerEditHint') : t('board.footerHint')],
+              accent: isEditMode ? 'amber' : 'cyan',
+            },
+            { includeFocus: false }
+          )}
+        >
+          {isEditMode ? t('board.footerEditHint') : t('board.footerHint')}
+        </span>
       </div>
 
       {/* スキル／局長権能 ドラッグ中のフローティングゴーストピル */}

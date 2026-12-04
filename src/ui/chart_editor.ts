@@ -1419,3 +1419,53 @@ export function transitionLiveAutoHold(
     }
   }
 }
+
+// 盤面／ドックでアクターをアクティブ化した際、そのアクターに属するコマンドのうち
+// 現在フレームに最も近いもの（同 F 優先 → 直前 F → 最寄り F）を返す純粋ヘルパ。
+// 該当アクターのコマンドが 0 件の場合は null を返す。
+export function findNearestCommandIdForActor(
+  commands: readonly ChartCommand[],
+  actorId: string,
+  currentAbsF: number,
+  currentSubF = 0
+): string | null {
+  const actorCommands = commands.filter((cmd) => cmd.actor === actorId);
+  if (actorCommands.length === 0) {
+    return null;
+  }
+
+  // 1. 同一フレーム（input_f === currentAbsF）最優先
+  const sameFrame = actorCommands.filter((cmd) => cmd.input_f === currentAbsF);
+  if (sameFrame.length > 0) {
+    sameFrame.sort((a, b) => {
+      const distA = Math.abs(a.sub_f - currentSubF);
+      const distB = Math.abs(b.sub_f - currentSubF);
+      if (distA !== distB) return distA - distB;
+      const aLeq = a.sub_f <= currentSubF ? 0 : 1;
+      const bLeq = b.sub_f <= currentSubF ? 0 : 1;
+      if (aLeq !== bLeq) return aLeq - bLeq;
+      if (a.sub_f !== b.sub_f) return a.sub_f - b.sub_f;
+      return a.id.localeCompare(b.id);
+    });
+    return sameFrame[0]!.id;
+  }
+
+  // 2. 直前フレーム（input_f < currentAbsF のうち最新）
+  const preceding = actorCommands.filter((cmd) => cmd.input_f < currentAbsF);
+  if (preceding.length > 0) {
+    preceding.sort((a, b) => {
+      if (a.input_f !== b.input_f) return b.input_f - a.input_f;
+      if (a.sub_f !== b.sub_f) return b.sub_f - a.sub_f;
+      return a.id.localeCompare(b.id);
+    });
+    return preceding[0]!.id;
+  }
+
+  // 3. 最寄りフレーム（未来側で最小の input_f）
+  const following = [...actorCommands].sort((a, b) => {
+    if (a.input_f !== b.input_f) return a.input_f - b.input_f;
+    if (a.sub_f !== b.sub_f) return a.sub_f - b.sub_f;
+    return a.id.localeCompare(b.id);
+  });
+  return following[0]!.id;
+}

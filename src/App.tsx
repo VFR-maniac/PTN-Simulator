@@ -831,9 +831,13 @@ export function App() {
   }
 
   const selectedCommandForEdit =
-    editor.activeEditorState.draftChart.commands.find((c) => c.id === editor.selectedCommandId) ??
-    editor.activeEditorState.draftChart.commands[0] ??
-    null;
+    editor.selectedCommandId !== null
+      ? (editor.activeEditorState.draftChart.commands.find(
+          (c) => c.id === editor.selectedCommandId
+        ) ?? null)
+      : editor.activeEditorActorId !== null
+        ? null
+        : (editor.activeEditorState.draftChart.commands[0] ?? null);
   const pickingTargetLabel = selectedCommandForEdit
     ? `${resolveActorName(sim.dataset, selectedCommandForEdit.actor, locale)}「${resolveActionLabel(
         sim.dataset,
@@ -1024,6 +1028,8 @@ export function App() {
             onEnableEditMode={editor.handleEnableEditMode}
             selectedCommandId={selectedCommandForEdit?.id ?? null}
             onSelectCommand={editor.setSelectedCommandId}
+            activeEditorActorId={editor.activeEditorActorId}
+            explicitCommandSelectSeq={editor.explicitCommandSelectSeq}
             onUpdateCommand={editor.handleUpdateCommand}
             onDuplicateCommand={editor.handleDuplicateCommand}
             onDeleteCommand={editor.handleDeleteCommand}

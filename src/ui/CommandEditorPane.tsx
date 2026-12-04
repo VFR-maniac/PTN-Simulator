@@ -32,6 +32,8 @@ export interface CommandEditorPaneProps {
   onEnableEditMode: () => void;
   selectedCommandId: string | null;
   onSelectCommand: (commandId: string | null) => void;
+  activeEditorActorId?: string | null;
+  explicitCommandSelectSeq?: number;
   onUpdateCommand: (commandId: string, patch: CommandUpdatePatch) => void;
   onDuplicateCommand: (commandId: string) => void;
   onDeleteCommand: (commandId: string) => void;
@@ -60,6 +62,8 @@ export function CommandEditorPane({
   onEnableEditMode,
   selectedCommandId,
   onSelectCommand,
+  activeEditorActorId = null,
+  explicitCommandSelectSeq = 0,
   onUpdateCommand,
   onDuplicateCommand,
   onDeleteCommand,
@@ -80,6 +84,19 @@ export function CommandEditorPane({
 
   const [advancedOpen, setAdvancedOpen] = useState<boolean>(false);
   const [defeatsOpen, setDefeatsOpen] = useState<boolean>(false);
+  const [showAllCommandsOverride, setShowAllCommandsOverride] = useState<boolean>(false);
+
+  // アクティブキャラが切り替わったら毎回そのキャラ優先の整合表示へリセットする
+  useEffect(() => {
+    setShowAllCommandsOverride(false);
+  }, [activeEditorActorId]);
+
+  // タイムラインやドロップダウンから明示的に別コマンドが選択された場合は全コマンド編集表示へ切替
+  useEffect(() => {
+    if (explicitCommandSelectSeq > 0) {
+      setShowAllCommandsOverride(true);
+    }
+  }, [explicitCommandSelectSeq]);
 
   const actorOptions = useMemo(() => {
     const list: Array<{ id: string; label: string }> = sim.roster.entries.map((entry) => ({
@@ -101,22 +118,42 @@ export function CommandEditorPane({
     });
   }, [draftChart.commands]);
 
-  const selectedCommand: ChartCommand | null = useMemo(() => {
-    if (sortedCommands.length === 0) return null;
-    if (selectedCommandId) {
-      const found = sortedCommands.find((c) => c.id === selectedCommandId);
-      if (found) return found;
-    }
-    return sortedCommands[0] ?? null;
+  const explicitSelectedCommand: ChartCommand | null = useMemo(() => {
+    if (!selectedCommandId) return null;
+    return sortedCommands.find((c) => c.id === selectedCommandId) ?? null;
   }, [sortedCommands, selectedCommandId]);
 
+  const activeActorCommands = useMemo(() => {
+    if (!activeEditorActorId) return [];
+    return sortedCommands.filter((c) => c.actor === activeEditorActorId);
+  }, [sortedCommands, activeEditorActorId]);
+
+  // 盤面でコンビクトを操作中なのにコマンドが 0 件、あるいは別キャラのコマンドになっている場合は
+  // 無関係な別キャラのフォームを出さず整合的な案内パネル＋全コマンド切替を表示する
+  const shouldShowActiveActorNotice =
+    activeEditorActorId !== null &&
+    !showAllCommandsOverride &&
+    (activeActorCommands.length === 0 ||
+      !explicitSelectedCommand ||
+      explicitSelectedCommand.actor !== activeEditorActorId);
+
+  const selectedCommand: ChartCommand | null = useMemo(() => {
+    if (shouldShowActiveActorNotice) return null;
+    if (sortedCommands.length === 0) return null;
+    if (explicitSelectedCommand) return explicitSelectedCommand;
+    return sortedCommands[0] ?? null;
+  }, [shouldShowActiveActorNotice, sortedCommands, explicitSelectedCommand]);
+
   useEffect(() => {
+    if (shouldShowActiveActorNotice) {
+      return;
+    }
     if (selectedCommand && selectedCommand.id !== selectedCommandId) {
       onSelectCommand(selectedCommand.id);
     } else if (!selectedCommand && selectedCommandId !== null) {
       onSelectCommand(null);
     }
-  }, [selectedCommand, selectedCommandId, onSelectCommand]);
+  }, [shouldShowActiveActorNotice, selectedCommand, selectedCommandId, onSelectCommand]);
 
   const selectedActionOptions = useMemo(
     () =>
@@ -210,7 +247,36 @@ export function CommandEditorPane({
           )}
         </div>
 
-        {sortedCommands.length === 0 || !selectedCommand ? (
+        {shouldShowActiveActorNotice && activeEditorActorId ? (
+          <div className="editor-actor-sync-notice">
+            <div className="header-group">
+              <span className="badge badge-info">
+                {t('editor.activeActorNoticeTitle', {
+                  actor: resolveActorName(sim.dataset, activeEditorActorId, locale),
+                })}
+              </span>
+            </div>
+            <p className="editor-actor-sync-desc">
+              {activeActorCommands.length === 0
+                ? t('editor.activeActorEmptyDesc')
+                : t('editor.activeActorMismatchDesc')}
+            </p>
+            {sortedCommands.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setShowAllCommandsOverride(true);
+                  if (!explicitSelectedCommand && sortedCommands[0]) {
+                    onSelectCommand(sortedCommands[0].id);
+                  }
+                }}
+              >
+                {t('editor.showAllCommandsBtn')}
+              </button>
+            )}
+          </div>
+        ) : sortedCommands.length === 0 || !selectedCommand ? (
           <div className="pane-subtitle" style={{ padding: '8px 2px' }}>
             {t('editor.emptyCommandsDirect')}
           </div>

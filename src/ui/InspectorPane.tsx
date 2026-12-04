@@ -85,6 +85,8 @@ export interface InspectorPaneProps {
   onEnableEditMode: () => void;
   selectedCommandId: string | null;
   onSelectCommand: (commandId: string | null) => void;
+  activeEditorActorId?: string | null;
+  explicitCommandSelectSeq?: number;
   onUpdateCommand: (commandId: string, patch: CommandUpdatePatch) => void;
   onDuplicateCommand: (commandId: string) => void;
   onDeleteCommand: (commandId: string) => void;
@@ -141,6 +143,8 @@ export function InspectorPane({
   onEnableEditMode,
   selectedCommandId,
   onSelectCommand,
+  activeEditorActorId = null,
+  explicitCommandSelectSeq = 0,
   onUpdateCommand,
   onDuplicateCommand,
   onDeleteCommand,
@@ -945,6 +949,8 @@ export function InspectorPane({
             onEnableEditMode={onEnableEditMode}
             selectedCommandId={selectedCommandId}
             onSelectCommand={onSelectCommand}
+            activeEditorActorId={activeEditorActorId}
+            explicitCommandSelectSeq={explicitCommandSelectSeq}
             onUpdateCommand={onUpdateCommand}
             onDuplicateCommand={onDuplicateCommand}
             onDeleteCommand={onDeleteCommand}

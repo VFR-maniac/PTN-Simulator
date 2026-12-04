@@ -796,4 +796,8 @@ export const enMessages: Record<MessageKey, string> = {
   'editor.targetNone': 'Unset',
   'editor.advancedToggle': 'Advanced Options',
   'editor.defeatsToggle': 'Enemy Defeats & Wave Clears',
+  'editor.activeActorNoticeTitle': 'Currently active: {actor}',
+  'editor.activeActorEmptyDesc': 'No commands for this convict yet. Cast a skill from the board popup (or action dock).',
+  'editor.activeActorMismatchDesc': 'The selected command belongs to another actor. Switch below to pick from all commands.',
+  'editor.showAllCommandsBtn': 'Edit from All Commands',
 };

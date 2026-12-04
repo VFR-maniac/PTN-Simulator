@@ -112,6 +112,7 @@ export const EnemyInstanceSchema = z.object({
       })
     )
     .default([]),
+  notes: LocalizedTextSchema.optional(),
 });
 
 export const StageGridSchema = z.object({

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import type { CombineRule, ModifierSourceType } from './common.ts';
+import type { CombineRule, DefenseKind, ModifierSourceType } from './common.ts';
 
 export type BucketEntryStatus = 'active' | 'discarded_by_max' | 'inactive_condition';
 
@@ -49,6 +49,61 @@ export interface BucketTrace {
   entries: BucketEntryTrace[];
 }
 
+export interface AppliedSlotStatEntry {
+  crimebrandId: string;
+  slot: '1' | '2' | '3';
+  stat: string;
+  value: number;
+  unit: 'pct' | 'flat';
+  bucketId: string | null;
+  applied: boolean;
+}
+
+export interface DamageStatContext {
+  level: number;
+  overflowLevel: number;
+  /** 眼目の鍵・充溢による緑値%加算分（0 | 0.03 | 0.06 | 0.10）。白値 baseAtk には一切含めない */
+  overflowBonusPct: number;
+  /** Lv1〜90 補間直後の素 ATK（白値） */
+  rawLevelAtk: number;
+  /** 服従度による白値基礎 ATK 加算 */
+  complianceAtkBonus: number;
+  /** 再構築深化による白値基礎 ATK 加算 */
+  reforgeAtkBonus: number;
+  /** 純粋白値: rawLevelAtk + complianceAtkBonus + reforgeAtkBonus（充溢は含めない） */
+  baseAtk: number;
+  /** 緑値合計: スキル・枷・刻印セット効果・刻印部位 slot_stats・コンビクト充溢 overflowBonusPct の ATK% 合計 */
+  atkPctUp: number;
+  /** ATK ダウン合計 */
+  atkPctDown: number;
+  /** 固定加算 ATK 合計 */
+  atkFlat: number;
+  /** 最終 ATK: baseAtk * (1 + atkPctUp) * Math.max(0, 1 - atkPctDown) + atkFlat */
+  finalAtk: number;
+  defenseKind: DefenseKind;
+  /** 敵基礎防御（物理なら def、魔法なら mdf、防御無視なら 0） */
+  enemyBaseDef: number;
+  enemyDefSource: 'override' | 'stage' | 'fallback_zero';
+  /** DEF/MDF ダウン合計（魔法ダメージ時は凍結マーク 1 層につき -2% 最大 5 層=-10% を自動合算） */
+  defDownPct: number;
+  /** 凍結マーク由来の MDF ダウン分（0..0.10） */
+  freezeMdfDownPct: number;
+  /** 物理／魔法貫通合計 */
+  penetrationPct: number;
+  /** 固定貫通合計 */
+  penetrationFlat: number;
+  /** 最終防御: defenseKind === 'true' ? 0 : Math.max(0, enemyBaseDef * Math.max(0, 1 - defDownPct) * Math.max(0, 1 - penetrationPct) - penetrationFlat) */
+  finalDef: number;
+  /** 有効攻防差: Math.max(finalAtk - finalDef, finalAtk * 0.05) */
+  effectiveAttackTerm: number;
+  /** 最低保証 5% 保底発動フラグ（finalAtk - finalDef < finalAtk * 0.05） */
+  isMinimumGuaranteed: boolean;
+  /** 刻印部位ステ（slot_stats）が反映されたか */
+  slotStatsApplied: boolean;
+  /** 反映された刻印部位ステの明細配列 */
+  slotStatsBreakdown: AppliedSlotStatEntry[];
+}
+
 export interface DamageBreakdown {
   absF: number;
   subF: number;
@@ -59,5 +114,9 @@ export interface DamageBreakdown {
   baseMultiplier: number;
   totalEffectiveMultiplier: number;
   mode: 'multiplier_only' | 'estimated_damage';
+  /** 推定実ダメージ（base_stats 未定義時は null） */
+  estimatedDamage?: number | null;
+  /** 基礎ステータス（白値）・充溢（緑値）・攻防減算・5% 保底の内訳 */
+  statContext?: DamageStatContext | null;
   buckets: BucketTrace[];
 }

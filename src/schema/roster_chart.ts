@@ -8,6 +8,12 @@ export const RosterEntrySchema = z.object({
   // 在庫プール識別子（未指定または 'self' = 自前局長、'assist:<unitId>' 等 = 他局長の助戦枠）
   owner_id: z.string().min(1).optional(),
   level: z.number().int().min(1).max(90).default(90),
+  // コンビクト充溢（眼目の鍵 0..3）：Lv90 到達時のみ有効。白値ではなく緑値（ATK%/HP%/DEF%/MDF% 乗区）へ 0/+3%/+6%/+10% 加算
+  overflow_level: z.number().int().min(0).max(3).optional(),
+  // 服従度による白値基礎 ATK 加算（既定 0、S 級 MAX 相当の目安 +38 等）
+  compliance_atk_bonus: z.number().min(0).max(200).optional(),
+  // 再構築深化による白値基礎 ATK 加算（既定 0、例：曜 +40 等の受け皿）
+  reforge_atk_bonus: z.number().min(0).max(300).optional(),
   shackle: z.number().int().min(0).max(5).default(0),
   compliance: z.number().int().min(0).max(100).default(100),
   ecb_level: z.number().int().min(0).max(3).default(1),

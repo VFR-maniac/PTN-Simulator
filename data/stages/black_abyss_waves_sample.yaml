@@ -43,6 +43,10 @@ enemies:
     classification: normal
     size: "1x1"
     wave_id: wave_1
+    stats: { hp: null, def: 300, mdf: 300 }
+    notes:
+      ja: DEF/MDF 300 は雑魚敵向け実戦参考値
+      en: Reference DEF/MDF 300 for standard mob enemy
     spawn: { pos: { x: 7, y: 1 }, appear_f: 0, targetable_f: 5 }
     core_spec: { has_core: false, initial_state: none }
     path:
@@ -55,6 +59,10 @@ enemies:
     classification: normal
     size: "1x1"
     wave_id: wave_1
+    stats: { hp: null, def: 300, mdf: 300 }
+    notes:
+      ja: DEF/MDF 300 は雑魚敵向け実戦参考値
+      en: Reference DEF/MDF 300 for standard mob enemy
     spawn: { pos: { x: 7, y: 3 }, appear_f: 30, targetable_f: 34 }
     core_spec: { has_core: false, initial_state: none }
     path:
@@ -68,7 +76,10 @@ enemies:
     size: "1x1"
     wave_id: wave_2
     stat_grades: { hp: A, atk: A, def: B, mdf: B }
-    stats: { hp: null, def: null, mdf: null }
+    stats: { hp: null, def: 450, mdf: 450 }
+    notes:
+      ja: DEF/MDF 450 はエリート敵向け実戦参考値
+      en: Reference DEF/MDF 450 for elite enemy
     spawn: { pos: { x: 7, y: 2 }, appear_f: 0, targetable_f: 6 }
     core_spec:
       has_core: true
@@ -91,6 +102,10 @@ enemies:
     classification: normal
     size: "1x1"
     wave_id: wave_2
+    stats: { hp: null, def: 300, mdf: 300 }
+    notes:
+      ja: DEF/MDF 300 は雑魚敵向け実戦参考値
+      en: Reference DEF/MDF 300 for standard mob enemy
     spawn: { pos: { x: 7, y: 3 }, appear_f: 20, targetable_f: 26 }
     core_spec: { has_core: false, initial_state: none }
     path:
@@ -104,7 +119,10 @@ enemies:
     size: "2x2"
     wave_id: wave_3
     stat_grades: { hp: S, atk: S, def: B, mdf: A }
-    stats: { hp: null, def: null, mdf: null }
+    stats: { hp: null, def: 600, mdf: 600 }
+    notes:
+      ja: DEF/MDF 600 はボス向け実戦参考値（HP 未解析）
+      en: Reference DEF/MDF 600 for boss enemy (HP unanalyzed)
     spawn: { pos: { x: 6, y: 1 }, appear_f: 0, targetable_f: 6 }
     core_spec:
       has_core: true

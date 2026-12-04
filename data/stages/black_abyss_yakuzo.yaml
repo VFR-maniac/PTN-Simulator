@@ -19,7 +19,10 @@ enemies:
     footprint: { w: 4, h: 5 }
     allow_ally_overlap: true
     stat_grades: { hp: S, atk: S, def: B, mdf: A }
-    stats: { hp: null, def: null, mdf: null }
+    stats: { hp: null, def: 600, mdf: 600 }
+    notes:
+      ja: DEF/MDF 600 は実戦参考値（仮想敵 DEF/MDF 試算バーで任意上書き可能、HP 未解析）
+      en: "Reference DEF/MDF 600 for real-damage simulation (overrideable via virtual DEF/MDF bar; HP unanalyzed)"
     spawn: { pos: { x: 4, y: 0 }, appear_f: 0, targetable_f: 0 }
     core_spec:
       has_core: true
@@ -40,6 +43,10 @@ enemies:
       en: Mob A
     classification: normal
     size: "1x1"
+    stats: { hp: null, def: 300, mdf: 300 }
+    notes:
+      ja: DEF/MDF 300 は雑魚敵向け実戦参考値
+      en: Reference DEF/MDF 300 for standard mob enemy
     spawn: { pos: { x: 7, y: 2 }, appear_f: 45, targetable_f: 52 }
     core_spec: { has_core: false, initial_state: none }
     path:

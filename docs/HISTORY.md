@@ -4,6 +4,22 @@
 
 ---
 
+## v0.18.1 — レクイエム必殺2・必殺3追加＆完全化・ファルル公式仕様＆15fps実測反映・局長権能全8種完備＆「能力付与」正式名称統一
+
+- **スキーマ・ルール・計算エンジン基盤拡張（`src/schema/common.ts`, `data/rules/rules.yaml`, `src/engine/{timeline,state,breakdown,lint}.ts`）**：
+  - `EffectAreaSchema` / `FieldAreaSchema` と `getAreaTiles` へ十字範囲 `cross` を追加し、`StackSpecSchema` へ 1 回の付与で複数層を積むオプショナル `add_stacks`（既定 `1`）を追加。`rules.yaml` および `src/i18n/` へ `tearfire_mark`（涙火 / Tearfire）と `stun_mark`（スタン / Stun）を追加。
+  - `timeline.ts` の座標ロック判定（`POTESTAS_MISSED` / `POTESTAS_RETARGETED`）を `action.snapshot_mode === 'on_cast_tile'` に厳格限定し、`empower` の `+3F` 空振り／誤爆検知を 100% 維持したまま他の全体／敵対象／即時権能への誤爆を構造的に防止。`breakdown.ts` では局長権能の非ダメージ補助バフ（回復・リンク等の 0 値追跡バフ）をダメージ乗区へ混入させないガードを追加。
+- **レクイエム完全化 ＆ ファルル公式仕様・大陸 15fps 実測フレーム整備（`data/master/convicts/requiem.yaml`, `data/master/convicts/falulu.yaml`）**：
+  - レクイエムへ通常『終わりなき演奏』・**必殺2『挽歌-残り火の慈悲』**（`req_ult2`, 消費 `20`, `diamond_5`, Lv1 `300%` → Lv10 `600%`, 【氷結の残り火】力場レクイエム与ダメ `+20%`, 3s 周期エネ `+1`）・**必殺3『挽歌-落日の涙』**（`req_ult3`, 消費 `20`, `cross`, Lv1 `400%` → Lv10 `800%`, `1コアダメ`, 3枷【涙火】被ダメ `+30%` `225F`）を追加し、P1『変奏』・P2『交錯共鳴』（燃焼／凍結双方向）・専属『永世の約束 / 絶響のカデンツァ』（ATK+20/25/30%・必殺倍率×1.20/1.25/1.30）および手元実機確定フレーム（必殺1 `8F`、1枷力場追撃 `出現+2F`）を整理。
+  - ファルルを公式名称（通常『愛の放送』・必殺『幸福降臨式』/【幸福の聖域】・P1『笑顔依存』/1枷『狂熱拡散』・P2『光輪の中心』・専属『輝きの方程式』/第二必殺『注目の的』）および大陸 15fps 実測メモ（前隙 `3F`・直接起爆 `5F`・連鎖 `+2F`・同F後付け凍結・出現同F不発）へ整備しつつ、既存の `fal_ult` / `fal_ecb` ID と `yakuzo_sample` 基準倍率互換（`14.88x` / `22.35x` / `33.525x` / `38.55375x`）を維持。
+- **局長権能全 8 種完備・『能力付与』正式名称統一・UI 統合（`data/master/chief_potestas.yaml`, `src/ui/{TacticalBoard.tsx,chart_editor.ts,easy_replay_feed.ts,view_helpers.ts}`, `src/i18n/locales/{ja,en}.ts`）**：
+  - リポジトリ全体（マスタ・ソース・テスト・ドキュメント）から旧表記を根絶し、`empower` の日本語表記を正式名称 **`能力付与`**（EN: `Empower`、消費 `1` / エネ `+10`）へ完全統一。
+  - グローバル版実装済みの全 8 種（`empower` 能力付与 / `last_stand` 背水の陣 / `overlimit` 限界突破 / `dark_sound` 残響 / `heal` 回復 / `ignite` 起爆 / `link` リンク / `shield` 庇護）を投入し、盤面右下丸型ボタンの 8 種個別アイコン＆ターゲット種別整合（味方単体・味方 3×3・敵 1 マス／十字・即時全体）、局長タイムラインレーンのバフ／フィールド帯描画、`makeCompactActionName` の公式スキル名短縮、およびかんたんリプレイの敵対象／全体対象表示を統合。
+- **単体テスト追加・同期（`tests/schema/convicts_catalog.test.ts`, `tests/engine/potestas_and_triggers.test.ts`, `tests/i18n/i18n.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - レクイエム全 4 必殺＋専属（【氷結の残り火】+20%・3枷【涙火】+30% 225F・1コアダメ）、ファルル公式名称＆`measured_cn` 15fps メモ、局長権能全 8 種の日英正式名称・ターゲット種別・`overlimit` 3→10 層スタック＆90F 失効・`dark_sound` 破核＆他権能非誤爆、旧表記ゼロ保証、および `APP_VERSION` (`0.18.1`) を Vitest でロック（全 24 ファイル・148 テスト合格）。
+
+---
+
 ## v0.18.0 — 巨大ボス重なり配置＆封印崩しの厄像 4×5 対応・コンビクト基礎ステ＆フレーム精度メタ拡張・短期決戦レクイエム 4 コンビクト投入・最大 6 名編成メンバー追加／入替／削除 UI
 
 - **巨大ボス重なり配置対応 ＆ 封印崩しの厄像 `4×5`（`x = 4..7, y = 0..4`）化（`src/schema/common.ts`, `src/schema/stage.ts`, `src/safety/safety_guard.ts`, `src/engine/{timeline,state,lint}.ts`, `data/stages/black_abyss_yakuzo.yaml`, `src/ui/TacticalBoard.tsx`）**：

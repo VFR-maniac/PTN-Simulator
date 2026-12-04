@@ -62,10 +62,10 @@
 | `src/i18n/types.ts` / `resolve.ts` / `index.ts` | React/DOM 非依存の純粋 i18n コア（`Locale`・`LocalizedText` 型、`resolveLocalizedText`、`translate` 補間、`resolveMarkLabel`、`cycleLocale` / `normalizeLocale` / `loadLocale` / `saveLocale`） |
 | `src/i18n/locales/ja.ts` / `en.ts` | 全 UI・エンジン・安全弁メッセージの正本辞書（`Record<MessageKey, string>` によるコンパイル時 1:1 キー完全一致保証） |
 | `src/i18n/LocaleContext.tsx` | React 向け薄いロケールコンテキスト（`LocaleProvider` / `useLocale`、`localStorage` 永続化、`document.documentElement.lang` 同期） |
-| `src/schema/common.ts` | `LocalizedTextSchema`、座標・サイズ・特化・レアリティ・合成則・`SkillSlot`・タイミング・Lv別スケール受け皿付き効果プリミティブ＆モディファイア・条件・イベントリスナー等の共通 Zod スキーマ |
+| `src/schema/common.ts` | `LocalizedTextSchema`、座標・サイズ・特化・レアリティ・合成則・`SkillSlot`・`cross` を含む範囲種別・タイミング・Lv別スケール受け皿付き効果プリミティブ＆`stack.add_stacks` 対応モディファイア・条件・イベントリスナー等の共通 Zod スキーマ |
 | `src/schema/rules.ts` | `data/rules/rules.yaml` 用スキーマ（FPS・乗区ルール・任意 `mark_labels` 多言語マーク辞書・ダメージタグ暗黙継承） |
 | `src/schema/convict.ts` | `data/master/convicts/*.yaml` 用スキーマ（収録 6 コンビクト：基本情報・短縮/構造化両対応 `code`・図鑑プロフィール・Lv1/Lv90 基礎ステ器 `base_stats`＆`base_stats_lv90`・フレーム精度区分 `frame_accuracy`＆`frame_notes`・専属・パッシブ・アクション・リスナー・再構築） |
-| `src/schema/master.ts` | 汎用刻印（`crimebrands.yaml`：グローバル版実装済み全 104 刻印収録・`rarity`・部位最大強化ステータス `slot_stats`・オプショナル `scope` / `unique_in_team` / `max_copies` / `role_tags` および宣言的イベント起動型トリガー `CrimebrandTriggerSpec` 対応）・局長権能（`chief_potestas.yaml`：`delay_f` 対応）・モジュール（`modules.yaml`）用スキーマ |
+| `src/schema/master.ts` | 汎用刻印（`crimebrands.yaml`：グローバル版実装済み全 104 刻印収録・`rarity`・部位最大強化ステータス `slot_stats`・オプショナル `scope` / `unique_in_team` / `max_copies` / `role_tags` および宣言的イベント起動型トリガー `CrimebrandTriggerSpec` 対応）・局長権能（`chief_potestas.yaml`：グローバル版全 8 種収録・`delay_f` 対応）・モジュール（`modules.yaml`）用スキーマ |
 | `src/schema/stage.ts` | `data/stages/*.yaml` 用スキーマ（盤面・任意 `waves` 定義・`wave_id` 付き敵インスタンス・`footprint` 任意 WxH・巨大ボス味方重なり許可 `allow_ally_overlap`・コア露出イベント・移動キーフレーム） |
 | `src/schema/roster_chart.ts` | `data/rosters/*.yaml` および `data/charts/*.yaml` 用スキーマ（育成スナップショット `owner_id` 在庫プール識別子＋純粋ヘルパ `resolveRosterUnitOwnerId` / `isAssistRosterUnit`、`level: 1..90` / `shackle: 0..5` / `ecb_level: 0..3` / `skills: 1..10` 4枠・任意 `chief_potestas` 装備権能・戦術譜面コマンド・任意 `enemy_defeats` / `wave_clears` 撃破宣言） |
 | `src/schema/breakdown.ts` | 計算エンジン出力契約（`DependencyTrace`, `BucketEntryTrace`, `BucketTrace`, `DamageBreakdown`） |

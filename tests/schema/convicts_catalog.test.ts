@@ -136,6 +136,37 @@ describe('Convicts catalog, base_stats, 4x5 Yakuzo overlap, and 6-unit Requiem b
     expect(data.convicts.yao.ult_resource).toBe('energy');
     expect(usesStandardEnergy(data.convicts.yao)).toBe(true);
 
+    // 6 コンビクトの max_uses / cooldown_f / energy_cost / cost_resource / overlimit_gain_per_sec 整合検証
+    expect(data.convicts.requiem.actions.find((a) => a.id === 'req_ecb')?.max_uses).toBe(1);
+    for (const ultId of ['req_ult1', 'req_ult2', 'req_ult3', 'req_ult4']) {
+      expect(data.convicts.requiem.actions.find((a) => a.id === ultId)?.energy_cost).toBe(20);
+    }
+    expect(data.convicts.yao.actions.find((a) => a.id === 'yao_ecb')?.max_uses).toBe(1);
+    expect(data.convicts.yao.actions.find((a) => a.id === 'yao_ult_calamity')?.energy_cost).toBe(18);
+    expect(data.convicts.yao.actions.find((a) => a.id === 'yao_ult_sun')?.energy_cost).toBe(2);
+
+    const celineEcbSpec = data.convicts.celine.actions.find((a) => a.id === 'celine_ecb');
+    expect(celineEcbSpec?.max_uses).toBe(3);
+    expect(celineEcbSpec?.cooldown_f).toBe(450);
+    const celineUltSpec = data.convicts.celine.actions.find((a) => a.id === 'celine_ult');
+    expect(celineUltSpec?.energy_cost).toBe(1);
+    expect(celineUltSpec?.cost_resource).toBe('mark');
+
+    const lichenUltSpec = data.convicts.lichen.actions.find((a) => a.id === 'lichen_ult');
+    expect(lichenUltSpec?.energy_cost).toBe(60);
+    expect(lichenUltSpec?.cost_resource).toBe('inspiration');
+
+    expect(data.convicts.jichuan.overlimit_gain_per_sec).toBe(6);
+    expect(data.convicts.jichuan.actions.find((a) => a.id === 'jichuan_ult_heaven')?.energy_cost).toBe(36);
+    expect(data.convicts.jichuan.actions.find((a) => a.id === 'jichuan_ult_human')?.energy_cost).toBe(36);
+    expect(data.convicts.jichuan.actions.find((a) => a.id === 'jichuan_ult_earth')?.energy_cost).toBe(36);
+
+    expect(data.convicts.falulu.actions.find((a) => a.id === 'fal_ult')?.energy_cost).toBe(24);
+    const falEcbSpec = data.convicts.falulu.actions.find((a) => a.id === 'fal_ecb');
+    expect(falEcbSpec?.energy_cost).toBe(24);
+    expect(falEcbSpec?.cost_resource).toBe('energy');
+    expect(falEcbSpec?.max_uses).toBeUndefined();
+
     expect(validateDatasetIntegrity(data)).toEqual([]);
   });
 

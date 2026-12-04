@@ -4285,6 +4285,31 @@ input {
   cursor: pointer;
 }
 
+.finder-affinity-group {
+  flex-wrap: nowrap;
+}
+
+.finder-affinity-btn {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.finder-affinity-btn.is-affinity-physical.active {
+  background: rgba(249, 115, 22, 0.26);
+  color: #fed7aa;
+}
+
+.finder-affinity-btn.is-affinity-magic.active {
+  background: rgba(168, 85, 247, 0.28);
+  color: #e9d5ff;
+}
+
+.finder-affinity-btn.is-affinity-true.active {
+  background: rgba(244, 63, 94, 0.26);
+  color: #fecdd3;
+}
+
 .finder-baseline-card {
   display: flex;
   flex-direction: column;

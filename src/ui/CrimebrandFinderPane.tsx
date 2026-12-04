@@ -5,6 +5,7 @@ import {
   findOptimalCrimebrands,
   normalizeCrimebrandSlots,
   type AssumedActionRequirement,
+  type CrimebrandDamageTypeFilter,
   type CrimebrandFinderHitTarget,
   type CrimebrandFinderMode,
   type CrimebrandFinderScope,
@@ -128,6 +129,9 @@ export function CrimebrandFinderPane({
   const [includeSlotStats, setIncludeSlotStats] = useState<boolean>(true);
   // UI 既定は ON（エンジン API 既定 false と分離し、未配置の移動・配置・権能等の最大火力ポテンシャルを上位へ浮上させる）
   const [assumeConditionalTriggers, setAssumeConditionalTriggers] = useState<boolean>(true);
+  // 0 コア速攻モード（既定 OFF）＆ 4 属性ダメージフィルタ（既定 'all'）
+  const [excludeCoreBreakEffects, setExcludeCoreBreakEffects] = useState<boolean>(false);
+  const [damageTypeFilter, setDamageTypeFilter] = useState<CrimebrandDamageTypeFilter>('all');
   // 空配列 = ALL（全レアリティ対象）、1〜2件指定 = 該当レアリティのみ探索対象
   const [selectedRarities, setSelectedRarities] = useState<Rarity[]>([]);
 
@@ -232,6 +236,8 @@ export function CrimebrandFinderPane({
       enemyDefOverride,
       enemyMdfOverride,
       assumeConditionalTriggers,
+      excludeCoreBreakEffects,
+      damageTypeFilter,
       topN: 12,
     });
   }, [
@@ -255,6 +261,8 @@ export function CrimebrandFinderPane({
     enemyDefOverride,
     enemyMdfOverride,
     assumeConditionalTriggers,
+    excludeCoreBreakEffects,
+    damageTypeFilter,
   ]);
 
   const toggleFinderRarity = (rarity: Rarity) => {
@@ -730,6 +738,65 @@ export function CrimebrandFinderPane({
             <span>{t('finder.assumeTriggersLabel')}</span>
           </label>
 
+          {/* 0 コア速攻モード：コアブレイク前提効果を除外 */}
+          <label
+            className="finder-checkbox-row"
+            {...tooltip.bind(
+              {
+                title: t('finder.excludeCoreBreakTipTitle'),
+                lines: [t('finder.excludeCoreBreakTipLine')],
+                accent: 'cyan',
+              },
+              { includeFocus: false }
+            )}
+          >
+            <input
+              type="checkbox"
+              checked={excludeCoreBreakEffects}
+              onChange={(e) => setExcludeCoreBreakEffects(e.target.checked)}
+            />
+            <span>{t('finder.excludeCoreBreakLabel')}</span>
+          </label>
+
+          {/* 4 属性ダメージフィルタ（すべて / 物理 / 魔法 / 防御無視） */}
+          <div className="roster-field">
+            <span className="editor-label">{t('finder.damageAffinityLabel')}</span>
+            <div
+              className="roster-seg-group finder-affinity-group"
+              role="group"
+              aria-label={t('finder.damageAffinityAria')}
+              {...tooltip.bind(
+                {
+                  title: t('finder.damageAffinityTipTitle'),
+                  lines: [t('finder.damageAffinityTipLine')],
+                  accent: 'cyan',
+                },
+                { includeFocus: false }
+              )}
+            >
+              {(
+                [
+                  { id: 'all', label: t('finder.damageAffinityAll') },
+                  { id: 'physical', label: t('finder.damageAffinityPhysical') },
+                  { id: 'magic', label: t('finder.damageAffinityMagic') },
+                  { id: 'true', label: t('finder.damageAffinityTrue') },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`roster-seg-btn finder-affinity-btn is-affinity-${opt.id}${
+                    damageTypeFilter === opt.id ? ' active' : ''
+                  }`}
+                  aria-pressed={damageTypeFilter === opt.id}
+                  onClick={() => setDamageTypeFilter(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {onChangeEnemyDefOverride && onChangeEnemyMdfOverride && (
             <div className="virtual-def-bar is-compact">
               <div className="virtual-def-row">
@@ -1013,6 +1080,55 @@ export function CrimebrandFinderPane({
                     })}
                   </span>
                 )}
+                {excludeCoreBreakEffects && (finderResult.meta.excludedCoreBreakCount ?? 0) > 0 && (
+                  <span
+                    className="badge badge-info"
+                    {...tooltip.bind(
+                      {
+                        title: t('finder.excludedCoreBreakMetaTipTitle'),
+                        lines: [
+                          t('finder.excludedCoreBreakMetaTipLine', {
+                            count: finderResult.meta.excludedCoreBreakCount ?? 0,
+                          }),
+                        ],
+                        accent: 'cyan',
+                      },
+                      { includeFocus: false }
+                    )}
+                  >
+                    {t('finder.excludedCoreBreakMeta', {
+                      count: finderResult.meta.excludedCoreBreakCount ?? 0,
+                    })}
+                  </span>
+                )}
+                {damageTypeFilter !== 'all' &&
+                  (finderResult.meta.excludedDamageTypeCount ?? 0) > 0 && (
+                    <span
+                      className="badge badge-info"
+                      {...tooltip.bind(
+                        {
+                          title: t('finder.excludedDamageTypeMetaTipTitle'),
+                          lines: [
+                            t('finder.excludedDamageTypeMetaTipLine', {
+                              affinity:
+                                damageTypeFilter === 'physical'
+                                  ? t('finder.damageAffinityPhysical')
+                                  : damageTypeFilter === 'magic'
+                                    ? t('finder.damageAffinityMagic')
+                                    : t('finder.damageAffinityTrue'),
+                              count: finderResult.meta.excludedDamageTypeCount ?? 0,
+                            }),
+                          ],
+                          accent: 'cyan',
+                        },
+                        { includeFocus: false }
+                      )}
+                    >
+                      {t('finder.excludedDamageTypeMeta', {
+                        count: finderResult.meta.excludedDamageTypeCount ?? 0,
+                      })}
+                    </span>
+                  )}
                 {finderResult.meta.wasPruned && (
                   <span
                     className="badge badge-warning"

@@ -4,6 +4,24 @@
 
 ---
 
+## v0.16.0 — グローバル版実装済み全 104 罪の刻印マスタ完全投入・レアリティフィルタ（`ALL / S / A / B`）・最適刻印ファインダー大規模探索高速化
+
+- **刻印スキーマ拡張 ＆ グローバル版実装済み全 104 刻印マスタ整備（`src/schema/master.ts`, `data/master/crimebrands.yaml`）**：
+  - `CrimebrandSchema` に部位 I / II / III の最大強化基礎ステータスを保持するオプショナル構造 `slot_stats`（`CrimebrandSlotStatSchema` / `CrimebrandSlotStatsSchema`）を追加し、既存 `rarity: 'S' | 'A' | 'B'` と合わせて完全後方互換を維持。
+  - 一次情報に基づきグローバル版実装済みの全 **104 刻印**（S 級 80 件・A 級 20 件・B 級 4 件、約 72.2 KiB ≪ 安全弁上限 512 KiB）を収録し、未実装刻印および編集途中プレースホルダを厳格除外。既存 4 種サンプル刻印（`advent` / `mob_syndicate` / `belltower` / `embrace_of_the_dead`）の ID・数値・挙動は既存テストと 100% 互換を維持。
+  - 全刻印の正確な I / II / III スロット配置（1-3・2-3・単枠含む）と部位最大強化ステを反映し、現行エンジンで正確に計算可能な 39 種の常駐・開幕時限・空間／戦闘状態条件・イベント起動型トリガー（`牧者`, `深度汚染`, `残照`, `正義`, `心の早世`, `存在しない都市`, `菌狩の温床`, `死への道`, `岐路の終わり`, `調律・ゼロ`, `彼界幻花`, `奇点`, `黄金の城`, `火に赴く者`, `ナイトメアの啓示`, `裂界深淵`, `暗潮の灯台`, `道の果て`, `梅仙`, `独舞`, `幻月`, `修羅` 等）を構造化接続。未実装メカニクスは嘘計算を入れず要約と `role_tags`・`slot_stats` で整理。
+- **レアリティフィルタ（`ALL / S / A / B`）＆ レアリティ色バッジ・部位ステツールチップ実装（`src/ui/roster_editor.ts`, `src/ui/RosterEditorPane.tsx`, `src/ui/CrimebrandFinderPane.tsx`, `src/ui/styles.css`, `src/i18n/locales/{ja,en}.ts`）**：
+  - `filterCrimebrands` へ `rarityFilter?: 'all' | 'S' | 'A' | 'B'` およびレアリティ降順（`S → A → B`）→ スロット数降順 → 先頭スロット昇順 → ID 辞書順の安定整列、ならびに日英部位ステ整形ヘルパ `formatCrimebrandSlotStats` を追加。
+  - `[編成]` 刻印ピッカーへ `ALL / S / A / B` 切替チップとレアリティ色バッジ（`S` 金 / `A` 紫 / `B` 青）・部位ステ表示を追加し、`最適刻印検索` へも `ALL / S / A / B` 複数トグルフィルタおよびランキング／補助刻印チップのレアリティ色バッジ・部位ステ＋効果要約カスタムツールチップ（`useTooltip`）を実装。
+- **大規模刻印カタログ向け最適刻印ファインダー高速化（`src/engine/crimebrand_finder.ts`）**：
+  - `GenerateLoadoutsOptions` / `CrimebrandFinderOptions` へ `allowedRarities?: readonly Rarity[]` を追加。
+  - 中立タイムライン（`neutralSim`）から一次イベント有無（局長権能・必殺・コア破壊・移動・敵撃破）を事前判定する `collectChartEventPresence` を導入し、現行チャートで発火不能な構造化トリガーおよびダメージ影響モディファイアを持たない刻印のフル再シミュレーションを安全スキップ（計算精度 100% 不変）。常駐刻印も中立スナップショット高速経路へ統一し、枝刈りヒューリスティックでも未発火トリガーを 0 評価することで、全 104 刻印（1,805 通り合法パズル）でも `single_hit` 約 42ms・`chart_total` 約 60ms で応答し主要上位刻印を脱落なく選出。
+  - 本番ビルドは `dist/assets/app-data-*.js` 約 100.05 kB を含め 500 kB チャンク警告ゼロ・Circular chunk 警告ゼロを維持。
+- **単体テスト追加・同期（`tests/schema/crimebrands_catalog.test.ts`, `tests/engine/crimebrand_finder.test.ts`, `tests/ui/roster_editor.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - 全 104 刻印カタログのスキーマ・安全弁・重複なし・未実装除外・既存 4 種互換・代表 1-3/2-3/単枠スロット構成をロックする `crimebrands_catalog.test.ts` を新設し、全 104 刻印でのファインダー実戦動作・レアリティフィルタ・未発火トリガー高速スキップ数値完全一致・応答速度ベンチマーク、ピッカーのレアリティ複合フィルタ＆ソート＆部位ステ整形、日英辞書 1:1 一致、および `APP_VERSION` (`0.16.0`) を Vitest でロック（全 21 ファイル・123 テスト合格）。
+
+---
+
 ## v0.15.0 — 局長権能「付与」`+3F` 遅延着弾＆座標ロック・スワップ移動順序＆状態／空間コンテキスト拡張・イベント起動型刻印トリガー＆ファインダー完全連動
 
 - **局長権能「付与（Empower）」の `+3F` 遅延着弾＆座標ロックモデル（`data/master/chief_potestas.yaml`, `src/schema/master.ts`, `src/engine/timeline.ts`, `src/engine/state.ts`, `src/engine/lint.ts`, `src/ui/view_helpers.ts`, `src/ui/TimelinePane.tsx`）**：

@@ -15,6 +15,7 @@ import type { CommandUpdatePatch } from './chart_editor.ts';
 import { CommandEditorPane } from './CommandEditorPane.tsx';
 import { FormulaInspector } from './FormulaInspector.tsx';
 import { formatShortTime } from './playback.ts';
+import type { OwnershipState } from './ownership_store.ts';
 import type { RosterUnitParamsPatch } from './roster_editor.ts';
 import { RosterEditorPane } from './RosterEditorPane.tsx';
 import { useTooltip } from './TooltipLayer.tsx';
@@ -117,6 +118,10 @@ export interface InspectorPaneProps {
   onEquipCrimebrand: (unitId: string, crimebrandId: string) => void;
   onUnequipCrimebrand: (unitId: string, crimebrandId: string) => void;
   onReplaceUnitCrimebrands: (unitId: string, crimebrandIds: readonly string[]) => void;
+  ownershipState: OwnershipState;
+  onToggleCrimebrandOwned: (crimebrandId: string) => void;
+  onToggleConvictOwned: (convictId: string) => void;
+  onResetUnownedCrimebrands: () => void;
   rosterSubView: RosterSubView;
   onChangeRosterSubView: (subView: RosterSubView) => void;
   finderPresetRequest?: CrimebrandFinderPresetRequest | null;
@@ -204,6 +209,10 @@ export function InspectorPane({
   onEquipCrimebrand,
   onUnequipCrimebrand,
   onReplaceUnitCrimebrands,
+  ownershipState,
+  onToggleCrimebrandOwned,
+  onToggleConvictOwned,
+  onResetUnownedCrimebrands,
   rosterSubView,
   onChangeRosterSubView,
   finderPresetRequest,
@@ -1070,6 +1079,10 @@ export function InspectorPane({
             onEquipCrimebrand={onEquipCrimebrand}
             onUnequipCrimebrand={onUnequipCrimebrand}
             onReplaceUnitCrimebrands={onReplaceUnitCrimebrands}
+            ownershipState={ownershipState}
+            onToggleCrimebrandOwned={onToggleCrimebrandOwned}
+            onToggleConvictOwned={onToggleConvictOwned}
+            onResetUnownedCrimebrands={onResetUnownedCrimebrands}
             onHoverSource={onHoverSource}
           />
         )}

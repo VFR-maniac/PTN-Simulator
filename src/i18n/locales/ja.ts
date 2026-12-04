@@ -971,6 +971,32 @@ export const jaMessages = {
   'finder.roleTagDefense': '防御',
   'finder.roleTagHeal': '回復',
   'finder.roleTagUtility': '補助',
+
+  // Ownership Management & Unowned Filtering
+  'roster.hideUnownedLabel': '未所持を隠す',
+  'roster.hideUnownedTipTitle': '未所持刻印をピッカーから隠す',
+  'roster.hideUnownedTipLine': '未所持マークを付けた刻印を一覧から除外します（ブラウザへ自動保存）',
+  'roster.unownedCountBadge': '未所持 {count}',
+  'roster.resetUnownedCbBtn': '全所持に戻す',
+  'roster.resetUnownedCbTipTitle': '刻印の未所持マークをすべて解除',
+  'roster.resetUnownedCbTipLine': '未所持マーク中の {count} 件をすべて所持状態に戻します',
+  'roster.ownedBtn': '所持',
+  'roster.unownedBtn': '未所持',
+  'roster.unownedBadge': '未所持',
+  'roster.toggleCbOwnedTipTitle': '刻印の所持状態を切替',
+  'roster.toggleCbOwnedToUnowned': 'クリックで「{name}」を未所持マークにします（最適刻印検索から除外対象になります）',
+  'roster.toggleCbOwnedToOwned': 'クリックで「{name}」を所持状態に戻します',
+  'roster.unownedEquippedWarning': '⚠ 未所持マーク中の刻印です（試算のため手動装着を許可しています）',
+  'roster.toggleConvictOwnedTipTitle': 'コンビクトの所持状態を切替',
+  'roster.toggleConvictOwnedToUnowned': 'クリックで「{name}」を未所持マークにします（共通所持ストアへ永続化）',
+  'roster.toggleConvictOwnedToOwned': 'クリックで「{name}」を所持状態に戻します',
+  'finder.excludeUnownedLabel': '未所持刻印を除外（未所持 {count}件）',
+  'finder.excludeUnownedTipTitle': '未所持マークの刻印を探索から除外',
+  'finder.excludeUnownedTipLine': '[編成パラメータ] の刻印ピッカーで未所持マークした刻印をランキングと参考候補から外します（現行装備ベースラインの比較は維持）',
+  'finder.excludedUnownedMeta': '未所持 {count}件除外',
+  'finder.excludedUnownedMetaTipTitle': '手持ち刻印のみでランキング算出中',
+  'finder.excludedUnownedMetaTipLine': '未所持マーク中の {count} 件を探索候補および参考候補から除外しています',
+  'finder.baselineHasUnownedNote': '現行装備に未所持刻印が含まれるため、ランキングでは手持ち刻印のみによる代替最適セットを提案しています。',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

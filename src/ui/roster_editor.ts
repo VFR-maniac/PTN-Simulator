@@ -83,6 +83,8 @@ export interface CrimebrandFilterOptions {
   slotFilter?: CrimebrandSlotFilter;
   tagFilter?: CrimebrandCategoryTag;
   rarityFilter?: CrimebrandRarityFilter;
+  hideUnowned?: boolean;
+  unownedIds?: ReadonlySet<string>;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -687,8 +689,14 @@ export function filterCrimebrands(
   const slotFilter = options.slotFilter ?? 'all';
   const tagFilter = options.tagFilter ?? 'all';
   const rarityFilter = options.rarityFilter ?? 'all';
+  const hideUnowned = options.hideUnowned ?? false;
+  const unownedIds = options.unownedIds;
 
   const filtered = crimebrands.filter((cb) => {
+    if (hideUnowned && unownedIds && unownedIds.has(cb.id)) {
+      return false;
+    }
+
     if (rarityFilter !== 'all' && cb.rarity !== rarityFilter) {
       return false;
     }

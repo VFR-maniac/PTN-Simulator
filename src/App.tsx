@@ -18,6 +18,14 @@ import { ErrorPanel } from './ui/ErrorPanel.tsx';
 import { HeaderBar } from './ui/HeaderBar.tsx';
 import { InspectorPane } from './ui/InspectorPane.tsx';
 import {
+  loadOwnershipState,
+  resetUnownedCrimebrands,
+  saveOwnershipState,
+  toggleConvictOwned,
+  toggleCrimebrandOwned,
+  type OwnershipState,
+} from './ui/ownership_store.ts';
+import {
   buildSubFrameIndex,
   cycleTimeDisplayMode,
   extractEventTimePoints,
@@ -113,6 +121,7 @@ export function App() {
   const [skillPaletteMode, setSkillPaletteMode] = useState<SkillPaletteMode>(() =>
     loadSkillPaletteMode()
   );
+  const [ownershipState, setOwnershipState] = useState<OwnershipState>(() => loadOwnershipState());
 
   // UI表示倍率 (100% / 115% / 130%) をルートCSS変数 --ui-scale へ即時反映し安全に永続化する
   useEffect(() => {
@@ -124,12 +133,28 @@ export function App() {
     saveSkillPaletteMode(skillPaletteMode);
   }, [skillPaletteMode]);
 
+  useEffect(() => {
+    saveOwnershipState(ownershipState);
+  }, [ownershipState]);
+
   const handleCycleUiScale = useCallback(() => {
     setUiScale((prev) => cycleUiScale(prev));
   }, []);
 
   const handleToggleSkillPaletteMode = useCallback(() => {
     setSkillPaletteMode((prev) => cycleSkillPaletteMode(prev));
+  }, []);
+
+  const handleToggleCrimebrandOwned = useCallback((crimebrandId: string) => {
+    setOwnershipState((prev) => toggleCrimebrandOwned(prev, crimebrandId));
+  }, []);
+
+  const handleToggleConvictOwned = useCallback((convictId: string) => {
+    setOwnershipState((prev) => toggleConvictOwned(prev, convictId));
+  }, []);
+
+  const handleResetUnownedCrimebrands = useCallback(() => {
+    setOwnershipState((prev) => resetUnownedCrimebrands(prev));
   }, []);
 
   // ペイン間連動状態
@@ -1120,6 +1145,10 @@ export function App() {
             onEquipCrimebrand={editor.handleEquipCrimebrand}
             onUnequipCrimebrand={editor.handleUnequipCrimebrand}
             onReplaceUnitCrimebrands={editor.handleReplaceUnitCrimebrands}
+            ownershipState={ownershipState}
+            onToggleCrimebrandOwned={handleToggleCrimebrandOwned}
+            onToggleConvictOwned={handleToggleConvictOwned}
+            onResetUnownedCrimebrands={handleResetUnownedCrimebrands}
             rosterSubView={rosterSubView}
             onChangeRosterSubView={setRosterSubView}
             finderPresetRequest={finderPresetRequest}

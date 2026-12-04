@@ -11,6 +11,7 @@ import {
 } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
 import type { ChartFile, Crimebrand, Rarity, RosterFile } from '../schema/index.ts';
+import type { OwnershipState } from './ownership_store.ts';
 import { formatShortTime } from './playback.ts';
 import { formatCrimebrandSlotStats } from './roster_editor.ts';
 import { useTooltip } from './TooltipLayer.tsx';
@@ -36,6 +37,7 @@ export interface CrimebrandFinderPaneProps {
   isAutoHit: boolean;
   evalMaxPriority?: number;
   presetRequest?: CrimebrandFinderPresetRequest | null;
+  ownershipState: OwnershipState;
   onReplaceUnitCrimebrands: (unitId: string, crimebrandIds: readonly string[]) => void;
   onHoverSource: (unitId: string | null) => void;
 }
@@ -66,6 +68,7 @@ export function CrimebrandFinderPane({
   isAutoHit,
   evalMaxPriority,
   presetRequest,
+  ownershipState,
   onReplaceUnitCrimebrands,
   onHoverSource,
 }: CrimebrandFinderPaneProps) {
@@ -94,8 +97,20 @@ export function CrimebrandFinderPane({
     return other ?? rosterUnitIds[0] ?? '';
   });
   const [excludeOtherAlliesEquipped, setExcludeOtherAlliesEquipped] = useState<boolean>(false);
+  const [excludeUnowned, setExcludeUnowned] = useState<boolean>(true);
   // 空配列 = ALL（全レアリティ対象）、1〜2件指定 = 該当レアリティのみ探索対象
   const [selectedRarities, setSelectedRarities] = useState<Rarity[]>([]);
+
+  const unownedCrimebrandSet = useMemo(
+    () => new Set<string>(ownershipState.unownedCrimebrandIds),
+    [ownershipState.unownedCrimebrandIds]
+  );
+  const catalogUnownedCount = useMemo(
+    () =>
+      ownershipState.unownedCrimebrandIds.filter((id) => Boolean(sim.dataset.crimebrands[id]))
+        .length,
+    [ownershipState.unownedCrimebrandIds, sim.dataset.crimebrands]
+  );
   const [pinnedHitTarget, setPinnedHitTarget] = useState<CrimebrandFinderHitTarget | null>(
     () => presetRequest?.hitTarget ?? null
   );
@@ -170,6 +185,8 @@ export function CrimebrandFinderPane({
       targetAllyId: evaluationScope === 'target_ally' ? effectiveTargetAllyId : undefined,
       hitTarget: mode === 'single_hit' ? activeHitTarget : undefined,
       excludeOtherAlliesEquipped,
+      excludeCrimebrandIds:
+        excludeUnowned && unownedCrimebrandSet.size > 0 ? unownedCrimebrandSet : undefined,
       allowedRarities: selectedRarities.length > 0 ? selectedRarities : undefined,
       topN: 12,
     });
@@ -184,6 +201,8 @@ export function CrimebrandFinderPane({
     effectiveTargetAllyId,
     activeHitTarget,
     excludeOtherAlliesEquipped,
+    excludeUnowned,
+    unownedCrimebrandSet,
     selectedRarities,
   ]);
 
@@ -262,16 +281,26 @@ export function CrimebrandFinderPane({
       const name = cb ? resolveText(cb.name, cb.id) : cbId;
       const slotsLabel = cb ? formatSlotsRoman(cb.slots) : 'I/II/III';
       const rarity = cb?.rarity ?? 'S';
+      const isCbUnowned = unownedCrimebrandSet.has(cbId);
       return (
         <span
           key={cbId}
-          className={`finder-cb-chip is-rarity-${rarity}`}
+          className={`finder-cb-chip is-rarity-${rarity}${isCbUnowned ? ' is-unowned-chip' : ''}`}
           {...tooltip.bind(
             {
               title: `${name} [${slotsLabel}]`,
-              lines: buildCbTooltipLines(cb, cbId),
-              badge: rarity,
-              accent: rarity === 'S' ? 'amber' : rarity === 'A' ? 'violet' : 'cyan',
+              lines: [
+                ...(isCbUnowned ? [t('roster.unownedEquippedWarning')] : []),
+                ...buildCbTooltipLines(cb, cbId),
+              ],
+              badge: isCbUnowned ? `${rarity} · ${t('roster.unownedBadge')}` : rarity,
+              accent: isCbUnowned
+                ? 'amber'
+                : rarity === 'S'
+                  ? 'amber'
+                  : rarity === 'A'
+                    ? 'violet'
+                    : 'cyan',
             },
             { includeFocus: false }
           )}
@@ -279,6 +308,7 @@ export function CrimebrandFinderPane({
           <span className={`badge badge-rarity-${rarity} finder-cb-rarity-tag`}>{rarity}</span>
           <span className="finder-cb-slot-tag">{slotsLabel}</span>
           <span className="finder-cb-name">{name}</span>
+          {isCbUnowned && <span className="roster-unowned-dot" aria-hidden="true" />}
         </span>
       );
     });
@@ -512,6 +542,26 @@ export function CrimebrandFinderPane({
             </div>
           </div>
 
+          {/* 未所持刻印を除外（既定 ON） */}
+          <label
+            className="finder-checkbox-row"
+            {...tooltip.bind(
+              {
+                title: t('finder.excludeUnownedTipTitle'),
+                lines: [t('finder.excludeUnownedTipLine')],
+                accent: 'amber',
+              },
+              { includeFocus: false }
+            )}
+          >
+            <input
+              type="checkbox"
+              checked={excludeUnowned}
+              onChange={(e) => setExcludeUnowned(e.target.checked)}
+            />
+            <span>{t('finder.excludeUnownedLabel', { count: catalogUnownedCount })}</span>
+          </label>
+
           {/* 他キャラ装着中の刻印を除外 */}
           <label
             className="finder-checkbox-row"
@@ -557,27 +607,54 @@ export function CrimebrandFinderPane({
                   hits: finderResult.meta.evaluatedHitCount,
                 })}
               </span>
-              {finderResult.meta.wasPruned && (
-                <span
-                  className="badge badge-warning"
-                  {...tooltip.bind(
-                    {
-                      title: t('finder.prunedTipTitle'),
-                      lines: [
-                        t('finder.prunedTipLine', {
-                          total: finderResult.meta.totalLegalEstimate,
-                          evaluated: finderResult.meta.evaluatedLoadouts,
-                        }),
-                      ],
-                      accent: 'amber',
-                    },
-                    { includeFocus: false }
-                  )}
-                >
-                  {t('finder.prunedBadge')}
-                </span>
-              )}
+              <div className="finder-meta-badges">
+                {excludeUnowned && (finderResult.meta.excludedUnownedCount ?? 0) > 0 && (
+                  <span
+                    className="badge badge-unowned"
+                    {...tooltip.bind(
+                      {
+                        title: t('finder.excludedUnownedMetaTipTitle'),
+                        lines: [
+                          t('finder.excludedUnownedMetaTipLine', {
+                            count: finderResult.meta.excludedUnownedCount ?? 0,
+                          }),
+                        ],
+                        accent: 'amber',
+                      },
+                      { includeFocus: false }
+                    )}
+                  >
+                    {t('finder.excludedUnownedMeta', {
+                      count: finderResult.meta.excludedUnownedCount ?? 0,
+                    })}
+                  </span>
+                )}
+                {finderResult.meta.wasPruned && (
+                  <span
+                    className="badge badge-warning"
+                    {...tooltip.bind(
+                      {
+                        title: t('finder.prunedTipTitle'),
+                        lines: [
+                          t('finder.prunedTipLine', {
+                            total: finderResult.meta.totalLegalEstimate,
+                            evaluated: finderResult.meta.evaluatedLoadouts,
+                          }),
+                        ],
+                        accent: 'amber',
+                      },
+                      { includeFocus: false }
+                    )}
+                  >
+                    {t('finder.prunedBadge')}
+                  </span>
+                )}
+              </div>
             </div>
+            {excludeUnowned &&
+              finderResult.baseline.crimebrandIds.some((id) => unownedCrimebrandSet.has(id)) && (
+                <div className="finder-fallback-note">{t('finder.baselineHasUnownedNote')}</div>
+              )}
             {finderResult.meta.evaluatedHitCount === 0 && (
               <div className="finder-fallback-note">{t('finder.noHitsNotice')}</div>
             )}

@@ -9,6 +9,28 @@ export type InspectorTab = 'log' | 'lint' | 'formula' | 'edit';
 export type PlaybackSpeed = 0.25 | 0.5 | 1.0;
 export type EvalMomentMode = 'auto' | 'hit_pri20' | 'frame_end';
 export type UiScale = 1.0 | 1.15 | 1.3;
+export type SkillPaletteMode = 'popup' | 'dock';
+
+export interface BoardUnitPopupPositionInput {
+  unitX: number;
+  unitY: number;
+  unitRadius?: number;
+  popupWidth: number;
+  popupHeight: number;
+  boardWidth: number;
+  boardHeight: number;
+  margin?: number;
+  gap?: number;
+  avoidRects?: readonly BoardRect[];
+}
+
+export interface BoardUnitPopupPositionResult {
+  left: number;
+  top: number;
+  placement: 'right' | 'left';
+  clampedY: boolean;
+  avoidedCollision: boolean;
+}
 
 export interface BoardRect {
   x: number;

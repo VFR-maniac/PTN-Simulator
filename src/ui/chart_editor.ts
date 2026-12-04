@@ -1209,3 +1209,213 @@ export function serializeChartToYaml(chart: ChartFile): string {
     skipInvalid: true,
   });
 }
+
+// ---- 再生中オートホールド ＆ アクティブキャラ・ライフサイクルの純粋状態遷移ヘルパ ----
+// 再生中に味方キャラをアクティブ化・ドラッグ・ターゲティングした瞬間に自動一時停止し、
+// 別キャラへの直接切替やポップアップ→D&D/ターゲティング遷移でも元の再生記憶を保持、
+// 発動完了またはキャンセル解除時に自動で再生を再開する。
+// ユーザーによる明示的な再生／一時停止（[再生] ボタン / Space）時は記憶をクリーンにクリアする。
+
+export interface LiveAutoHoldState {
+  activeActorId: string | null;
+  isTargeting: boolean;
+  isDragging: boolean;
+  isHoldPaused: boolean;
+  resumePlaybackAfterOp: boolean;
+}
+
+export type LiveAutoHoldEvent =
+  | { type: 'activate_actor'; actorId: string; isPlaying: boolean }
+  | { type: 'deactivate_actor' }
+  | { type: 'begin_drag'; isPlaying: boolean }
+  | { type: 'end_drag' }
+  | { type: 'begin_targeting'; isPlaying: boolean }
+  | { type: 'end_targeting'; allowResume?: boolean }
+  | { type: 'cast_complete' }
+  | { type: 'user_explicit_playback' }
+  | { type: 'reset' };
+
+export interface LiveAutoHoldTransition {
+  state: LiveAutoHoldState;
+  playbackCommand: 'none' | 'pause' | 'resume';
+}
+
+export const INITIAL_LIVE_AUTO_HOLD_STATE: LiveAutoHoldState = {
+  activeActorId: null,
+  isTargeting: false,
+  isDragging: false,
+  isHoldPaused: false,
+  resumePlaybackAfterOp: false,
+};
+
+function hasAnyAutoHoldTrigger(state: LiveAutoHoldState): boolean {
+  return state.activeActorId !== null || state.isTargeting || state.isDragging;
+}
+
+function enterAutoHold(
+  prev: LiveAutoHoldState,
+  isPlaying: boolean
+): { isHoldPaused: boolean; resumePlaybackAfterOp: boolean; playbackCommand: 'none' | 'pause' } {
+  // 既にオートホールドで自動停止中であれば、元の「操作前に再生中だった」記憶を維持する
+  if (prev.isHoldPaused) {
+    return {
+      isHoldPaused: true,
+      resumePlaybackAfterOp: prev.resumePlaybackAfterOp,
+      playbackCommand: 'none',
+    };
+  }
+  if (isPlaying) {
+    return {
+      isHoldPaused: true,
+      resumePlaybackAfterOp: true,
+      playbackCommand: 'pause',
+    };
+  }
+  return {
+    isHoldPaused: false,
+    resumePlaybackAfterOp: false,
+    playbackCommand: 'none',
+  };
+}
+
+function releaseAutoHoldIfIdle(
+  next: LiveAutoHoldState,
+  allowResume: boolean
+): LiveAutoHoldTransition {
+  if (hasAnyAutoHoldTrigger(next)) {
+    return { state: next, playbackCommand: 'none' };
+  }
+  const shouldResume = allowResume && next.resumePlaybackAfterOp;
+  return {
+    state: {
+      ...next,
+      isHoldPaused: false,
+      resumePlaybackAfterOp: false,
+    },
+    playbackCommand: shouldResume ? 'resume' : 'none',
+  };
+}
+
+export function transitionLiveAutoHold(
+  prev: LiveAutoHoldState,
+  event: LiveAutoHoldEvent
+): LiveAutoHoldTransition {
+  switch (event.type) {
+    case 'activate_actor': {
+      // 既にアクティブな同キャラを再タップした場合は非アクティブ解除し、ホールド記憶があれば自動再開する
+      if (prev.activeActorId === event.actorId) {
+        return releaseAutoHoldIfIdle(
+          {
+            ...prev,
+            activeActorId: null,
+            isTargeting: false,
+          },
+          true
+        );
+      }
+      // 未アクティブ状態からアクティブ化、または別キャラへ直接切替（元の再生記憶は保持）
+      const hold = enterAutoHold(prev, event.isPlaying);
+      return {
+        state: {
+          ...prev,
+          activeActorId: event.actorId,
+          isTargeting: false,
+          isHoldPaused: hold.isHoldPaused,
+          resumePlaybackAfterOp: hold.resumePlaybackAfterOp,
+        },
+        playbackCommand: hold.playbackCommand,
+      };
+    }
+
+    case 'deactivate_actor': {
+      return releaseAutoHoldIfIdle(
+        {
+          ...prev,
+          activeActorId: null,
+          isTargeting: false,
+          isDragging: false,
+        },
+        true
+      );
+    }
+
+    case 'begin_drag': {
+      const hold = enterAutoHold(prev, event.isPlaying);
+      return {
+        state: {
+          ...prev,
+          isDragging: true,
+          isTargeting: false,
+          isHoldPaused: hold.isHoldPaused,
+          resumePlaybackAfterOp: hold.resumePlaybackAfterOp,
+        },
+        playbackCommand: hold.playbackCommand,
+      };
+    }
+
+    case 'end_drag': {
+      return releaseAutoHoldIfIdle(
+        {
+          ...prev,
+          isDragging: false,
+        },
+        true
+      );
+    }
+
+    case 'begin_targeting': {
+      const hold = enterAutoHold(prev, event.isPlaying);
+      return {
+        state: {
+          ...prev,
+          isTargeting: true,
+          isHoldPaused: hold.isHoldPaused,
+          resumePlaybackAfterOp: hold.resumePlaybackAfterOp,
+        },
+        playbackCommand: hold.playbackCommand,
+      };
+    }
+
+    case 'end_targeting': {
+      return releaseAutoHoldIfIdle(
+        {
+          ...prev,
+          isTargeting: false,
+        },
+        event.allowResume ?? true
+      );
+    }
+
+    case 'cast_complete': {
+      // スキル／権能の発動完了時: アクティブ状態とターゲティングを自動解除し、ホールド記憶があれば自動再開
+      return releaseAutoHoldIfIdle(
+        {
+          ...prev,
+          activeActorId: null,
+          isTargeting: false,
+          isDragging: false,
+        },
+        true
+      );
+    }
+
+    case 'user_explicit_playback': {
+      // ユーザーの明示的な再生／一時停止（Space / [再生]）を最優先し、オートホールド記憶をクリアする
+      return {
+        state: {
+          ...prev,
+          isHoldPaused: false,
+          resumePlaybackAfterOp: false,
+        },
+        playbackCommand: 'none',
+      };
+    }
+
+    case 'reset': {
+      return {
+        state: { ...INITIAL_LIVE_AUTO_HOLD_STATE },
+        playbackCommand: 'none',
+      };
+    }
+  }
+}

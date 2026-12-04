@@ -11,6 +11,7 @@ import {
   deleteCommand,
   duplicateCommand,
   finalizeChartDragEdit,
+  INITIAL_LIVE_AUTO_HOLD_STATE,
   moveCommandFrame,
   moveUnitOnBoard,
   previewChartEdit,
@@ -19,17 +20,21 @@ import {
   serializeChartToYaml,
   setEnemyDefeatFrame,
   setWaveClearFrame,
+  transitionLiveAutoHold,
   undoChartEdit,
   updateCommand,
   type AddCommandInput,
   type ChartEditorState,
   type CommandUpdatePatch,
+  type LiveAutoHoldEvent,
+  type LiveAutoHoldState,
 } from './chart_editor.ts';
 import type { BoardTargetingSource, BoardTargetingState } from './types.ts';
+import { resolveDefaultPotestasId } from './view_helpers.ts';
 
 // App.tsx から分離した GUI チャート編集コントローラフック。
-// Draft Chart・Undo/Redo・盤面ダイレクト移動＆スキル発動・局長権能選択・
-// 再生中オートホールド＆自動再開・YAML エクスポートの状態とコールバックを一元管理する。
+// Draft Chart・Undo/Redo・盤面ダイレクト移動＆スキル発動・編成既定の局長権能選択・
+// キャラアクティブ化起点オートホールド＆自動再開・YAML エクスポートを一元管理する。
 
 export interface ChartEditorRuntimeContext {
   sim: SimulationTimeline | null;
@@ -60,6 +65,16 @@ export function useChartEditor({
     [dataset, effectiveChartId]
   );
 
+  const baseRoster = useMemo(
+    () => (dataset && baseChart ? (dataset.rosters[baseChart.roster_id] ?? null) : null),
+    [dataset, baseChart]
+  );
+
+  const defaultPotestasId = useMemo(
+    () => resolveDefaultPotestasId(dataset, baseRoster),
+    [dataset, baseRoster]
+  );
+
   // 観覧中の誤操作防止のため編集モード既定は OFF
   const [isEditMode, setIsEditMode] = useState<boolean>(false);
   const [editorState, setEditorState] = useState<ChartEditorState | null>(() =>
@@ -69,9 +84,11 @@ export function useChartEditor({
     () => baseChart?.commands[0]?.id ?? null
   );
   const [activeEditorActorId, setActiveEditorActorId] = useState<string | null>(null);
-  const [selectedPotestasId, setSelectedPotestasId] = useState<string>(() =>
-    dataset ? (Object.keys(dataset.chiefPotestas)[0] ?? '') : ''
-  );
+  const [potestasOverride, setPotestasOverride] = useState<{
+    chartId: string;
+    rosterId: string;
+    potestasId: string;
+  } | null>(null);
   const [targetingAction, setTargetingAction] = useState<BoardTargetingState | null>(null);
   const [isPickingTile, setIsPickingTile] = useState<boolean>(false);
   const [isAutoHoldPaused, setIsAutoHoldPaused] = useState<boolean>(false);
@@ -79,8 +96,9 @@ export function useChartEditor({
 
   const dragBeforeChartRef = useRef<ChartFile | null>(null);
   const copyTimerRef = useRef<number | null>(null);
-  const isAutoHoldActiveRef = useRef<boolean>(false);
-  const wasPlayingBeforeHoldRef = useRef<boolean>(false);
+  const autoHoldRef = useRef<LiveAutoHoldState>({ ...INITIAL_LIVE_AUTO_HOLD_STATE });
+  const targetingActionRef = useRef<BoardTargetingState | null>(null);
+  targetingActionRef.current = targetingAction;
 
   useEffect(() => {
     return () => {
@@ -102,13 +120,32 @@ export function useChartEditor({
   const activeEditorStateRef = useRef<ChartEditorState | null>(activeEditorState);
   activeEditorStateRef.current = activeEditorState;
 
+  // 編成の chief_potestas 既定値で初期化しつつ、[編集] タブからの変更を即座に右下丸ボタン＆Fキーへ反映する
   const activePotestasId = useMemo(() => {
     if (!dataset) return '';
-    if (selectedPotestasId && dataset.chiefPotestas[selectedPotestasId]) {
-      return selectedPotestasId;
+    if (
+      potestasOverride &&
+      baseChart &&
+      potestasOverride.chartId === baseChart.id &&
+      potestasOverride.rosterId === baseChart.roster_id &&
+      dataset.chiefPotestas[potestasOverride.potestasId]
+    ) {
+      return potestasOverride.potestasId;
     }
-    return Object.keys(dataset.chiefPotestas)[0] ?? '';
-  }, [dataset, selectedPotestasId]);
+    return defaultPotestasId;
+  }, [dataset, potestasOverride, baseChart, defaultPotestasId]);
+
+  const setActivePotestasId = useCallback(
+    (potestasId: string) => {
+      if (!baseChart) return;
+      setPotestasOverride({
+        chartId: baseChart.id,
+        rosterId: baseChart.roster_id,
+        potestasId,
+      });
+    },
+    [baseChart]
+  );
 
   // Draft Chart を合成した作業用データセット（全ペインと計算エンジンへライブ反映）
   const workingDataset = useMemo<GameDataset | null>(() => {
@@ -125,107 +162,93 @@ export function useChartEditor({
     };
   }, [dataset, effectiveChartId, activeEditorState]);
 
-  // ---- 再生中オートホールド（操作開始で一時停止 → 確定/キャンセルで元状態へ自動再開） ----
-  const beginLiveHold = useCallback(() => {
-    if (isAutoHoldActiveRef.current) {
-      return;
-    }
-    isAutoHoldActiveRef.current = true;
-    const playingNow = runtimeRef.current.isPlaying;
-    wasPlayingBeforeHoldRef.current = playingNow;
-    if (playingNow) {
-      setIsAutoHoldPaused(true);
-      onSetPlaying(false);
-    }
-  }, [runtimeRef, onSetPlaying]);
-
-  const endLiveHold = useCallback(
-    (allowResume = true) => {
-      const shouldResume = allowResume && wasPlayingBeforeHoldRef.current;
-      isAutoHoldActiveRef.current = false;
-      wasPlayingBeforeHoldRef.current = false;
-      setIsAutoHoldPaused(false);
-      if (shouldResume) {
+  // ---- 純粋状態機械による再生中オートホールド ＆ アクティブキャラ制御 ----
+  const dispatchAutoHold = useCallback(
+    (event: LiveAutoHoldEvent): LiveAutoHoldState => {
+      const result = transitionLiveAutoHold(autoHoldRef.current, event);
+      autoHoldRef.current = result.state;
+      setActiveEditorActorId(result.state.activeActorId);
+      setIsAutoHoldPaused(result.state.isHoldPaused);
+      if (result.playbackCommand === 'pause') {
+        onSetPlaying(false);
+      } else if (result.playbackCommand === 'resume') {
         onSetPlaying(true);
       }
+      return result.state;
     },
     [onSetPlaying]
   );
 
+  const beginLiveHold = useCallback(() => {
+    setTargetingAction(null);
+    dispatchAutoHold({ type: 'begin_drag', isPlaying: runtimeRef.current.isPlaying });
+  }, [dispatchAutoHold, runtimeRef]);
+
+  const endLiveHold = useCallback(() => {
+    dispatchAutoHold({ type: 'end_drag' });
+  }, [dispatchAutoHold]);
+
+  const clearAutoHoldMemory = useCallback(() => {
+    dispatchAutoHold({ type: 'user_explicit_playback' });
+  }, [dispatchAutoHold]);
+
   const clearTargeting = useCallback(
     (allowResume = true) => {
       setTargetingAction(null);
-      if (isAutoHoldActiveRef.current) {
-        endLiveHold(allowResume);
-      }
+      dispatchAutoHold({ type: 'end_targeting', allowResume });
     },
-    [endLiveHold]
+    [dispatchAutoHold]
   );
+
+  const deactivateEditorActor = useCallback(() => {
+    setTargetingAction(null);
+    dispatchAutoHold({ type: 'deactivate_actor' });
+  }, [dispatchAutoHold]);
 
   const startTargeting = useCallback(
     (actorId: string, actionId: string, source: BoardTargetingSource) => {
       setIsPickingTile(false);
       setTargetingAction({ actorId, actionId, source });
-      beginLiveHold();
+      dispatchAutoHold({ type: 'begin_targeting', isPlaying: runtimeRef.current.isPlaying });
     },
-    [beginLiveHold]
+    [dispatchAutoHold, runtimeRef]
   );
 
   const toggleClickTargeting = useCallback(
     (actorId: string, actionId: string) => {
-      setTargetingAction((prev) => {
-        if (
-          prev &&
-          prev.source === 'click' &&
-          prev.actorId === actorId &&
-          prev.actionId === actionId
-        ) {
-          endLiveHold(true);
-          return null;
-        }
-        setIsPickingTile(false);
-        beginLiveHold();
-        return { actorId, actionId, source: 'click' };
-      });
+      const prev = targetingActionRef.current;
+      if (
+        prev &&
+        prev.source === 'click' &&
+        prev.actorId === actorId &&
+        prev.actionId === actionId
+      ) {
+        setTargetingAction(null);
+        dispatchAutoHold({ type: 'end_targeting', allowResume: true });
+        return;
+      }
+      setIsPickingTile(false);
+      setTargetingAction({ actorId, actionId, source: 'click' });
+      dispatchAutoHold({ type: 'begin_targeting', isPlaying: runtimeRef.current.isPlaying });
     },
-    [beginLiveHold, endLiveHold]
+    [dispatchAutoHold, runtimeRef]
   );
 
   // チャート切替・再読込時のクリーン初期化
   const resetEditorForChart = useCallback(
     (chart: ChartFile | undefined) => {
       dragBeforeChartRef.current = null;
-      isAutoHoldActiveRef.current = false;
-      wasPlayingBeforeHoldRef.current = false;
+      autoHoldRef.current = { ...INITIAL_LIVE_AUTO_HOLD_STATE };
       setIsAutoHoldPaused(false);
       setTargetingAction(null);
       setIsPickingTile(false);
       setActiveEditorActorId(null);
+      setPotestasOverride(null);
       setEditorState(chart ? createChartEditorState(chart) : null);
       setSelectedCommandId(chart?.commands[0]?.id ?? null);
       setYamlCopied(false);
     },
     []
-  );
-
-  const syncActorFromCommand = useCallback(
-    (commandId: string | null) => {
-      if (!commandId) {
-        return;
-      }
-      const cur = activeEditorStateRef.current;
-      const cmd = cur?.draftChart.commands.find((c) => c.id === commandId);
-      if (!cmd) {
-        return;
-      }
-      const rosterEntries = runtimeRef.current.sim?.roster.entries ?? [];
-      if (cmd.actor !== 'chief' && rosterEntries.some((e) => e.convict_id === cmd.actor)) {
-        setActiveEditorActorId(cmd.actor);
-      } else if (cmd.actor === 'chief') {
-        setActiveEditorActorId(null);
-      }
-    },
-    [runtimeRef]
   );
 
   const handleToggleEditMode = useCallback(() => {
@@ -237,16 +260,16 @@ export function useChartEditor({
         if (cur && !selectedCommandId) {
           const firstId = cur.draftChart.commands[0]?.id ?? null;
           setSelectedCommandId(firstId);
-          syncActorFromCommand(firstId);
         }
       } else {
         setIsPickingTile(false);
-        setActiveEditorActorId(null);
-        clearTargeting(true);
+        setTargetingAction(null);
+        // 編集モード OFF 切替時もアクティブ解除＆オートホールド自動再開を一貫実行
+        dispatchAutoHold({ type: 'deactivate_actor' });
       }
       return next;
     });
-  }, [onOpenEditTab, selectedCommandId, syncActorFromCommand, clearTargeting]);
+  }, [onOpenEditTab, selectedCommandId, dispatchAutoHold]);
 
   const handleEnableEditMode = useCallback(() => {
     setIsEditMode(true);
@@ -254,63 +277,58 @@ export function useChartEditor({
 
   const handleToggleActiveEditorActor = useCallback(
     (actorId: string | null) => {
-      setActiveEditorActorId((prev) => {
-        const next = actorId !== null && prev === actorId ? null : actorId;
-        if (next !== prev) {
-          setTargetingAction((curTarget) => {
-            if (curTarget && curTarget.source === 'click' && curTarget.actorId !== 'chief') {
-              endLiveHold(true);
-              return null;
-            }
-            return curTarget;
-          });
-        }
-        return next;
+      setTargetingAction(null);
+      if (actorId === null) {
+        dispatchAutoHold({ type: 'deactivate_actor' });
+        return;
+      }
+      dispatchAutoHold({
+        type: 'activate_actor',
+        actorId,
+        isPlaying: runtimeRef.current.isPlaying,
       });
     },
-    [endLiveHold]
+    [dispatchAutoHold, runtimeRef]
   );
 
-  const handleSelectCommand = useCallback(
-    (commandId: string | null) => {
-      setSelectedCommandId(commandId);
-      syncActorFromCommand(commandId);
-    },
-    [syncActorFromCommand]
-  );
+  const handleSelectCommand = useCallback((commandId: string | null) => {
+    setSelectedCommandId(commandId);
+  }, []);
 
   const handleSelectCommandForEdit = useCallback(
     (commandId: string, openEditTab = false) => {
       setSelectedCommandId(commandId);
-      syncActorFromCommand(commandId);
       if (openEditTab) {
         onOpenEditTab();
       }
     },
-    [syncActorFromCommand, onOpenEditTab]
+    [onOpenEditTab]
   );
 
   const handleUndoEdit = useCallback(() => {
     setIsPickingTile(false);
-    clearTargeting(false);
+    setTargetingAction(null);
+    dispatchAutoHold({ type: 'reset' });
     setEditorState((prev) => {
       const cur = prev ?? activeEditorStateRef.current;
       return cur ? undoChartEdit(cur) : cur;
     });
-  }, [clearTargeting]);
+  }, [dispatchAutoHold]);
 
   const handleRedoEdit = useCallback(() => {
     setIsPickingTile(false);
-    clearTargeting(false);
+    setTargetingAction(null);
+    dispatchAutoHold({ type: 'reset' });
     setEditorState((prev) => {
       const cur = prev ?? activeEditorStateRef.current;
       return cur ? redoChartEdit(cur) : cur;
     });
-  }, [clearTargeting]);
+  }, [dispatchAutoHold]);
 
   const handleResetEdits = useCallback(() => {
     setIsPickingTile(false);
-    clearTargeting(false);
+    setTargetingAction(null);
+    dispatchAutoHold({ type: 'reset' });
     dragBeforeChartRef.current = null;
     setEditorState((prev) => {
       const cur = prev ?? activeEditorStateRef.current;
@@ -320,7 +338,7 @@ export function useChartEditor({
       setSelectedCommandId(firstId);
       return reverted;
     });
-  }, [clearTargeting]);
+  }, [dispatchAutoHold]);
 
   const handleAddCommand = useCallback(
     (input: AddCommandInput) => {
@@ -333,9 +351,6 @@ export function useChartEditor({
       );
       setEditorState(commitChartEdit(cur, nextChart));
       setSelectedCommandId(command.id);
-      if (command.actor !== 'chief') {
-        setActiveEditorActorId(command.actor);
-      }
       setIsEditMode(true);
       onOpenEditTab();
     },
@@ -356,13 +371,6 @@ export function useChartEditor({
         );
         return commitChartEdit(cur, nextChart);
       });
-      if (patch.actor) {
-        if (patch.actor === 'chief') {
-          setActiveEditorActorId(null);
-        } else {
-          setActiveEditorActorId(patch.actor);
-        }
-      }
     },
     [runtimeRef]
   );
@@ -457,7 +465,6 @@ export function useChartEditor({
       if (result.commandIds.length > 0) {
         setSelectedCommandId(result.commandIds[0]!);
       }
-      setActiveEditorActorId(unitId);
       return true;
     },
     [runtimeRef]
@@ -483,22 +490,23 @@ export function useChartEditor({
       setIsEditMode(true);
       setEditorState(commitChartEdit(cur, result.chart));
       setSelectedCommandId(result.commandId);
-      if (actorId !== 'chief') {
-        setActiveEditorActorId(actorId);
-      }
+      // 発動完了と同時にアクティブ解除・ターゲティング終了・オートホールド自動再開を一貫実行
+      setTargetingAction(null);
+      dispatchAutoHold({ type: 'cast_complete' });
       return result.commandId;
     },
-    [runtimeRef]
+    [runtimeRef, dispatchAutoHold]
   );
 
   // ---- タイムライン 1F 直接ドラッグ編集コールバック群 ----
   const handleDragStartEdit = useCallback(() => {
+    dispatchAutoHold({ type: 'user_explicit_playback' });
     onSetPlaying(false);
     setIsPickingTile(false);
-    clearTargeting(false);
+    setTargetingAction(null);
     const cur = activeEditorStateRef.current;
     dragBeforeChartRef.current = cur ? cur.draftChart : null;
-  }, [onSetPlaying, clearTargeting]);
+  }, [onSetPlaying, dispatchAutoHold]);
 
   const handleDragPreviewCommand = useCallback(
     (commandId: string, nextAbsF: number) => {
@@ -633,10 +641,11 @@ export function useChartEditor({
     selectedCommandId,
     setSelectedCommandId: handleSelectCommand,
     activeEditorActorId,
-    setActiveEditorActorId,
+    deactivateEditorActor,
     handleToggleActiveEditorActor,
     activePotestasId,
-    setActivePotestasId: setSelectedPotestasId,
+    defaultPotestasId,
+    setActivePotestasId,
     targetingAction,
     startTargeting,
     toggleClickTargeting,
@@ -646,6 +655,7 @@ export function useChartEditor({
     isAutoHoldPaused,
     beginLiveHold,
     endLiveHold,
+    clearAutoHoldMemory,
     yamlCopied,
     resetEditorForChart,
     handleToggleEditMode,

@@ -38,6 +38,8 @@ import type {
   BoardActorDelayedHitActivity,
   BoardPopupInput,
   BoardRect,
+  BoardUnitPopupPositionInput,
+  BoardUnitPopupPositionResult,
   BoardViewport,
   CausalEffectKind,
   CausalHitPoint,
@@ -55,6 +57,7 @@ import type {
   PositionedBoardPopup,
   PositionedTimelinePin,
   ResolutionMode,
+  SkillPaletteMode,
   TimeDisplayMode,
   TimelineBand,
   TimelineLane,
@@ -69,6 +72,9 @@ import type {
 export const UI_SCALE_PRESETS: readonly UiScale[] = [1.0, 1.15, 1.3];
 export const DEFAULT_UI_SCALE: UiScale = 1.0;
 export const UI_SCALE_STORAGE_KEY = 'ptn_simulator:ui_scale';
+
+export const DEFAULT_SKILL_PALETTE_MODE: SkillPaletteMode = 'popup';
+export const SKILL_PALETTE_STORAGE_KEY = 'ptn_simulator:skill_palette_mode';
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -142,6 +148,60 @@ export function saveUiScale(scale: UiScale, storage?: StorageLike | null): boole
   } catch {
     return false;
   }
+}
+
+// コンビクト・スキルパレット表示方式（'popup' 既定 ⇔ 'dock'）の正規化・循環・安全永続化
+export function normalizeSkillPaletteMode(raw: unknown): SkillPaletteMode {
+  if (typeof raw === 'string' && raw.trim() === 'dock') {
+    return 'dock';
+  }
+  return DEFAULT_SKILL_PALETTE_MODE;
+}
+
+export function cycleSkillPaletteMode(current: SkillPaletteMode): SkillPaletteMode {
+  return current === 'popup' ? 'dock' : 'popup';
+}
+
+export function loadSkillPaletteMode(storage?: StorageLike | null): SkillPaletteMode {
+  const target = storage === undefined ? getDefaultStorage() : storage;
+  if (!target) {
+    return DEFAULT_SKILL_PALETTE_MODE;
+  }
+  try {
+    return normalizeSkillPaletteMode(target.getItem(SKILL_PALETTE_STORAGE_KEY));
+  } catch {
+    return DEFAULT_SKILL_PALETTE_MODE;
+  }
+}
+
+export function saveSkillPaletteMode(
+  mode: SkillPaletteMode,
+  storage?: StorageLike | null
+): boolean {
+  const target = storage === undefined ? getDefaultStorage() : storage;
+  if (!target) {
+    return false;
+  }
+  try {
+    target.setItem(SKILL_PALETTE_STORAGE_KEY, normalizeSkillPaletteMode(mode));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// 編成の chief_potestas 指定があればそれを既定採用し、未指定時はマスタ先頭へフォールバックする
+export function resolveDefaultPotestasId(
+  dataset: GameDataset | null | undefined,
+  roster: RosterFile | null | undefined
+): string {
+  if (!dataset) {
+    return '';
+  }
+  if (roster?.chief_potestas && dataset.chiefPotestas[roster.chief_potestas]) {
+    return roster.chief_potestas;
+  }
+  return Object.keys(dataset.chiefPotestas)[0] ?? '';
 }
 
 export function getTimelineHeaderWidth(uiScale: number = 1.0): number {
@@ -2453,6 +2513,133 @@ export function computeTooltipPosition(input: TooltipPositionInput): TooltipPosi
     top,
     flippedX,
     flippedY,
+  };
+}
+
+// キャラ横スキルポップアップの盤面内オーバーレイ座標を決定論的に算出する純粋関数。
+// 基本はコマの右側へ配置し、右端到達時は自動的に左側へ反転、上下端は盤面ラッパー内側へ厳密クランプし、
+// 右下固定の丸型局長権能ボタン等の回避領域 (avoidRects) との衝突もゼロに抑える。
+export function computeBoardUnitPopupPosition(
+  input: BoardUnitPopupPositionInput
+): BoardUnitPopupPositionResult {
+  const boardW = Math.max(0, Number.isFinite(input.boardWidth) ? input.boardWidth : 0);
+  const boardH = Math.max(0, Number.isFinite(input.boardHeight) ? input.boardHeight : 0);
+  const popupW = Math.max(0, Number.isFinite(input.popupWidth) ? input.popupWidth : 0);
+  const popupH = Math.max(0, Number.isFinite(input.popupHeight) ? input.popupHeight : 0);
+  const unitRadius = Math.max(0, input.unitRadius ?? 28);
+  const rawMargin = Math.max(0, input.margin ?? 8);
+  const gap = Math.max(0, input.gap ?? 10);
+  const avoidRects = input.avoidRects ?? [];
+
+  const effMarginX = Math.floor(Math.min(rawMargin, Math.max(0, (boardW - popupW) / 2)));
+  const effMarginY = Math.floor(Math.min(rawMargin, Math.max(0, (boardH - popupH) / 2)));
+  const minLeft = effMarginX;
+  const maxLeft = Math.max(minLeft, Math.floor(boardW - popupW - effMarginX));
+  const minTop = effMarginY;
+  const maxTop = Math.max(minTop, Math.floor(boardH - popupH - effMarginY));
+
+  const clampX = (x: number) => Math.max(minLeft, Math.min(maxLeft, Math.round(x)));
+  const clampY = (y: number) => Math.max(minTop, Math.min(maxTop, Math.round(y)));
+
+  const rawTop = Math.round(input.unitY - popupH * 0.45);
+  const baseTop = clampY(rawTop);
+  const baseClampedY = baseTop !== rawTop;
+
+  const rawRightX = Math.round(input.unitX + unitRadius + gap);
+  const rawLeftX = Math.round(input.unitX - unitRadius - gap - popupW);
+
+  const rightFits = rawRightX >= minLeft && rawRightX + popupW <= boardW - effMarginX;
+  const leftFits = rawLeftX >= minLeft && rawLeftX + popupW <= boardW - effMarginX;
+
+  const preferredSide: 'right' | 'left' = rightFits ? 'right' : leftFits ? 'left' : rawRightX <= boardW - rawLeftX - popupW ? 'right' : 'left';
+  const oppositeSide: 'right' | 'left' = preferredSide === 'right' ? 'left' : 'right';
+
+  const sideX = (side: 'right' | 'left') => clampX(side === 'right' ? rawRightX : rawLeftX);
+
+  const findBlockingRect = (x: number, y: number): BoardRect | null => {
+    const candidate: BoardRect = { x, y, width: popupW, height: popupH };
+    for (const avoid of avoidRects) {
+      if (rectsOverlap(candidate, avoid, 2)) {
+        return avoid;
+      }
+    }
+    return null;
+  };
+
+  // 1. 優先側（基本は右、右端近傍は左反転）で衝突ゼロなら即採用
+  const prefX = sideX(preferredSide);
+  const prefBlocker = findBlockingRect(prefX, baseTop);
+  if (!prefBlocker) {
+    return {
+      left: prefX,
+      top: baseTop,
+      placement: preferredSide,
+      clampedY: baseClampedY,
+      avoidedCollision: false,
+    };
+  }
+
+  // 2. 反対側へ反転して回避可能なら採用（例: 右下権能ボタンと衝突する場合に左へ退避）
+  const oppX = sideX(oppositeSide);
+  if (!findBlockingRect(oppX, baseTop)) {
+    return {
+      left: oppX,
+      top: baseTop,
+      placement: oppositeSide,
+      clampedY: baseClampedY,
+      avoidedCollision: true,
+    };
+  }
+
+  // 3. 回避領域の上側へシフトして非衝突を探索
+  const aboveTop = clampY(prefBlocker.y - popupH - 6);
+  if (!findBlockingRect(prefX, aboveTop)) {
+    return {
+      left: prefX,
+      top: aboveTop,
+      placement: preferredSide,
+      clampedY: true,
+      avoidedCollision: true,
+    };
+  }
+  if (!findBlockingRect(oppX, aboveTop)) {
+    return {
+      left: oppX,
+      top: aboveTop,
+      placement: oppositeSide,
+      clampedY: true,
+      avoidedCollision: true,
+    };
+  }
+
+  // 4. 回避領域の左側へ水平退避
+  const leftOfBlocker = clampX(prefBlocker.x - popupW - 6);
+  if (!findBlockingRect(leftOfBlocker, baseTop)) {
+    return {
+      left: leftOfBlocker,
+      top: baseTop,
+      placement: leftOfBlocker < input.unitX ? 'left' : 'right',
+      clampedY: baseClampedY,
+      avoidedCollision: true,
+    };
+  }
+  if (!findBlockingRect(leftOfBlocker, aboveTop)) {
+    return {
+      left: leftOfBlocker,
+      top: aboveTop,
+      placement: leftOfBlocker < input.unitX ? 'left' : 'right',
+      clampedY: true,
+      avoidedCollision: true,
+    };
+  }
+
+  // 最終フォールバック: 盤面ラッパー内へ確実にクランプした優先配置
+  return {
+    left: prefX,
+    top: baseTop,
+    placement: preferredSide,
+    clampedY: baseClampedY,
+    avoidedCollision: false,
   };
 }
 

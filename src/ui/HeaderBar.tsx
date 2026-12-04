@@ -9,7 +9,13 @@ import {
   PLAYBACK_SPEEDS,
 } from './playback.ts';
 import { useTooltip } from './TooltipLayer.tsx';
-import type { PlaybackSpeed, ResolutionMode, TimeDisplayMode, UiScale } from './types.ts';
+import type {
+  PlaybackSpeed,
+  ResolutionMode,
+  SkillPaletteMode,
+  TimeDisplayMode,
+  UiScale,
+} from './types.ts';
 import { APP_VERSION } from './version.ts';
 import { formatUiScalePercent } from './view_helpers.ts';
 
@@ -48,9 +54,11 @@ export interface HeaderBarProps {
   uploadedLabels: readonly string[];
   onResetBundledData: () => void;
   onOpenShortcutHelp: () => void;
-  // GUI 編集モード・履歴・YAML エクスポート
+  // GUI 編集モード・履歴・YAML エクスポート・スキルパレット切替
   isEditMode: boolean;
   onToggleEditMode: () => void;
+  skillPaletteMode: SkillPaletteMode;
+  onToggleSkillPaletteMode: () => void;
   isDirty: boolean;
   canUndo: boolean;
   canRedo: boolean;
@@ -99,6 +107,8 @@ export function HeaderBar({
   onOpenShortcutHelp,
   isEditMode,
   onToggleEditMode,
+  skillPaletteMode,
+  onToggleSkillPaletteMode,
   isDirty,
   canUndo,
   canRedo,
@@ -546,6 +556,31 @@ export function HeaderBar({
             >
               {t('header.resetEditsBtn')}
             </button>
+            {isEditMode && (
+              <button
+                type="button"
+                className={`btn btn-sm${skillPaletteMode === 'dock' ? ' btn-active' : ''}`}
+                aria-label={t('header.skillUiAria', {
+                  mode:
+                    skillPaletteMode === 'popup'
+                      ? t('header.skillUiPopup')
+                      : t('header.skillUiDock'),
+                })}
+                onClick={onToggleSkillPaletteMode}
+                {...tooltip.bind({
+                  title: t('header.skillUiTipTitle'),
+                  lines: [t('header.skillUiTipLine1'), t('header.skillUiTipLine2')],
+                  accent: 'cyan',
+                })}
+              >
+                {t('header.skillUiBtn', {
+                  mode:
+                    skillPaletteMode === 'popup'
+                      ? t('header.skillUiPopup')
+                      : t('header.skillUiDock'),
+                })}
+              </button>
+            )}
           </div>
           <div className="header-group">
             <button

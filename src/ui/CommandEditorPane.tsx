@@ -40,6 +40,9 @@ export interface CommandEditorPaneProps {
   onSeek: (absF: number, subF: number) => void;
   isPickingTile: boolean;
   onTogglePickTile: () => void;
+  activePotestasId: string;
+  defaultPotestasId: string;
+  onSelectPotestas: (potestasId: string) => void;
   onHoverSource: (unitId: string | null) => void;
   onHoverCommand: (commandId: string | null) => void;
 }
@@ -65,6 +68,9 @@ export function CommandEditorPane({
   onSeek,
   isPickingTile,
   onTogglePickTile,
+  activePotestasId,
+  defaultPotestasId,
+  onSelectPotestas,
   onHoverSource,
   onHoverCommand,
 }: CommandEditorPaneProps) {
@@ -125,6 +131,12 @@ export function CommandEditorPane({
 
   const configuredDefeatCount = Object.keys(draftChart.enemy_defeats ?? {}).length;
   const configuredWaveClearCount = Object.keys(draftChart.wave_clears ?? {}).length;
+  const potestasList = useMemo(
+    () => Object.values(sim.dataset.chiefPotestas),
+    [sim.dataset.chiefPotestas]
+  );
+  const activePotestas = activePotestasId ? sim.dataset.chiefPotestas[activePotestasId] : undefined;
+  const activePotestasNotes = resolveText(activePotestas?.notes ?? activePotestas?.description);
 
   return (
     <div className="editor-pane" aria-label={t('editor.aria')}>
@@ -137,6 +149,44 @@ export function CommandEditorPane({
         </div>
       ) : (
         <div className="editor-direct-hint">{t('editor.boardDirectHint')}</div>
+      )}
+
+      {/* 1 戦闘 1 種類: 装備中の局長権能セレクト（編成既定で初期化・右下丸ボタン＆Fキーへ即時反映） */}
+      {sim.stage.chief_enabled && potestasList.length > 0 && (
+        <div
+          className="editor-potestas-bar"
+          {...tooltip.bind(
+            {
+              title: t('editor.equippedPotestasTipTitle'),
+              lines: [
+                t('editor.equippedPotestasTipLine'),
+                ...(activePotestasNotes ? [activePotestasNotes] : []),
+              ],
+              badge: 'F',
+              accent: 'amber',
+            },
+            { includeFocus: false }
+          )}
+        >
+          <div className="editor-potestas-meta">
+            <span className="editor-potestas-label">★ {t('editor.equippedPotestasLabel')}</span>
+            {activePotestasId === defaultPotestasId && (
+              <span className="badge badge-muted">{t('editor.equippedPotestasDefaultBadge')}</span>
+            )}
+          </div>
+          <select
+            className="ui-select editor-potestas-select"
+            aria-label={t('editor.equippedPotestasAria')}
+            value={activePotestasId}
+            onChange={(e) => onSelectPotestas(e.target.value)}
+          >
+            {potestasList.map((pot) => (
+              <option key={pot.id} value={pot.id}>
+                {resolveText(pot.name, pot.id)} ({pot.id})
+              </option>
+            ))}
+          </select>
+        </div>
       )}
 
       {/* セクション 1: 選択コマンドのクイック調整 */}

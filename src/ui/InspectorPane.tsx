@@ -92,6 +92,9 @@ export interface InspectorPaneProps {
   onSetWaveClear: (waveId: string, absF: number | null) => void;
   isPickingTile: boolean;
   onTogglePickTile: () => void;
+  activePotestasId: string;
+  defaultPotestasId: string;
+  onSelectPotestas: (potestasId: string) => void;
 }
 
 export function InspectorPane({
@@ -145,6 +148,9 @@ export function InspectorPane({
   onSetWaveClear,
   isPickingTile,
   onTogglePickTile,
+  activePotestasId,
+  defaultPotestasId,
+  onSelectPotestas,
 }: InspectorPaneProps) {
   const tooltip = useTooltip();
   const { locale, t, resolveText } = useLocale();
@@ -947,6 +953,9 @@ export function InspectorPane({
             onSeek={onSeek}
             isPickingTile={isPickingTile}
             onTogglePickTile={onTogglePickTile}
+            activePotestasId={activePotestasId}
+            defaultPotestasId={defaultPotestasId}
+            onSelectPotestas={onSelectPotestas}
             onHoverSource={onHoverSource}
             onHoverCommand={onHoverCommand}
           />

@@ -1,6 +1,14 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import {
   formatRemainingTime,
   getAreaTiles,
@@ -14,7 +22,7 @@ import {
 import { resolveMarkLabel } from '../i18n/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
 import type { DamageBreakdown, GridPos, GridSize } from '../schema/index.ts';
-import { BoardActionDock } from './BoardActionDock.tsx';
+import { BoardActionDock, getSkillCategoryTagKey } from './BoardActionDock.tsx';
 import { canMoveUnitToTile, inspectActionTargeting } from './chart_editor.ts';
 import { useTooltip } from './TooltipLayer.tsx';
 import type {
@@ -23,7 +31,9 @@ import type {
   BoardSkillDragState,
   BoardTargetingState,
   CommandCausalIndex,
+  SkillPaletteMode,
   TooltipContent,
+  UiScale,
 } from './types.ts';
 import {
   BOARD_CELL_SIZE,
@@ -31,6 +41,7 @@ import {
   BOARD_PAD_TOP,
   BOARD_PAD_X,
   computeAllyBadgeStackLayout,
+  computeBoardUnitPopupPosition,
   formatWaveAdvanceReason,
   formatWaveCumulativeLossLabel,
   formatWaveLossLabel,
@@ -41,6 +52,7 @@ import {
   getTendencyShort,
   getWaveAdvanceReasonIcon,
   layoutBoardPopups,
+  makeCompactActionName,
   resolveActionLabel,
   resolveActorName,
 } from './view_helpers.ts';
@@ -66,18 +78,19 @@ export interface TacticalBoardProps {
   pickedPos?: GridPos | null;
   onPickTile?: (pos: GridPos) => void;
   onCancelPickTile?: () => void;
-  // GUI ダイレクト編集用: キャラアクティブ化・D&D移動・アクションドック・局長権能・オートホールド
+  // GUI ダイレクト編集用: キャラアクティブ化・D&D移動・ポップアップ/ドック切替・丸型局長権能・オートホールド
   isEditMode?: boolean;
+  skillPaletteMode?: SkillPaletteMode;
+  uiScale?: UiScale;
   isAutoHoldPaused?: boolean;
   activeEditorActorId?: string | null;
   onToggleActiveEditorActor?: (actorId: string) => void;
+  onDeactivateEditorActor?: () => void;
   activePotestasId?: string;
-  onSelectPotestas?: (potestasId: string) => void;
   targetingAction?: BoardTargetingState | null;
   onToggleClickTargeting?: (actorId: string, actionId: string) => void;
   onExecuteTargetingAtTile?: (pos: GridPos) => void;
   onCancelTargeting?: () => void;
-  onClearTargetingSilent?: () => void;
   onMoveUnitOnBoard?: (unitId: string, toPos: GridPos) => void;
   onCastSkillOnBoard?: (actorId: string, actionId: string, targetPos?: GridPos) => void;
   onBeginLiveHold?: () => void;
@@ -85,11 +98,42 @@ export interface TacticalBoardProps {
 }
 
 const UNIT_DRAG_THRESHOLD_PX = 3;
+const SKILL_DRAG_THRESHOLD_PX = 3;
+const CLICK_SUPPRESS_WINDOW_MS = 80;
 
 interface ActiveUnitDragState {
   unitId: string;
   fromPos: GridPos;
   hoveredTile: GridPos | null;
+}
+
+interface BoardCanvasMetrics {
+  wrapW: number;
+  wrapH: number;
+  offsetX: number;
+  offsetY: number;
+  scale: number;
+}
+
+function getPotestasOrbLabel(potId: string, potName: string): { symbol: string; short: string } {
+  const symbol = potId.includes('empower')
+    ? '⚡'
+    : potId.includes('last_stand')
+      ? '⚔'
+      : '★';
+  const isAscii = /^[\x20-\x7e]+$/.test(potName);
+  const short = isAscii
+    ? potName.length <= 7
+      ? potName
+      : potName
+          .split(/\s+/)
+          .map((part) => part.slice(0, 3))
+          .join(' ')
+          .slice(0, 7)
+    : potName.length <= 4
+      ? potName
+      : potName.slice(0, 3);
+  return { symbol, short };
 }
 
 const CELL_SIZE = BOARD_CELL_SIZE;
@@ -141,16 +185,17 @@ export function TacticalBoard({
   onPickTile,
   onCancelPickTile,
   isEditMode = false,
+  skillPaletteMode = 'popup',
+  uiScale = 1.0,
   isAutoHoldPaused = false,
   activeEditorActorId = null,
   onToggleActiveEditorActor,
+  onDeactivateEditorActor,
   activePotestasId = '',
-  onSelectPotestas,
   targetingAction = null,
   onToggleClickTargeting,
   onExecuteTargetingAtTile,
   onCancelTargeting,
-  onClearTargetingSilent,
   onMoveUnitOnBoard,
   onCastSkillOnBoard,
   onBeginLiveHold,
@@ -158,19 +203,27 @@ export function TacticalBoard({
 }: TacticalBoardProps) {
   const { locale, t, resolveText } = useLocale();
   const tooltip = useTooltip();
+  const boardWrapRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const popupRef = useRef<HTMLDivElement | null>(null);
   const unitDragCleanupRef = useRef<(() => void) | null>(null);
-  const suppressAllyClickRef = useRef<boolean>(false);
+  const skillDragCleanupRef = useRef<(() => void) | null>(null);
+  const suppressAllyClickUntilRef = useRef<number>(0);
+  const suppressActionClickUntilRef = useRef<number>(0);
 
   const [hoveredPickTile, setHoveredPickTile] = useState<GridPos | null>(null);
   const [hoveredTargetTile, setHoveredTargetTile] = useState<GridPos | null>(null);
   const [unitDrag, setUnitDrag] = useState<ActiveUnitDragState | null>(null);
   const [skillDrag, setSkillDrag] = useState<BoardSkillDragState | null>(null);
+  const [boardMetrics, setBoardMetrics] = useState<BoardCanvasMetrics | null>(null);
+  const [popupSize, setPopupSize] = useState<{ width: number; height: number } | null>(null);
 
   useEffect(() => {
     return () => {
       unitDragCleanupRef.current?.();
       unitDragCleanupRef.current = null;
+      skillDragCleanupRef.current?.();
+      skillDragCleanupRef.current = null;
     };
   }, []);
 
@@ -185,6 +238,62 @@ export function TacticalBoard({
   const { cols, rows, blocked_tiles, spawn_tiles, chief_pos } = sim.stage.grid;
   const svgW = PAD_X * 2 + cols * CELL_SIZE;
   const svgH = PAD_TOP + rows * CELL_SIZE + PAD_BOTTOM;
+
+  // 盤面ラッパーと SVG 実描画領域の座標・倍率を追跡（ポップアップの正確配置＆リサイズ追従）
+  const measureBoardMetrics = useCallback(() => {
+    const wrap = boardWrapRef.current;
+    const svg = svgRef.current;
+    if (!wrap || !svg) return;
+    const wrapRect = wrap.getBoundingClientRect();
+    const svgRect = svg.getBoundingClientRect();
+    if (wrapRect.width <= 0 || wrapRect.height <= 0 || svgRect.width <= 0 || svgRect.height <= 0) {
+      return;
+    }
+    const scale = Math.min(svgRect.width / svgW, svgRect.height / svgH);
+    const renderedW = svgW * scale;
+    const renderedH = svgH * scale;
+    const offsetX = svgRect.left - wrapRect.left + (svgRect.width - renderedW) / 2;
+    const offsetY = svgRect.top - wrapRect.top + (svgRect.height - renderedH) / 2;
+    setBoardMetrics((prev) => {
+      if (
+        prev &&
+        Math.abs(prev.wrapW - wrapRect.width) < 0.5 &&
+        Math.abs(prev.wrapH - wrapRect.height) < 0.5 &&
+        Math.abs(prev.offsetX - offsetX) < 0.5 &&
+        Math.abs(prev.offsetY - offsetY) < 0.5 &&
+        Math.abs(prev.scale - scale) < 1e-4
+      ) {
+        return prev;
+      }
+      return {
+        wrapW: wrapRect.width,
+        wrapH: wrapRect.height,
+        offsetX,
+        offsetY,
+        scale,
+      };
+    });
+  }, [svgW, svgH]);
+
+  useEffect(() => {
+    measureBoardMetrics();
+    const wrap = boardWrapRef.current;
+    const svg = svgRef.current;
+    if (typeof ResizeObserver === 'function' && wrap && svg) {
+      const observer = new ResizeObserver(() => {
+        measureBoardMetrics();
+      });
+      observer.observe(wrap);
+      observer.observe(svg);
+      return () => {
+        observer.disconnect();
+      };
+    }
+    window.addEventListener('resize', measureBoardMetrics);
+    return () => {
+      window.removeEventListener('resize', measureBoardMetrics);
+    };
+  }, [measureBoardMetrics, isEditMode, skillPaletteMode, uiScale]);
 
   // クライアント座標 (clientX, clientY) を SVG viewBox 逆変換で盤面タイル (x, y) へ正確マッピングする
   const resolveTileAtClientPoint = useCallback(
@@ -272,7 +381,7 @@ export function TacticalBoard({
       if (!hasDragged) {
         return;
       }
-      suppressAllyClickRef.current = true;
+      suppressAllyClickUntilRef.current = performance.now() + CLICK_SUPPRESS_WINDOW_MS;
       const dropTile = resolveTileAtClientPoint(ev.clientX, ev.clientY);
       setUnitDrag(null);
       if (
@@ -288,7 +397,7 @@ export function TacticalBoard({
     const onCancel = () => {
       cleanup();
       if (hasDragged) {
-        suppressAllyClickRef.current = true;
+        suppressAllyClickUntilRef.current = performance.now() + CLICK_SUPPRESS_WINDOW_MS;
         setUnitDrag(null);
         onEndLiveHold?.();
       }
@@ -307,6 +416,213 @@ export function TacticalBoard({
     window.addEventListener('keydown', onKeyDown);
     unitDragCleanupRef.current = cleanup;
   };
+
+  // ポップアップ・下ドック・右下丸型権能ボタン共通のスキル D&D ＆クリックハンドラ。
+  // ドラッグリスナーを TacticalBoard 側で保持することで、ポップアップがドラッグ開始直後に
+  // 非表示（アンマウント）されても D&D 終了・キャンセルまで安全に追従し解放できる。
+  const handleStartSkillButtonDrag = useCallback(
+    (
+      e: ReactPointerEvent<HTMLButtonElement>,
+      actorId: string,
+      actionId: string,
+      actionLabel: string,
+      actorName: string,
+      accentColor: string
+    ) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+
+      skillDragCleanupRef.current?.();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let hasDragged = false;
+
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onCancel);
+        window.removeEventListener('keydown', onKeyDown);
+        skillDragCleanupRef.current = null;
+      };
+
+      const onPointerMove = (ev: PointerEvent) => {
+        const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+        if (!hasDragged) {
+          if (dist < SKILL_DRAG_THRESHOLD_PX) {
+            return;
+          }
+          hasDragged = true;
+          onBeginLiveHold?.();
+        }
+        const hoveredTile = resolveTileAtClientPoint(ev.clientX, ev.clientY);
+        setSkillDrag({
+          actorId,
+          actionId,
+          actionLabel,
+          actorName,
+          accentColor,
+          clientX: ev.clientX,
+          clientY: ev.clientY,
+          hoveredTile,
+        });
+      };
+
+      const onPointerUp = (ev: PointerEvent) => {
+        cleanup();
+        if (!hasDragged) {
+          return;
+        }
+        suppressActionClickUntilRef.current = performance.now() + CLICK_SUPPRESS_WINDOW_MS;
+        const dropTile = resolveTileAtClientPoint(ev.clientX, ev.clientY);
+        setSkillDrag(null);
+        if (dropTile) {
+          onCastSkillOnBoard?.(actorId, actionId, dropTile);
+        } else {
+          onEndLiveHold?.();
+        }
+      };
+
+      const onCancel = () => {
+        cleanup();
+        if (hasDragged) {
+          suppressActionClickUntilRef.current = performance.now() + CLICK_SUPPRESS_WINDOW_MS;
+          setSkillDrag(null);
+          onEndLiveHold?.();
+        }
+      };
+
+      const onKeyDown = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape' && hasDragged) {
+          ev.preventDefault();
+          onCancel();
+        }
+      };
+
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onCancel);
+      window.addEventListener('keydown', onKeyDown);
+      skillDragCleanupRef.current = cleanup;
+    },
+    [onBeginLiveHold, onCastSkillOnBoard, onEndLiveHold, resolveTileAtClientPoint]
+  );
+
+  const handleActionButtonClick = useCallback(
+    (actorId: string, actionId: string) => {
+      if (performance.now() < suppressActionClickUntilRef.current) {
+        suppressActionClickUntilRef.current = 0;
+        return;
+      }
+      const info = inspectActionTargeting(sim.dataset, actorId, actionId);
+      if (!info.requiresTile) {
+        onCastSkillOnBoard?.(actorId, actionId);
+        return;
+      }
+      onToggleClickTargeting?.(actorId, actionId);
+    },
+    [sim.dataset, onCastSkillOnBoard, onToggleClickTargeting]
+  );
+
+  const activeConvict = activeEditorActorId ? sim.dataset.convicts[activeEditorActorId] : undefined;
+  const activePopupSkills = useMemo(() => {
+    if (!activeConvict) return [];
+    return activeConvict.actions.filter((action) => action.category !== 'move');
+  }, [activeConvict]);
+
+  const activePopupAlly = activeEditorActorId ? snapshot.allies[activeEditorActorId] : undefined;
+  const shouldShowUnitSkillPopup = Boolean(
+    isEditMode &&
+      skillPaletteMode === 'popup' &&
+      activeEditorActorId &&
+      activeConvict &&
+      activePopupAlly &&
+      !unitDrag &&
+      !skillDrag &&
+      !targetingAction &&
+      !isPickingTile
+  );
+
+  useLayoutEffect(() => {
+    if (!shouldShowUnitSkillPopup) {
+      return;
+    }
+    const el = popupRef.current;
+    if (!el) return;
+    const nextW = el.offsetWidth;
+    const nextH = el.offsetHeight;
+    if (nextW > 0 && nextH > 0) {
+      setPopupSize((prev) =>
+        prev && Math.abs(prev.width - nextW) < 1 && Math.abs(prev.height - nextH) < 1
+          ? prev
+          : { width: nextW, height: nextH }
+      );
+    }
+  }, [shouldShowUnitSkillPopup, activeEditorActorId, activePopupSkills.length, uiScale, locale]);
+
+  const activePotestas = useMemo(() => {
+    if (!sim.stage.chief_enabled) return undefined;
+    if (activePotestasId && sim.dataset.chiefPotestas[activePotestasId]) {
+      return sim.dataset.chiefPotestas[activePotestasId];
+    }
+    return Object.values(sim.dataset.chiefPotestas)[0];
+  }, [sim.stage.chief_enabled, sim.dataset.chiefPotestas, activePotestasId]);
+
+  const showPotestasOrb = Boolean(isEditMode && sim.stage.chief_enabled && activePotestas);
+
+  // キャラ横ポップアップの盤面ラッパー内ピクセル座標算出（右端左反転・上下クランプ・右下権能ボタン回避）
+  const unitSkillPopupPos = useMemo(() => {
+    if (!shouldShowUnitSkillPopup || !activePopupAlly) {
+      return null;
+    }
+    const metrics: BoardCanvasMetrics = boardMetrics ?? {
+      wrapW: svgW,
+      wrapH: svgH,
+      offsetX: 0,
+      offsetY: 0,
+      scale: 1,
+    };
+    const center = tileCenter(activePopupAlly.pos.x, activePopupAlly.pos.y);
+    const unitX = metrics.offsetX + center.cx * metrics.scale;
+    const unitY = metrics.offsetY + center.cy * metrics.scale;
+    const unitRadius = Math.max(18, CELL_SIZE * 0.44 * metrics.scale);
+    const estWidth = popupSize?.width ?? Math.round(188 * uiScale);
+    const estHeight =
+      popupSize?.height ?? Math.round((38 + Math.max(1, activePopupSkills.length) * 34) * uiScale);
+    const orbDiameter = Math.round(60 * uiScale);
+    const avoidRects: BoardRect[] = showPotestasOrb
+      ? [
+          {
+            x: metrics.wrapW - 14 - orbDiameter - 6,
+            y: metrics.wrapH - 14 - orbDiameter - 6,
+            width: orbDiameter + 12,
+            height: orbDiameter + 12,
+          },
+        ]
+      : [];
+
+    return computeBoardUnitPopupPosition({
+      unitX,
+      unitY,
+      unitRadius,
+      popupWidth: estWidth,
+      popupHeight: estHeight,
+      boardWidth: metrics.wrapW,
+      boardHeight: metrics.wrapH,
+      margin: 8,
+      gap: 10,
+      avoidRects,
+    });
+  }, [
+    shouldShowUnitSkillPopup,
+    activePopupAlly,
+    boardMetrics,
+    svgW,
+    svgH,
+    popupSize,
+    uiScale,
+    activePopupSkills.length,
+    showPotestasOrb,
+  ]);
 
   const blockedSet = new Set(blocked_tiles.map((t) => `${t.x},${t.y}`));
   const spawnSet = new Set(spawn_tiles.map((t) => `${t.x},${t.y}`));
@@ -925,24 +1241,9 @@ export function TacticalBoard({
               </span>
             </span>
           )}
-          {isAutoHoldPaused && (
-            <span
-              className="badge board-autohold-badge"
-              {...tooltip.bind(
-                {
-                  title: t('board.autoHoldTipTitle'),
-                  lines: [t('board.autoHoldTipLine')],
-                  accent: 'amber',
-                },
-                { includeFocus: false }
-              )}
-            >
-              ❚❚ {t('board.autoHoldBadge')}
-            </span>
-          )}
         </div>
-        <div className="header-group">
-          <span className="pane-subtitle">{selectedLabel}</span>
+        <div className="header-group board-header-status">
+          <span className="pane-subtitle board-selected-label">{selectedLabel}</span>
           {(selectedEnemyId || selectedAllyId || activeEditorActorId) && (
             <button type="button" className="btn btn-sm" onClick={onClearSelection}>
               {t('board.clearSelection')}
@@ -951,63 +1252,12 @@ export function TacticalBoard({
         </div>
       </div>
 
-      {/* 盤面マス座標指定モード時の案内バナー */}
-      {isPickingTile && (
-        <div className="board-pick-banner" role="status" aria-live="polite">
-          <div className="header-group">
-            <span className="badge badge-warning">{t('board.pickBannerTitle')}</span>
-            <span>
-              {t('board.pickBannerDesc', { target: pickingTargetLabel ?? 'command' })}
-            </span>
-          </div>
-          {onCancelPickTile && (
-            <button type="button" className="btn btn-sm" onClick={onCancelPickTile}>
-              {t('board.pickCancelBtn')}
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* スキル／局長権能 ターゲティング待機バナー（クリック指定または F 押しっぱなし） */}
-      {!isPickingTile && targetingAction && (
-        <div
-          className={`board-pick-banner${
-            targetingAction.source === 'hotkey_f' ? ' is-hotkey-f' : ' is-targeting'
-          }`}
-          role="status"
-          aria-live="polite"
-        >
-          <div className="header-group">
-            <span className="badge badge-warning">
-              {targetingAction.source === 'hotkey_f' ? '★ F' : '⌖'}{' '}
-              {t('board.targetingBannerTitle')}
-            </span>
-            <span>
-              {targetingAction.source === 'hotkey_f'
-                ? t('board.targetingBannerFHint')
-                : t('board.targetingBannerDesc', {
-                    actor: resolveActorName(sim.dataset, targetingAction.actorId, locale),
-                    action: resolveActionLabel(
-                      sim.dataset,
-                      targetingAction.actorId,
-                      targetingAction.actionId,
-                      locale
-                    ),
-                  })}
-            </span>
-          </div>
-          {onCancelTargeting && (
-            <button type="button" className="btn btn-sm" onClick={onCancelTargeting}>
-              {t('board.targetingCancelBtn')}
-            </button>
-          )}
-        </div>
-      )}
-
+      {/* 盤面コンテナ: position: relative で全案内バナー・キャラ横ポップアップ・右下丸型権能を絶対配置オーバーレイ化し、レイアウトシフトを完全ゼロ化する */}
       <div
-        className={`board-stage${isPickingTile || targetingAction ? ' is-picking-tile' : ''}${
-          unitDrag ? ' is-unit-dragging' : ''
-        }`}
+        ref={boardWrapRef}
+        className={`board-stage board-canvas-wrap${
+          isPickingTile || targetingAction ? ' is-picking-tile' : ''
+        }${unitDrag ? ' is-unit-dragging' : ''}`}
       >
         <svg
           ref={svgRef}
@@ -1895,8 +2145,8 @@ export function TacticalBoard({
                 onPointerDown={(e) => handleAllyPointerDown(e, ally.convictId, ally.pos)}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (suppressAllyClickRef.current) {
-                    suppressAllyClickRef.current = false;
+                  if (performance.now() < suppressAllyClickUntilRef.current) {
+                    suppressAllyClickUntilRef.current = 0;
                     return;
                   }
                   if (isEditMode && onToggleActiveEditorActor) {
@@ -2598,33 +2848,246 @@ export function TacticalBoard({
             </g>
           )}
         </svg>
+
+        {/* オーバーレイ層 1: 上端中央フローティング案内バナー（座標指定 / ターゲティング / 操作中ポーズ） */}
+        {(isPickingTile || targetingAction !== null || isAutoHoldPaused) && (
+          <div className="board-overlay-top" role="status" aria-live="polite">
+            {isPickingTile && (
+              <div className="board-floating-pill is-pick">
+                <span className="badge badge-warning">{t('board.pickBannerTitle')}</span>
+                <span className="board-floating-text">
+                  {t('board.pickBannerDesc', { target: pickingTargetLabel ?? 'command' })}
+                </span>
+                {onCancelPickTile && (
+                  <button type="button" className="btn btn-sm" onClick={onCancelPickTile}>
+                    {t('board.pickCancelBtn')}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!isPickingTile && targetingAction && (
+              <div
+                className={`board-floating-pill${
+                  targetingAction.source === 'hotkey_f' ? ' is-hotkey-f' : ' is-targeting'
+                }`}
+              >
+                <span className="badge badge-warning">
+                  {targetingAction.source === 'hotkey_f' ? '★ F' : '⌖'}{' '}
+                  {t('board.targetingBannerTitle')}
+                </span>
+                <span className="board-floating-text">
+                  {targetingAction.source === 'hotkey_f'
+                    ? t('board.targetingBannerFHint')
+                    : t('board.targetingBannerDesc', {
+                        actor: resolveActorName(sim.dataset, targetingAction.actorId, locale),
+                        action: resolveActionLabel(
+                          sim.dataset,
+                          targetingAction.actorId,
+                          targetingAction.actionId,
+                          locale
+                        ),
+                      })}
+                </span>
+                {isAutoHoldPaused && (
+                  <span className="badge board-autohold-badge">❚❚ {t('board.autoHoldBadge')}</span>
+                )}
+                {onCancelTargeting && (
+                  <button type="button" className="btn btn-sm" onClick={onCancelTargeting}>
+                    {t('board.targetingCancelBtn')}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!isPickingTile && !targetingAction && isAutoHoldPaused && (
+              <div
+                className="board-floating-pill is-autohold"
+                {...tooltip.bind(
+                  {
+                    title: t('board.autoHoldTipTitle'),
+                    lines: [t('board.autoHoldTipLine')],
+                    accent: 'amber',
+                  },
+                  { includeFocus: false }
+                )}
+              >
+                <span className="board-autohold-dot" aria-hidden="true" />
+                <span>❚❚ {t('board.autoHoldBadge')}</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* オーバーレイ層 2: キャラ横スキルポップアップ（popup 方式・既定、ドラッグ／ターゲティング中は即非表示） */}
+        {shouldShowUnitSkillPopup &&
+          unitSkillPopupPos &&
+          activeEditorActorId &&
+          activeConvict && (
+            <div
+              ref={popupRef}
+              className={`board-unit-skill-popup place-${unitSkillPopupPos.placement}`}
+              role="dialog"
+              aria-label={t('board.popupAria', {
+                name: resolveActorName(sim.dataset, activeEditorActorId, locale),
+              })}
+              style={{
+                left: `${unitSkillPopupPos.left}px`,
+                top: `${unitSkillPopupPos.top}px`,
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="board-unit-popup-head">
+                <span className="board-unit-popup-actor">
+                  <span
+                    className="dock-actor-dot"
+                    style={{ background: getTendencyColor(activeConvict.tendency) }}
+                  />
+                  <strong>{resolveActorName(sim.dataset, activeEditorActorId, locale)}</strong>
+                </span>
+                <button
+                  type="button"
+                  className="board-unit-popup-close"
+                  aria-label={t('board.popupCloseAria')}
+                  onClick={() => (onDeactivateEditorActor ?? onClearSelection)()}
+                  {...tooltip.bind({
+                    title: t('board.popupCloseTip'),
+                    accent: 'cyan',
+                  })}
+                >
+                  ×
+                </button>
+              </div>
+              <div className="board-unit-popup-list">
+                {activePopupSkills.length === 0 ? (
+                  <span className="dock-guide">{t('dock.noSkills')}</span>
+                ) : (
+                  activePopupSkills.map((action) => {
+                    const actorName = resolveActorName(sim.dataset, activeEditorActorId, locale);
+                    const actorColor = getTendencyColor(activeConvict.tendency);
+                    const fullLabel = resolveText(action.name, action.id);
+                    const shortLabel = makeCompactActionName(fullLabel);
+                    const targeting = inspectActionTargeting(
+                      sim.dataset,
+                      activeEditorActorId,
+                      action.id
+                    );
+                    const catLabel = t(getSkillCategoryTagKey(action.category));
+                    const hintLine = targeting.requiresTile
+                      ? t('dock.skillTargetHint')
+                      : t('dock.skillInstantHint');
+                    const noteText = resolveText(action.notes);
+
+                    return (
+                      <button
+                        key={action.id}
+                        type="button"
+                        className={`board-popup-skill-btn cat-${action.category}`}
+                        onPointerDown={(e) =>
+                          handleStartSkillButtonDrag(
+                            e,
+                            activeEditorActorId,
+                            action.id,
+                            fullLabel,
+                            actorName,
+                            actorColor
+                          )
+                        }
+                        onClick={() => handleActionButtonClick(activeEditorActorId, action.id)}
+                        {...tooltip.bind({
+                          title: `${actorName} — ${fullLabel}`,
+                          badge: catLabel,
+                          lines: [hintLine, ...(noteText ? [noteText] : [])],
+                          accent: action.category === 'switch' ? 'violet' : 'cyan',
+                        })}
+                      >
+                        <span className="dock-skill-cat">{catLabel}</span>
+                        <span className="board-popup-skill-name">{shortLabel}</span>
+                        <span className="dock-skill-mode" aria-hidden="true">
+                          {targeting.requiresTile ? '⌖' : '⚡'}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+        {/* オーバーレイ層 3: 右下固定・大型丸型「局長権能」ボタン（編集モード ON 時のみ・1 戦闘 1 種類） */}
+        {showPotestasOrb && activePotestas && (
+          <div className="board-potestas-orb-wrap">
+            {(() => {
+              const chiefName = resolveActorName(sim.dataset, 'chief', locale);
+              const potName = resolveText(activePotestas.name, activePotestas.id);
+              const potNotes = resolveText(activePotestas.notes ?? activePotestas.description);
+              const potInfo = inspectActionTargeting(sim.dataset, 'chief', activePotestas.id);
+              const isTargetingPotestas =
+                targetingAction?.actorId === 'chief' &&
+                targetingAction?.actionId === activePotestas.id;
+              const isHotkeyHeld = isTargetingPotestas && targetingAction?.source === 'hotkey_f';
+              const orbVisual = getPotestasOrbLabel(activePotestas.id, potName);
+
+              return (
+                <button
+                  type="button"
+                  className={`board-potestas-orb${isTargetingPotestas ? ' is-targeting' : ''}${
+                    isHotkeyHeld ? ' is-hotkey-held' : ''
+                  }`}
+                  aria-pressed={isTargetingPotestas}
+                  aria-label={t('board.potestasOrbAria', { name: potName })}
+                  onPointerDown={(e) =>
+                    handleStartSkillButtonDrag(
+                      e,
+                      'chief',
+                      activePotestas.id,
+                      potName,
+                      chiefName,
+                      '#fbbf24'
+                    )
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleActionButtonClick('chief', activePotestas.id);
+                  }}
+                  {...tooltip.bind({
+                    title: `${chiefName}「${potName}」`,
+                    badge: 'F',
+                    lines: [
+                      ...(potNotes ? [potNotes] : []),
+                      potInfo.requiresTile
+                        ? t('board.potestasOrbHintTarget')
+                        : t('board.potestasOrbHintInstant'),
+                      t('board.potestasOrbChangeHint'),
+                    ],
+                    accent: 'amber',
+                  })}
+                >
+                  <span className="board-potestas-orb-symbol" aria-hidden="true">
+                    {orbVisual.symbol}
+                  </span>
+                  <span className="board-potestas-orb-label">{orbVisual.short}</span>
+                  <span className="board-potestas-orb-fkey" aria-hidden="true">
+                    F
+                  </span>
+                </button>
+              );
+            })()}
+          </div>
+        )}
       </div>
 
-      {/* 編集モード ON 時のみ 2D 盤面直下にコンパクトなアクション・ドック＆右下固定の局長権能を表示 */}
-      {isEditMode &&
-        onToggleActiveEditorActor &&
-        onSelectPotestas &&
-        onToggleClickTargeting &&
-        onCastSkillOnBoard &&
-        onBeginLiveHold &&
-        onEndLiveHold &&
-        onClearTargetingSilent && (
-          <BoardActionDock
-            sim={sim}
-            activeEditorActorId={activeEditorActorId}
-            onToggleActiveActor={onToggleActiveEditorActor}
-            activePotestasId={activePotestasId}
-            onSelectPotestas={onSelectPotestas}
-            targetingAction={targetingAction}
-            onToggleClickTargeting={onToggleClickTargeting}
-            onCastSkillOnBoard={onCastSkillOnBoard}
-            onBeginLiveHold={onBeginLiveHold}
-            onEndLiveHold={onEndLiveHold}
-            onClearTargetingSilent={onClearTargetingSilent}
-            resolveTileAtClientPoint={resolveTileAtClientPoint}
-            onSkillDragChange={setSkillDrag}
-          />
-        )}
+      {/* 盤面下ドック方式（編集モード ON かつ skillPaletteMode === 'dock' 選択時のみ固定高さ表示） */}
+      {isEditMode && skillPaletteMode === 'dock' && onToggleActiveEditorActor && (
+        <BoardActionDock
+          sim={sim}
+          activeEditorActorId={activeEditorActorId}
+          onToggleActiveActor={onToggleActiveEditorActor}
+          targetingAction={targetingAction}
+          onStartSkillDrag={handleStartSkillButtonDrag}
+          onActionButtonClick={handleActionButtonClick}
+        />
+      )}
 
       <div className="board-footer">
         <div className="header-group">

@@ -40,6 +40,7 @@ import type {
   InspectorTab,
   PlaybackSpeed,
   ResolutionMode,
+  SkillPaletteMode,
   TimeDisplayMode,
   UiScale,
   UploadedYamlFile,
@@ -53,14 +54,17 @@ import {
   buildLogRows,
   buildPhaseFlowGroups,
   buildTimelineLanes,
+  cycleSkillPaletteMode,
   cycleUiScale,
   filterLogRows,
   getAvailableDamageActions,
+  loadSkillPaletteMode,
   loadUiScale,
   resolveActionLabel,
   resolveActorName,
   resolveAutoFormulaTarget,
   resolveBreakdownMaxPriority,
+  saveSkillPaletteMode,
   saveUiScale,
 } from './ui/view_helpers.ts';
 import { applyUploadedYamlFiles } from './ui/yaml_upload.ts';
@@ -104,6 +108,9 @@ export function App() {
   const [showAllMoves, setShowAllMoves] = useState<boolean>(false);
   const [resolutionMode, setResolutionMode] = useState<ResolutionMode>(3);
   const [uiScale, setUiScale] = useState<UiScale>(() => loadUiScale());
+  const [skillPaletteMode, setSkillPaletteMode] = useState<SkillPaletteMode>(() =>
+    loadSkillPaletteMode()
+  );
 
   // UI表示倍率 (100% / 115% / 130%) をルートCSS変数 --ui-scale へ即時反映し安全に永続化する
   useEffect(() => {
@@ -111,8 +118,16 @@ export function App() {
     saveUiScale(uiScale);
   }, [uiScale]);
 
+  useEffect(() => {
+    saveSkillPaletteMode(skillPaletteMode);
+  }, [skillPaletteMode]);
+
   const handleCycleUiScale = useCallback(() => {
     setUiScale((prev) => cycleUiScale(prev));
+  }, []);
+
+  const handleToggleSkillPaletteMode = useCallback(() => {
+    setSkillPaletteMode((prev) => cycleSkillPaletteMode(prev));
   }, []);
 
   // ペイン間連動状態
@@ -331,59 +346,69 @@ export function App() {
     [dataset, editor.resetEditorForChart]
   );
 
-  // シーク・コマ送りハンドラ群
+  // シーク・コマ送りハンドラ群（明示的な再生操作時はオートホールド記憶をクリーンにクリア）
   const handleSeek = useCallback(
     (absF: number, subF: number) => {
+      editor.clearAutoHoldMemory();
       setIsPlaying(false);
       setTimePoint({ abs_f: Math.max(0, Math.min(maxFrame, absF)), sub_f: Math.max(0, subF) });
     },
-    [maxFrame]
+    [maxFrame, editor.clearAutoHoldMemory]
   );
 
   const handleStepForward = useCallback(() => {
+    editor.clearAutoHoldMemory();
     setIsPlaying(false);
     setTimePoint((prev) => stepForward(prev, maxFrame, subFrameIndex));
-  }, [maxFrame, subFrameIndex]);
+  }, [maxFrame, subFrameIndex, editor.clearAutoHoldMemory]);
 
   const handleStepBackward = useCallback(() => {
+    editor.clearAutoHoldMemory();
     setIsPlaying(false);
     setTimePoint((prev) => stepBackward(prev, subFrameIndex));
-  }, [subFrameIndex]);
+  }, [subFrameIndex, editor.clearAutoHoldMemory]);
 
   const handleJumpBackward1s = useCallback(() => {
+    editor.clearAutoHoldMemory();
     setIsPlaying(false);
     const step1s = sim ? sim.fps : 15;
     setTimePoint((prev) => jumpFrames(prev, -step1s, maxFrame));
-  }, [sim, maxFrame]);
+  }, [sim, maxFrame, editor.clearAutoHoldMemory]);
 
   const handleJumpForward1s = useCallback(() => {
+    editor.clearAutoHoldMemory();
     setIsPlaying(false);
     const step1s = sim ? sim.fps : 15;
     setTimePoint((prev) => jumpFrames(prev, step1s, maxFrame));
-  }, [sim, maxFrame]);
+  }, [sim, maxFrame, editor.clearAutoHoldMemory]);
 
   const handleSnapPrevEvent = useCallback(() => {
+    editor.clearAutoHoldMemory();
     setIsPlaying(false);
     setTimePoint((prev) => snapToAdjacentEvent(prev, eventTimePoints, 'prev'));
-  }, [eventTimePoints]);
+  }, [eventTimePoints, editor.clearAutoHoldMemory]);
 
   const handleSnapNextEvent = useCallback(() => {
+    editor.clearAutoHoldMemory();
     setIsPlaying(false);
     setTimePoint((prev) => snapToAdjacentEvent(prev, eventTimePoints, 'next'));
-  }, [eventTimePoints]);
+  }, [eventTimePoints, editor.clearAutoHoldMemory]);
 
   const handleSnapPrevDamage = useCallback(() => {
+    editor.clearAutoHoldMemory();
     setIsPlaying(false);
     setTimePoint((prev) => snapToAdjacentDamageFrame(prev, damageFrames, 'prev'));
-  }, [damageFrames]);
+  }, [damageFrames, editor.clearAutoHoldMemory]);
 
   const handleSnapNextDamage = useCallback(() => {
+    editor.clearAutoHoldMemory();
     setIsPlaying(false);
     setTimePoint((prev) => snapToAdjacentDamageFrame(prev, damageFrames, 'next'));
-  }, [damageFrames]);
+  }, [damageFrames, editor.clearAutoHoldMemory]);
 
   const handleClickDamagePin = useCallback(
     (absF: number, subF: number, targetEnemyId?: string) => {
+      editor.clearAutoHoldMemory();
       setIsPlaying(false);
       setTimePoint({ abs_f: Math.max(0, Math.min(maxFrame, absF)), sub_f: Math.max(0, subF) });
       if (targetEnemyId) {
@@ -393,22 +418,24 @@ export function App() {
       setManualFormulaAction(null);
       setActiveTab('formula');
     },
-    [maxFrame]
+    [maxFrame, editor.clearAutoHoldMemory]
   );
 
   const handleResetStart = useCallback(() => {
+    editor.clearAutoHoldMemory();
     setIsPlaying(false);
     setTimePoint(resetToStart());
-  }, []);
+  }, [editor.clearAutoHoldMemory]);
 
   const handleTogglePlay = useCallback(() => {
+    editor.clearAutoHoldMemory();
     setIsPlaying((prev) => {
       if (!prev && timePoint.abs_f >= maxFrame) {
         setTimePoint({ abs_f: 0, sub_f: 0 });
       }
       return !prev;
     });
-  }, [timePoint.abs_f, maxFrame]);
+  }, [timePoint.abs_f, maxFrame, editor.clearAutoHoldMemory]);
 
   // 15fps requestAnimationFrame 再生ループ（アンマウント・停止時に100%解放）
   const timePointRef = useRef<TimePoint>(timePoint);
@@ -473,21 +500,20 @@ export function App() {
     (pos: GridPos) => {
       const currentTarget = targetingActionRef.current;
       if (!currentTarget) return;
-      editor.handleCastSkillOnBoard(currentTarget.actorId, currentTarget.actionId, pos);
       if (currentTarget.source === 'hotkey_f') {
         fKeyConsumedRef.current = true;
       }
-      editor.clearTargeting(true);
+      editor.handleCastSkillOnBoard(currentTarget.actorId, currentTarget.actionId, pos);
     },
-    [editor.handleCastSkillOnBoard, editor.clearTargeting]
+    [editor.handleCastSkillOnBoard]
   );
 
   const handleCancelTargeting = useCallback(() => {
     if (targetingActionRef.current?.source === 'hotkey_f') {
       fKeyConsumedRef.current = true;
     }
-    editor.clearTargeting(true);
-  }, [editor.clearTargeting]);
+    editor.deactivateEditorActor();
+  }, [editor.deactivateEditorActor]);
 
   // 左手完結キーボードショートカット ＋ Fキー押しっぱなし局長権能（入力欄フォーカス時は無効化）
   useEffect(() => {
@@ -498,14 +524,12 @@ export function App() {
           editor.setIsPickingTile(false);
           return;
         }
-        if (targetingActionRef.current) {
+        if (targetingActionRef.current || editor.activeEditorActorId) {
           event.preventDefault();
-          handleCancelTargeting();
-          return;
-        }
-        if (editor.activeEditorActorId) {
-          event.preventDefault();
-          editor.setActiveEditorActorId(null);
+          if (targetingActionRef.current?.source === 'hotkey_f') {
+            fKeyConsumedRef.current = true;
+          }
+          editor.deactivateEditorActor();
           setSelectedAllyId(null);
           return;
         }
@@ -657,14 +681,13 @@ export function App() {
     editor.setIsPickingTile,
     editor.isEditMode,
     editor.activeEditorActorId,
-    editor.setActiveEditorActorId,
+    editor.deactivateEditorActor,
     editor.activePotestasId,
     editor.activeEditorStateRef,
     editor.startTargeting,
     editor.clearTargeting,
     editor.handleUndoEdit,
     editor.handleRedoEdit,
-    handleCancelTargeting,
     handleTogglePlay,
     handleStepBackward,
     handleStepForward,
@@ -769,15 +792,11 @@ export function App() {
   const handleClearSelection = useCallback(() => {
     setSelectedEnemyId(null);
     setSelectedAllyId(null);
-    editor.setActiveEditorActorId(null);
-    if (targetingActionRef.current) {
-      handleCancelTargeting();
+    if (targetingActionRef.current?.source === 'hotkey_f') {
+      fKeyConsumedRef.current = true;
     }
-  }, [editor.setActiveEditorActorId, handleCancelTargeting]);
-
-  const handleClearTargetingSilent = useCallback(() => {
-    editor.clearTargeting(false);
-  }, [editor.clearTargeting]);
+    editor.deactivateEditorActor();
+  }, [editor.deactivateEditorActor]);
 
   // バンドル初期データそのものが破損している場合の安全フォールバック画面
   if (
@@ -892,6 +911,8 @@ export function App() {
             onOpenShortcutHelp={() => setShowShortcutHelp(true)}
             isEditMode={editor.isEditMode}
             onToggleEditMode={editor.handleToggleEditMode}
+            skillPaletteMode={skillPaletteMode}
+            onToggleSkillPaletteMode={handleToggleSkillPaletteMode}
             isDirty={editor.activeEditorState.isDirty}
             canUndo={editor.activeEditorState.past.length > 0}
             canRedo={editor.activeEditorState.future.length > 0}
@@ -935,20 +956,21 @@ export function App() {
             onPickTile={editor.handlePickTile}
             onCancelPickTile={() => editor.setIsPickingTile(false)}
             isEditMode={editor.isEditMode}
+            skillPaletteMode={skillPaletteMode}
+            uiScale={uiScale}
             isAutoHoldPaused={editor.isAutoHoldPaused}
             activeEditorActorId={editor.activeEditorActorId}
             onToggleActiveEditorActor={editor.handleToggleActiveEditorActor}
+            onDeactivateEditorActor={editor.deactivateEditorActor}
             activePotestasId={editor.activePotestasId}
-            onSelectPotestas={editor.setActivePotestasId}
             targetingAction={editor.targetingAction}
             onToggleClickTargeting={editor.toggleClickTargeting}
             onExecuteTargetingAtTile={handleExecuteTargetingAtTile}
             onCancelTargeting={handleCancelTargeting}
-            onClearTargetingSilent={handleClearTargetingSilent}
             onMoveUnitOnBoard={editor.handleMoveUnitOnBoard}
             onCastSkillOnBoard={editor.handleCastSkillOnBoard}
             onBeginLiveHold={editor.beginLiveHold}
-            onEndLiveHold={() => editor.endLiveHold(true)}
+            onEndLiveHold={editor.endLiveHold}
           />
 
           <InspectorPane
@@ -1009,6 +1031,9 @@ export function App() {
             onSetWaveClear={editor.handleSetWaveClear}
             isPickingTile={editor.isPickingTile}
             onTogglePickTile={() => editor.setIsPickingTile((prev) => !prev)}
+            activePotestasId={editor.activePotestasId}
+            defaultPotestasId={editor.defaultPotestasId}
+            onSelectPotestas={editor.setActivePotestasId}
           />
         </main>
 

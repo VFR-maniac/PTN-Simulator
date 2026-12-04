@@ -10,6 +10,7 @@ import {
 } from './playback.ts';
 import { useTooltip } from './TooltipLayer.tsx';
 import type {
+  DamageDisplayMode,
   PaneLayoutOrder,
   PlaybackSpeed,
   ResolutionMode,
@@ -34,6 +35,8 @@ export interface HeaderBarProps {
   onCycleUiScale: () => void;
   paneLayoutOrder: PaneLayoutOrder;
   onTogglePaneLayout: () => void;
+  damageDisplayMode: DamageDisplayMode;
+  onToggleDamageDisplayMode: () => void;
   isPlaying: boolean;
   onTogglePlay: () => void;
   playbackSpeed: PlaybackSpeed;
@@ -87,6 +90,8 @@ export function HeaderBar({
   onCycleUiScale,
   paneLayoutOrder,
   onTogglePaneLayout,
+  damageDisplayMode,
+  onToggleDamageDisplayMode,
   isPlaying,
   onTogglePlay,
   playbackSpeed,
@@ -477,6 +482,26 @@ export function HeaderBar({
         </div>
 
         <div className="header-group">
+          <button
+            type="button"
+            className={`btn btn-sm${damageDisplayMode === 'estimated_damage' ? ' btn-active' : ''}`}
+            aria-pressed={damageDisplayMode === 'estimated_damage'}
+            aria-label={t('header.dmgDisplayAria')}
+            onClick={onToggleDamageDisplayMode}
+            {...tooltip.bind({
+              title: t('header.dmgDisplayTipTitle'),
+              lines: [t('header.dmgDisplayTipLine1'), t('header.dmgDisplayTipLine2')],
+              accent: damageDisplayMode === 'estimated_damage' ? 'emerald' : 'cyan',
+            })}
+          >
+            {t('header.dmgDisplayBtn', {
+              mode:
+                damageDisplayMode === 'estimated_damage'
+                  ? t('header.dmgDisplayEst')
+                  : t('header.dmgDisplayMult'),
+            })}
+          </button>
+
           <button
             type="button"
             className={`btn btn-sm${showAllMoves ? ' btn-active' : ''}`}

@@ -35,6 +35,7 @@ import type {
   BoardSkillDragState,
   BoardTargetingState,
   CommandCausalIndex,
+  DamageDisplayMode,
   EasyReplayActionKind,
   HighlightedActionPreview,
   SkillPaletteMode,
@@ -48,6 +49,7 @@ import {
   BOARD_PAD_X,
   computeAllyBadgeStackLayout,
   computeBoardUnitPopupPosition,
+  formatEstimatedDamage,
   formatWaveAdvanceReason,
   formatWaveCumulativeLossLabel,
   formatWaveLossLabel,
@@ -103,6 +105,7 @@ export interface TacticalBoardProps {
   onEndLiveHold?: () => void;
   // かんたんリプレイ（左インスペクタ）ホバー／タップ連動ハイライトプレビュー
   highlightedActionPreview?: HighlightedActionPreview | null;
+  damageDisplayMode?: DamageDisplayMode;
 }
 
 const UNIT_DRAG_THRESHOLD_PX = 3;
@@ -228,6 +231,7 @@ export function TacticalBoard({
   onBeginLiveHold,
   onEndLiveHold,
   highlightedActionPreview = null,
+  damageDisplayMode = 'multiplier',
 }: TacticalBoardProps) {
   const { locale, t, resolveText } = useLocale();
   const tooltip = useTooltip();
@@ -976,6 +980,7 @@ export function TacticalBoard({
     const markList = Object.values(enemy.marks);
     const enemyDmg = damageSummary.byEnemy[enemy.instanceId];
     const cumMult = enemyDmg?.totalEffectiveMultiplier ?? 0;
+    const cumEstDmg = enemyDmg?.estimatedDamage ?? null;
     const cumHits = enemyDmg?.hitCount ?? 0;
     const hitsNow = enemyDmg?.hitsAtCurrentFrame ?? [];
     const hasHitNow = hitsNow.length > 0;
@@ -1071,11 +1076,17 @@ export function TacticalBoard({
       }
     }
 
+    const useEstBoardDisplay =
+      damageDisplayMode === 'estimated_damage' && cumEstDmg !== null;
     const cumBadgeText =
       cumHits > 0
-        ? isLargeBox
-          ? t('board.enemyCumBadgeLarge', { mult: cumMult.toFixed(2), hits: cumHits })
-          : t('board.enemyCumBadgeSmall', { mult: cumMult.toFixed(1) })
+        ? useEstBoardDisplay
+          ? isLargeBox
+            ? `${formatEstimatedDamage(cumEstDmg, true)} (${cumHits}Hit)`
+            : formatEstimatedDamage(cumEstDmg, true)
+          : isLargeBox
+            ? t('board.enemyCumBadgeLarge', { mult: cumMult.toFixed(2), hits: cumHits })
+            : t('board.enemyCumBadgeSmall', { mult: cumMult.toFixed(1) })
         : isLargeBox
           ? t('board.enemyCumBadgeZeroLarge')
           : t('board.enemyCumBadgeZeroSmall');
@@ -1108,6 +1119,7 @@ export function TacticalBoard({
       hiddenMarkCount,
       marksTooltip,
       cumMult,
+      cumEstDmg,
       cumHits,
       hitsNow,
       hasHitNow,
@@ -1144,10 +1156,16 @@ export function TacticalBoard({
   for (const layout of enemyLayouts) {
     if (layout.hitsNow.length === 0) continue;
     const frameSum = layout.hitsNow.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
+    const hasFrameEst = layout.hitsNow.some((h) => h.estimatedDamage !== null);
+    const frameEstSum = layout.hitsNow.reduce((acc, h) => acc + (h.estimatedDamage ?? 0), 0);
+    const useEstPopup = damageDisplayMode === 'estimated_damage' && hasFrameEst;
+    const popupValText = useEstPopup
+      ? formatEstimatedDamage(frameEstSum, false)
+      : `${frameSum.toFixed(2)}x`;
     const popupText =
       layout.hitsNow.length > 1
-        ? `DMG +${frameSum.toFixed(2)}x (${layout.hitsNow.length}Hit)`
-        : `DMG +${frameSum.toFixed(2)}x`;
+        ? `DMG +${popupValText} (${layout.hitsNow.length}Hit)`
+        : `DMG +${popupValText}`;
     const popupW = Math.max(96, Math.ceil(popupText.length * 7.4 + 18));
     const popupH = 22;
     const id = `dmg-popup-${layout.enemy.instanceId}`;
@@ -1770,6 +1788,7 @@ export function TacticalBoard({
               hiddenMarkCount,
               marksTooltip,
               cumMult,
+              cumEstDmg,
               cumHits,
               hitsNow,
               hasHitNow,
@@ -1833,7 +1852,13 @@ export function TacticalBoard({
             }
             enemyTipLines.push(
               `${coreStatusLine}${enemy.targetable ? '' : t('board.enemyUntargetableSuffix')}`,
-              t('board.enemyCumDamage', { mult: cumMult.toFixed(2), hits: cumHits })
+              cumEstDmg !== null
+                ? t('board.enemyCumEstDamage', {
+                    dmg: formatEstimatedDamage(cumEstDmg),
+                    mult: cumMult.toFixed(2),
+                    hits: cumHits,
+                  })
+                : t('board.enemyCumDamage', { mult: cumMult.toFixed(2), hits: cumHits })
             );
             if (hitsNow.length > 0) {
               const nowSum = hitsNow.reduce((acc, h) => acc + h.effectiveMultiplier, 0);

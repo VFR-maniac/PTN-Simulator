@@ -5170,3 +5170,284 @@ input {
   border: 1px solid rgba(251, 191, 36, 0.58);
   color: #fde68a;
 }
+
+/* ============================================================================
+   Base Stats, Overflow (Key of Eye / Green %), Virtual DEF/MDF & Stat Context
+   ============================================================================ */
+
+.roster-stats-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.46rem 0.54rem;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.56);
+  border: 1px solid rgba(71, 85, 105, 0.52);
+}
+
+.roster-seg-group.is-disabled {
+  opacity: 0.58;
+}
+
+.roster-seg-btn.is-overflow-active {
+  background: rgba(16, 185, 129, 0.28);
+  border-color: rgba(52, 211, 153, 0.82);
+  color: #a7f3d0;
+}
+
+.roster-white-bonus-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+
+.roster-white-bonus-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.roster-bonus-input-row {
+  display: flex;
+  align-items: center;
+  gap: 0.28rem;
+}
+
+.roster-bonus-input {
+  width: 3.9rem;
+  min-width: 3.4rem;
+  padding: 0.18rem 0.34rem;
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+}
+
+.roster-live-stats-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.36rem;
+  padding: 0.28rem 0.46rem;
+  border-radius: 5px;
+  background: rgba(10, 15, 28, 0.72);
+  border: 1px solid rgba(51, 65, 85, 0.7);
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+}
+
+.roster-live-stats-white {
+  color: #e2e8f0;
+  font-weight: 600;
+}
+
+.badge-overflow-green {
+  background: rgba(16, 185, 129, 0.22);
+  border: 1px solid rgba(52, 211, 153, 0.75);
+  color: #6ee7b7;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Formula Inspector: Dual Metric Hero & Stat Context Card */
+.formula-dual-metrics {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.formula-metric-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+
+.formula-metric-divider {
+  width: 1px;
+  align-self: stretch;
+  min-height: 2.4rem;
+  background: rgba(148, 163, 184, 0.28);
+}
+
+.formula-est-dmg-val {
+  font-family: var(--font-mono);
+  font-size: 1.68rem;
+  font-weight: 800;
+  line-height: 1.15;
+  color: #fbbf24;
+  letter-spacing: -0.02em;
+}
+
+.virtual-def-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.34rem;
+  padding: 0.42rem 0.54rem;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.62);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+}
+
+.virtual-def-bar.is-compact {
+  padding: 0.36rem 0.46rem;
+}
+
+.virtual-def-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.36rem;
+}
+
+.virtual-def-inputs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.48rem;
+}
+
+.virtual-def-input-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.26rem;
+  font-size: 0.84rem;
+  color: #cbd5e1;
+  font-weight: 600;
+}
+
+.virtual-def-num {
+  width: 4.5rem;
+  padding: 0.16rem 0.32rem;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+}
+
+.virtual-def-slot-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-left: auto;
+  font-size: 0.84rem;
+  color: #a7f3d0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.stat-context-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.38rem;
+  margin-bottom: 0.55rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(16, 25, 42, 0.88) 0%, rgba(11, 18, 32, 0.94) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+}
+
+.stat-context-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.36rem;
+  font-size: 0.88rem;
+  color: #bae6fd;
+}
+
+.stat-context-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.stat-context-row {
+  display: grid;
+  grid-template-columns: 3.8rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+}
+
+.stat-ctx-key {
+  color: #94a3b8;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.stat-ctx-formula {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.28rem;
+  font-family: var(--font-mono);
+}
+
+.stat-ctx-chip {
+  padding: 0.1rem 0.36rem;
+  border-radius: 4px;
+  background: rgba(30, 41, 59, 0.82);
+  border: 1px solid rgba(100, 116, 139, 0.55);
+  color: #e2e8f0;
+  font-size: 0.83rem;
+}
+
+.stat-ctx-chip.is-white {
+  background: rgba(51, 65, 85, 0.72);
+  border-color: rgba(203, 213, 225, 0.55);
+  color: #f8fafc;
+}
+
+.stat-ctx-chip.is-green {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(52, 211, 153, 0.65);
+  color: #6ee7b7;
+}
+
+.stat-ctx-chip.is-shred {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.6);
+  color: #bae6fd;
+}
+
+.stat-ctx-chip.is-true {
+  background: rgba(168, 85, 247, 0.22);
+  border-color: rgba(192, 132, 252, 0.65);
+  color: #f3e8ff;
+}
+
+.stat-ctx-sub {
+  color: #94a3b8;
+  font-size: 0.78rem;
+}
+
+.stat-ctx-op {
+  color: #64748b;
+  font-weight: 700;
+}
+
+.stat-ctx-result {
+  color: #f8fafc;
+  font-size: 0.88rem;
+}
+
+.stat-ctx-result.is-accent {
+  color: #fde68a;
+}
+
+.badge-min-guarantee {
+  background: rgba(220, 38, 38, 0.28);
+  border: 1px solid rgba(248, 113, 113, 0.85);
+  color: #fecaca;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.finder-score-sub {
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  color: #94a3b8;
+  font-weight: 600;
+}

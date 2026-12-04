@@ -29,6 +29,7 @@ export type EvalMomentMode = 'auto' | 'hit_pri20' | 'frame_end';
 export type UiScale = 1.0 | 1.15 | 1.3;
 export type SkillPaletteMode = 'popup' | 'dock';
 export type PaneLayoutOrder = 'inspector-left' | 'board-left';
+export type DamageDisplayMode = 'multiplier' | 'estimated_damage';
 
 export type EasyReplayActionKind = 'ult' | 'ecb' | 'potestas' | 'move' | 'swap' | 'other';
 
@@ -54,6 +55,7 @@ export interface EasyReplayActionItem {
   areaCells: GridPos[];
   impactDelayF?: number;
   totalDamageMultiplier?: number | null;
+  totalEstimatedDamage?: number | null;
   coreBreakCount?: number;
   potestasOutcome?: PotestasImpactOutcome | null;
   cancelBadge?: boolean;
@@ -215,6 +217,7 @@ export interface LogRow {
   detailBadge?: string;
   isDamageHit?: boolean;
   effectiveMultiplier?: number;
+  estimatedDamage?: number | null;
   damageHitCount?: number;
   targetEnemyId?: string;
   seq?: number;
@@ -399,6 +402,7 @@ export interface TimelinePin {
   castAbsF?: number;
   delayF?: number;
   effectiveMultiplier?: number;
+  estimatedDamage?: number | null;
   hitCount?: number;
 }
 

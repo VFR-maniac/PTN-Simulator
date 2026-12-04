@@ -112,6 +112,9 @@ export interface SkillLevelsPatch {
 
 export interface RosterUnitParamsPatch {
   level?: number;
+  overflow_level?: number;
+  compliance_atk_bonus?: number;
+  reforge_atk_bonus?: number;
   shackle?: number;
   ecb_level?: number;
   compliance?: number;
@@ -277,6 +280,24 @@ function cleanEntry(entry: RosterEntry): RosterEntry {
   };
   if (isAssistRosterUnit(entry)) {
     cleaned.owner_id = resolveRosterUnitOwnerId(entry);
+  }
+  const overflowLv = clampInt(entry.overflow_level ?? 0, 0, 3, 0);
+  if (overflowLv > 0) {
+    cleaned.overflow_level = overflowLv;
+  }
+  if (
+    typeof entry.compliance_atk_bonus === 'number' &&
+    Number.isFinite(entry.compliance_atk_bonus) &&
+    entry.compliance_atk_bonus > 0
+  ) {
+    cleaned.compliance_atk_bonus = Math.min(200, Math.max(0, Math.round(entry.compliance_atk_bonus * 100) / 100));
+  }
+  if (
+    typeof entry.reforge_atk_bonus === 'number' &&
+    Number.isFinite(entry.reforge_atk_bonus) &&
+    entry.reforge_atk_bonus > 0
+  ) {
+    cleaned.reforge_atk_bonus = Math.min(300, Math.max(0, Math.round(entry.reforge_atk_bonus * 100) / 100));
   }
   if (entry.stat_override) {
     const ov: { atk?: number; hp?: number } = {};
@@ -527,6 +548,34 @@ export function updateRosterUnitParams(
 
   if (patch.level !== undefined) {
     entry.level = clampInt(patch.level, 1, 90, entry.level);
+  }
+  if (patch.overflow_level !== undefined) {
+    const nextOverflow = clampInt(patch.overflow_level, 0, 3, 0);
+    if (nextOverflow > 0) {
+      entry.overflow_level = nextOverflow;
+    } else {
+      delete entry.overflow_level;
+    }
+  }
+  if (patch.compliance_atk_bonus !== undefined) {
+    const nextComp = Number.isFinite(patch.compliance_atk_bonus)
+      ? Math.min(200, Math.max(0, Math.round(patch.compliance_atk_bonus * 100) / 100))
+      : 0;
+    if (nextComp > 0) {
+      entry.compliance_atk_bonus = nextComp;
+    } else {
+      delete entry.compliance_atk_bonus;
+    }
+  }
+  if (patch.reforge_atk_bonus !== undefined) {
+    const nextReforge = Number.isFinite(patch.reforge_atk_bonus)
+      ? Math.min(300, Math.max(0, Math.round(patch.reforge_atk_bonus * 100) / 100))
+      : 0;
+    if (nextReforge > 0) {
+      entry.reforge_atk_bonus = nextReforge;
+    } else {
+      delete entry.reforge_atk_bonus;
+    }
   }
   if (patch.shackle !== undefined) {
     entry.shackle = clampInt(patch.shackle, 0, 5, entry.shackle);
@@ -1530,6 +1579,15 @@ export function serializeRosterToYaml(roster: RosterFile): string {
       row.owner_id = resolveRosterUnitOwnerId(entry);
     }
     row.level = entry.level;
+    if (entry.overflow_level !== undefined && entry.overflow_level > 0) {
+      row.overflow_level = entry.overflow_level;
+    }
+    if (entry.compliance_atk_bonus !== undefined && entry.compliance_atk_bonus > 0) {
+      row.compliance_atk_bonus = entry.compliance_atk_bonus;
+    }
+    if (entry.reforge_atk_bonus !== undefined && entry.reforge_atk_bonus > 0) {
+      row.reforge_atk_bonus = entry.reforge_atk_bonus;
+    }
     row.shackle = entry.shackle;
     row.compliance = entry.compliance;
     row.ecb_level = entry.ecb_level;

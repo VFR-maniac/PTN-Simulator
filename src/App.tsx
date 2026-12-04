@@ -46,6 +46,7 @@ import { TooltipProvider } from './ui/TooltipLayer.tsx';
 import type {
   BoardTargetingState,
   CrimebrandFinderPresetRequest,
+  DamageDisplayMode,
   EasyReplayActionItem,
   EvalMomentMode,
   HighlightedActionPreview,
@@ -71,6 +72,7 @@ import {
   cycleUiScale,
   filterLogRows,
   getAvailableDamageActions,
+  loadDamageDisplayMode,
   loadPaneLayoutOrder,
   loadSkillPaletteMode,
   loadUiScale,
@@ -78,9 +80,11 @@ import {
   resolveActorName,
   resolveAutoFormulaTarget,
   resolveBreakdownMaxPriority,
+  saveDamageDisplayMode,
   savePaneLayoutOrder,
   saveSkillPaletteMode,
   saveUiScale,
+  toggleDamageDisplayMode,
   togglePaneLayoutOrder,
 } from './ui/view_helpers.ts';
 import { applyUploadedYamlFiles } from './ui/yaml_upload.ts';
@@ -130,6 +134,12 @@ export function App() {
   const [skillPaletteMode, setSkillPaletteMode] = useState<SkillPaletteMode>(() =>
     loadSkillPaletteMode()
   );
+  const [damageDisplayMode, setDamageDisplayMode] = useState<DamageDisplayMode>(() =>
+    loadDamageDisplayMode()
+  );
+  const [enemyDefOverride, setEnemyDefOverride] = useState<number | null>(null);
+  const [enemyMdfOverride, setEnemyMdfOverride] = useState<number | null>(null);
+  const [includeSlotStats, setIncludeSlotStats] = useState<boolean>(true);
   const [ownershipState, setOwnershipState] = useState<OwnershipState>(() => loadOwnershipState());
 
   // UI表示倍率 (100% / 115% / 130%) をルートCSS変数 --ui-scale へ即時反映し安全に永続化する
@@ -147,6 +157,10 @@ export function App() {
   }, [skillPaletteMode]);
 
   useEffect(() => {
+    saveDamageDisplayMode(damageDisplayMode);
+  }, [damageDisplayMode]);
+
+  useEffect(() => {
     saveOwnershipState(ownershipState);
   }, [ownershipState]);
 
@@ -156,6 +170,10 @@ export function App() {
 
   const handleTogglePaneLayout = useCallback(() => {
     setPaneLayoutOrder((prev) => togglePaneLayoutOrder(prev));
+  }, []);
+
+  const handleToggleDamageDisplayMode = useCallback(() => {
+    setDamageDisplayMode((prev) => toggleDamageDisplayMode(prev));
   }, []);
 
   const handleToggleSkillPaletteMode = useCallback(() => {
@@ -276,9 +294,20 @@ export function App() {
   }, [editor.workingDataset, effectiveChartId, locale]);
 
   const diagnostics = useMemo(() => (sim ? lintTimeline(sim, locale) : []), [sim, locale]);
+  const damageEvalOptions = useMemo(
+    () => ({
+      enemyDefOverride,
+      enemyMdfOverride,
+      includeCrimebrandSlotStats: includeSlotStats,
+    }),
+    [enemyDefOverride, enemyMdfOverride, includeSlotStats]
+  );
   const damageLedger = useMemo(
-    () => (sim ? buildDamageLedger(sim, sim.dataset.rules, sim.dataset, locale) : null),
-    [sim, locale]
+    () =>
+      sim
+        ? buildDamageLedger(sim, sim.dataset.rules, sim.dataset, locale, damageEvalOptions)
+        : null,
+    [sim, locale, damageEvalOptions]
   );
   const causalIndex = useMemo(
     () =>
@@ -328,9 +357,16 @@ export function App() {
   const timelineLanes = useMemo(
     () =>
       sim
-        ? buildTimelineLanes(sim, maxFrame, damageLedger ?? undefined, causalIndex, locale)
+        ? buildTimelineLanes(
+            sim,
+            maxFrame,
+            damageLedger ?? undefined,
+            causalIndex,
+            locale,
+            damageDisplayMode
+          )
         : [],
-    [sim, maxFrame, damageLedger, causalIndex, locale]
+    [sim, maxFrame, damageLedger, causalIndex, locale, damageDisplayMode]
   );
   const availableDamageActions = useMemo(
     () => (sim ? getAvailableDamageActions(sim.dataset, sim.roster, locale) : []),
@@ -431,8 +467,8 @@ export function App() {
       activeFormulaActionId,
       formulaTargetEnemyId,
       !manualFormulaAction && autoFormulaTarget?.seq !== undefined
-        ? { seq: autoFormulaTarget.seq, locale }
-        : { locale }
+        ? { seq: autoFormulaTarget.seq, locale, ...damageEvalOptions }
+        : { locale, ...damageEvalOptions }
     );
   }, [
     sim,
@@ -443,6 +479,7 @@ export function App() {
     manualFormulaAction,
     autoFormulaTarget,
     locale,
+    damageEvalOptions,
   ]);
 
   // チャート切替ハンドラ
@@ -1068,6 +1105,8 @@ export function App() {
             onCycleUiScale={handleCycleUiScale}
             paneLayoutOrder={paneLayoutOrder}
             onTogglePaneLayout={handleTogglePaneLayout}
+            damageDisplayMode={damageDisplayMode}
+            onToggleDamageDisplayMode={handleToggleDamageDisplayMode}
             isPlaying={isPlaying}
             onTogglePlay={handleTogglePlay}
             playbackSpeed={playbackSpeed}
@@ -1126,6 +1165,13 @@ export function App() {
             absF={timePoint.abs_f}
             subF={timePoint.sub_f}
             timeDisplayMode={timeDisplayMode}
+            damageDisplayMode={damageDisplayMode}
+            enemyDefOverride={enemyDefOverride}
+            enemyMdfOverride={enemyMdfOverride}
+            onChangeEnemyDefOverride={setEnemyDefOverride}
+            onChangeEnemyMdfOverride={setEnemyMdfOverride}
+            includeSlotStats={includeSlotStats}
+            onChangeIncludeSlotStats={setIncludeSlotStats}
             uiScale={uiScale}
             resolutionMode={resolutionMode}
             showAllMoves={showAllMoves}
@@ -1252,6 +1298,7 @@ export function App() {
             onBeginLiveHold={editor.beginLiveHold}
             onEndLiveHold={editor.endLiveHold}
             highlightedActionPreview={highlightedActionPreview}
+            damageDisplayMode={damageDisplayMode}
           />
         </main>
 

@@ -132,17 +132,26 @@ export function buildEasyReplayFeed(
     }
   }
 
-  // ダメージ台帳からコマンドごとの合計実効倍率を事前集計
-  const damageSumByCommandId = new Map<string, { total: number; count: number }>();
+  // ダメージ台帳からコマンドごとの合計実効倍率・合計推定ダメージを事前集計
+  const damageSumByCommandId = new Map<
+    string,
+    { total: number; estDmgSum: number; hasEstDmg: boolean; count: number }
+  >();
   if (damageLedger) {
     for (const hit of damageLedger.hits) {
       const current = damageSumByCommandId.get(hit.commandId);
       if (current) {
         current.total += hit.effectiveMultiplier;
+        if (hit.estimatedDamage !== null) {
+          current.estDmgSum += hit.estimatedDamage;
+          current.hasEstDmg = true;
+        }
         current.count += 1;
       } else {
         damageSumByCommandId.set(hit.commandId, {
           total: hit.effectiveMultiplier,
+          estDmgSum: hit.estimatedDamage ?? 0,
+          hasEstDmg: hit.estimatedDamage !== null,
           count: 1,
         });
       }
@@ -407,6 +416,7 @@ export function buildEasyReplayFeed(
       areaCells,
       impactDelayF: minPositiveDelayF,
       totalDamageMultiplier: dmgSummary ? dmgSummary.total : null,
+      totalEstimatedDamage: dmgSummary && dmgSummary.hasEstDmg ? dmgSummary.estDmgSum : null,
       coreBreakCount: coreDamageSum > 0 ? coreDamageSum : undefined,
       potestasOutcome,
       cancelBadge: cmd.purpose === 'cancel' || undefined,

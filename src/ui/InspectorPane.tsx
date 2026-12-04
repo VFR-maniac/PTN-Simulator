@@ -30,6 +30,7 @@ import type {
   CommandCausalIndex,
   CrimebrandFinderPresetRequest,
   DamageActionOption,
+  DamageDisplayMode,
   EasyReplayActionItem,
   EasyReplayActionKind,
   EvalMomentMode,
@@ -43,6 +44,7 @@ import type {
 import {
   countLintBySeverity,
   formatCompactCausalTime,
+  formatEstimatedDamage,
   formatWaveAdvanceReason,
   formatWaveCumulativeLossLabel,
   formatWaveLossLabel,
@@ -59,6 +61,13 @@ export interface InspectorPaneProps {
   absF: number;
   subF: number;
   timeDisplayMode: TimeDisplayMode;
+  damageDisplayMode?: DamageDisplayMode;
+  enemyDefOverride?: number | null;
+  enemyMdfOverride?: number | null;
+  onChangeEnemyDefOverride?: (val: number | null) => void;
+  onChangeEnemyMdfOverride?: (val: number | null) => void;
+  includeSlotStats?: boolean;
+  onChangeIncludeSlotStats?: (enabled: boolean) => void;
   uiScale: UiScale;
   resolutionMode: ResolutionMode;
   showAllMoves: boolean;
@@ -163,6 +172,13 @@ export function InspectorPane({
   absF,
   subF,
   timeDisplayMode,
+  damageDisplayMode = 'multiplier',
+  enemyDefOverride = null,
+  enemyMdfOverride = null,
+  onChangeEnemyDefOverride,
+  onChangeEnemyMdfOverride,
+  includeSlotStats = true,
+  onChangeIncludeSlotStats,
   uiScale,
   resolutionMode,
   showAllMoves,
@@ -339,7 +355,13 @@ export function InspectorPane({
         >
           <span>{t('inspector.tabFormula')}</span>
           {breakdown && (
-            <span className="badge badge-info">×{breakdown.totalEffectiveMultiplier.toFixed(2)}</span>
+            <span className="badge badge-info">
+              {damageDisplayMode === 'estimated_damage' &&
+              breakdown.estimatedDamage !== null &&
+              breakdown.estimatedDamage !== undefined
+                ? formatEstimatedDamage(breakdown.estimatedDamage, true)
+                : `×${breakdown.totalEffectiveMultiplier.toFixed(2)}`}
+            </span>
           )}
         </button>
 
@@ -654,11 +676,23 @@ export function InspectorPane({
                           item.totalDamageMultiplier !== null &&
                           item.totalDamageMultiplier !== undefined
                         ) {
-                          tipLines.push(
-                            t('easyReplay.tipDamage', {
-                              mult: item.totalDamageMultiplier.toFixed(2),
-                            })
-                          );
+                          if (
+                            item.totalEstimatedDamage !== null &&
+                            item.totalEstimatedDamage !== undefined
+                          ) {
+                            tipLines.push(
+                              t('easyReplay.tipEstDamage', {
+                                dmg: formatEstimatedDamage(item.totalEstimatedDamage),
+                                mult: item.totalDamageMultiplier.toFixed(2),
+                              })
+                            );
+                          } else {
+                            tipLines.push(
+                              t('easyReplay.tipDamage', {
+                                mult: item.totalDamageMultiplier.toFixed(2),
+                              })
+                            );
+                          }
                         }
                         if (item.coreBreakCount !== undefined && item.coreBreakCount > 0) {
                           tipLines.push(t('easyReplay.tipCore', { count: item.coreBreakCount }));
@@ -799,7 +833,11 @@ export function InspectorPane({
                                   {item.totalDamageMultiplier !== null &&
                                     item.totalDamageMultiplier !== undefined && (
                                       <span className="badge badge-dmg-mult easy-replay-mini-badge">
-                                        ×{item.totalDamageMultiplier.toFixed(2)}
+                                        {damageDisplayMode === 'estimated_damage' &&
+                                        item.totalEstimatedDamage !== null &&
+                                        item.totalEstimatedDamage !== undefined
+                                          ? formatEstimatedDamage(item.totalEstimatedDamage, true)
+                                          : `×${item.totalDamageMultiplier.toFixed(2)}`}
                                       </span>
                                     )}
                                   {item.coreBreakCount !== undefined &&
@@ -993,9 +1031,16 @@ export function InspectorPane({
                                 className="badge badge-dmg-mult"
                                 {...tooltip.bind(
                                   {
-                                    title: t('inspector.dmgMultTipTitle', {
-                                      mult: row.effectiveMultiplier.toFixed(2),
-                                    }),
+                                    title:
+                                      row.estimatedDamage !== null &&
+                                      row.estimatedDamage !== undefined
+                                        ? t('inspector.dmgEstTipTitle', {
+                                            dmg: formatEstimatedDamage(row.estimatedDamage),
+                                            mult: row.effectiveMultiplier.toFixed(2),
+                                          })
+                                        : t('inspector.dmgMultTipTitle', {
+                                            mult: row.effectiveMultiplier.toFixed(2),
+                                          }),
                                     lines: [
                                       t('inspector.dmgMultTipLine1'),
                                       t('inspector.dmgMultTipLine2'),
@@ -1005,7 +1050,11 @@ export function InspectorPane({
                                   { stopPropagation: true, includeFocus: false }
                                 )}
                               >
-                                ×{row.effectiveMultiplier.toFixed(2)}
+                                {damageDisplayMode === 'estimated_damage' &&
+                                row.estimatedDamage !== null &&
+                                row.estimatedDamage !== undefined
+                                  ? formatEstimatedDamage(row.estimatedDamage)
+                                  : `×${row.effectiveMultiplier.toFixed(2)}`}
                                 {row.damageHitCount && row.damageHitCount > 1
                                   ? t('inspector.dmgMultTargets', { count: row.damageHitCount })
                                   : ''}
@@ -1190,6 +1239,13 @@ export function InspectorPane({
             onHoverSource={onHoverSource}
             hoveredCommandId={hoveredCommandId}
             onHoverCommand={onHoverCommand}
+            damageDisplayMode={damageDisplayMode}
+            enemyDefOverride={enemyDefOverride}
+            enemyMdfOverride={enemyMdfOverride}
+            onChangeEnemyDefOverride={onChangeEnemyDefOverride}
+            onChangeEnemyMdfOverride={onChangeEnemyMdfOverride}
+            includeSlotStats={includeSlotStats}
+            onChangeIncludeSlotStats={onChangeIncludeSlotStats}
             onOpenCrimebrandFinderForHit={onOpenCrimebrandFinderForHit}
           />
         )}
@@ -1270,6 +1326,10 @@ export function InspectorPane({
             onToggleConvictOwned={onToggleConvictOwned}
             onResetUnownedCrimebrands={onResetUnownedCrimebrands}
             onHoverSource={onHoverSource}
+            enemyDefOverride={enemyDefOverride}
+            enemyMdfOverride={enemyMdfOverride}
+            onChangeEnemyDefOverride={onChangeEnemyDefOverride}
+            onChangeEnemyMdfOverride={onChangeEnemyMdfOverride}
           />
         )}
       </div>

@@ -7,6 +7,7 @@ import {
   type CrimebrandFinderHitTarget,
   type CrimebrandFinderMode,
   type CrimebrandFinderScope,
+  type CrimebrandFinderScoreMetric,
   type SimulationTimeline,
 } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
@@ -26,10 +27,13 @@ import {
 import { useTooltip } from './TooltipLayer.tsx';
 import type { CrimebrandFinderPresetRequest, TimeDisplayMode } from './types.ts';
 import {
+  formatEstimatedDamage,
   formatMultiplier,
   resolveActionLabel,
   resolveActorName,
 } from './view_helpers.ts';
+
+const VIRTUAL_DEF_PRESETS = [400, 600, 800, 1000] as const;
 
 export interface CrimebrandFinderPaneProps {
   sim: SimulationTimeline;
@@ -50,6 +54,10 @@ export interface CrimebrandFinderPaneProps {
   onReplaceUnitCrimebrands: (unitId: string, crimebrandIds: readonly string[]) => void;
   onReplaceUnitCrimebrandsWithTransfer: (unitId: string, crimebrandIds: readonly string[]) => void;
   onHoverSource: (unitId: string | null) => void;
+  enemyDefOverride?: number | null;
+  enemyMdfOverride?: number | null;
+  onChangeEnemyDefOverride?: (val: number | null) => void;
+  onChangeEnemyMdfOverride?: (val: number | null) => void;
 }
 
 function slotToRoman(slot: number): string {
@@ -82,6 +90,10 @@ export function CrimebrandFinderPane({
   onReplaceUnitCrimebrands,
   onReplaceUnitCrimebrandsWithTransfer,
   onHoverSource,
+  enemyDefOverride = null,
+  enemyMdfOverride = null,
+  onChangeEnemyDefOverride,
+  onChangeEnemyMdfOverride,
 }: CrimebrandFinderPaneProps) {
   const { locale, t, resolveText } = useLocale();
   const tooltip = useTooltip();
@@ -110,6 +122,8 @@ export function CrimebrandFinderPane({
   const [excludeOtherAlliesEquipped, setExcludeOtherAlliesEquipped] = useState<boolean>(false);
   const [enforceCopyLimit, setEnforceCopyLimit] = useState<boolean>(true);
   const [excludeUnowned, setExcludeUnowned] = useState<boolean>(true);
+  const [scoreMetric, setScoreMetric] = useState<CrimebrandFinderScoreMetric>('estimated_damage');
+  const [includeSlotStats, setIncludeSlotStats] = useState<boolean>(true);
   // 空配列 = ALL（全レアリティ対象）、1〜2件指定 = 該当レアリティのみ探索対象
   const [selectedRarities, setSelectedRarities] = useState<Rarity[]>([]);
 
@@ -209,6 +223,10 @@ export function CrimebrandFinderPane({
           ? unownedCrimebrandSet
           : undefined,
       allowedRarities: selectedRarities.length > 0 ? selectedRarities : undefined,
+      scoreMetric,
+      includeCrimebrandSlotStats: includeSlotStats,
+      enemyDefOverride,
+      enemyMdfOverride,
       topN: 12,
     });
   }, [
@@ -227,6 +245,10 @@ export function CrimebrandFinderPane({
     excludeUnowned,
     unownedCrimebrandSet,
     selectedRarities,
+    scoreMetric,
+    includeSlotStats,
+    enemyDefOverride,
+    enemyMdfOverride,
   ]);
 
   const toggleFinderRarity = (rarity: Rarity) => {
@@ -559,6 +581,156 @@ export function CrimebrandFinderPane({
             </label>
           )}
 
+          {/* 評価指標切替（推定実ダメ ⇔ 実効倍率）＆ 刻印部位ステ合算 ＆ 仮想敵 DEF/MDF */}
+          <div className="roster-field">
+            <span className="editor-label">{t('finder.metricLabel')}</span>
+            <div
+              className="roster-seg-group"
+              role="group"
+              aria-label={t('finder.metricLabel')}
+              {...tooltip.bind(
+                {
+                  title: t('finder.metricTipTitle'),
+                  lines: [t('finder.metricTipLine')],
+                  accent: 'emerald',
+                },
+                { includeFocus: false }
+              )}
+            >
+              <button
+                type="button"
+                className={`roster-seg-btn${scoreMetric === 'estimated_damage' ? ' active' : ''}`}
+                aria-pressed={scoreMetric === 'estimated_damage'}
+                onClick={() => {
+                  setScoreMetric('estimated_damage');
+                  setIncludeSlotStats(true);
+                }}
+              >
+                {t('finder.metricEstDamage')}
+              </button>
+              <button
+                type="button"
+                className={`roster-seg-btn${scoreMetric === 'multiplier' ? ' active' : ''}`}
+                aria-pressed={scoreMetric === 'multiplier'}
+                onClick={() => setScoreMetric('multiplier')}
+              >
+                {t('finder.metricMultiplier')}
+              </button>
+            </div>
+          </div>
+
+          <label
+            className="finder-checkbox-row"
+            {...tooltip.bind(
+              {
+                title: t('finder.includeSlotStatsTipTitle'),
+                lines: [t('finder.includeSlotStatsTipLine')],
+                accent: 'emerald',
+              },
+              { includeFocus: false }
+            )}
+          >
+            <input
+              type="checkbox"
+              checked={includeSlotStats}
+              onChange={(e) => setIncludeSlotStats(e.target.checked)}
+            />
+            <span>{t('finder.includeSlotStatsLabel')}</span>
+          </label>
+
+          {onChangeEnemyDefOverride && onChangeEnemyMdfOverride && (
+            <div className="virtual-def-bar is-compact">
+              <div className="virtual-def-row">
+                <span className="editor-label">{t('formula.virtualDefTitle')}</span>
+                <div className="roster-quick-btns">
+                  <button
+                    type="button"
+                    className={`btn btn-sm roster-mini-btn${
+                      enemyDefOverride === null && enemyMdfOverride === null ? ' btn-active' : ''
+                    }`}
+                    onClick={() => {
+                      onChangeEnemyDefOverride(null);
+                      onChangeEnemyMdfOverride(null);
+                    }}
+                  >
+                    {t('formula.virtualDefStageDefault')}
+                  </button>
+                  {VIRTUAL_DEF_PRESETS.map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      className={`btn btn-sm roster-mini-btn${
+                        enemyDefOverride === v && enemyMdfOverride === v ? ' btn-active' : ''
+                      }`}
+                      onClick={() => {
+                        onChangeEnemyDefOverride(v);
+                        onChangeEnemyMdfOverride(v);
+                      }}
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="virtual-def-inputs">
+                <label className="virtual-def-input-cell">
+                  <span>{t('formula.virtualDefLabel')}</span>
+                  <input
+                    type="number"
+                    className="ui-input virtual-def-num"
+                    min={0}
+                    max={9999}
+                    step={50}
+                    placeholder="—"
+                    value={enemyDefOverride ?? ''}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      if (raw === '') {
+                        onChangeEnemyDefOverride(null);
+                      } else {
+                        const n = Number.parseInt(raw, 10);
+                        if (Number.isFinite(n)) onChangeEnemyDefOverride(Math.max(0, n));
+                      }
+                    }}
+                  />
+                </label>
+                <label className="virtual-def-input-cell">
+                  <span>{t('formula.virtualMdfLabel')}</span>
+                  <input
+                    type="number"
+                    className="ui-input virtual-def-num"
+                    min={0}
+                    max={9999}
+                    step={50}
+                    placeholder="—"
+                    value={enemyMdfOverride ?? ''}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      if (raw === '') {
+                        onChangeEnemyMdfOverride(null);
+                      } else {
+                        const n = Number.parseInt(raw, 10);
+                        if (Number.isFinite(n)) onChangeEnemyMdfOverride(Math.max(0, n));
+                      }
+                    }}
+                  />
+                </label>
+                {(enemyDefOverride !== null || enemyMdfOverride !== null) && (
+                  <button
+                    type="button"
+                    className="btn btn-sm roster-mini-btn"
+                    onClick={() => {
+                      onChangeEnemyDefOverride(null);
+                      onChangeEnemyMdfOverride(null);
+                    }}
+                  >
+                    {t('formula.virtualDefResetBtn')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* 探索対象レアリティフィルタ（ALL / S / A / B） */}
           <div className="roster-field">
             <span className="editor-label">{t('finder.rarityFilterLabel')}</span>
@@ -680,9 +852,17 @@ export function CrimebrandFinderPane({
             <div className="finder-baseline-head">
               <strong>{t('finder.baselineTitle')}</strong>
               <span className="badge badge-info">
-                {t('finder.baselineScore', {
-                  score: finderResult.baseline.score.toFixed(2),
-                })}
+                {finderResult.baseline.estimatedDamage !== null &&
+                finderResult.baseline.estimatedDamage !== undefined
+                  ? t('finder.baselineEstDmg', {
+                      dmg: formatEstimatedDamage(finderResult.baseline.estimatedDamage),
+                      mult: (
+                        finderResult.baseline.multiplierScore ?? finderResult.baseline.score
+                      ).toFixed(2),
+                    })
+                  : t('finder.baselineScore', {
+                      score: finderResult.baseline.score.toFixed(2),
+                    })}
               </span>
             </div>
             <div className="finder-cb-chip-row">
@@ -848,19 +1028,47 @@ export function CrimebrandFinderPane({
                         </div>
 
                         <div className="finder-score-row">
-                          <strong className="finder-score-val">
-                            {formatMultiplier(cand.score)}
-                          </strong>
+                          {scoreMetric === 'estimated_damage' &&
+                          cand.estimatedDamage !== null &&
+                          cand.estimatedDamage !== undefined ? (
+                            <>
+                              <strong className="finder-score-val">
+                                {formatEstimatedDamage(cand.estimatedDamage)}
+                              </strong>
+                              <span className="finder-score-sub">
+                                {formatMultiplier(cand.multiplierScore ?? 0)}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <strong className="finder-score-val">
+                                {formatMultiplier(cand.multiplierScore ?? cand.score)}
+                              </strong>
+                              {cand.estimatedDamage !== null &&
+                                cand.estimatedDamage !== undefined && (
+                                  <span className="finder-score-sub">
+                                    {formatEstimatedDamage(cand.estimatedDamage)}
+                                  </span>
+                                )}
+                            </>
+                          )}
                           <span
                             className={`finder-delta-badge ${delta.cls}`}
                             {...tooltip.bind(
                               {
                                 title: t('finder.deltaScoreTipTitle'),
                                 lines: [
-                                  t('finder.deltaScoreTipLine', {
-                                    score: cand.score.toFixed(2),
-                                    delta: `${cand.deltaScore >= 0 ? '+' : ''}${cand.deltaScore.toFixed(2)}x`,
-                                  }),
+                                  cand.estimatedDamage !== null &&
+                                  cand.estimatedDamage !== undefined
+                                    ? t('finder.deltaEstDmgTipLine', {
+                                        dmg: formatEstimatedDamage(cand.estimatedDamage),
+                                        mult: (cand.multiplierScore ?? cand.score).toFixed(2),
+                                        delta: delta.text,
+                                      })
+                                    : t('finder.deltaScoreTipLine', {
+                                        score: cand.score.toFixed(2),
+                                        delta: `${cand.deltaScore >= 0 ? '+' : ''}${cand.deltaScore.toFixed(2)}x`,
+                                      }),
                                 ],
                                 accent:
                                   delta.cls === 'is-positive'

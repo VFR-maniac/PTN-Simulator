@@ -1,7 +1,11 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { useEffect, useMemo, useState } from 'react';
-import type { SimulationTimeline } from '../engine/index.ts';
+import {
+  OVERFLOW_STAT_BONUS_TABLE,
+  resolveConvictEffectiveBaseStats,
+  type SimulationTimeline,
+} from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
 import {
   formatConvictCode,
@@ -87,10 +91,15 @@ export interface RosterEditorPaneProps {
   onToggleConvictOwned: (convictId: string) => void;
   onResetUnownedCrimebrands: () => void;
   onHoverSource: (unitId: string | null) => void;
+  enemyDefOverride?: number | null;
+  enemyMdfOverride?: number | null;
+  onChangeEnemyDefOverride?: (val: number | null) => void;
+  onChangeEnemyMdfOverride?: (val: number | null) => void;
 }
 
 const SHACKLE_LEVELS = [0, 1, 2, 3, 4, 5] as const;
 const QUICK_CHAR_LEVELS = [70, 80, 90] as const;
+const OVERFLOW_LEVELS = [0, 1, 2, 3] as const;
 const ECB_LEVELS = [0, 1, 2, 3] as const;
 const SKILL_PRESETS = [7, 9, 10] as const;
 const SLOT_FILTERS: readonly CrimebrandSlotFilter[] = ['all', 1, 2, 3];
@@ -168,6 +177,10 @@ export function RosterEditorPane({
   onToggleConvictOwned,
   onResetUnownedCrimebrands,
   onHoverSource,
+  enemyDefOverride = null,
+  enemyMdfOverride = null,
+  onChangeEnemyDefOverride,
+  onChangeEnemyMdfOverride,
 }: RosterEditorPaneProps) {
   const { locale, t, resolveText } = useLocale();
   const tooltip = useTooltip();
@@ -396,6 +409,11 @@ export function RosterEditorPane({
     const ecbName = convict?.ecb ? resolveText(convict.ecb.name) : '';
     const isConvictUnowned = unownedConvictSet.has(entry.convict_id);
     const isAssist = isAssistRosterUnit(entry);
+    const effectiveStats = resolveConvictEffectiveBaseStats(convict, entry);
+    const isOverflowUnlocked = entry.level === 90;
+    const currentOverflowLv = entry.overflow_level ?? 0;
+    const currentComplianceAtk = entry.compliance_atk_bonus ?? 0;
+    const currentReforgeAtk = entry.reforge_atk_bonus ?? 0;
 
     return (
       <section
@@ -649,6 +667,185 @@ export function RosterEditorPane({
                   ))}
                 </div>
               </div>
+            </div>
+
+            {/* 2.5. 眼目の鍵（充溢・緑値）＆ 服従度・再構築 白値ATK ＆ リアルタイムステータスバー */}
+            <div className="roster-stats-section">
+              <div className="roster-grid-2col">
+                <div className="roster-field">
+                  <div className="editor-label-row">
+                    <span className="editor-label">{t('roster.overflowLabel')}</span>
+                    {!isOverflowUnlocked && (
+                      <span className="badge badge-muted">Lv.90</span>
+                    )}
+                  </div>
+                  <div
+                    className={`roster-seg-group${!isOverflowUnlocked ? ' is-disabled' : ''}`}
+                    role="group"
+                    aria-label={t('roster.overflowLabel')}
+                    {...tooltip.bind(
+                      isOverflowUnlocked
+                        ? {
+                            title: t('roster.overflowActiveTipTitle'),
+                            lines: [
+                              t('roster.overflowActiveTipLine1'),
+                              t('roster.overflowActiveTipLine2'),
+                            ],
+                            accent: 'emerald',
+                          }
+                        : {
+                            title: t('roster.overflowLockedTipTitle'),
+                            lines: [
+                              t('roster.overflowLockedTipLine1', { level: entry.level }),
+                              t('roster.overflowLockedTipLine2'),
+                            ],
+                            accent: 'amber',
+                          },
+                      { includeFocus: false }
+                    )}
+                  >
+                    {OVERFLOW_LEVELS.map((ovLv) => {
+                      const pct = Math.round(OVERFLOW_STAT_BONUS_TABLE[ovLv] * 100);
+                      const isActive = isOverflowUnlocked && currentOverflowLv === ovLv;
+                      return (
+                        <button
+                          key={ovLv}
+                          type="button"
+                          disabled={!isOverflowUnlocked}
+                          className={`roster-seg-btn${isActive ? ' active is-overflow-active' : ''}`}
+                          aria-pressed={isActive}
+                          onClick={() =>
+                            onUpdateUnitParams(entry.convict_id, { overflow_level: ovLv })
+                          }
+                        >
+                          {ovLv === 0
+                            ? t('roster.overflowNone')
+                            : t('roster.overflowKey', { n: ovLv, pct })}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="roster-field">
+                  <div className="roster-white-bonus-grid">
+                    <div
+                      className="roster-white-bonus-cell"
+                      {...tooltip.bind(
+                        {
+                          title: t('roster.complianceAtkTipTitle'),
+                          lines: [t('roster.complianceAtkTipLine')],
+                          accent: 'cyan',
+                        },
+                        { includeFocus: false }
+                      )}
+                    >
+                      <span className="editor-label">{t('roster.complianceAtkLabel')}</span>
+                      <div className="roster-bonus-input-row">
+                        <input
+                          type="number"
+                          className="ui-input roster-bonus-input"
+                          aria-label={t('roster.complianceAtkLabel')}
+                          min={0}
+                          max={200}
+                          step={1}
+                          value={currentComplianceAtk}
+                          onChange={(e) => {
+                            const val = Number.parseFloat(e.target.value);
+                            onUpdateUnitParams(entry.convict_id, {
+                              compliance_atk_bonus: Number.isFinite(val) ? val : 0,
+                            });
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className={`btn btn-sm roster-mini-btn${
+                            currentComplianceAtk === 38 ? ' btn-active' : ''
+                          }`}
+                          onClick={() =>
+                            onUpdateUnitParams(entry.convict_id, {
+                              compliance_atk_bonus: currentComplianceAtk === 38 ? 0 : 38,
+                            })
+                          }
+                        >
+                          {t('roster.complianceAtkMaxBtn')}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div
+                      className="roster-white-bonus-cell"
+                      {...tooltip.bind(
+                        {
+                          title: t('roster.reforgeAtkTipTitle'),
+                          lines: [t('roster.reforgeAtkTipLine')],
+                          accent: 'cyan',
+                        },
+                        { includeFocus: false }
+                      )}
+                    >
+                      <span className="editor-label">{t('roster.reforgeAtkLabel')}</span>
+                      <div className="roster-bonus-input-row">
+                        <input
+                          type="number"
+                          className="ui-input roster-bonus-input"
+                          aria-label={t('roster.reforgeAtkLabel')}
+                          min={0}
+                          max={300}
+                          step={1}
+                          value={currentReforgeAtk}
+                          onChange={(e) => {
+                            const val = Number.parseFloat(e.target.value);
+                            onUpdateUnitParams(entry.convict_id, {
+                              reforge_atk_bonus: Number.isFinite(val) ? val : 0,
+                            });
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {effectiveStats && (
+                <div className="roster-live-stats-bar">
+                  <span className="roster-live-stats-white">
+                    {t('roster.liveStatsWhite', {
+                      hp: effectiveStats.base.hp,
+                      atk: effectiveStats.base.atk,
+                      def: effectiveStats.base.def,
+                      mdf: effectiveStats.base.mdf,
+                    })}
+                  </span>
+                  {effectiveStats.overflowLevel > 0 && (
+                    <span
+                      className="badge badge-overflow-green"
+                      {...tooltip.bind(
+                        {
+                          title: t('roster.liveStatsOverflowTipTitle', {
+                            level: effectiveStats.overflowLevel,
+                            pct: Math.round(effectiveStats.overflowBonusPct * 100),
+                          }),
+                          lines: [
+                            t('roster.liveStatsOverflowTipLine1', {
+                              approx: effectiveStats.overflowBonusAtk,
+                              baseAtk: effectiveStats.base.atk,
+                              pct: Math.round(effectiveStats.overflowBonusPct * 100),
+                            }),
+                            t('roster.liveStatsOverflowTipLine2'),
+                          ],
+                          accent: 'emerald',
+                        },
+                        { includeFocus: false }
+                      )}
+                    >
+                      {t('roster.liveStatsOverflowBadge', {
+                        pct: Math.round(effectiveStats.overflowBonusPct * 100),
+                      })}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* 3. スキル Lv (1〜10) 4 枠 ＋ 一括プリセット (7 / 9 / 10) */}
@@ -1426,6 +1623,10 @@ export function RosterEditorPane({
           onReplaceUnitCrimebrands={onReplaceUnitCrimebrands}
           onReplaceUnitCrimebrandsWithTransfer={onReplaceUnitCrimebrandsWithTransfer}
           onHoverSource={onHoverSource}
+          enemyDefOverride={enemyDefOverride}
+          enemyMdfOverride={enemyMdfOverride}
+          onChangeEnemyDefOverride={onChangeEnemyDefOverride}
+          onChangeEnemyMdfOverride={onChangeEnemyMdfOverride}
         />
       ) : (
         <>

@@ -18,6 +18,7 @@ import type {
   CausalNodeHoverFocus,
   CommandCausalIndex,
   DamageActionOption,
+  DamageDisplayMode,
   EvalMomentMode,
   FormulaHoverFocus,
   TimeDisplayMode,
@@ -26,12 +27,15 @@ import type {
 import {
   formatCompactCausalTime,
   formatEnemySelectOptionLabel,
+  formatEstimatedDamage,
   formatMultiplier,
   formatPctSigned,
   getTendencyColor,
   resolveActionLabel,
   resolveActorName,
 } from './view_helpers.ts';
+
+const VIRTUAL_DEF_PRESETS = [400, 600, 800, 1000] as const;
 
 export interface FormulaInspectorProps {
   sim: SimulationTimeline;
@@ -63,6 +67,13 @@ export interface FormulaInspectorProps {
   onHoverSource: (unitId: string | null) => void;
   hoveredCommandId: string | null;
   onHoverCommand: (commandId: string | null) => void;
+  damageDisplayMode?: DamageDisplayMode;
+  enemyDefOverride?: number | null;
+  enemyMdfOverride?: number | null;
+  onChangeEnemyDefOverride?: (val: number | null) => void;
+  onChangeEnemyMdfOverride?: (val: number | null) => void;
+  includeSlotStats?: boolean;
+  onChangeIncludeSlotStats?: (enabled: boolean) => void;
   onOpenCrimebrandFinderForHit?: (params: {
     unitId: string;
     enemyId: string;
@@ -106,6 +117,13 @@ export function FormulaInspector({
   onHoverSource,
   hoveredCommandId,
   onHoverCommand,
+  damageDisplayMode = 'multiplier',
+  enemyDefOverride = null,
+  enemyMdfOverride = null,
+  onChangeEnemyDefOverride,
+  onChangeEnemyMdfOverride,
+  includeSlotStats = true,
+  onChangeIncludeSlotStats,
   onOpenCrimebrandFinderForHit,
 }: FormulaInspectorProps) {
   const { locale, t } = useLocale();
@@ -129,6 +147,11 @@ export function FormulaInspector({
   const currentActionKey = `${activeCasterId}::${activeActionId}`;
   const currentFrameHits = enemyDamageSummary?.hitsAtCurrentFrame ?? [];
   const currentFrameDelta = currentFrameHits.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
+  const currentFrameEstDelta = currentFrameHits.reduce(
+    (acc, h) => acc + (h.estimatedDamage ?? 0),
+    0
+  );
+  const hasCurrentFrameEstDelta = currentFrameHits.some((h) => h.estimatedDamage !== null);
   const allEnemyHits = enemyDamageSummary?.allHits ?? [];
   const totalTimelineMult = allEnemyHits.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
   const hasResolvedEnemyStats =
@@ -136,6 +159,7 @@ export function FormulaInspector({
     enemySnap.stats.hp !== null &&
     enemySnap.stats.def !== null &&
     enemySnap.stats.mdf !== null;
+  const statCtx = breakdown?.statContext ?? null;
 
   const toggleBucket = (bucketId: string, currentlyOpen: boolean) => {
     setCollapsedMap((prev) => ({ ...prev, [bucketId]: currentlyOpen }));
@@ -277,6 +301,142 @@ export function FormulaInspector({
           </div>
           <span className="pane-subtitle">{evalMomentLabel}</span>
         </div>
+
+        {/* 仮想敵 DEF / MDF 試算バー ＆ 刻印部位ステ合算トグル */}
+        {onChangeEnemyDefOverride && onChangeEnemyMdfOverride && (
+          <div
+            className="virtual-def-bar"
+            {...tooltip.bind(
+              {
+                title: t('formula.virtualDefTipTitle'),
+                lines: [t('formula.virtualDefTipLine')],
+                accent: 'cyan',
+              },
+              { includeFocus: false }
+            )}
+          >
+            <div className="virtual-def-row">
+              <span className="pane-subtitle" style={{ fontWeight: 700 }}>
+                {t('formula.virtualDefTitle')}
+              </span>
+              <div className="roster-quick-btns">
+                <button
+                  type="button"
+                  className={`btn btn-sm roster-mini-btn${
+                    enemyDefOverride === null && enemyMdfOverride === null ? ' btn-active' : ''
+                  }`}
+                  onClick={() => {
+                    onChangeEnemyDefOverride(null);
+                    onChangeEnemyMdfOverride(null);
+                  }}
+                >
+                  {t('formula.virtualDefStageDefault')}
+                </button>
+                {VIRTUAL_DEF_PRESETS.map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    className={`btn btn-sm roster-mini-btn${
+                      enemyDefOverride === v && enemyMdfOverride === v ? ' btn-active' : ''
+                    }`}
+                    onClick={() => {
+                      onChangeEnemyDefOverride(v);
+                      onChangeEnemyMdfOverride(v);
+                    }}
+                  >
+                    {v}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="virtual-def-inputs">
+              <label className="virtual-def-input-cell">
+                <span>{t('formula.virtualDefLabel')}</span>
+                <input
+                  type="number"
+                  className="ui-input virtual-def-num"
+                  aria-label={t('formula.virtualDefLabel')}
+                  min={0}
+                  max={9999}
+                  step={50}
+                  placeholder={
+                    enemySnap?.stats?.def !== null && enemySnap?.stats?.def !== undefined
+                      ? String(enemySnap.stats.def)
+                      : '0'
+                  }
+                  value={enemyDefOverride ?? ''}
+                  onChange={(e) => {
+                    const raw = e.target.value.trim();
+                    if (raw === '') {
+                      onChangeEnemyDefOverride(null);
+                    } else {
+                      const n = Number.parseInt(raw, 10);
+                      if (Number.isFinite(n)) onChangeEnemyDefOverride(Math.max(0, n));
+                    }
+                  }}
+                />
+              </label>
+              <label className="virtual-def-input-cell">
+                <span>{t('formula.virtualMdfLabel')}</span>
+                <input
+                  type="number"
+                  className="ui-input virtual-def-num"
+                  aria-label={t('formula.virtualMdfLabel')}
+                  min={0}
+                  max={9999}
+                  step={50}
+                  placeholder={
+                    enemySnap?.stats?.mdf !== null && enemySnap?.stats?.mdf !== undefined
+                      ? String(enemySnap.stats.mdf)
+                      : '0'
+                  }
+                  value={enemyMdfOverride ?? ''}
+                  onChange={(e) => {
+                    const raw = e.target.value.trim();
+                    if (raw === '') {
+                      onChangeEnemyMdfOverride(null);
+                    } else {
+                      const n = Number.parseInt(raw, 10);
+                      if (Number.isFinite(n)) onChangeEnemyMdfOverride(Math.max(0, n));
+                    }
+                  }}
+                />
+              </label>
+              {(enemyDefOverride !== null || enemyMdfOverride !== null) && (
+                <button
+                  type="button"
+                  className="btn btn-sm roster-mini-btn"
+                  onClick={() => {
+                    onChangeEnemyDefOverride(null);
+                    onChangeEnemyMdfOverride(null);
+                  }}
+                >
+                  {t('formula.virtualDefResetBtn')}
+                </button>
+              )}
+              {onChangeIncludeSlotStats && (
+                <label
+                  className="virtual-def-slot-toggle"
+                  {...tooltip.bind(
+                    {
+                      title: t('formula.includeSlotStatsTipTitle'),
+                      lines: [t('formula.includeSlotStatsTipLine')],
+                      accent: 'emerald',
+                    },
+                    { stopPropagation: true, includeFocus: false }
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    checked={includeSlotStats}
+                    onChange={(e) => onChangeIncludeSlotStats(e.target.checked)}
+                  />
+                  <span>{t('formula.includeSlotStatsLabel')}</span>
+                </label>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 選択敵の累積ダメージ集計パネル */}
@@ -289,14 +449,28 @@ export function FormulaInspector({
               </div>
               <div className="cum-main-row">
                 <span className="cum-total-val">
-                  {t('formula.cumTotalLabel', {
-                    mult: enemyDamageSummary.totalEffectiveMultiplier.toFixed(2),
-                  })}
+                  {damageDisplayMode === 'estimated_damage' &&
+                  enemyDamageSummary.estimatedDamage !== null
+                    ? t('formula.cumEstTotalLabel', {
+                        dmg: formatEstimatedDamage(enemyDamageSummary.estimatedDamage),
+                        mult: enemyDamageSummary.totalEffectiveMultiplier.toFixed(2),
+                      })
+                    : enemyDamageSummary.estimatedDamage !== null
+                      ? `${t('formula.cumTotalLabel', {
+                          mult: enemyDamageSummary.totalEffectiveMultiplier.toFixed(2),
+                        })} (${formatEstimatedDamage(enemyDamageSummary.estimatedDamage)})`
+                      : t('formula.cumTotalLabel', {
+                          mult: enemyDamageSummary.totalEffectiveMultiplier.toFixed(2),
+                        })}
                 </span>
                 <span className="badge badge-dmg">{enemyDamageSummary.hitCount} Hit</span>
                 {currentFrameHits.length > 0 && (
                   <span className="badge badge-dmg-mult">
-                    {t('formula.cumCurrentFrameDelta', { delta: currentFrameDelta.toFixed(2) })}
+                    {damageDisplayMode === 'estimated_damage' && hasCurrentFrameEstDelta
+                      ? t('formula.cumCurrentFrameEstDelta', {
+                          dmg: formatEstimatedDamage(currentFrameEstDelta),
+                        })
+                      : t('formula.cumCurrentFrameDelta', { delta: currentFrameDelta.toFixed(2) })}
                   </span>
                 )}
               </div>
@@ -544,10 +718,27 @@ export function FormulaInspector({
                         )}
                       </span>
                       <span className="hit-hist-nums">
-                        <strong className="hit-hist-delta">
-                          +{hit.effectiveMultiplier.toFixed(2)}x
-                        </strong>
-                        <span className="hit-hist-cum">→ {cumulativeAfter.toFixed(2)}x</span>
+                        {damageDisplayMode === 'estimated_damage' && hit.estimatedDamage !== null ? (
+                          <>
+                            <strong className="hit-hist-delta">
+                              +{formatEstimatedDamage(hit.estimatedDamage)}
+                            </strong>
+                            <span className="hit-hist-cum">
+                              (×{hit.effectiveMultiplier.toFixed(2)})
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <strong className="hit-hist-delta">
+                              +{hit.effectiveMultiplier.toFixed(2)}x
+                            </strong>
+                            <span className="hit-hist-cum">
+                              {hit.estimatedDamage !== null
+                                ? `${formatEstimatedDamage(hit.estimatedDamage)} · → ${cumulativeAfter.toFixed(2)}x`
+                                : `→ ${cumulativeAfter.toFixed(2)}x`}
+                            </span>
+                          </>
+                        )}
                       </span>
                     </div>
                   );
@@ -564,16 +755,27 @@ export function FormulaInspector({
         </div>
       ) : (
         <>
-          {/* 総合倍率サマリ */}
+          {/* 総合結果サマリ（推定実ダメージ ＆ 実効倍率 並記） */}
           <div className="formula-summary">
-            <div>
-              <div className="pane-subtitle">
-                {t('formula.summaryTotalLabel', {
-                  base: formatMultiplier(breakdown.baseMultiplier),
-                })}
+            <div className="formula-dual-metrics">
+              <div className="formula-metric-block">
+                <div className="pane-subtitle">{t('formula.summaryEstDmgLabel')}</div>
+                <div className="formula-est-dmg-val">
+                  {breakdown.estimatedDamage !== null && breakdown.estimatedDamage !== undefined
+                    ? formatEstimatedDamage(breakdown.estimatedDamage)
+                    : t('formula.summaryEstDmgUnavailable')}
+                </div>
               </div>
-              <div className="formula-total-val">
-                {formatMultiplier(breakdown.totalEffectiveMultiplier)}
+              <div className="formula-metric-divider" aria-hidden="true" />
+              <div className="formula-metric-block">
+                <div className="pane-subtitle">
+                  {t('formula.summaryMultSubLabel', {
+                    base: formatMultiplier(breakdown.baseMultiplier),
+                  })}
+                </div>
+                <div className="formula-total-val">
+                  {formatMultiplier(breakdown.totalEffectiveMultiplier)}
+                </div>
               </div>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
@@ -641,6 +843,160 @@ export function FormulaInspector({
               onHoverCommand={onHoverCommand}
               onHoverCausalFocus={setHoveredCausalFocus}
             />
+          )}
+
+          {/* 攻防ステータス内訳カード（最終ATK − 最終DEF/MDF・最低保証5%保底） */}
+          {statCtx && (
+            <div className="stat-context-card">
+              <div className="stat-context-head">
+                <strong>{t('formula.statCardTitle')}</strong>
+                <div className="header-group">
+                  {statCtx.overflowBonusPct > 0 && (
+                    <span className="badge badge-overflow-green">
+                      {t('formula.statOverflowPill', {
+                        pct: Math.round(statCtx.overflowBonusPct * 100),
+                      })}
+                    </span>
+                  )}
+                  {statCtx.slotStatsApplied &&
+                    statCtx.slotStatsBreakdown.some((s) => s.applied) && (
+                      <span className="badge badge-info">
+                        {t('formula.statSlotStatsPill', {
+                          count: statCtx.slotStatsBreakdown.filter((s) => s.applied).length,
+                        })}
+                      </span>
+                    )}
+                </div>
+              </div>
+
+              <div className="stat-context-rows">
+                {/* 攻撃側: 白値 × (1 + 緑値ATK%) + 固定 = 最終ATK */}
+                <div className="stat-context-row">
+                  <span className="stat-ctx-key">{t('formula.statAtkRowLabel')}</span>
+                  <div className="stat-ctx-formula">
+                    <span className="stat-ctx-chip is-white">
+                      {t('formula.statWhiteBase', { baseAtk: Math.round(statCtx.baseAtk) })}
+                      <span className="stat-ctx-sub">
+                        {' '}
+                        (
+                        {t('formula.statWhiteBreakdown', {
+                          lv: statCtx.level,
+                          raw: statCtx.rawLevelAtk,
+                          comp:
+                            statCtx.complianceAtkBonus > 0
+                              ? ` +${statCtx.complianceAtkBonus}`
+                              : '',
+                          reforge:
+                            statCtx.reforgeAtkBonus > 0 ? ` +${statCtx.reforgeAtkBonus}` : '',
+                        })}
+                        )
+                      </span>
+                    </span>
+                    <span className="stat-ctx-op">×</span>
+                    <span className="stat-ctx-chip is-green">
+                      {t('formula.statGreenAtkPct', {
+                        pct: (statCtx.atkPctUp * 100).toFixed(1),
+                      })}
+                    </span>
+                    <span className="stat-ctx-op">=</span>
+                    <strong className="stat-ctx-result">
+                      {t('formula.statFinalAtk', { val: statCtx.finalAtk.toFixed(1) })}
+                    </strong>
+                  </div>
+                </div>
+
+                {/* 防御側: 敵DEF/MDF × (1 - 減防%) × (1 - 貫通%) = 最終DEF/MDF */}
+                <div className="stat-context-row">
+                  <span className="stat-ctx-key">{t('formula.statDefRowLabel')}</span>
+                  <div className="stat-ctx-formula">
+                    {statCtx.defenseKind === 'true' ? (
+                      <span className="stat-ctx-chip is-true">
+                        {t('formula.statTrueDmgBypass')}
+                      </span>
+                    ) : (
+                      <>
+                        <span className="stat-ctx-chip">
+                          {t('formula.statEnemyBaseDef', {
+                            kind: statCtx.defenseKind === 'physical' ? 'DEF' : 'MDF',
+                            val: statCtx.enemyBaseDef,
+                          })}
+                          <span className="stat-ctx-sub">
+                            {' '}
+                            [
+                            {statCtx.enemyDefSource === 'override'
+                              ? t('formula.statDefSourceOverride')
+                              : t('formula.statDefSourceStage')}
+                            ]
+                          </span>
+                        </span>
+                        {statCtx.defDownPct > 0 && (
+                          <>
+                            <span className="stat-ctx-op">×</span>
+                            <span className="stat-ctx-chip is-shred">
+                              {statCtx.freezeMdfDownPct > 0
+                                ? t('formula.statFreezeMdfDetail', {
+                                    pct: (statCtx.freezeMdfDownPct * 100).toFixed(0),
+                                  })
+                                : t('formula.statDefDown', {
+                                    pct: (statCtx.defDownPct * 100).toFixed(1),
+                                  })}
+                            </span>
+                          </>
+                        )}
+                        {statCtx.penetrationPct > 0 && (
+                          <>
+                            <span className="stat-ctx-op">×</span>
+                            <span className="stat-ctx-chip is-shred">
+                              {t('formula.statPenPct', {
+                                pct: (statCtx.penetrationPct * 100).toFixed(1),
+                              })}
+                            </span>
+                          </>
+                        )}
+                        <span className="stat-ctx-op">=</span>
+                        <strong className="stat-ctx-result">
+                          {t('formula.statFinalDef', {
+                            kind: statCtx.defenseKind === 'physical' ? 'DEF' : 'MDF',
+                            val: statCtx.finalDef.toFixed(1),
+                          })}
+                        </strong>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* 攻防差 ＆ 保底 5% 警告 */}
+                <div className="stat-context-row">
+                  <span className="stat-ctx-key">{t('formula.statDiffRowLabel')}</span>
+                  <div className="stat-ctx-formula">
+                    <strong className="stat-ctx-result is-accent">
+                      {t('formula.statEffectiveAttack', {
+                        val: statCtx.effectiveAttackTerm.toFixed(1),
+                      })}
+                    </strong>
+                    {statCtx.isMinimumGuaranteed && (
+                      <span
+                        className="badge badge-min-guarantee"
+                        {...tooltip.bind(
+                          {
+                            title: t('formula.statMinGuaranteeTipTitle'),
+                            lines: [
+                              t('formula.statMinGuaranteeTipLine', {
+                                val: statCtx.effectiveAttackTerm.toFixed(1),
+                              }),
+                            ],
+                            accent: 'dmg',
+                          },
+                          { includeFocus: false }
+                        )}
+                      >
+                        ⚠ {t('formula.statMinGuaranteeBadge')}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
           )}
 
           {/* 乗区カード一覧 */}

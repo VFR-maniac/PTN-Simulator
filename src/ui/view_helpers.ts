@@ -54,6 +54,7 @@ import type {
   ConditionalCrimebrandBuffSpan,
   ConditionalCrimebrandConditionKind,
   DamageActionOption,
+  DamageDisplayMode,
   EvalMomentMode,
   FormulaTargetSelection,
   LogRow,
@@ -85,6 +86,9 @@ export const SKILL_PALETTE_STORAGE_KEY = 'ptn_simulator:skill_palette_mode';
 
 export const DEFAULT_PANE_LAYOUT_ORDER: PaneLayoutOrder = 'inspector-left';
 export const PANE_LAYOUT_STORAGE_KEY = 'ptn_simulator:pane_layout';
+
+export const DEFAULT_DAMAGE_DISPLAY_MODE: DamageDisplayMode = 'multiplier';
+export const DAMAGE_DISPLAY_STORAGE_KEY = 'ptn_simulator:damage_display';
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -238,6 +242,65 @@ export function savePaneLayoutOrder(
   } catch {
     return false;
   }
+}
+
+// ダメージ表示指標（既定: 'multiplier' ⇔ 推定実ダメージ: 'estimated_damage'）の正規化・トグル・安全永続化
+export function normalizeDamageDisplayMode(raw: unknown): DamageDisplayMode {
+  if (typeof raw === 'string' && raw.trim() === 'estimated_damage') {
+    return 'estimated_damage';
+  }
+  return DEFAULT_DAMAGE_DISPLAY_MODE;
+}
+
+export function toggleDamageDisplayMode(current: DamageDisplayMode): DamageDisplayMode {
+  return current === 'multiplier' ? 'estimated_damage' : 'multiplier';
+}
+
+export function loadDamageDisplayMode(storage?: StorageLike | null): DamageDisplayMode {
+  const target = storage === undefined ? getDefaultStorage() : storage;
+  if (!target) {
+    return DEFAULT_DAMAGE_DISPLAY_MODE;
+  }
+  try {
+    return normalizeDamageDisplayMode(target.getItem(DAMAGE_DISPLAY_STORAGE_KEY));
+  } catch {
+    return DEFAULT_DAMAGE_DISPLAY_MODE;
+  }
+}
+
+export function saveDamageDisplayMode(
+  mode: DamageDisplayMode,
+  storage?: StorageLike | null
+): boolean {
+  const target = storage === undefined ? getDefaultStorage() : storage;
+  if (!target) {
+    return false;
+  }
+  try {
+    target.setItem(DAMAGE_DISPLAY_STORAGE_KEY, normalizeDamageDisplayMode(mode));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// 推定実ダメージの整形ヘルパ（通常: "142,850" / コンパクト: "142.9k", "1.25M"）
+export function formatEstimatedDamage(value: number, compact = false): string {
+  if (!Number.isFinite(value)) return '0';
+  const rounded = Math.round(value);
+  if (compact) {
+    const abs = Math.abs(rounded);
+    if (abs >= 1_000_000) {
+      return `${(Math.round(rounded / 10_000) / 100).toFixed(2)}M`;
+    }
+    if (abs >= 10_000) {
+      return `${(Math.round(rounded / 100) / 10).toFixed(1)}k`;
+    }
+    if (abs >= 1_000) {
+      return `${(Math.round(rounded / 10) / 100).toFixed(2)}k`;
+    }
+  }
+  return rounded.toLocaleString('en-US');
 }
 
 // 編成の chief_potestas 指定があればそれを既定採用し、未指定時はマスタ先頭へフォールバックする
@@ -955,6 +1018,7 @@ export function buildLogRows(
       let badge = '';
       let isDamageHit = false;
       let effectiveMultiplier: number | undefined;
+      let estimatedDamage: number | null | undefined;
       let damageHitCount: number | undefined;
       let targetEnemyId: string | undefined;
       let extraMemo: string | undefined;
@@ -965,6 +1029,7 @@ export function buildLogRows(
         const primary = pickPrimaryHit(sim, eventHits);
         if (primary) {
           effectiveMultiplier = primary.effectiveMultiplier;
+          estimatedDamage = primary.estimatedDamage;
           targetEnemyId = primary.targetEnemyId;
           damageHitCount = eventHits.length;
           if (eventHits.length > 1) {
@@ -1078,6 +1143,7 @@ export function buildLogRows(
         detailBadge: badge,
         isDamageHit,
         effectiveMultiplier,
+        estimatedDamage,
         damageHitCount,
         targetEnemyId,
         seq: ev.seq,
@@ -1618,7 +1684,8 @@ export function buildTimelineLanes(
   maxFrame: number,
   ledger?: DamageLedger,
   causalIndex?: CommandCausalIndex,
-  locale: Locale = DEFAULT_LOCALE
+  locale: Locale = DEFAULT_LOCALE,
+  damageDisplayMode: DamageDisplayMode = 'multiplier'
 ): TimelineLane[] {
   const lanes: TimelineLane[] = [];
   const resolvedCausal = causalIndex ?? buildCommandCausalIndex(sim, ledger, locale);
@@ -1736,6 +1803,10 @@ export function buildTimelineLanes(
       const primaryEnemyId = primary?.targetEnemyId ?? frameHits[0]?.targetEnemyId;
       const primaryEnemyHits = frameHits.filter((h) => h.targetEnemyId === primaryEnemyId);
       const primaryEnemyMult = primaryEnemyHits.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
+      const hasPrimaryEstDmg = primaryEnemyHits.some((h) => h.estimatedDamage !== null);
+      const primaryEnemyEstDmg = hasPrimaryEstDmg
+        ? primaryEnemyHits.reduce((acc, h) => acc + (h.estimatedDamage ?? 0), 0)
+        : null;
       const uniqueTargets = new Set(frameHits.map((h) => h.targetEnemyId)).size;
       const commandIds = Array.from(new Set(frameHits.map((h) => h.commandId)));
       const primaryCausal = primary ? resolvedCausal.byCommandId.get(primary.commandId) : undefined;
@@ -1744,11 +1815,18 @@ export function buildTimelineLanes(
           ? ` ${primaryCausal.instanceLabel}`
           : '';
 
+      const useEstDisplay = damageDisplayMode === 'estimated_damage' && primaryEnemyEstDmg !== null;
+      const primaryFullText = useEstDisplay
+        ? formatEstimatedDamage(primaryEnemyEstDmg, false)
+        : `×${primaryEnemyMult.toFixed(2)}`;
+      const primaryShortText = useEstDisplay
+        ? formatEstimatedDamage(primaryEnemyEstDmg, true)
+        : `×${primaryEnemyMult.toFixed(1)}`;
       const label =
         uniqueTargets > 1
-          ? `×${primaryEnemyMult.toFixed(2)}${singleCmdTag} (+${uniqueTargets - 1})`
-          : `×${primaryEnemyMult.toFixed(2)}${singleCmdTag}`;
-      const shortLabel = `×${primaryEnemyMult.toFixed(1)}${singleCmdTag}`;
+          ? `${primaryFullText}${singleCmdTag} (+${uniqueTargets - 1})`
+          : `${primaryFullText}${singleCmdTag}`;
+      const shortLabel = `${primaryShortText}${singleCmdTag}`;
 
       const detailLines = frameHits.map((h) => {
         const casterName = resolveActorName(sim.dataset, h.casterId, locale);
@@ -1769,7 +1847,9 @@ export function buildTimelineLanes(
           actor: casterName,
           action: `${actionName}${instSuffix}`,
         });
-        return `• ${actorAction} → ${enemyName}  ×${h.effectiveMultiplier.toFixed(2)}${
+        const estSuffix =
+          h.estimatedDamage !== null ? ` / ${formatEstimatedDamage(h.estimatedDamage)}` : '';
+        return `• ${actorAction} → ${enemyName}  ×${h.effectiveMultiplier.toFixed(2)}${estSuffix}${
           h.isCoreBrokenAtHit ? ' [BREAK]' : ''
         } ${delayInfo}`;
       });
@@ -1796,6 +1876,7 @@ export function buildTimelineLanes(
         castAbsF: primaryCausal?.castAbsF,
         delayF: primary && primaryCausal ? primary.absF - primaryCausal.castAbsF : undefined,
         effectiveMultiplier: primaryEnemyMult,
+        estimatedDamage: primaryEnemyEstDmg,
         hitCount: frameHits.length,
       });
     }
@@ -2478,11 +2559,18 @@ export function buildTimelineLanes(
           const eventHits = hitsByEventId.get(ev.id) ?? [];
           const primary = pickPrimaryHit(sim, eventHits);
           const effMult = primary?.effectiveMultiplier;
+          const estDmg = primary?.estimatedDamage ?? null;
+          const useEstDisplay = damageDisplayMode === 'estimated_damage' && estDmg !== null;
           const multText =
             effMult !== undefined
               ? `×${effMult.toFixed(2)}`
               : translate(locale, 'timeline.laneBaseMult', { mult: eff.mult });
-          const shortBase = effMult !== undefined ? `×${effMult.toFixed(1)}` : `s${ev.seq}`;
+          const displayFull = useEstDisplay ? formatEstimatedDamage(estDmg, false) : multText;
+          const shortBase = useEstDisplay
+            ? formatEstimatedDamage(estDmg, true)
+            : effMult !== undefined
+              ? `×${effMult.toFixed(1)}`
+              : `s${ev.seq}`;
           const fullTag = [instLabel, isMultiHit ? `seq${ev.seq}` : ''].filter(Boolean).join(' ');
           const shortTag = [instLabel, isMultiHit ? `s${ev.seq}` : ''].filter(Boolean).join(' ');
           const targetNames = ev.targetEnemyIds
@@ -2499,7 +2587,10 @@ export function buildTimelineLanes(
             }),
             translate(locale, 'timeline.laneHitTime', { time: fmtTipTime(ev.abs_f) }),
             translate(locale, 'timeline.laneEffMult', {
-              mult: multText,
+              mult:
+                estDmg !== null
+                  ? `${multText} / ${formatEstimatedDamage(estDmg)}`
+                  : multText,
               targets: targetNames ? ` → ${targetNames}` : '',
             }),
           ];
@@ -2518,7 +2609,7 @@ export function buildTimelineLanes(
             abs_f: ev.abs_f,
             sub_f: ev.sub_f,
             kind: 'hit_dmg',
-            label: fullTag ? `DMG ${multText} ${fullTag}` : `DMG ${multText}`,
+            label: fullTag ? `DMG ${displayFull} ${fullTag}` : `DMG ${displayFull}`,
             shortLabel: shortTag ? `${shortBase} ${shortTag}` : shortBase,
             tooltip: dmgTipLines.join('\n'),
             commandId: ev.commandId,
@@ -2530,6 +2621,7 @@ export function buildTimelineLanes(
             castAbsF: causal?.castAbsF,
             delayF,
             effectiveMultiplier: effMult,
+            estimatedDamage: estDmg,
           });
         } else if (eff.type === 'core') {
           const coreTipLines: string[] = [

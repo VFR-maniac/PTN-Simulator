@@ -4,6 +4,23 @@
 
 ---
 
+## v0.16.1 — 未所持刻印・未所持コンビクトの共通所持管理ストアおよび編成ピッカー／最適刻印ファインダー未所持フィルタリング連動
+
+- **純粋所持管理ストアの新設 ＆ チャンク収容（`src/ui/ownership_store.ts`, `vite.config.ts`）**：
+  - React/DOM 非依存の純粋 TypeScript モジュール `src/ui/ownership_store.ts` を新設し、ブラックリスト方式（既定＝全所持、`OwnershipState = { unownedCrimebrandIds, unownedConvictIds }`）で重複除去・昇順ソート正規化・個別／一括トグル（`toggleCrimebrandOwned` / `toggleConvictOwned` / `setManyCrimebrandsOwned`）・種別リセット（`resetUnownedCrimebrands` / `resetUnownedConvicts`）・例外安全な `localStorage` 永続化（`loadOwnershipState` / `saveOwnershipState`）を実装。
+  - `vite.config.ts` の `resolveManualChunk` へ `ownership_store.ts` を追加し、循環チャンクを発生させずに `app-ui-logic` へ安全収容。
+- **`[編成]` 刻印ピッカー ＆ コンビクトカードへの所持管理統合（`src/ui/roster_editor.ts`, `src/ui/RosterEditorPane.tsx`, `src/ui/InspectorPane.tsx`, `src/App.tsx`, `src/ui/styles.css`, `src/i18n/locales/{ja,en}.ts`）**：
+  - `filterCrimebrands` へ後方互換の `hideUnowned?: boolean` と `unownedIds?: ReadonlySet<string>` を追加。
+  - 刻印ピッカーへ `未所持を隠す` トグル（未所持件数バッジ併記）・1 件以上時のみの `[全所持に戻す]` リセット・各刻印行右端の所持／未所持トグルおよび未所持視覚区別を追加。テスト試算のため未所持刻印の手動装着はブロックせず許可しつつ、装着中スロット／チップへ未所持警告ドットと `useTooltip` 警告を付与。
+  - コンビクト編成カードヘッダをボタン入れ子にならない `roster-unit-head-bar` 構造へ整理し、右端へコンビクト所持／未所持トグルと未所持バッジを配置して将来のコンビクト大量追加時の共通基盤を確立。
+- **最適刻印ファインダーの未所持除外連動（`src/engine/crimebrand_finder.ts`, `src/ui/CrimebrandFinderPane.tsx`）**：
+  - `CrimebrandFinderOptions` へ `excludeCrimebrandIds?: ReadonlySet<string>` を追加し、`excludeOtherAlliesEquipped` と和集合マージ。対象キャラの現行装備（`baseline`）が未所持刻印を含んでいても `baseline` の実計算基準は壊さず維持しつつ、ランキング候補および `utilityReferences` からは未所持刻印を厳格除外して代替の手持ち最適セットを提案（`meta.excludedUnownedCount` 記録）。
+  - `CrimebrandFinderPane` へ既定 ON の `未所持刻印を除外` チェックボックス（未所持件数括弧表示）・メタバーの除外件数バッジ・未所持ベースライン装着時の案内ノートを日英 i18n と共通 `useTooltip` で追加。
+- **単体テスト追加・同期（`tests/ui/ownership_store.test.ts`, `tests/ui/roster_editor.test.ts`, `tests/engine/crimebrand_finder.test.ts`, `tests/build/vite_config.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - 所持管理ストアの正規化・トグル・一括操作・破損／例外ストレージフォールバック、`filterCrimebrands` の未所持複合絞り込み、ファインダーの未所持除外・未所持ベースライン比較維持・他味方装着除外との和集合マージ、`ownership_store.ts` チャンク分類、日英辞書 1:1 一致、および `APP_VERSION` (`0.16.1`) を Vitest でロック。
+
+---
+
 ## v0.16.0 — グローバル版実装済み全 104 罪の刻印マスタ完全投入・レアリティフィルタ（`ALL / S / A / B`）・最適刻印ファインダー大規模探索高速化
 
 - **刻印スキーマ拡張 ＆ グローバル版実装済み全 104 刻印マスタ整備（`src/schema/master.ts`, `data/master/crimebrands.yaml`）**：

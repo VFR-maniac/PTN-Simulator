@@ -4,6 +4,7 @@ potestas:
     max_charges: 3
     cooldown_f: 0
     energy_cost: 1
+    delay_f: 3
     action:
       id: empower
       name: { ja: 賦与, en: Empower }
@@ -11,11 +12,12 @@ potestas:
       input_lock_f: 0
       cancel_guard_f: 0
       cancel_mode: full_offhand
+      snapshot_mode: on_cast_tile
       events:
         - seq: 1
-          timing: { mode: fixed, offset_f: 0 }
+          timing: { mode: fixed, offset_f: 3 }
           area: target_unit
-          confidence: cn_verified
+          confidence: measured
           effects:
             - type: energy
               pri: 50
@@ -23,9 +25,12 @@ potestas:
               target: target_ally
               amount: 15
               scales_with_regen: false
+    description:
+      ja: "指定マスへ +3F（0.20秒）後に着弾して対象味方のエネルギーを回復（着弾前に移動すると空振り・別味方へ誤爆）。"
+      en: "Locks the target tile on cast and lands +3F (0.20s) later to restore energy to the ally on that tile (moving before impact causes a miss or retargets another ally)."
     notes:
-      ja: "対象味方のエネルギーを即時回復する局長権能。"
-      en: "Chief Potestas that immediately restores energy to a target ally."
+      ja: "発動フレームで対象マス座標をロックし、+3F（残り時間 -0.20s 相当）後に着弾してそのマスにいる味方のエネルギーを +15 回復する局長権能。着弾前に味方を移動させると空振り、別味方と入れ替わると誤爆する。"
+      en: "Chief Potestas that locks the target tile on cast and lands +3F (-0.20s remaining time) later to restore +15 energy to the ally on that tile. Moving the ally before impact causes a miss, or retargets another ally who moved onto the tile."
 
   - id: last_stand
     name: { ja: 背水, en: Last Stand }

@@ -3,15 +3,16 @@
 import yaml from 'js-yaml';
 import type { z } from 'zod';
 import { translate, type Locale } from '../i18n/index.ts';
-import type {
-  ChartCommand,
-  Convict,
-  EnemyCoreSpec,
-  GameDataset,
-  GridPos,
-  GridSize,
-  ModifierSpec,
-  Stage,
+import {
+  getStructuredCrimebrandTriggers,
+  type ChartCommand,
+  type Convict,
+  type EnemyCoreSpec,
+  type GameDataset,
+  type GridPos,
+  type GridSize,
+  type ModifierSpec,
+  type Stage,
 } from '../schema/index.ts';
 
 // 外部YAML入力の既定サイズ上限（512 KiB）: 異常巨大ペイロードによるフリーズを防止する
@@ -456,6 +457,15 @@ export function validateDatasetIntegrity(
   for (const cb of Object.values(dataset.crimebrands)) {
     cb.modifiers.forEach((mod, idx) => {
       validateModifierBucket(mod, crimebrandsSource, `crimebrands[${cb.id}].modifiers[${idx}]`);
+    });
+    getStructuredCrimebrandTriggers(cb).forEach((trig, tIdx) => {
+      trig.modifiers.forEach((mod, mIdx) => {
+        validateModifierBucket(
+          mod,
+          crimebrandsSource,
+          `crimebrands[${cb.id}].triggers[${tIdx}].modifiers[${mIdx}]`
+        );
+      });
     });
     cb.listeners.forEach((listener, idx) => {
       if (listener.emit.modifier) {

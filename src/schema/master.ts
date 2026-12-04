@@ -7,6 +7,7 @@ import {
   LocalizedTextSchema,
   ModifierSpecSchema,
   RaritySchema,
+  RequiresSchema,
 } from './common.ts';
 
 // 汎用刻印マスタ（data/master/crimebrands.yaml）
@@ -17,10 +18,59 @@ export const CrimebrandTriggerSchema = z.enum([
   'battle_init',
   'on_enter',
   'on_cast',
+  'on_potestas',
   'on_ult',
   'on_core_break',
+  'on_move',
+  'on_enemy_defeat',
   'on_damage_dealt',
   'periodic',
+]);
+
+// イベント起動型刻印トリガー定義（遅延発火・CT・持続F・スタック上限・対象範囲を宣言的に記述）
+export const CrimebrandTriggerEventSchema = z.enum([
+  'on_potestas',
+  'on_ult',
+  'on_core_break',
+  'on_move',
+  'on_enemy_defeat',
+]);
+
+export const CrimebrandTriggerActorFilterSchema = z.enum([
+  'bearer',
+  'any_ally',
+  'chief',
+  'any',
+]);
+
+export const CrimebrandTriggerTargetScopeSchema = z.enum([
+  'self',
+  'team',
+  'other_allies',
+  'other_allies_3x3',
+  'enemies_all',
+  'trigger_target',
+]);
+
+export const CrimebrandTriggerSpecSchema = z.object({
+  id: z.string().min(1).optional(),
+  event: CrimebrandTriggerEventSchema,
+  actor_filter: CrimebrandTriggerActorFilterSchema.optional(),
+  delay_f: z.number().int().min(0).default(0),
+  cooldown_f: z.number().int().min(0).default(0),
+  duration_f: z.number().int().min(1).nullable().optional(),
+  max_stacks: z.number().int().min(1).default(1),
+  refresh_on_add: z.boolean().default(true),
+  target_scope: CrimebrandTriggerTargetScopeSchema.default('self'),
+  modifiers: z.array(ModifierSpecSchema).default([]),
+  energy_gain: z.number().optional(),
+  condition: z.string().optional(),
+  requires: RequiresSchema,
+});
+
+export const CrimebrandTriggerEntrySchema = z.union([
+  CrimebrandTriggerSchema,
+  CrimebrandTriggerSpecSchema,
 ]);
 
 export const CrimebrandSchema = z.object({
@@ -30,7 +80,7 @@ export const CrimebrandSchema = z.object({
   rarity: RaritySchema.default('S'),
   set_size: z.number().int().min(1).max(3).default(3),
   slots: z.array(z.number().int().min(1).max(3)).default([1, 2, 3]),
-  triggers: z.array(CrimebrandTriggerSchema).default(['always']),
+  triggers: z.array(CrimebrandTriggerEntrySchema).default(['always']),
   // サポーター／デバッファー向け刻印の既定適用範囲（未指定時は 'self' 扱い）
   scope: CrimebrandScopeSchema.optional(),
   // 編成内唯一効果フラグ（複数味方が同時装着しても二重加算しない、未指定時は false）
@@ -54,6 +104,8 @@ export const ChiefPotestasSchema = z.object({
   max_charges: z.number().int().min(1).default(3),
   cooldown_f: z.number().int().min(0).default(0),
   energy_cost: z.number().min(0).default(1),
+  // 権能発動から着弾までの遅延フレーム（例: 賦与 = 3F）。ステップ側 timing.offset_f が 0 の場合の汎用受け皿としても利用
+  delay_f: z.number().int().min(0).optional(),
   action: ActionSpecSchema,
   notes: LocalizedTextSchema.optional(),
 });
@@ -79,9 +131,24 @@ export const ModulesFileSchema = z.object({
 
 export type CrimebrandScope = z.infer<typeof CrimebrandScopeSchema>;
 export type CrimebrandTrigger = z.infer<typeof CrimebrandTriggerSchema>;
+export type CrimebrandTriggerEvent = z.infer<typeof CrimebrandTriggerEventSchema>;
+export type CrimebrandTriggerActorFilter = z.infer<typeof CrimebrandTriggerActorFilterSchema>;
+export type CrimebrandTriggerTargetScope = z.infer<typeof CrimebrandTriggerTargetScopeSchema>;
+export type CrimebrandTriggerSpec = z.infer<typeof CrimebrandTriggerSpecSchema>;
+export type CrimebrandTriggerEntry = z.infer<typeof CrimebrandTriggerEntrySchema>;
 export type Crimebrand = z.infer<typeof CrimebrandSchema>;
 export type CrimebrandsFile = z.infer<typeof CrimebrandsFileSchema>;
 export type ChiefPotestas = z.infer<typeof ChiefPotestasSchema>;
 export type ChiefPotestasFile = z.infer<typeof ChiefPotestasFileSchema>;
 export type ModuleSpec = z.infer<typeof ModuleSpecSchema>;
 export type ModulesFile = z.infer<typeof ModulesFileSchema>;
+
+export function isStructuredCrimebrandTrigger(
+  entry: CrimebrandTriggerEntry
+): entry is CrimebrandTriggerSpec {
+  return typeof entry === 'object' && entry !== null;
+}
+
+export function getStructuredCrimebrandTriggers(cb: Crimebrand): CrimebrandTriggerSpec[] {
+  return cb.triggers.filter(isStructuredCrimebrandTrigger);
+}

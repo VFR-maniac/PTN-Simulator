@@ -1,18 +1,19 @@
 potestas:
   - id: empower
-    name: { ja: 賦与, en: Empower }
+    name: { ja: 能力付与, en: Empower }
     max_charges: 3
     cooldown_f: 0
     energy_cost: 1
     delay_f: 3
     action:
       id: empower
-      name: { ja: 賦与, en: Empower }
+      name: { ja: 能力付与, en: Empower }
       category: ult
       input_lock_f: 0
       cancel_guard_f: 0
       cancel_mode: full_offhand
       snapshot_mode: on_cast_tile
+      energy_cost: 1
       events:
         - seq: 1
           timing: { mode: fixed, offset_f: 3 }
@@ -23,27 +24,28 @@ potestas:
               pri: 50
               kind: instant_gain
               target: target_ally
-              amount: 15
+              amount: 10
               scales_with_regen: false
     description:
-      ja: "指定マスへ +3F（0.20秒）後に着弾して対象味方のエネルギーを回復（着弾前に移動すると空振り・別味方へ誤爆）。"
-      en: "Locks the target tile on cast and lands +3F (0.20s) later to restore energy to the ally on that tile (moving before impact causes a miss or retargets another ally)."
+      ja: "消費1・味方単体。指定マスへ +3F（0.20秒）後に着弾して対象味方のエネルギーを +10 回復（着弾前に移動すると空振り・別味方へ誤爆）。"
+      en: "Cost 1, single ally. Locks the target tile on cast and lands +3F (0.20s) later to restore +10 energy to the ally on that tile (moving before impact causes a miss or retargets another ally)."
     notes:
-      ja: "発動フレームで対象マス座標をロックし、+3F（残り時間 -0.20s 相当）後に着弾してそのマスにいる味方のエネルギーを +15 回復する局長権能。着弾前に味方を移動させると空振り、別味方と入れ替わると誤爆する。"
-      en: "Chief Potestas that locks the target tile on cast and lands +3F (-0.20s remaining time) later to restore +15 energy to the ally on that tile. Moving the ally before impact causes a miss, or retargets another ally who moved onto the tile."
+      ja: "発動フレームで対象マス座標をロックし、+3F（残り時間 -0.20s 相当）後に着弾してそのマスにいる味方のエネルギーを +10 回復する局長権能。着弾前に味方を移動させると空振り、別味方と入れ替わると誤爆する。"
+      en: "Chief Potestas that locks the target tile on cast and lands +3F (-0.20s remaining time) later to restore +10 energy to the ally on that tile. Moving the ally before impact causes a miss, or retargets another ally who moved onto the tile."
 
   - id: last_stand
-    name: { ja: 背水, en: Last Stand }
-    max_charges: 3
+    name: { ja: 背水の陣, en: Last Stand }
+    max_charges: 5
     cooldown_f: 0
-    energy_cost: 1
+    energy_cost: 2
     action:
       id: last_stand
-      name: { ja: 背水, en: Last Stand }
+      name: { ja: 背水の陣, en: Last Stand }
       category: ult
       input_lock_f: 0
       cancel_guard_f: 0
       cancel_mode: full_offhand
+      energy_cost: 2
       events:
         - seq: 1
           timing: { mode: fixed, offset_f: 0 }
@@ -55,16 +57,260 @@ potestas:
               modifier:
                 id: chief_last_stand_dmg
                 label:
-                  ja: 局長権能【背水】（味方全体与ダメUP）
-                  en: "Chief Potestas [Last Stand] (Team DMG Up)"
+                  ja: 局長権能【背水の陣】（味方全体与ダメ+15%/層・最大5層）
+                  en: "Chief Potestas [Last Stand] (Team DMG +15%/stack, max 5)"
                 source_type: chief
                 scope: team
                 bucket: dmg_up
-                value: 0.30
+                value: 0.15
                 duration_f: 9999
                 stack:
-                  max: 3
+                  max: 5
                   refresh_on_add: true
+    description:
+      ja: "消費2・味方全体。永続で与ダメージ +15%・被ダメージ +25%（最大5層＝与ダメ +75%）。"
+      en: "Cost 2, all allies. Permanently grants DMG +15% and DMG Taken +25% (stacks up to 5 times = +75% DMG)."
     notes:
-      ja: "味方全体へ重複可能な与ダメUPを付与する局長権能。"
-      en: "Chief Potestas that grants stackable team-wide DMG Up."
+      ja: "味方全体へ永続スタック型の与ダメ +15%（最大5層＝+75%）・被ダメ +25% を付与する局長権能。"
+      en: "Chief Potestas granting permanent stackable team DMG +15% (max 5 stacks = +75%) and DMG Taken +25%."
+
+  - id: overlimit
+    name: { ja: 限界突破, en: Overlimit }
+    max_charges: 5
+    cooldown_f: 0
+    energy_cost: 3
+    action:
+      id: overlimit
+      name: { ja: 限界突破, en: Overlimit }
+      category: ult
+      input_lock_f: 0
+      cancel_guard_f: 0
+      cancel_mode: full_offhand
+      energy_cost: 3
+      events:
+        - seq: 1
+          timing: { mode: fixed, offset_f: 0 }
+          area: global
+          confidence: cn_verified
+          effects:
+            - type: buff
+              pri: 40
+              modifier:
+                id: chief_overlimit_atk
+                label:
+                  ja: 局長権能【限界突破】深層狂瞳（ATK+4%/層・6s・最大10層）
+                  en: "Chief Potestas [Overlimit] Deep Mania (ATK +4%/stack, 6s, max 10)"
+                source_type: chief
+                scope: team
+                bucket: atk_pct
+                value: 0.04
+                duration_f: 90
+                stack:
+                  max: 10
+                  refresh_on_add: true
+                  add_stacks: 3
+    description:
+      ja: "消費3（上限+5・局長EG全消費）・味方全体。消費1点ごとに【深層狂瞳】1層（ATK +4%/層・6秒=90F・最大10層=+40%）。既定発動で3層（ATK +12%）付与。"
+      en: "Cost 3 (max cap +5, consumes all Chief Energy), all allies. Grants 1 stack of [Deep Mania] per energy spent (ATK +4%/stack, 6s=90F, max 10 stacks = +40%). Default cast grants 3 stacks (+12% ATK)."
+    notes:
+      ja: "局長EGを全消費し、消費1点ごとに味方全体へ【深層狂瞳】1層（ATK +4%・6秒=90F・最大10層＝ATK +40%）を付与。既定消費3点で3層（+12%）、90F以内の重複発動で最大10層（+40%）まで累積・時間更新。"
+      en: "Consumes all Chief Energy, granting 1 [Deep Mania] stack per point (team ATK +4%/stack for 6s=90F, up to 10 stacks = +40%). Default 3-cost cast grants 3 stacks (+12%); recasts within 90F stack up to 10 (+40%) and refresh duration."
+
+  - id: dark_sound
+    name: { ja: 残響, en: Dark Sound }
+    max_charges: 3
+    cooldown_f: 0
+    energy_cost: 2
+    action:
+      id: dark_sound
+      name: { ja: 残響, en: Dark Sound }
+      category: ult
+      input_lock_f: 0
+      cancel_guard_f: 0
+      cancel_mode: full_offhand
+      energy_cost: 2
+      events:
+        - seq: 1
+          timing: { mode: fixed, offset_f: 0 }
+          area: tile
+          confidence: cn_verified
+          effects:
+            - type: dmg
+              pri: 20
+              mult: 1.0
+              defense_kind: magic
+              damage_tags: [magic, chief]
+              note: { ja: 魔法500（平均Lv・ランク補正）, en: 500 Magic DMG (scales with avg Lv/Rank) }
+            - type: core
+              pri: 30
+              value: 1
+    description:
+      ja: "消費2・指定1マス（敵）。魔法ダメージ 500（平均Lv・ランク補正）＋ 1コアダメージ。"
+      en: "Cost 2, single enemy tile. Deals 500 Magic DMG (scales with team avg Lv/Rank) + 1 Core DMG."
+    notes:
+      ja: "指定1マスの敵へ魔法固定ダメージ（平均Lv・ランク補正）と 1 コアダメージを与え、コアブレイクを誘発できる局長権能。"
+      en: "Chief Potestas dealing scaled Magic DMG and 1 Core DMG to enemies on the target tile, capable of triggering Core Break."
+
+  - id: heal
+    name: { ja: 回復, en: Heal }
+    max_charges: 3
+    cooldown_f: 0
+    energy_cost: 1
+    action:
+      id: heal
+      name: { ja: 回復, en: Heal }
+      category: ult
+      input_lock_f: 0
+      cancel_guard_f: 0
+      cancel_mode: full_offhand
+      snapshot_mode: on_hit
+      energy_cost: 1
+      events:
+        - seq: 1
+          timing: { mode: fixed, offset_f: 0 }
+          area: target_unit
+          confidence: cn_verified
+          effects:
+            - type: buff
+              pri: 40
+              modifier:
+                id: chief_heal_restore
+                label:
+                  ja: 局長権能【回復】（最大HP 40%回復）
+                  en: "Chief Potestas [Heal] (Restore 40% Max HP)"
+                source_type: chief
+                scope: ally
+                bucket: dmg_up
+                value: 0
+                duration_f: 0
+    description:
+      ja: "消費1・味方単体。対象コンビクトの最大 HP の 40% を回復。"
+      en: "Cost 1, single ally. Restores 40% of the target ally's Max HP."
+    notes:
+      ja: "指定した味方単体の最大HP40%を即時回復し、タイムライン上に発動イベントを記録する局長権能。"
+      en: "Chief Potestas that restores 40% of a target ally's Max HP and records the cast event on the timeline."
+
+  - id: ignite
+    name: { ja: 起爆, en: Ignite }
+    max_charges: 3
+    cooldown_f: 0
+    energy_cost: 2
+    action:
+      id: ignite
+      name: { ja: 起爆, en: Ignite }
+      category: ult
+      input_lock_f: 0
+      cancel_guard_f: 0
+      cancel_mode: full_offhand
+      energy_cost: 2
+      events:
+        - seq: 1
+          timing: { mode: fixed, offset_f: 0 }
+          area: cross
+          confidence: assumed
+          effects:
+            - type: dmg
+              pri: 20
+              mult: 1.0
+              defense_kind: "true"
+              damage_tags: [true_dmg, chief]
+              note: { ja: 防御無視1000（1段目）＋トラップ起動, en: 1000 True DMG (Hit 1) + Trigger Traps }
+        - seq: 2
+          timing: { mode: fixed, offset_f: 3 }
+          area: cross
+          confidence: assumed
+          effects:
+            - type: dmg
+              pri: 20
+              mult: 1.0
+              defense_kind: "true"
+              damage_tags: [true_dmg, chief]
+              note: { ja: 防御無視1000（2段目）＋6s(90F)スタン, en: 1000 True DMG (Hit 2) + 6s (90F) Stun }
+            - type: mark
+              pri: 40
+              tag: stun_mark
+              duration_f: 90
+              max_stacks: 1
+    description:
+      ja: "消費2・指定十字（敵）。防御無視 1000 ダメ×2回＋2段目で 6秒(90F) スタン＋トラップ起動。"
+      en: "Cost 2, target cross (enemies). Deals 1000 True DMG twice, applies 6s (90F) Stun on the 2nd hit, and triggers traps."
+    notes:
+      ja: "指定十字範囲の敵へ防御無視 1000 ダメージ×2回と 6秒(90F) スタンを与え、範囲内トラップを起動する局長権能。"
+      en: "Chief Potestas dealing 1000 True DMG twice and 6s (90F) Stun in a cross while activating stage traps."
+
+  - id: link
+    name: { ja: リンク, en: Link }
+    max_charges: 3
+    cooldown_f: 0
+    energy_cost: 2
+    action:
+      id: link
+      name: { ja: リンク, en: Link }
+      category: ult
+      input_lock_f: 0
+      cancel_guard_f: 0
+      cancel_mode: full_offhand
+      snapshot_mode: on_hit
+      energy_cost: 2
+      events:
+        - seq: 1
+          timing: { mode: fixed, offset_f: 0 }
+          area: target_unit
+          confidence: cn_verified
+          effects:
+            - type: buff
+              pri: 40
+              modifier:
+                id: chief_link_share
+                label:
+                  ja: 局長権能【リンク】（被ダメ60%全員分配・10s）
+                  en: "Chief Potestas [Link] (60% DMG Share, 10s)"
+                source_type: chief
+                scope: ally
+                bucket: dmg_up
+                value: 0
+                duration_f: 150
+    description:
+      ja: "消費2・味方単体。10秒(150F)間、対象の被ダメージ 60% を味方全員へ均等分配。"
+      en: "Cost 2, single ally. Evenly distributes 60% of the target ally's damage taken across all allies for 10s (150F)."
+    notes:
+      ja: "味方単体へ10秒(150F)の被ダメ分配バフを付与し、タイムライン上にバフ帯を表示する局長権能。"
+      en: "Chief Potestas granting a 10s (150F) damage-sharing buff to a single ally, displayed as a timeline buff band."
+
+  - id: shield
+    name: { ja: 庇護, en: Shield }
+    max_charges: 3
+    cooldown_f: 0
+    energy_cost: 1
+    action:
+      id: shield
+      name: { ja: 庇護, en: Shield }
+      category: ult
+      input_lock_f: 0
+      cancel_guard_f: 0
+      cancel_mode: full_offhand
+      snapshot_mode: on_hit
+      energy_cost: 1
+      events:
+        - seq: 1
+          timing: { mode: fixed, offset_f: 0 }
+          area: grid_3x3
+          confidence: cn_verified
+          effects:
+            - type: field
+              pri: 40
+              field_id: chief_shield_zone
+              label:
+                ja: 局長権能【庇護】（3×3最大HP20%シールド・10s）
+                en: "Chief Potestas [Shield] (3x3 20% Max HP Shield, 10s)"
+              area: grid_3x3
+              duration_f: 150
+              max_instances: 3
+              overflow: replace_oldest
+              modifiers: []
+    description:
+      ja: "消費1・指定 3×3（味方）。範囲内味方全員へ最大 HP 20% シールド（10秒=150F）＋機械起動。"
+      en: "Cost 1, target 3x3 (allies). Grants a 20% Max HP shield for 10s (150F) to allies in the 3x3 area and activates mechanisms."
+    notes:
+      ja: "指定3×3範囲内の味方全員へ10秒(150F)の最大HP20%シールドを付与し、盤面範囲・タイムライン帯を表示する局長権能。"
+      en: "Chief Potestas applying a 10s (150F) 20% Max HP shield to allies in a 3x3 area and activating mechanisms."

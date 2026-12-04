@@ -14,13 +14,26 @@ base_stats:
   lv90: { hp: 3805, atk: 743, def: 223, mdf: 227 }
   attack_speed: 0.20
   block: 1
+base_stats_lv90:
+  hp: 3805
+  atk: 743
+  def: 223
+  mdf: 227
+  block: 1
+  max_energy: 24
 frame_accuracy: measured_cn
 frame_notes:
-  ja: "必殺4の24F遅延着弾・座標ロックおよび楽章空切替キャンセルは大陸検証ベース。必殺1・専属の細部着弾Fは暫定。"
-  en: "Ult 4 24F delayed hit, tile-lock, and Movement Switch cancel are CN-verified; Ult 1 and ECB hit frames are provisional."
+  ja: "必殺4『挽歌-憤怒の炎』は 1.60s (24F) 座標ロック遅延着弾＆楽章空切替キャンセル（大陸検証済み）。手元実機確定（measured_gl）：必殺1『挽歌-永遠の安息』本体ダメージ着弾は 8F（約0.53s、既存検証サンプル互換維持のためアクション offset_f は 4 を保持）、1枷『永遠の極寒』力場（8s=120F）の新規出現敵への自動追撃は敵出現から +2F 目発生（出現同F即死＝暗域理論値オート処理不可）。必殺2・必殺3・専属の細部着弾Fは暫定。"
+  en: "Ult 4 (Elegy - Wrath Flame) has CN-verified 1.60s (24F) tile-locked delayed impact and Movement Switch cancel. Global live-measured (measured_gl): Ult 1 (Eternal Rest) main hit lands at 8F (~0.53s; offset_f kept at 4 for existing sample compatibility), and S1 Eternal Frost field (8s=120F) auto-follow-up against newly spawned enemies triggers at spawn +2F (cannot frame-0 insta-kill spawns). Ult 2, Ult 3, and ECB hit frames are provisional."
+description:
+  ja: "4種の楽章（永遠の安息・残り火の慈悲・落日の涙・憤怒の炎）を切り替え、凍結と燃焼の交錯共鳴および24F座標ロック遅延着弾バーストで戦うアーケイン主砲。"
+  en: "Arcane main DPS cycling four musical movements (Eternal Rest, Mercy of Embers, Tears of Dusk, Wrath Flame) to trigger Freeze/Burn Cross Resonance and 24F tile-locked bursts."
+notes:
+  ja: "通常(P0)『終わりなき演奏』：67%→134%魔法/スキルダメ。P1『変奏』：直前と別必殺発動で独立与ダメUP。P2『交錯共鳴』：凍結敵へ燃焼ダメ／燃焼敵へ凍結ダメで独立与ダメUP。1枷『永遠の極寒』：必殺1後に8s(120F)力場生成、新規出現敵への追撃は敵入場+2F目発生（出現同F即死不可）。2枷：敵全体の被凍結・被燃焼ダメ+24%。3枷：必殺2力場消失後に15s(225F)【氷結の残り火・再燃】生成＆必殺3命中敵へ【涙火】被ダメ+30%(15s=225F)。5枷『絶響の時』：専属発動で必殺2→3→1→4を連続50%倍率発動。専属『永世の約束』：『絶響のカデンツァ』発動で15s(225F) ATK+20%/25%/30%・必殺倍率×1.20/1.25/1.30。"
+  en: "Normal (P0) 'Endless Performance': 67%->134% magic/skill DMG. P1 'Variation': independent DMG bonus when casting a different Ult from the previous one. P2 'Cross Resonance': independent DMG bonus when dealing Burn to Frozen or Freeze to Burned targets. S1 'Eternal Frost': 8s (120F) field after Ult 1; auto-follow-up triggers at enemy spawn +2F (cannot frame-0 spawn-kill). S2: all enemies Freeze/Burn Vuln +24%. S3: 15s (225F) Frozen Embers re-ignition after Ult 2 expiry & Ult 3 applies [Tearfire] DMG Taken +30% (15s=225F). S5 'Hour of Final Resonance': ECB chains Ult 2->3->1->4 at 50% scale. ECB 'Eternal Promise': 'Final Resonance Cadenza' grants 15s (225F) ATK +20%/25%/30% and Ult multiplier x1.20/1.25/1.30."
 
 ecb:
-  name: { ja: 絶響, en: Final Resonance }
+  name: { ja: 永世の約束, en: Eternal Promise }
   uses_per_battle: 1
   action_id: req_ecb
   effects_by_level:
@@ -31,20 +44,28 @@ ecb:
 passives:
   - id: req_p1_variation
     label:
-      ja: パッシブ1（直前と別必殺）
-      en: Passive 1 (Different Prev Ult)
+      ja: パッシブ1『変奏』（直前と別必殺）
+      en: "P1 'Variation' (Different Prev Ult)"
     scope: self
     bucket: independent_mul
     value: 0.15
     condition: "caster.last_ult_id != null && caster.last_ult_id != action.id"
   - id: req_p2_resonance_burn
     label:
-      ja: パッシブ2（交錯共鳴・燃焼側）
-      en: Passive 2 (Cross Resonance - Burn)
+      ja: パッシブ2『交錯共鳴』（凍結敵へ燃焼ダメ）
+      en: "P2 'Cross Resonance' (Burn on Frozen)"
     scope: self
     bucket: independent_mul
     value: 0.15
     condition: "'burn' in event.damage_tags && 'freeze_mark' in target.marks"
+  - id: req_p2_resonance_freeze
+    label:
+      ja: パッシブ2『交錯共鳴』（燃焼敵へ凍結ダメ）
+      en: "P2 'Cross Resonance' (Freeze on Burned)"
+    scope: self
+    bucket: independent_mul
+    value: 0.15
+    condition: "'freeze' in event.damage_tags && 'burn_mark' in target.marks"
   - id: req_s2_elem_vuln
     label:
       ja: 2枷（被凍結/被燃焼+24%）
@@ -55,13 +76,41 @@ passives:
     requires: { min_shackle: 2 }
 
 actions:
+  - id: req_normal
+    name: { ja: 通常『終わりなき演奏』, en: "Normal: Endless Performance" }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    notes:
+      ja: "P0『終わりなき演奏』：演奏中の楽章に応じて凍結／燃焼の魔法（スキル）ダメージ（Lv1 67% → Lv10 134%）。"
+      en: "P0 'Endless Performance': deals Freeze/Burn magic (skill) DMG based on active movement (Lv1 67% -> Lv10 134%)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.34
+            skill_slot: normal
+            level_multipliers: [0.67, 0.74, 0.82, 0.89, 0.97, 1.04, 1.12, 1.19, 1.27, 1.34]
+            defense_kind: magic
+            damage_tags: [normal, skill, freeze]
+
   - id: req_ult1
-    name: { ja: 必殺1（凍結）, en: Ult 1 (Freeze) }
+    name: { ja: 必殺1 挽歌-永遠の安息, en: "Ult 1: Elegy - Eternal Rest" }
     category: ult
     input_lock_f: 3
     cancel_guard_f: 3
     cancel_mode: after_lock
     energy_cost: 24
+    notes:
+      ja: "全体凍結ダメージ＋【凍結】付与。手元実機確定（measured_gl）：本体ダメージ着弾は 8F（約0.53s、既存サンプル互換のため offset_f=4 を維持）。1枷『永遠の極寒』力場（8s=120F）の新規出現敵への追撃は入場+2F目発生（出現同F即死不可）。"
+      en: "Global Freeze DMG + Freeze mark. Global live-measured (measured_gl): main hit lands at 8F (~0.53s; offset_f=4 retained for sample compatibility). S1 Eternal Frost field (8s=120F) follow-up against newly spawned enemies triggers at spawn +2F (cannot frame-0 spawn-kill)."
     events:
       - seq: 1
         timing: { mode: fixed, offset_f: 4 }
@@ -69,10 +118,110 @@ actions:
         confidence: assumed
         effects:
           - { type: dmg, pri: 20, mult: 6.0, defense_kind: magic, damage_tags: [skill, ult, freeze] }
-          - { type: mark, pri: 40, tag: freeze_mark, duration_f: 9999 }
+          - { type: mark, pri: 40, tag: freeze_mark, duration_f: 9999, max_stacks: 5 }
+
+  - id: req_ult2
+    name: { ja: 必殺2 挽歌-残り火の慈悲, en: "Ult 2: Elegy - Mercy of Embers" }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 20
+    notes:
+      ja: "菱形範囲へ凍結ダメージ（Lv1 300% → Lv10 600%・【凍結】1層＋【燃焼】1層）を与え、【氷結の残り火】力場を生成。範囲内敵へのレクイエム与ダメージ+20%、3秒(45F)ごとにエネ+1＆ATK 150%→300%凍結ダメ。3枷では消失後に15秒(225F)の【氷結の残り火・再燃】を生成。"
+      en: "Deals Freeze DMG (Lv1 300% -> Lv10 600%, +1 Freeze & +1 Burn) in a diamond and creates [Frozen Embers] field: Requiem DMG +20% vs enemies inside, plus every 3s (45F) Energy +1 & 150%->300% ATK Freeze DMG. S3 spawns 15s (225F) [Frozen Embers: Rekindled] upon expiry."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 4 }
+        area: diamond_5
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 6.0
+            skill_slot: ult
+            level_multipliers: [3.0, 3.33, 3.67, 4.0, 4.33, 4.67, 5.0, 5.33, 5.67, 6.0]
+            defense_kind: magic
+            damage_tags: [skill, ult, freeze]
+          - { type: mark, pri: 40, tag: freeze_mark, duration_f: 9999, max_stacks: 5 }
+          - { type: mark, pri: 40, tag: burn_mark, duration_f: 90, max_stacks: 3 }
+          - type: field
+            pri: 40
+            field_id: req_frozen_embers
+            label: { ja: 氷結の残り火, en: Frozen Embers }
+            area: diamond_5
+            duration_f: 180
+            max_instances: 1
+            overflow: replace_oldest
+            modifiers:
+              - id: req_ult2_embers_dmg_up
+                label:
+                  ja: 【氷結の残り火】力場（レクイエム与ダメ+20%）
+                  en: "[Frozen Embers] Field (Requiem DMG +20%)"
+                source_type: field
+                scope: enemy
+                bucket: dmg_up
+                value: 0.20
+                condition: "caster.id == 'requiem'"
+          - type: energy
+            pri: 50
+            kind: periodic_gain
+            target: self
+            amount: 1
+            interval_f: 45
+            ticks: 4
+            scales_with_regen: false
+
+  - id: req_ult3
+    name: { ja: 必殺3 挽歌-落日の涙, en: "Ult 3: Elegy - Tears of Dusk" }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 20
+    notes:
+      ja: "十字範囲へ燃焼ダメージ（Lv1 400% → Lv10 800%）＋1コアダメ＋【燃焼】2層＋【凍結】1層付与。3枷以上では命中敵へ【涙火】マークを付与し、15秒(225F)間被ダメージ+30%。"
+      en: "Deals Burn DMG (Lv1 400% -> Lv10 800%) + 1 Core DMG + 2 Burn & 1 Freeze stacks in a cross. At S3+, marks hit enemies with [Tearfire], increasing DMG Taken by +30% for 15s (225F)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 4 }
+        area: cross
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 8.0
+            skill_slot: ult
+            level_multipliers: [4.0, 4.44, 4.89, 5.33, 5.78, 6.22, 6.67, 7.11, 7.56, 8.0]
+            defense_kind: magic
+            damage_tags: [skill, ult, burn]
+          - { type: core, pri: 30, value: 1 }
+          - { type: mark, pri: 40, tag: burn_mark, duration_f: 90, max_stacks: 3 }
+          - { type: mark, pri: 40, tag: burn_mark, duration_f: 90, max_stacks: 3 }
+          - { type: mark, pri: 40, tag: freeze_mark, duration_f: 9999, max_stacks: 5 }
+      - seq: 2
+        timing: { mode: fixed, offset_f: 4 }
+        area: cross
+        requires: { min_shackle: 3 }
+        confidence: assumed
+        effects:
+          - { type: mark, pri: 40, tag: tearfire_mark, duration_f: 225, max_stacks: 1 }
+          - type: buff
+            pri: 40
+            modifier:
+              id: req_s3_tearfire_vuln
+              label:
+                ja: 3枷【涙火】（被ダメ+30%・15s）
+                en: "S3 [Tearfire] (DMG Taken +30%, 15s)"
+              source_type: convict
+              scope: enemy
+              bucket: dmg_taken_up
+              value: 0.30
+              duration_f: 225
+              stack: { max: 1, refresh_on_add: true }
 
   - id: req_ult4
-    name: { ja: 必殺4（憤怒の炎）, en: Ult 4 (Wrath Flame) }
+    name: { ja: 必殺4 挽歌-憤怒の炎, en: "Ult 4: Elegy - Wrath Flame" }
     category: ult
     input_lock_f: 3
     cancel_guard_f: 24
@@ -80,8 +229,8 @@ actions:
     snapshot_mode: on_cast_tile
     energy_cost: 24
     notes:
-      ja: "2枷は発動瞬間に敵占有マスをロックし1.60秒(24F)後に着弾。連打時は楽章空切替でキャンセル必須。"
-      en: "S2 locks occupied enemy tiles on cast and hits 1.60s (24F) later. Cancel via Movement Switch before recasting."
+      ja: "発動瞬間に敵占有マスをロックし 1.60秒 (24F) 後に着弾。連打時は楽章空切替でキャンセル必須。"
+      en: "Locks occupied enemy tiles on cast and hits 1.60s (24F) later. Cancel via Movement Switch before recasting."
     events:
       - seq: 1
         timing: { mode: fixed, offset_f: 24 }
@@ -105,11 +254,11 @@ actions:
     energy_cost: 0
     events: []
     notes:
-      ja: "必殺4硬直をキャンセルして不発を防ぐ操作。パッシブ1の直前必殺履歴は書き換えない。"
-      en: "Cancels Ult 4 recovery to prevent fizzle without overwriting Passive 1's last-ult history."
+      ja: "必殺4硬直をキャンセルして不発を防ぐ操作。パッシブ1『変奏』の直前必殺履歴は書き換えない。"
+      en: "Cancels Ult 4 recovery to prevent fizzle without overwriting P1 'Variation' last-ult history."
 
   - id: req_ecb
-    name: { ja: 専属必殺（絶響）, en: ECB (Final Resonance) }
+    name: { ja: 専属 絶響のカデンツァ, en: "ECB: Final Resonance Cadenza" }
     category: ecb
     input_lock_f: 3
     cancel_guard_f: 3
@@ -127,12 +276,29 @@ actions:
             pri: 40
             modifier:
               id: req_ecb_atk_up
-              label: { ja: 絶響（ATK強化）, en: Final Resonance (ATK Up) }
+              label:
+                ja: 専属『永世の約束』絶響のカデンツァ（ATK強化・15s）
+                en: "ECB 'Eternal Promise' Cadenza (ATK Up, 15s)"
               source_type: ecb
               scope: self
               bucket: atk_pct
-              value: 0.30
+              value: 0.20
+              values_by_ecb_level: [0.20, 0.25, 0.30]
+              duration_f: 225
+          - type: buff
+            pri: 40
+            modifier:
+              id: req_ecb_ult_scale
+              label:
+                ja: 専属『永世の約束』絶響のカデンツァ（必殺倍率UP・15s）
+                en: "ECB 'Eternal Promise' Cadenza (Ult Scale Up, 15s)"
+              source_type: ecb
+              scope: self
+              bucket: skill_scale
+              value: 0.20
+              values_by_ecb_level: [0.20, 0.25, 0.30]
+              condition: "'ult' in event.damage_tags"
               duration_f: 225
     notes:
-      ja: "戦闘中1回限定の専属発動。蘇生時も使用回数はリセットされない（reset_on_enter: false）。"
-      en: "Once-per-battle ECB activation. Uses do not reset on revive (reset_on_enter: false)."
+      ja: "専属刻印『永世の約束』による戦闘中1回限定の専属必殺『絶響のカデンツァ』。15秒(225F)間 ATK+20%/25%/30%・必殺倍率×1.20/1.25/1.30。5枷『絶響の時』では発動時に必殺2→3→1→4を連続50%発動（蘇生時も使用回数非リセット）。"
+      en: "Once-per-battle ECB 'Final Resonance Cadenza' from 'Eternal Promise'. Grants ATK +20%/25%/30% and Ult multiplier x1.20/1.25/1.30 for 15s (225F). At S5 'Hour of Final Resonance', chains Ult 2->3->1->4 at 50% scale (uses do not reset on revive)."

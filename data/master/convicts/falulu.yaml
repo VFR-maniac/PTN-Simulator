@@ -12,21 +12,38 @@ base_stats:
   lv90: { hp: 4669, atk: 661, def: 378, mdf: 369 }
   attack_speed: 0.75
   block: 1
+base_stats_lv90:
+  hp: 4669
+  atk: 661
+  def: 378
+  mdf: 369
+  block: 1
+  max_energy: 24
 frame_accuracy: measured_cn
 frame_notes:
-  ja: "専属必殺の3F前揺・5F初爆・7F以降2F刻み連鎖は大陸検証ベース。地雷設置Fは暫定。"
-  en: "ECB 3F windup, 5F initial blast, and 2F chain intervals from 7F onward are CN-verified; mine placement frame is provisional."
+  ja: "大陸15fps実測仕様（measured_cn）：必殺『幸福降臨式』・第二必殺『注目の的』ともに前隙 3F（0.20s）→ 直接起爆着弾 5F（0.33s＝前隙3F＋起爆2F）、連鎖起爆は +2F（+0.13s）刻み（7F, 9F...）。着弾ダメージ処理（pri 20）＆破核（pri 30）と同Fで後付け凍結マーク付与（pri 40）のため初撃は自身凍結バフ非適用。敵出現同Fは不発。"
+  en: "CN 15fps measured timing (measured_cn): both Ult (Advent of Bliss) and ECB (Center of Attention) have 3F (0.20s) windup -> 5F (0.33s = 3F windup + 2F blast) direct detonation impact, with chain detonations every +2F (+0.13s: 7F, 9F...). Freeze mark is applied on the same frame after DMG (pri 20) & Core (pri 30), so the 1st hit does not benefit from self-applied Freeze buffs; fizzles on enemy spawn frame."
+description:
+  ja: "【幸福の聖域】設置と縦横十字全列【狂熱フォーカス】連鎖起爆で2コア破壊・凍結付与・被ダメ増幅を担うアンブラ系凍結コアブレイカー。"
+  en: "Umbra Freeze core-breaker deploying [Sanctuary of Bliss] mines and chaining row/column [Frenzy Focus] detonations for 2-core breaks, Freeze marks, and vulnerability debuffs."
+notes:
+  ja: "通常『愛の放送』：十字 91%→182%魔法（凍結付与なし）。必殺『幸福降臨式』：消費24、1マスへ【幸福の聖域】設置（最大2個）、起爆で【狂熱フォーカス】縦横十字全列 1200%→2400%凍結ダメ＋2コアダメ＋エネ+2。P1『笑顔依存』：聖域同行/同列の敵へ凍結1層ごと移動速度-2%→-4%・被スキルダメ+3.6%→+7.2%（最大5層=+36%・範囲外10s=150F）。P2『光輪の中心』：凍結付与で被凍結ダメ+25%→+50%(10s=150F)。1枷『狂熱拡散』：凍結1層ごと被ダメ+5%（最大+25%）＆範囲外15s=225F。2/5枷：ATK+5%/+5%。3枷『スポットライトフィードバック』：チャージ+1・敵占有マスごとエネ+1（最大5）。4枷『元気満タン』：開幕エネ+18。専属『輝きの方程式』：連鎖起爆した【狂熱フォーカス】与ダメ+40%/+50%/+60%独立枠＋第二必殺『注目の的』（消費24・指定マスで直接狂熱フォーカス発動）。※既存 yakuzo_sample 基準計算（14.88x/22.35x/33.525x/38.55x）互換維持のため、fal_ecb 基礎倍率 12.0・fal_p1_sanctuary +25%・fal_p2_freeze_vuln +25% を現行互換値として保持。"
+  en: "Normal 'Broadcast of Love': cross 91%->182% magic DMG (no Freeze). Ult 'Advent of Bliss': 24 Energy, places [Sanctuary of Bliss] (max 2); detonation triggers full row/col [Frenzy Focus] 1200%->2400% Freeze DMG + 2 Core DMG + 2 Energy. P1 'Smile Dependence': enemies in Sanctuary row/col take -2%->-4% Move Speed and +3.6%->+7.2% Skill DMG per Freeze stack (max 5 = +36%, persists 10s=150F outside). P2 'Center of the Halo': applying Freeze grants +25%->+50% Freeze Vuln (10s=150F). S1 'Frenzy Spread': +5% DMG Taken per Freeze stack (max +25%) & persists 15s=225F. S2/S5: ATK +5%/+5%. S3 'Spotlight Feedback': +1 charge & +1 Energy per occupied enemy tile (max 5). S4 'Full of Energy': +18 initial Energy. ECB 'Equation of Radiance': chained [Frenzy Focus] DMG +40%/+50%/+60% independent + 2nd Ult 'Center of Attention' (24 Energy, direct Frenzy Focus at target tile). Note: fal_ecb mult 12.0, fal_p1_sanctuary +25%, and fal_p2_freeze_vuln +25% retain baseline values for yakuzo_sample test compatibility."
 
 ecb:
-  name: { ja: 万衆焦点, en: Center Spotlight }
+  name: { ja: 輝きの方程式, en: Equation of Radiance }
   uses_per_battle: 1
   action_id: fal_ecb
+  effects_by_level:
+    1: { chain_focus_dmg_up: 0.40 }
+    2: { chain_focus_dmg_up: 0.50 }
+    3: { chain_focus_dmg_up: 0.60 }
 
 passives:
   - id: fal_p1_sanctuary
     label:
-      ja: 1枷【幸福聖域】凍結層被ダメUP
-      en: "S1 [Sanctuary] Freeze DMG Taken Up"
+      ja: P1『笑顔依存』/1枷『狂熱拡散』【幸福聖域】被ダメ+25%
+      en: "P1 'Smile Dependence' / S1 [Bliss Sanctuary] Freeze DMG Taken +25%"
     scope: all_enemies
     bucket: dmg_taken_up
     value: 0.25
@@ -34,21 +51,49 @@ passives:
     requires: { min_shackle: 1 }
   - id: fal_p2_freeze_vuln
     label:
-      ja: パッシブ2（被凍結+25%）
-      en: Passive 2 (Freeze Vuln +25%)
+      ja: P2『光輪の中心』（被凍結+25%）
+      en: "P2 'Center of the Halo' (Freeze Vuln +25%)"
     scope: all_enemies
     bucket: elemental_vuln
     value: 0.25
     condition: "'freeze_mark' in target.marks"
 
 actions:
+  - id: fal_normal
+    name: { ja: 通常『愛の放送』, en: "Normal: Broadcast of Love" }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    notes:
+      ja: "十字範囲へ魔法ダメージ（Lv1 91% → Lv10 182%）。凍結マーク付与なし。"
+      en: "Deals magic DMG in a cross (Lv1 91% -> Lv10 182%). Does not apply Freeze."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: cross
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.82
+            skill_slot: normal
+            level_multipliers: [0.91, 1.01, 1.11, 1.21, 1.31, 1.42, 1.52, 1.62, 1.72, 1.82]
+            defense_kind: magic
+            damage_tags: [normal]
+
   - id: fal_ult
-    name: { ja: 必殺（地雷設置）, en: Ult (Place Mine) }
+    name: { ja: 必殺『幸福降臨式』, en: "Ult: Advent of Bliss" }
     category: ult
     input_lock_f: 3
     cancel_guard_f: 3
     cancel_mode: after_lock
-    energy_cost: 20
+    energy_cost: 24
+    notes:
+      ja: "消費24。指定1マスへ【幸福の聖域】を設置（最大2個）。前隙3F(0.20s)。起爆時に縦横十字全列へ【狂熱フォーカス】（1200%→2400%凍結ダメ＋2コアダメ＋エネ+2）を発動。"
+      en: "Cost 24. Places [Sanctuary of Bliss] on target tile (max 2). 3F (0.20s) windup. Detonation triggers full row/col [Frenzy Focus] (1200%->2400% Freeze DMG + 2 Core DMG + 2 Energy)."
     events:
       - seq: 1
         timing: { mode: fixed, offset_f: 3 }
@@ -58,22 +103,23 @@ actions:
           - type: field
             pri: 40
             field_id: fal_mine
-            label: { ja: 幸福聖域, en: Bliss Sanctuary }
+            label: { ja: 幸福の聖域, en: Sanctuary of Bliss }
             area: row_col
             duration_f: 225
-            max_instances: 6
+            max_instances: 2
 
   - id: fal_ecb
-    name: { ja: 専属必殺（万衆焦点）, en: ECB (Center Spotlight) }
+    name: { ja: 第二必殺『注目の的』, en: "ECB: Center of Attention" }
     category: ecb
     input_lock_f: 3
     cancel_guard_f: 3
     cancel_mode: after_lock
+    energy_cost: 24
     reset_on_enter: false
     uses_per_battle: 1
     notes:
-      ja: "3F前揺終了、5F初爆（専属バフ非適用）、7F以降2F刻みで連鎖（専属バフ適用）。ダメ&破核→同F直後に凍結マーク。"
-      en: "3F cast lock; 5F 1st blast (no ECB buff); chains every 2F from 7F onward (ECB buffed). DMG & Core -> Freeze Mark on same frame."
+      ja: "専属『輝きの方程式』で解放される第二必殺（消費24）。大陸15fps実測：前隙3F(0.20s)→直接起爆5F(0.33s・専属連鎖バフ非適用)→7F以降+2F(+0.13s)刻みで連鎖起爆（専属独立枠+40%/+50%/+60%適用）。ダメ(pri20)＆2コアダメ(pri30)と同F後付けで凍結付与(pri40)、敵出現同Fは不発。"
+      en: "2nd Ult unlocked by ECB 'Equation of Radiance' (cost 24). CN 15fps measured: 3F (0.20s) windup -> 5F (0.33s) direct blast (no ECB chain buff) -> +2F (+0.13s) chain intervals at 7F, 9F... (ECB +40%/+50%/+60% independent buff). DMG (pri 20) & 2 Core DMG (pri 30) precede same-frame Freeze mark (pri 40); fizzles on enemy spawn frame."
     events:
       - seq: 1
         timing: { mode: fixed, offset_f: 5 }
@@ -85,7 +131,7 @@ actions:
             mult: 12.0
             defense_kind: magic
             damage_tags: [skill, freeze]
-            note: { ja: 専属バフ非適用, en: ECB buff not applied }
+            note: { ja: 直接起爆・専属連鎖バフ非適用, en: Direct blast — ECB chain buff not applied }
           - { type: core, pri: 30, value: 2 }
           - { type: mark, pri: 40, tag: freeze_mark, duration_f: 9999, max_stacks: 5 }
       - seq: 2

@@ -81,6 +81,7 @@ export interface CrimebrandFinderOptions {
   targetAllyId?: string;
   hitTarget?: CrimebrandFinderHitTarget;
   excludeOtherAlliesEquipped?: boolean;
+  excludeCrimebrandIds?: ReadonlySet<string>;
   allowedRarities?: readonly Rarity[];
   topN?: number;
   maxLoadouts?: number;
@@ -125,6 +126,7 @@ export interface CrimebrandFinderMeta {
   evaluatedHitCount: number;
   fullSimCount?: number;
   fastPathCount?: number;
+  excludedUnownedCount?: number;
 }
 
 export interface CrimebrandFinderResult {
@@ -1193,7 +1195,8 @@ function summarizeLoadoutTraces(
 function buildUtilityReferences(
   dataset: GameDataset,
   currentCrimebrandIds: readonly string[],
-  excludeCrimebrandIds: ReadonlySet<string>,
+  otherAlliesExcludeIds: ReadonlySet<string>,
+  explicitExcludeIds: ReadonlySet<string>,
   allowedRaritySet: ReadonlySet<Rarity> | null,
   locale: Locale
 ): CrimebrandUtilityReference[] {
@@ -1201,7 +1204,11 @@ function buildUtilityReferences(
   const refs: Array<{ ref: CrimebrandUtilityReference; conflictCount: number; rarityRank: number }> = [];
 
   for (const cb of Object.values(dataset.crimebrands)) {
-    if (excludeCrimebrandIds.has(cb.id) && !currentSet.has(cb.id)) {
+    // 未所持除外に指定された刻印は装着中であっても参考候補から隠す
+    if (explicitExcludeIds.has(cb.id)) {
+      continue;
+    }
+    if (otherAlliesExcludeIds.has(cb.id) && !currentSet.has(cb.id)) {
       continue;
     }
     if (allowedRaritySet && !allowedRaritySet.has(cb.rarity) && !currentSet.has(cb.id)) {
@@ -1302,9 +1309,18 @@ export function findOptimalCrimebrands(
     }
   }
 
-  const excludeCrimebrandIds = options.excludeOtherAlliesEquipped
+  const otherAlliesExcludeIds = options.excludeOtherAlliesEquipped
     ? otherAlliesCrimebrands
     : new Set<string>();
+  const explicitExcludeIds = options.excludeCrimebrandIds ?? new Set<string>();
+  const combinedExcludeIds = new Set<string>(otherAlliesExcludeIds);
+  let excludedUnownedCount = 0;
+  for (const cbId of explicitExcludeIds) {
+    combinedExcludeIds.add(cbId);
+    if (dataset.crimebrands[cbId]) {
+      excludedUnownedCount += 1;
+    }
+  }
   const allowedRaritySet =
     options.allowedRarities && options.allowedRarities.length > 0
       ? new Set<Rarity>(options.allowedRarities)
@@ -1319,7 +1335,7 @@ export function findOptimalCrimebrands(
   // 2. 合法3枠組み合わせ生成（一次イベント有無を加味した枝刈り＋レアリティフィルタ＋現行装備必ず含有）
   const gen = generateValidCrimebrandLoadouts(dataset.crimebrands, {
     baselineIds: currentCrimebrandIds,
-    excludeCrimebrandIds,
+    excludeCrimebrandIds: combinedExcludeIds,
     allowedRarities: options.allowedRarities,
     maxLoadouts,
     scorer: (cb) => scoreCrimebrandPotential(cb, evaluationScope, eventPresence),
@@ -1582,8 +1598,17 @@ export function findOptimalCrimebrands(
 
   const baselineScore = baselineEval.score;
 
+  // 現行装備（baseline）が未所持刻印を含む場合でも baseline 比較基準は維持しつつ、
+  // ランキング候補からは未所持刻印を含むセットを除外して代替の手持ち最適セットを提案する
+  const rankingPool =
+    explicitExcludeIds.size > 0
+      ? evaluatedList.filter(
+          (item) => !item.loadout.crimebrandIds.some((id) => explicitExcludeIds.has(id))
+        )
+      : evaluatedList;
+
   // 決定論的ソート：スコア降順 → 現行装備優先 → スロット充足数降順 → ID 辞書順
-  evaluatedList.sort((a, b) => {
+  rankingPool.sort((a, b) => {
     if (Math.abs(b.score - a.score) > 1e-9) {
       return b.score - a.score;
     }
@@ -1596,7 +1621,7 @@ export function findOptimalCrimebrands(
     return a.loadout.crimebrandIds.join(',').localeCompare(b.loadout.crimebrandIds.join(','));
   });
 
-  const rankings: CrimebrandFinderCandidate[] = evaluatedList.slice(0, topN).map((item, idx) => {
+  const rankings: CrimebrandFinderCandidate[] = rankingPool.slice(0, topN).map((item, idx) => {
     const deltaScore = roundTo(item.score - baselineScore, 6);
     const deltaPct =
       baselineScore > 0 ? roundTo(((item.score - baselineScore) / baselineScore) * 100, 2) : null;
@@ -1617,7 +1642,8 @@ export function findOptimalCrimebrands(
   const utilityReferences = buildUtilityReferences(
     dataset,
     currentCrimebrandIds,
-    excludeCrimebrandIds,
+    otherAlliesExcludeIds,
+    explicitExcludeIds,
     allowedRaritySet,
     locale
   );
@@ -1647,6 +1673,7 @@ export function findOptimalCrimebrands(
       evaluatedHitCount,
       fullSimCount,
       fastPathCount,
+      excludedUnownedCount,
     },
   };
 }

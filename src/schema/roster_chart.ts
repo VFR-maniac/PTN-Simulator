@@ -10,12 +10,16 @@ export const RosterEntrySchema = z.object({
   level: z.number().int().min(1).max(90).default(90),
   // コンビクト充溢（眼目の鍵 0..3）：Lv90 到達時のみ有効。白値ではなく緑値（ATK%/HP%/DEF%/MDF% 乗区）へ 0/+3%/+6%/+10% 加算
   overflow_level: z.number().int().min(0).max(3).optional(),
-  // 服従度による白値基礎 ATK 加算（既定 0、S 級 MAX 相当の目安 +38 等）
+  // 服従度選択値（%）。省略時は対象コンビクトの最大値（通常 100、ヘラ 200）として解決
+  compliance_pct: z.number().int().min(0).max(200).optional(),
+  // 後方互換フィールド：旧形式の白値基礎 ATK 直接加算（compliance_pct 未指定時のみフォールバック適用）
   compliance_atk_bonus: z.number().min(0).max(200).optional(),
+  compliance_atk: z.number().min(0).max(200).optional(),
   // 再構築深化による白値基礎 ATK 加算（既定 0、例：曜 +40 等の受け皿）
   reforge_atk_bonus: z.number().min(0).max(300).optional(),
   shackle: z.number().int().min(0).max(5).default(0),
-  compliance: z.number().int().min(0).max(100).default(100),
+  // 後方互換フィールド：旧服従度パーセント値（新規書き出しでは compliance_pct を出力）
+  compliance: z.number().int().min(0).max(200).optional(),
   ecb_level: z.number().int().min(0).max(3).default(1),
   skills: z
     .tuple([

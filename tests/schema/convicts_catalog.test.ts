@@ -8,11 +8,13 @@ import {
   evaluateDamageBreakdown,
   getStateAt,
   lintTimeline,
+  resolveComplianceBonus,
 } from '../../src/engine/index.ts';
 import { validateDatasetIntegrity } from '../../src/safety/safety_guard.ts';
 import {
   ConvictSchema,
   formatConvictCode,
+  getConvictComplianceMaxPct,
   usesResource,
   usesStandardEnergy,
 } from '../../src/schema/index.ts';
@@ -781,5 +783,107 @@ describe('Convicts catalog (15 units), starter6 sample, 4x5 Yakuzo overlap, and 
     expect(bdLv1.baseMultiplier).toBe(12.0);
     expect(bdLv1.buckets.find((b) => b.bucketId === 'dmg_taken_up')?.effectiveValue).toBeCloseTo(1.18, 6);
     expect(bdLv1.buckets.find((b) => b.bucketId === 'elemental_vuln')?.effectiveValue).toBeCloseTo(1.25, 6);
+  });
+
+  it('verifies compliance_max_pct, strictly ascending compliance_bonuses, and exact cumulative MAX stats across all 15 convicts and public rosters', () => {
+    const loaded = loadBundledDataset();
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) throw new Error('Expected valid dataset');
+
+    const expectedMaxTable: Record<
+      string,
+      { maxPct: number; hp: number; atk: number; def: number; mdf: number }
+    > = {
+      requiem: { maxPct: 100, hp: 0, atk: 40, def: 0, mdf: 0 },
+      falulu: { maxPct: 100, hp: 0, atk: 38, def: 0, mdf: 0 },
+      jichuan: { maxPct: 100, hp: 260, atk: 23, def: 0, mdf: 0 },
+      lichen: { maxPct: 100, hp: 440, atk: 0, def: 0, mdf: 45 },
+      celine: { maxPct: 100, hp: 254, atk: 20, def: 0, mdf: 0 },
+      yao: { maxPct: 100, hp: 0, atk: 31, def: 0, mdf: 0 },
+      hella: { maxPct: 200, hp: 0, atk: 39, def: 12, mdf: 10 },
+      hecate: { maxPct: 100, hp: 0, atk: 23, def: 0, mdf: 15 },
+      emp: { maxPct: 100, hp: 0, atk: 30, def: 0, mdf: 0 },
+      che: { maxPct: 100, hp: 0, atk: 20, def: 30, mdf: 0 },
+      demolia: { maxPct: 100, hp: 405, atk: 0, def: 0, mdf: 35 },
+      kk: { maxPct: 100, hp: 0, atk: 0, def: 30, mdf: 0 },
+      ariel: { maxPct: 100, hp: 230, atk: 20, def: 0, mdf: 0 },
+      ninety_nine: { maxPct: 100, hp: 320, atk: 23, def: 0, mdf: 0 },
+      countess_chelsea: { maxPct: 100, hp: 275, atk: 0, def: 0, mdf: 35 },
+    };
+
+    expect(Object.keys(expectedMaxTable)).toHaveLength(15);
+
+    for (const [id, exp] of Object.entries(expectedMaxTable)) {
+      const convict = loaded.data.convicts[id];
+      expect(convict).toBeDefined();
+      expect(getConvictComplianceMaxPct(convict)).toBe(exp.maxPct);
+      const steps = convict!.compliance_bonuses ?? [];
+      expect(steps.length).toBeGreaterThanOrEqual(5);
+
+      // 厳密昇順・正の整数・上限以下チェック
+      let prevPct = 0;
+      for (const step of steps) {
+        expect(Number.isInteger(step.pct)).toBe(true);
+        expect(step.pct).toBeGreaterThan(prevPct);
+        expect(step.pct).toBeLessThanOrEqual(exp.maxPct);
+        prevPct = step.pct;
+      }
+
+      // 省略時 MAX の累計 4 ステータス完全一致
+      const maxBonus = resolveComplianceBonus(convict, undefined);
+      expect(maxBonus.pct).toBe(exp.maxPct);
+      expect(maxBonus.hp).toBe(exp.hp);
+      expect(maxBonus.atk).toBe(exp.atk);
+      expect(maxBonus.def).toBe(exp.def);
+      expect(maxBonus.mdf).toBe(exp.mdf);
+    }
+
+    // ヘラの 50%〜100% 中間累計検証（ATK +25 / DEF +0 / MDF +0）
+    const hellaMid = resolveComplianceBonus(loaded.data.convicts.hella, { compliance_pct: 100 });
+    expect(hellaMid.atk).toBe(25);
+    expect(hellaMid.def).toBe(0);
+    expect(hellaMid.mdf).toBe(0);
+
+    // 公開編成プリセットはすべて各キャラ MAX の compliance_pct を保持（ヘラのみ 200）
+    for (const entry of loaded.data.rosters.yakuzo_requiem6_roster!.entries) {
+      expect(entry.compliance_pct).toBe(100);
+    }
+    for (const entry of loaded.data.rosters.starter6_roster!.entries) {
+      expect(entry.compliance_pct).toBe(entry.convict_id === 'hella' ? 200 : 100);
+    }
+
+    // ConvictSchema バリデーション：重複・降順・上限超過・非正の pct を厳格棄却すること
+    const reqBase = loaded.data.convicts.requiem!;
+    expect(
+      ConvictSchema.safeParse({
+        ...reqBase,
+        compliance_bonuses: [
+          { pct: 10, atk: 8 },
+          { pct: 10, atk: 8 },
+        ],
+      }).success
+    ).toBe(false);
+    expect(
+      ConvictSchema.safeParse({
+        ...reqBase,
+        compliance_bonuses: [
+          { pct: 20, atk: 8 },
+          { pct: 10, atk: 8 },
+        ],
+      }).success
+    ).toBe(false);
+    expect(
+      ConvictSchema.safeParse({
+        ...reqBase,
+        compliance_max_pct: 100,
+        compliance_bonuses: [{ pct: 125, atk: 4 }],
+      }).success
+    ).toBe(false);
+    expect(
+      ConvictSchema.safeParse({
+        ...reqBase,
+        compliance_bonuses: [{ pct: 0, atk: 8 }],
+      }).success
+    ).toBe(false);
   });
 });

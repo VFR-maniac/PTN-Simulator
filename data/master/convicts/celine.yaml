@@ -23,6 +23,13 @@ base_stats_lv90:
   mdf: 240
   block: 1
   max_energy: 0
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, hp: 50, atk: 4 }
+  - { pct: 20, hp: 51, atk: 4 }
+  - { pct: 30, hp: 51, atk: 4 }
+  - { pct: 40, hp: 51, atk: 4 }
+  - { pct: 50, hp: 51, atk: 4 }
 frame_accuracy: provisional
 frame_notes:
   ja: "心流12秒(180F)・P1スタック持続3秒(45F)・専属CT30秒(450F)・書籍獲得周期30秒(450F)/4枷25秒(375F)は確定。個別モーション着弾Fは暫定。"

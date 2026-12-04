@@ -2301,13 +2301,30 @@ export function evaluateDamageBreakdown(
     estimatedDamage =
       baseMultiplier <= 0 ? 0 : roundTo(Math.max(1, rawEstimatedDamage), 2);
 
+    const effectiveRawLevelAtk =
+      resolvedStats.whiteStatSwapped && casterSwapKind === 'atk_mdf'
+        ? resolvedStats.rawLevel.mdf
+        : resolvedStats.whiteStatSwapped && casterSwapKind === 'atk_def'
+          ? resolvedStats.rawLevel.def
+          : resolvedStats.rawLevel.atk;
+    const effectiveComplianceAtkBonus =
+      resolvedStats.whiteStatSwapped && casterSwapKind === 'atk_mdf'
+        ? resolvedStats.complianceBonus.mdf
+        : resolvedStats.whiteStatSwapped && casterSwapKind === 'atk_def'
+          ? resolvedStats.complianceBonus.def
+          : resolvedStats.complianceBonus.atk;
+    const effectiveReforgeAtkBonus = resolvedStats.whiteStatSwapped
+      ? 0
+      : resolvedStats.reforgeAtkBonus;
+
     statContext = {
       level: resolvedStats.level,
       overflowLevel: resolvedStats.overflowLevel,
       overflowBonusPct: resolvedStats.overflowBonusPct,
-      rawLevelAtk: resolvedStats.rawLevel.atk,
-      complianceAtkBonus: resolvedStats.complianceAtkBonus,
-      reforgeAtkBonus: resolvedStats.reforgeAtkBonus,
+      rawLevelAtk: effectiveRawLevelAtk,
+      complianceAtkBonus: effectiveComplianceAtkBonus,
+      compliancePct: resolvedStats.complianceBonus.pct,
+      reforgeAtkBonus: effectiveReforgeAtkBonus,
       baseAtk: resolvedStats.base.atk,
       atkPctUp,
       atkPctDown,

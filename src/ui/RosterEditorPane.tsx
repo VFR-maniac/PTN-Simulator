@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   OVERFLOW_STAT_BONUS_TABLE,
+  resolveComplianceBonus,
   resolveConvictEffectiveBaseStats,
   type SimulationTimeline,
 } from '../engine/index.ts';
@@ -20,6 +21,7 @@ import {
 import { CrimebrandFinderPane } from './CrimebrandFinderPane.tsx';
 import type { OwnershipState } from './ownership_store.ts';
 import {
+  buildComplianceOptions,
   extractCrimebrandTags,
   filterConvicts,
   filterCrimebrands,
@@ -28,6 +30,7 @@ import {
   getOtherAlliesEquippingCrimebrand,
   getUnitCrimebrandSlots,
   MAX_ROSTER_UNITS,
+  resolveSelectedComplianceOptionValue,
   type ConvictProfessionFilter,
   type CrimebrandCategoryTag,
   type CrimebrandRarityFilter,
@@ -412,7 +415,17 @@ export function RosterEditorPane({
     const effectiveStats = resolveConvictEffectiveBaseStats(convict, entry);
     const isOverflowUnlocked = entry.level === 90;
     const currentOverflowLv = entry.overflow_level ?? 0;
-    const currentComplianceAtk = entry.compliance_atk_bonus ?? 0;
+    const complianceBonus = effectiveStats?.complianceBonus ?? resolveComplianceBonus(convict, entry);
+    const complianceOptions = buildComplianceOptions(convict, locale);
+    const isLegacyComplianceAtk = complianceBonus.source === 'legacy_atk_fallback';
+    const selectedComplianceValue = isLegacyComplianceAtk
+      ? '__legacy__'
+      : String(
+          resolveSelectedComplianceOptionValue(
+            complianceOptions,
+            complianceBonus.pct ?? complianceBonus.maxPct
+          )
+        );
     const currentReforgeAtk = entry.reforge_atk_bonus ?? 0;
 
     return (
@@ -730,46 +743,43 @@ export function RosterEditorPane({
                 <div className="roster-field">
                   <div className="roster-white-bonus-grid">
                     <div
-                      className="roster-white-bonus-cell"
+                      className="roster-white-bonus-cell roster-compliance-cell"
                       {...tooltip.bind(
                         {
-                          title: t('roster.complianceAtkTipTitle'),
-                          lines: [t('roster.complianceAtkTipLine')],
+                          title: t('roster.complianceTipTitle'),
+                          lines: [t('roster.complianceTipLine1'), t('roster.complianceTipLine2')],
                           accent: 'cyan',
                         },
                         { includeFocus: false }
                       )}
                     >
-                      <span className="editor-label">{t('roster.complianceAtkLabel')}</span>
+                      <span className="editor-label">{t('roster.complianceLabel')}</span>
                       <div className="roster-bonus-input-row">
-                        <input
-                          type="number"
-                          className="ui-input roster-bonus-input"
-                          aria-label={t('roster.complianceAtkLabel')}
-                          min={0}
-                          max={200}
-                          step={1}
-                          value={currentComplianceAtk}
+                        <select
+                          className="ui-select roster-compliance-select"
+                          aria-label={t('roster.complianceLabel')}
+                          value={selectedComplianceValue}
                           onChange={(e) => {
-                            const val = Number.parseFloat(e.target.value);
-                            onUpdateUnitParams(entry.convict_id, {
-                              compliance_atk_bonus: Number.isFinite(val) ? val : 0,
-                            });
+                            if (e.target.value === '__legacy__') return;
+                            const val = Number.parseInt(e.target.value, 10);
+                            if (Number.isFinite(val)) {
+                              onUpdateUnitParams(entry.convict_id, {
+                                compliance_pct: val,
+                              });
+                            }
                           }}
-                        />
-                        <button
-                          type="button"
-                          className={`btn btn-sm roster-mini-btn${
-                            currentComplianceAtk === 38 ? ' btn-active' : ''
-                          }`}
-                          onClick={() =>
-                            onUpdateUnitParams(entry.convict_id, {
-                              compliance_atk_bonus: currentComplianceAtk === 38 ? 0 : 38,
-                            })
-                          }
                         >
-                          {t('roster.complianceAtkMaxBtn')}
-                        </button>
+                          {isLegacyComplianceAtk && (
+                            <option value="__legacy__">
+                              {t('roster.complianceLegacyOption', { atk: complianceBonus.atk })}
+                            </option>
+                          )}
+                          {complianceOptions.map((opt) => (
+                            <option key={opt.value} value={String(opt.value)}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     </div>
 

@@ -25,6 +25,13 @@ base_stats_lv90:
   mdf: 224
   block: 1
   max_energy: 30
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, atk: 4, mdf: 3 }
+  - { pct: 20, atk: 4, mdf: 3 }
+  - { pct: 30, atk: 5, mdf: 3 }
+  - { pct: 40, atk: 5, mdf: 3 }
+  - { pct: 50, atk: 5, mdf: 3 }
 frame_accuracy: provisional
 frame_notes:
   ja: "必殺『光なき鏡』の2コアダメージ（深化込み）・P2常駐魔法貫通は確定。個別15fpsモーション着弾Fは暫定値。"

@@ -5284,7 +5284,7 @@ input {
 
 .roster-white-bonus-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 0.4rem;
 }
 
@@ -5293,6 +5293,14 @@ input {
   flex-direction: column;
   gap: 0.2rem;
   min-width: 0;
+}
+
+.roster-compliance-select {
+  width: 100%;
+  min-width: 0;
+  padding: 0.18rem 0.34rem;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
 }
 
 .roster-bonus-input-row {

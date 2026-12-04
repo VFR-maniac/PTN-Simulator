@@ -25,6 +25,13 @@ base_stats_lv90:
   mdf: 455
   block: 1
   max_energy: 25
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, hp: 64, atk: 4 }
+  - { pct: 20, hp: 64, atk: 4 }
+  - { pct: 30, hp: 64, atk: 5 }
+  - { pct: 40, hp: 64, atk: 5 }
+  - { pct: 50, hp: 64, atk: 5 }
 frame_accuracy: provisional
 frame_notes:
   ja: "必殺『燼滅』継続13秒(195F)・1枷16秒(240F)は確定。個別15fpsモーション着弾Fは暫定値。"

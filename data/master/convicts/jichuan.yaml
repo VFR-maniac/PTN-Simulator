@@ -23,6 +23,13 @@ base_stats_lv90:
   mdf: 223
   block: 1
   max_energy: 36
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, hp: 52, atk: 4 }
+  - { pct: 20, hp: 52, atk: 4 }
+  - { pct: 30, hp: 52, atk: 5 }
+  - { pct: 40, hp: 52, atk: 5 }
+  - { pct: 50, hp: 52, atk: 5 }
 frame_accuracy: provisional
 frame_notes:
   ja: "必殺後の法陣活性化10秒(150F)は確定、個別モーション着弾Fは暫定。グローバル版では大陸初期の開幕0.6秒移動不能バグ修正済みのため開幕即移動可。"

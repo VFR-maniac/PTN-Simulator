@@ -4,17 +4,18 @@
 // コンビクト充溢（眼目の鍵 0/+3%/+6%/+10%・緑値乗区）・刻印部位ステータス（slot_stats）合算モジュール。
 //
 // 重要仕様（白値と緑値の厳密分離）：
-// - 基礎ステータス（白値）は Lv1〜90 補間値 ＋ 服従度 ATK 加算 ＋ 再構築深化 ATK 加算のみ。
+// - 基礎ステータス（白値）は Lv1〜90 補間値 ＋ 服従度 4 ステータス加算（HP/ATK/DEF/MDF）＋ 再構築深化 ATK 加算のみ。
 // - コンビクト充溢（眼目の鍵）は白値ではなく「緑値（ATK%/HP%/DEF%/MDF% 乗区）」であり、
 //   枷・刻印パネル ATK%・スキルバフ等と同一の ATK% 乗区へ加算・希釈される。
 //   白値参照ギミック（飲み込み基礎 ATK 参照・白値入替等）へ充溢は一切加算しない。
 
-import type {
-  ActionSpec,
-  Convict,
-  Crimebrand,
-  DefenseKind,
-  RosterEntry,
+import {
+  getConvictComplianceMaxPct,
+  type ActionSpec,
+  type Convict,
+  type Crimebrand,
+  type DefenseKind,
+  type RosterEntry,
 } from '../schema/index.ts';
 import { roundTo } from './time.ts';
 
@@ -59,12 +60,30 @@ export interface StatQuad {
   mdf: number;
 }
 
+export type ComplianceBonusSource =
+  | 'compliance_pct'
+  | 'legacy_atk_fallback'
+  | 'legacy_compliance'
+  | 'default_max';
+
+export interface ResolvedComplianceBonus extends StatQuad {
+  /** 解決された服従度パーセント（旧 ATK 直接加算フォールバック時は null） */
+  pct: number | null;
+  /** 対象コンビクトの服従度上限（通常 100、200% 対応キャラは 200） */
+  maxPct: number;
+  /** 解決経路（compliance_pct / 旧 ATK 互換 / 旧 compliance 互換 / 省略時既定 MAX） */
+  source: ComplianceBonusSource;
+}
+
 export interface ConvictEffectiveBaseStats {
   level: number;
   /** Lv1〜90 補間直後の素ステータス（白値） */
   rawLevel: StatQuad;
-  /** 純粋白値（ATK は rawLevel.atk + complianceAtkBonus + reforgeAtkBonus。充溢は絶対に含めない） */
+  /** 純粋白値（Lv 補間 + 服従度 4 ステ加算 + 再構築 ATK 加算、白値入替適用後。充溢は絶対に含めない） */
   base: StatQuad;
+  /** 服従度による白値 4 ステータス加算詳細 */
+  complianceBonus: ResolvedComplianceBonus;
+  /** 服従度による白値 ATK 加算（後方互換ショートカット＝complianceBonus.atk） */
   complianceAtkBonus: number;
   reforgeAtkBonus: number;
   /** 編成に入力されている眼目の鍵段階 (0..3) */
@@ -132,6 +151,99 @@ export function interpolateBaseStat(lv1Value: number, lv90Value: number, level: 
 }
 
 /**
+ * コンビクト固有の服従度報酬定義と編成エントリから、白値へ加算する 4 ステータス（HP / ATK / DEF / MDF）を解決する純粋ヘルパ。
+ * 優先順位：
+ * 1. `compliance_pct` が明示指定されている場合は最優先で適用（0 指定時は全加算 0）。
+ * 2. `compliance_pct` 未指定かつ旧 `compliance_atk_bonus` または `compliance_atk` が明示指定されている場合は
+ *    後方互換フォールバックとして ATK 加算のみ適用。
+ * 3. 上記いずれも未指定で旧 `compliance` が明示指定されている場合はそのパーセント値を適用。
+ * 4. すべて未指定の場合は対象コンビクトの最大値（通常 100%、ヘラ 200%）を自動適用。
+ */
+export function resolveComplianceBonus(
+  convict: Pick<Convict, 'compliance_max_pct' | 'compliance_bonuses'> | undefined,
+  rosterEntry:
+    | Pick<RosterEntry, 'compliance_pct' | 'compliance_atk_bonus' | 'compliance_atk' | 'compliance'>
+    | undefined
+): ResolvedComplianceBonus {
+  const maxPct = getConvictComplianceMaxPct(convict);
+
+  const sumBonusesUpTo = (pct: number): StatQuad => {
+    const clampedPct = clampInt(pct, 0, maxPct);
+    let hp = 0;
+    let atk = 0;
+    let def = 0;
+    let mdf = 0;
+    for (const step of convict?.compliance_bonuses ?? []) {
+      if (step.pct <= clampedPct) {
+        hp += step.hp ?? 0;
+        atk += step.atk ?? 0;
+        def += step.def ?? 0;
+        mdf += step.mdf ?? 0;
+      }
+    }
+    return {
+      hp: roundTo(hp, 4),
+      atk: roundTo(atk, 4),
+      def: roundTo(def, 4),
+      mdf: roundTo(mdf, 4),
+    };
+  };
+
+  if (
+    typeof rosterEntry?.compliance_pct === 'number' &&
+    Number.isFinite(rosterEntry.compliance_pct)
+  ) {
+    const pct = clampInt(rosterEntry.compliance_pct, 0, maxPct);
+    return {
+      ...sumBonusesUpTo(pct),
+      pct,
+      maxPct,
+      source: 'compliance_pct',
+    };
+  }
+
+  const legacyAtk =
+    typeof rosterEntry?.compliance_atk_bonus === 'number' &&
+    Number.isFinite(rosterEntry.compliance_atk_bonus)
+      ? rosterEntry.compliance_atk_bonus
+      : typeof rosterEntry?.compliance_atk === 'number' &&
+          Number.isFinite(rosterEntry.compliance_atk)
+        ? rosterEntry.compliance_atk
+        : undefined;
+  if (legacyAtk !== undefined) {
+    return {
+      hp: 0,
+      atk: roundTo(Math.max(0, legacyAtk), 4),
+      def: 0,
+      mdf: 0,
+      pct: null,
+      maxPct,
+      source: 'legacy_atk_fallback',
+    };
+  }
+
+  if (
+    typeof rosterEntry?.compliance === 'number' &&
+    Number.isFinite(rosterEntry.compliance)
+  ) {
+    const pct = clampInt(rosterEntry.compliance, 0, maxPct);
+    return {
+      ...sumBonusesUpTo(pct),
+      pct,
+      maxPct,
+      source: 'legacy_compliance',
+    };
+  }
+
+  return {
+    ...sumBonusesUpTo(maxPct),
+    pct: maxPct,
+    maxPct,
+    source: 'default_max',
+  };
+}
+
+/**
  * コンビクト定義と編成エントリから、純粋白値（base）と眼目の鍵充溢（緑値 overflowBonusPct）を厳密分離して解決する。
  * convict.base_stats 未定義時は null を返す。
  */
@@ -154,40 +266,40 @@ export function resolveConvictEffectiveBaseStats(
     mdf: interpolateBaseStat(lv1.mdf, lv90.mdf, level),
   };
 
-  const complianceAtkBonus = Math.max(
-    0,
-    Number.isFinite(rosterEntry?.compliance_atk_bonus) ? (rosterEntry?.compliance_atk_bonus ?? 0) : 0
-  );
+  const complianceBonus = resolveComplianceBonus(convict, rosterEntry);
+  const complianceAtkBonus = complianceBonus.atk;
   const reforgeAtkBonus = Math.max(
     0,
     Number.isFinite(rosterEntry?.reforge_atk_bonus) ? (rosterEntry?.reforge_atk_bonus ?? 0) : 0
   );
 
-  // 白値（base）：stat_override が明示された場合は優先、通常は Lv補間 + 服従 + 再構築（充溢は絶対に混ぜない）
+  // 白値（base）：stat_override が明示された場合は優先、通常は Lv補間 + 服従度4ステ + 再構築ATK（充溢は絶対に混ぜない）
   const preSwapBaseAtk =
     typeof rosterEntry?.stat_override?.atk === 'number' &&
     Number.isFinite(rosterEntry.stat_override.atk)
       ? rosterEntry.stat_override.atk
-      : roundTo(rawLevel.atk + complianceAtkBonus + reforgeAtkBonus, 4);
+      : roundTo(rawLevel.atk + complianceBonus.atk + reforgeAtkBonus, 4);
   const baseHp =
     typeof rosterEntry?.stat_override?.hp === 'number' &&
     Number.isFinite(rosterEntry.stat_override.hp)
       ? rosterEntry.stat_override.hp
-      : rawLevel.hp;
+      : roundTo(rawLevel.hp + complianceBonus.hp, 4);
+  const preSwapBaseDef = roundTo(rawLevel.def + complianceBonus.def, 4);
+  const preSwapBaseMdf = roundTo(rawLevel.mdf + complianceBonus.mdf, 4);
 
   const swapKind = options?.swapWhiteStats ?? null;
   let baseAtk = preSwapBaseAtk;
-  let baseDef = rawLevel.def;
-  let baseMdf = rawLevel.mdf;
+  let baseDef = preSwapBaseDef;
+  let baseMdf = preSwapBaseMdf;
   let whiteStatSwapped = false;
 
-  // 白値入替（例: 離塵【破禁】は白値 ATK ⇔ 白値 MDF を入替。眼目の鍵・2/5枷等の緑値バフは入替後の白値へ掛かる）
+  // 白値入替（例: 離塵【破禁】は服従度 MDF+45 を加算済みの白値 MDF と白値 ATK を入替。眼目の鍵・2/5枷等の緑値バフは入替後の白値へ掛かる）
   if (swapKind === 'atk_mdf') {
-    baseAtk = rawLevel.mdf;
+    baseAtk = preSwapBaseMdf;
     baseMdf = preSwapBaseAtk;
     whiteStatSwapped = true;
   } else if (swapKind === 'atk_def') {
-    baseAtk = rawLevel.def;
+    baseAtk = preSwapBaseDef;
     baseDef = preSwapBaseAtk;
     whiteStatSwapped = true;
   }
@@ -209,6 +321,7 @@ export function resolveConvictEffectiveBaseStats(
     level,
     rawLevel,
     base,
+    complianceBonus,
     complianceAtkBonus,
     reforgeAtkBonus,
     requestedOverflowLevel,

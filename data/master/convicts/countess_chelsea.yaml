@@ -25,6 +25,13 @@ base_stats_lv90:
   mdf: 551
   block: 1
   max_energy: 40
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, hp: 55, mdf: 7 }
+  - { pct: 20, hp: 55, mdf: 7 }
+  - { pct: 30, hp: 55, mdf: 7 }
+  - { pct: 40, hp: 55, mdf: 7 }
+  - { pct: 50, hp: 55, mdf: 7 }
 frame_accuracy: provisional
 frame_notes:
   ja: "必殺『キスミーキャット』の【シディー】召喚20秒(300F・専属開放時は永続)は確定。個別15fps着弾Fは暫定値。"

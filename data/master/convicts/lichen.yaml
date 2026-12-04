@@ -23,6 +23,13 @@ base_stats_lv90:
   mdf: 769
   block: 2
   max_energy: 60
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, hp: 88, mdf: 9 }
+  - { pct: 20, hp: 88, mdf: 9 }
+  - { pct: 30, hp: 88, mdf: 9 }
+  - { pct: 40, hp: 88, mdf: 9 }
+  - { pct: 50, hp: 88, mdf: 9 }
 frame_accuracy: provisional
 frame_notes:
   ja: "離火15F周期・破禁12秒(180F)・炎の符文8秒(120F)/3枷12秒(180F)は確定。必殺着弾Fは暫定。"

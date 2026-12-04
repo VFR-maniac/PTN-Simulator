@@ -9,6 +9,7 @@ import {
   getStateAt,
   interpolateBaseStat,
   OVERFLOW_STAT_BONUS_TABLE,
+  resolveComplianceBonus,
   resolveConvictEffectiveBaseStats,
   summarizeEnemyDamageAt,
 } from '../../src/engine/index.ts';
@@ -70,7 +71,7 @@ describe('Base stat growth interpolation & Convict Overflow green-value separati
 
     expect(OVERFLOW_STAT_BONUS_TABLE).toEqual([0, 0.03, 0.06, 0.1]);
 
-    // 眼目の鍵 0 / 1 / 2 / 3（Lv90）: 白値 base.atk は一切変わらず 743 のまま、緑値 overflowBonusPct のみ変化
+    // 眼目の鍵 0 / 1 / 2 / 3（Lv90）: 白値 base.atk は 743 + 服従度100%(+40) = 783 で一定、緑値 overflowBonusPct のみ変化
     const expectedPcts = [0, 0.03, 0.06, 0.1] as const;
     for (const ovLv of [0, 1, 2, 3] as const) {
       const res = resolveConvictEffectiveBaseStats(requiem, {
@@ -80,7 +81,8 @@ describe('Base stat growth interpolation & Convict Overflow green-value separati
       });
       expect(res).not.toBeNull();
       expect(res!.rawLevel.atk).toBe(743);
-      expect(res!.base.atk).toBe(743); // 白値へ充溢は絶対に混入しない
+      expect(res!.complianceAtkBonus).toBe(40);
+      expect(res!.base.atk).toBe(783); // 白値へ充溢は絶対に混入しない
       expect(res!.overflowLevel).toBe(ovLv);
       expect(res!.overflowBonusPct).toBeCloseTo(expectedPcts[ovLv], 6);
     }
@@ -113,6 +115,144 @@ describe('Base stat growth interpolation & Convict Overflow green-value separati
     // base_stats 未定義のコンビクトでは null を返す
     const noStatsConvict = { ...requiem, base_stats: undefined };
     expect(resolveConvictEffectiveBaseStats(noStatsConvict, baseEntry)).toBeNull();
+  });
+
+  it('resolves convict-specific 4-stat compliance white bonuses, default MAX (including Hella 200%), 0% zeroing, and legacy compliance_atk fallback', () => {
+    const dataset = loadClonedSampleDataset();
+    const requiem = dataset.convicts.requiem!;
+    const lichen = dataset.convicts.lichen!;
+    const hella = dataset.convicts.hella!;
+    const che = dataset.convicts.che!;
+
+    // 1. 省略時は各コンビクトの MAX（通常 100%、ヘラ 200%）が適用される
+    const hellaDefault = resolveComplianceBonus(hella, undefined);
+    expect(hellaDefault.source).toBe('default_max');
+    expect(hellaDefault.pct).toBe(200);
+    expect(hellaDefault.atk).toBe(39);
+    expect(hellaDefault.def).toBe(12);
+    expect(hellaDefault.mdf).toBe(10);
+    expect(hellaDefault.hp).toBe(0);
+
+    const hellaStatsDefault = resolveConvictEffectiveBaseStats(hella, {
+      convict_id: 'hella',
+      level: 90,
+      shackle: 0,
+      ecb_level: 1,
+      skills: [10, 10, 10, 10],
+      reconstructions: [],
+      crimebrands: [],
+    });
+    expect(hellaStatsDefault!.base).toEqual({
+      hp: 5251,
+      atk: 583 + 39,
+      def: 483 + 12,
+      mdf: 411 + 10,
+    });
+
+    // ヘラの段階別チェック（100% -> ATK+25, 125% -> ATK+29/DEF+4/MDF+3, 0% -> すべて 0）
+    expect(resolveComplianceBonus(hella, { compliance_pct: 100 })).toMatchObject({
+      pct: 100,
+      hp: 0,
+      atk: 25,
+      def: 0,
+      mdf: 0,
+    });
+    expect(resolveComplianceBonus(hella, { compliance_pct: 125 })).toMatchObject({
+      pct: 125,
+      hp: 0,
+      atk: 29,
+      def: 4,
+      mdf: 3,
+    });
+    expect(resolveComplianceBonus(hella, { compliance_pct: 0 })).toMatchObject({
+      pct: 0,
+      hp: 0,
+      atk: 0,
+      def: 0,
+      mdf: 0,
+    });
+
+    // 2. 4 ステータス加算（離塵 HP+440 / MDF+45 / ATK+0、澈 ATK+20 / DEF+30）
+    const lichenStats = resolveConvictEffectiveBaseStats(lichen, {
+      convict_id: 'lichen',
+      level: 90,
+      shackle: 0,
+      compliance_pct: 100,
+      ecb_level: 3,
+      skills: [10, 10, 10, 10],
+      reconstructions: [],
+      crimebrands: [],
+    });
+    expect(lichenStats!.base).toEqual({
+      hp: 7662 + 440,
+      atk: 467,
+      def: 666,
+      mdf: 769 + 45,
+    });
+    // 離塵【破禁】白値入替では服従度 MDF+45 を加算済みの白値 814 が ATK へ入れ替わり、仮置き ATK+38 は乗らない
+    const lichenSwapped = resolveConvictEffectiveBaseStats(
+      lichen,
+      {
+        convict_id: 'lichen',
+        level: 90,
+        shackle: 0,
+        compliance_pct: 100,
+        ecb_level: 3,
+        skills: [10, 10, 10, 10],
+        reconstructions: [],
+        crimebrands: [],
+      },
+      { swapWhiteStats: 'atk_mdf' }
+    );
+    expect(lichenSwapped!.base.atk).toBe(769 + 45);
+    expect(lichenSwapped!.base.mdf).toBe(467);
+
+    const cheStats = resolveConvictEffectiveBaseStats(che, {
+      convict_id: 'che',
+      level: 90,
+      shackle: 0,
+      compliance_pct: 100,
+      ecb_level: 1,
+      skills: [10, 10, 10, 10],
+      reconstructions: [],
+      crimebrands: [],
+    });
+    expect(cheStats!.base.atk).toBe(560 + 20);
+    expect(cheStats!.base.def).toBe(480 + 30);
+
+    // 3. 後方互換フォールバック：compliance_pct 未指定かつ旧 compliance_atk / compliance_atk_bonus 明示時
+    const legacyShort = resolveComplianceBonus(requiem, { compliance_atk: 35 });
+    expect(legacyShort).toMatchObject({
+      source: 'legacy_atk_fallback',
+      pct: null,
+      hp: 0,
+      atk: 35,
+      def: 0,
+      mdf: 0,
+    });
+    const legacyLong = resolveComplianceBonus(requiem, {
+      compliance_atk_bonus: 38,
+      compliance: 100,
+    });
+    expect(legacyLong).toMatchObject({
+      source: 'legacy_atk_fallback',
+      pct: null,
+      atk: 38,
+    });
+    // compliance_pct 明示時は旧フィールドより優先される（0% 指定で全加算 0）
+    const pctWins = resolveComplianceBonus(requiem, {
+      compliance_pct: 0,
+      compliance_atk_bonus: 38,
+      compliance_atk: 35,
+    });
+    expect(pctWins).toMatchObject({
+      source: 'compliance_pct',
+      pct: 0,
+      hp: 0,
+      atk: 0,
+      def: 0,
+      mdf: 0,
+    });
   });
 });
 
@@ -162,9 +302,9 @@ describe('Estimated real damage, zero double-counting, green dilution, defense f
     );
 
     expect(bd.statContext).not.toBeNull();
-    expect(bd.statContext!.baseAtk).toBe(743);
+    expect(bd.statContext!.baseAtk).toBe(783); // Lv90 743 + 服従度100% 40
     expect(bd.statContext!.atkPctUp).toBeCloseTo(0.7, 6);
-    expect(bd.statContext!.finalAtk).toBeCloseTo(743 * 1.7, 3);
+    expect(bd.statContext!.finalAtk).toBeCloseTo(783 * 1.7, 3);
     expect(bd.statContext!.finalDef).toBe(0);
     expect(bd.estimatedDamage).not.toBeNull();
 
@@ -229,9 +369,9 @@ describe('Estimated real damage, zero double-counting, green dilution, defense f
       }
     );
 
-    // 白値 baseAtk は不変、緑値 atkPctUp が 1.00 -> 1.10 に加算希釈
-    expect(bdOv0.statContext!.baseAtk).toBe(743);
-    expect(bdOv3.statContext!.baseAtk).toBe(743);
+    // 白値 baseAtk は不変（743 + 服従度40 = 783）、緑値 atkPctUp が 1.00 -> 1.10 に加算希釈
+    expect(bdOv0.statContext!.baseAtk).toBe(783);
+    expect(bdOv3.statContext!.baseAtk).toBe(783);
     expect(bdOv0.statContext!.atkPctUp).toBeCloseTo(1.0, 6);
     expect(bdOv3.statContext!.atkPctUp).toBeCloseTo(1.1, 6);
 
@@ -252,10 +392,10 @@ describe('Estimated real damage, zero double-counting, green dilution, defense f
     const reqEntry = dataset.rosters.sample_roster!.entries.find(
       (e) => e.convict_id === 'requiem'
     )!;
-    // 92F 時点（凍結マーク無し・外部 ATK% 0%）で検証し、MDF を白値 ATK 743 のちょうど 50% (371.5) に設定
+    // 92F 時点（凍結マーク無し・外部 ATK% 0%）で検証し、MDF を白値 ATK 783 (743+40) のちょうど 50% (391.5) に設定
     const sim0 = buildTimeline(dataset, 'yakuzo_sample');
     const st92_0 = getStateAt(sim0, 92, 0, { maxPriority: 20 });
-    const halfMdf = 743 * 0.5;
+    const halfMdf = 783 * 0.5;
 
     const bd0 = evaluateDamageBreakdown(
       st92_0,
@@ -606,7 +746,7 @@ describe('DEF/MDF down, penetration, flat ATK, Lichen Unsealed swap & Yao Calami
     expect(magicWithMods.statContext!.atkFlat).toBeCloseTo(200, 4);
     // 最終 MDF = 800 * (1 - 0.30) * (1 - 0.15) - 100 = 800 * 0.70 * 0.85 - 100 = 376
     expect(magicWithMods.statContext!.finalDef).toBeCloseTo(376, 4);
-    expect(magicWithMods.statContext!.finalAtk).toBeCloseTo(743 + 200, 4);
+    expect(magicWithMods.statContext!.finalAtk).toBeCloseTo(783 + 200, 4);
     expect(magicWithMods.estimatedDamage!).toBeGreaterThan(baseMagic.estimatedDamage!);
 
     // 物理ダメージでは DEFダウン30% / 物理貫通25% / 物理固定貫通225 のみ適用（凍結・魔法系は完全隔離）
@@ -676,7 +816,7 @@ describe('DEF/MDF down, penetration, flat ATK, Lichen Unsealed swap & Yao Calami
     // 緑値 ATK% = 眼目の鍵 10% + ナイトメア啓示 6% = 16%
     expect(bdLichenSealed.statContext!.atkPctUp).toBeCloseTo(0.16, 6);
 
-    // 2. 破禁中（96F・cmd_8 90F+3F=93F〜273F）の離塵：白値入替により白値 ATK=769（緑値バフは入替後白値 769 へ掛かる）
+    // 2. 破禁中（96F・cmd_8 90F+3F=93F〜273F）の離塵：白値入替により服従度 MDF+45 込みの白値 ATK=814 (769+45)（緑値バフは入替後白値 814 へ掛かる）
     const st96 = getStateAt(sim, 96, 0, { maxPriority: 20 });
     const bdLichenUnsealed = evaluateDamageBreakdown(
       st96,
@@ -688,13 +828,15 @@ describe('DEF/MDF down, penetration, flat ATK, Lichen Unsealed swap & Yao Calami
       { enemyMdfOverride: 0, includeCrimebrandSlotStats: false }
     );
     expect(bdLichenUnsealed.statContext!.whiteStatSwapped).toBe(true);
-    expect(bdLichenUnsealed.statContext!.baseAtk).toBe(769);
-    // 緑値 ATK% = 眼目の鍵 10% + 深化【破禁】5% + ナイトメア啓示 6% + 霽川天道陣 40% = 61%（入替後白値 769 に掛かる）
+    expect(bdLichenUnsealed.statContext!.baseAtk).toBe(814);
+    expect(bdLichenUnsealed.statContext!.rawLevelAtk).toBe(769);
+    expect(bdLichenUnsealed.statContext!.complianceAtkBonus).toBe(45);
+    // 緑値 ATK% = 眼目の鍵 10% + 深化【破禁】5% + ナイトメア啓示 6% + 霽川天道陣 40% = 61%（入替後白値 814 に掛かる）
     expect(bdLichenUnsealed.statContext!.atkPctUp).toBeCloseTo(0.61, 6);
-    expect(bdLichenUnsealed.statContext!.finalAtk).toBeCloseTo(769 * 1.61, 2);
+    expect(bdLichenUnsealed.statContext!.finalAtk).toBeCloseTo(814 * 1.61, 2);
 
     // 3. 曜『災祭』(cmd_9 @ 95F, target_unit: lichen, 3枷, 必殺Lv10 = 60% + 1枷20% = 80%)
-    //    破禁中離塵の純粋白値基礎ATK (769) を参照し、眼目の鍵3 (+10% 緑値) を混入させず 769 * 0.80 = 615.2 を固定ATK加算
+    //    破禁中離塵の純粋白値基礎ATK (814 = 769 + 服従度MDF 45) を参照し、眼目の鍵3 (+10% 緑値) を混入させず 814 * 0.80 = 651.2 を固定ATK加算
     const st101 = getStateAt(sim, 101, 0, { maxPriority: 20 });
     const bdYao = evaluateDamageBreakdown(
       st101,
@@ -705,8 +847,9 @@ describe('DEF/MDF down, penetration, flat ATK, Lichen Unsealed swap & Yao Calami
       'boss_yakuzo',
       { seq: 1, enemyMdfOverride: 600, includeCrimebrandSlotStats: false }
     );
-    expect(bdYao.statContext!.atkFlat).toBeCloseTo(769 * 0.8, 2);
-    expect(bdYao.statContext!.finalAtk).toBeGreaterThan(657 + 615);
+    expect(bdYao.statContext!.baseAtk).toBe(657 + 31); // 曜 Lv90 657 + 服従度100% 31 = 688
+    expect(bdYao.statContext!.atkFlat).toBeCloseTo(814 * 0.8, 2);
+    expect(bdYao.statContext!.finalAtk).toBeGreaterThan(688 + 651);
 
     // 4. 対象味方未指定の『災祭』でもクラッシュせず atkFlat = 0 へ安全フォールバックすること
     const dsNoTarget = loadClonedSampleDataset();

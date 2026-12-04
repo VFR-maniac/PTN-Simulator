@@ -690,7 +690,7 @@ export function useChartEditor({
     } finally {
       URL.revokeObjectURL(url);
     }
-  }, []);
+  }, [dataset]);
 
   // ---- 編成（Roster）編集ハンドラ群（観覧モードのまま即時シミュレーション反映） ----
   const handleUpdateRosterUnitParams = useCallback(
@@ -698,10 +698,13 @@ export function useChartEditor({
       setRosterEditorState((prev) => {
         const cur = prev ?? activeRosterStateRef.current;
         if (!cur) return cur;
-        return commitRosterEdit(cur, updateRosterUnitParams(cur.draftRoster, unitId, patch));
+        return commitRosterEdit(
+          cur,
+          updateRosterUnitParams(cur.draftRoster, unitId, patch, dataset?.convicts)
+        );
       });
     },
-    []
+    [dataset]
   );
 
   const handleSetAllSkillLevels = useCallback((unitId: string, level: number) => {
@@ -915,7 +918,7 @@ export function useChartEditor({
   const handleCopyRosterYaml = useCallback(() => {
     const cur = activeRosterStateRef.current;
     if (!cur) return;
-    const yamlText = serializeRosterToYaml(cur.draftRoster);
+    const yamlText = serializeRosterToYaml(cur.draftRoster, dataset?.convicts);
     const markCopied = () => {
       setRosterYamlCopied(true);
       if (rosterCopyTimerRef.current !== null) {
@@ -947,12 +950,12 @@ export function useChartEditor({
     } else {
       fallbackCopy();
     }
-  }, []);
+  }, [dataset]);
 
   const handleDownloadRosterYaml = useCallback(() => {
     const cur = activeRosterStateRef.current;
     if (!cur) return;
-    const yamlText = serializeRosterToYaml(cur.draftRoster);
+    const yamlText = serializeRosterToYaml(cur.draftRoster, dataset?.convicts);
     const blob = new Blob([yamlText], { type: 'text/yaml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     try {
@@ -965,7 +968,7 @@ export function useChartEditor({
     } finally {
       URL.revokeObjectURL(url);
     }
-  }, []);
+  }, [dataset]);
 
   return {
     isEditMode,

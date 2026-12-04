@@ -25,6 +25,13 @@ base_stats_lv90:
   mdf: 535
   block: 2
   max_energy: 35
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, hp: 81, mdf: 7 }
+  - { pct: 20, hp: 81, mdf: 7 }
+  - { pct: 30, hp: 81, mdf: 7 }
+  - { pct: 40, hp: 81, mdf: 7 }
+  - { pct: 50, hp: 81, mdf: 7 }
 frame_accuracy: provisional
 frame_notes:
   ja: "必殺自己回復・専属ブロック+1条件は確定。個別15fpsモーション着弾Fは暫定値。"

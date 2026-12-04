@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import yaml from 'js-yaml';
-import { resolveLocalizedText, type Locale } from '../i18n/index.ts';
+import { resolveLocalizedText, translate, type Locale } from '../i18n/index.ts';
+import type { StatQuad } from '../engine/stats.ts';
 import { getFootprintTiles } from '../safety/safety_guard.ts';
 import {
   formatConvictCode,
+  getConvictComplianceMaxPct,
   getStructuredCrimebrandTriggers,
   isAssistRosterUnit,
   resolveRosterUnitOwnerId,
@@ -113,6 +115,7 @@ export interface SkillLevelsPatch {
 export interface RosterUnitParamsPatch {
   level?: number;
   overflow_level?: number;
+  compliance_pct?: number;
   compliance_atk_bonus?: number;
   reforge_atk_bonus?: number;
   shackle?: number;
@@ -120,6 +123,21 @@ export interface RosterUnitParamsPatch {
   compliance?: number;
   skills?: readonly [number, number, number, number];
   skill_levels?: SkillLevelsPatch;
+}
+
+export interface ComplianceSelectOption {
+  /** <option value> として設定される服従度パーセント値（MAX 選択時は上限 100 または 200） */
+  value: number;
+  /** この選択肢がカバーする下限パーセント */
+  minPct: number;
+  /** この選択肢がカバーする上限パーセント */
+  maxPct: number;
+  /** 上限 MAX 段階か */
+  isMax: boolean;
+  /** この段階到達時の累計 4 ステータス加算 */
+  cumulative: StatQuad;
+  /** ドロップダウン表示用ラベル */
+  label: string;
 }
 
 export interface CrimebrandSlotAllocation {
@@ -206,7 +224,7 @@ export function cloneRoster(roster: RosterFile): RosterFile {
   return JSON.parse(JSON.stringify(roster)) as RosterFile;
 }
 
-export function areRostersEqual(a: unknown, b: unknown): boolean {
+function deepEqualRosterValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) {
     return true;
   }
@@ -218,7 +236,7 @@ export function areRostersEqual(a: unknown, b: unknown): boolean {
       return false;
     }
     for (let i = 0; i < a.length; i += 1) {
-      if (!areRostersEqual(a[i], b[i])) {
+      if (!deepEqualRosterValue(a[i], b[i])) {
         return false;
       }
     }
@@ -234,13 +252,28 @@ export function areRostersEqual(a: unknown, b: unknown): boolean {
       if (!Object.prototype.hasOwnProperty.call(b, key) || b[key] === undefined) {
         return false;
       }
-      if (!areRostersEqual(a[key], b[key])) {
+      if (!deepEqualRosterValue(a[key], b[key])) {
         return false;
       }
     }
     return true;
   }
   return false;
+}
+
+function isRosterFileLike(value: unknown): value is RosterFile {
+  return (
+    isPlainObject(value) &&
+    typeof value.id === 'string' &&
+    Array.isArray(value.entries)
+  );
+}
+
+export function areRostersEqual(a: unknown, b: unknown): boolean {
+  if (isRosterFileLike(a) && isRosterFileLike(b)) {
+    return deepEqualRosterValue(cleanRoster(a), cleanRoster(b));
+  }
+  return deepEqualRosterValue(a, b);
 }
 
 function normalizeCrimebrandSlots(slots: readonly number[] | undefined): CrimebrandSlotNumber[] {
@@ -268,7 +301,6 @@ function cleanEntry(entry: RosterEntry): RosterEntry {
     convict_id: entry.convict_id,
     level: clampInt(entry.level ?? 90, 1, 90, 90),
     shackle: clampInt(entry.shackle ?? 0, 0, 5, 0),
-    compliance: clampInt(entry.compliance ?? 100, 0, 100, 100),
     ecb_level: clampInt(entry.ecb_level ?? 1, 0, 3, 1),
     skills,
     reconstructions: Array.isArray(entry.reconstructions)
@@ -285,12 +317,29 @@ function cleanEntry(entry: RosterEntry): RosterEntry {
   if (overflowLv > 0) {
     cleaned.overflow_level = overflowLv;
   }
-  if (
+  if (typeof entry.compliance_pct === 'number' && Number.isFinite(entry.compliance_pct)) {
+    cleaned.compliance_pct = clampInt(entry.compliance_pct, 0, 200, 100);
+  } else if (
     typeof entry.compliance_atk_bonus === 'number' &&
     Number.isFinite(entry.compliance_atk_bonus) &&
     entry.compliance_atk_bonus > 0
   ) {
-    cleaned.compliance_atk_bonus = Math.min(200, Math.max(0, Math.round(entry.compliance_atk_bonus * 100) / 100));
+    cleaned.compliance_atk_bonus = Math.min(
+      200,
+      Math.max(0, Math.round(entry.compliance_atk_bonus * 100) / 100)
+    );
+  } else if (
+    typeof entry.compliance_atk === 'number' &&
+    Number.isFinite(entry.compliance_atk) &&
+    entry.compliance_atk > 0
+  ) {
+    cleaned.compliance_atk = Math.min(
+      200,
+      Math.max(0, Math.round(entry.compliance_atk * 100) / 100)
+    );
+  } else if (typeof entry.compliance === 'number' && Number.isFinite(entry.compliance)) {
+    // 旧 compliance フィールドのみを持つ編成は正規化時に compliance_pct へ昇格し YAML ラウンドトリップ等価性を保証
+    cleaned.compliance_pct = clampInt(entry.compliance, 0, 200, 100);
   }
   if (
     typeof entry.reforge_atk_bonus === 'number' &&
@@ -538,13 +587,17 @@ export function resetRosterAndChartEdits(
 export function updateRosterUnitParams(
   roster: RosterFile,
   unitId: string,
-  patch: RosterUnitParamsPatch
+  patch: RosterUnitParamsPatch,
+  convictMaster?: Readonly<Record<string, Convict>>
 ): RosterFile {
   const next = cloneRoster(roster);
   const entry = next.entries.find((e) => e.convict_id === unitId);
   if (!entry) {
     return next;
   }
+  const maxCompliancePct = convictMaster
+    ? getConvictComplianceMaxPct(convictMaster[unitId])
+    : 200;
 
   if (patch.level !== undefined) {
     entry.level = clampInt(patch.level, 1, 90, entry.level);
@@ -557,12 +610,19 @@ export function updateRosterUnitParams(
       delete entry.overflow_level;
     }
   }
-  if (patch.compliance_atk_bonus !== undefined) {
+  if (patch.compliance_pct !== undefined) {
+    entry.compliance_pct = clampInt(patch.compliance_pct, 0, maxCompliancePct, maxCompliancePct);
+    // 新フィールド compliance_pct へ明示移行したら旧互換フィールドを掃除する
+    delete entry.compliance_atk_bonus;
+    delete entry.compliance_atk;
+    delete entry.compliance;
+  } else if (patch.compliance_atk_bonus !== undefined) {
     const nextComp = Number.isFinite(patch.compliance_atk_bonus)
       ? Math.min(200, Math.max(0, Math.round(patch.compliance_atk_bonus * 100) / 100))
       : 0;
     if (nextComp > 0) {
       entry.compliance_atk_bonus = nextComp;
+      delete entry.compliance_pct;
     } else {
       delete entry.compliance_atk_bonus;
     }
@@ -583,8 +643,12 @@ export function updateRosterUnitParams(
   if (patch.ecb_level !== undefined) {
     entry.ecb_level = clampInt(patch.ecb_level, 0, 3, entry.ecb_level);
   }
-  if (patch.compliance !== undefined) {
-    entry.compliance = clampInt(patch.compliance, 0, 100, entry.compliance);
+  if (patch.compliance !== undefined && patch.compliance_pct === undefined) {
+    const legacyMax = convictMaster
+      ? getConvictComplianceMaxPct(convictMaster[unitId])
+      : 100;
+    entry.compliance = clampInt(patch.compliance, 0, legacyMax, entry.compliance ?? 100);
+    delete entry.compliance_pct;
   }
 
   const nextSkills: [number, number, number, number] = [
@@ -1338,12 +1402,157 @@ function buildDefaultRosterEntry(convictId: string, convict: Convict): RosterEnt
     convict_id: convictId,
     level: 90,
     shackle: 0,
-    compliance: 100,
+    compliance_pct: getConvictComplianceMaxPct(convict),
     ecb_level: convict.ecb ? 1 : 0,
     skills: [7, 7, 7, 7],
     reconstructions: [],
     crimebrands: [],
   };
+}
+
+// ---- 4.5. コンビクト固有の服従度ドロップダウン選択肢生成（純粋ヘルパ） ----
+
+export function formatComplianceBonusSummary(
+  bonus: StatQuad,
+  locale: Locale = 'ja'
+): string {
+  const parts: string[] = [];
+  if (bonus.hp > 0) parts.push(`HP +${bonus.hp}`);
+  if (bonus.atk > 0) parts.push(`ATK +${bonus.atk}`);
+  if (bonus.def > 0) parts.push(`DEF +${bonus.def}`);
+  if (bonus.mdf > 0) parts.push(`MDF +${bonus.mdf}`);
+  if (parts.length === 0) {
+    return translate(locale, 'roster.complianceNone');
+  }
+  return parts.join(' / ');
+}
+
+export function buildComplianceOptions(
+  convict: Pick<Convict, 'compliance_max_pct' | 'compliance_bonuses'> | undefined,
+  locale: Locale = 'ja'
+): ComplianceSelectOption[] {
+  const maxPct = getConvictComplianceMaxPct(convict);
+  const steps = [...(convict?.compliance_bonuses ?? [])].sort((a, b) => a.pct - b.pct);
+  const rangeSep = locale === 'ja' ? '〜' : '-';
+  const zeroBonus: StatQuad = { hp: 0, atk: 0, def: 0, mdf: 0 };
+
+  if (steps.length === 0) {
+    const noneSummary = formatComplianceBonusSummary(zeroBonus, locale);
+    if (maxPct <= 0) {
+      return [
+        {
+          value: 0,
+          minPct: 0,
+          maxPct: 0,
+          isMax: true,
+          cumulative: zeroBonus,
+          label: `0% MAX (${noneSummary})`,
+        },
+      ];
+    }
+    return [
+      {
+        value: 0,
+        minPct: 0,
+        maxPct: maxPct - 1,
+        isMax: false,
+        cumulative: zeroBonus,
+        label: `0% (${noneSummary})`,
+      },
+      {
+        value: maxPct,
+        minPct: maxPct,
+        maxPct,
+        isMax: true,
+        cumulative: zeroBonus,
+        label: `${maxPct}% MAX (${noneSummary})`,
+      },
+    ];
+  }
+
+  const options: ComplianceSelectOption[] = [
+    {
+      value: 0,
+      minPct: 0,
+      maxPct: Math.max(0, steps[0]!.pct - 1),
+      isMax: false,
+      cumulative: zeroBonus,
+      label: `0% (${formatComplianceBonusSummary(zeroBonus, locale)})`,
+    },
+  ];
+
+  let cumHp = 0;
+  let cumAtk = 0;
+  let cumDef = 0;
+  let cumMdf = 0;
+
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i]!;
+    cumHp += step.hp ?? 0;
+    cumAtk += step.atk ?? 0;
+    cumDef += step.def ?? 0;
+    cumMdf += step.mdf ?? 0;
+
+    const cumulative: StatQuad = {
+      hp: cumHp,
+      atk: cumAtk,
+      def: cumDef,
+      mdf: cumMdf,
+    };
+    const isLast = i === steps.length - 1;
+    const nextStep = steps[i + 1];
+    const summary = formatComplianceBonusSummary(cumulative, locale);
+
+    if (isLast) {
+      const prefix =
+        step.pct < maxPct
+          ? `${step.pct}%${rangeSep}${maxPct}% MAX`
+          : `${maxPct}% MAX`;
+      options.push({
+        value: maxPct,
+        minPct: step.pct,
+        maxPct,
+        isMax: true,
+        cumulative,
+        label: `${prefix} (${summary})`,
+      });
+    } else if (nextStep && step.pct < 100 && nextStep.pct > 100) {
+      // 200% 対応キャラの 100% 帯プラトー（例: ヘラ 50%〜100%）
+      options.push({
+        value: 100,
+        minPct: step.pct,
+        maxPct: nextStep.pct - 1,
+        isMax: false,
+        cumulative,
+        label: `${step.pct}%${rangeSep}100% (${summary})`,
+      });
+    } else {
+      options.push({
+        value: step.pct,
+        minPct: step.pct,
+        maxPct: nextStep ? nextStep.pct - 1 : maxPct,
+        isMax: false,
+        cumulative,
+        label: `${step.pct}% (${summary})`,
+      });
+    }
+  }
+
+  return options;
+}
+
+export function resolveSelectedComplianceOptionValue(
+  options: readonly ComplianceSelectOption[],
+  compliancePct: number
+): number {
+  if (options.length === 0) return compliancePct;
+  for (let i = options.length - 1; i >= 0; i -= 1) {
+    const opt = options[i]!;
+    if (compliancePct >= opt.minPct) {
+      return opt.value;
+    }
+  }
+  return options[0]!.value;
 }
 
 function cleanupCommandsForRemovedActor(
@@ -1556,7 +1765,10 @@ export function replaceConvictInRoster(
 
 // ---- 5. ラウンドトリップ保証 Roster YAML シリアライザ ----
 
-export function serializeRosterToYaml(roster: RosterFile): string {
+export function serializeRosterToYaml(
+  roster: RosterFile,
+  convictMaster?: Readonly<Record<string, Convict>>
+): string {
   const cleaned = cleanRoster(roster);
   const payload: Record<string, unknown> = {
     id: cleaned.id,
@@ -1582,14 +1794,23 @@ export function serializeRosterToYaml(roster: RosterFile): string {
     if (entry.overflow_level !== undefined && entry.overflow_level > 0) {
       row.overflow_level = entry.overflow_level;
     }
-    if (entry.compliance_atk_bonus !== undefined && entry.compliance_atk_bonus > 0) {
-      row.compliance_atk_bonus = entry.compliance_atk_bonus;
-    }
     if (entry.reforge_atk_bonus !== undefined && entry.reforge_atk_bonus > 0) {
       row.reforge_atk_bonus = entry.reforge_atk_bonus;
     }
     row.shackle = entry.shackle;
-    row.compliance = entry.compliance;
+    // 新仕様：公開 Roster YAML 書き出し時は新しい compliance_pct を出力する
+    // （ただし旧 compliance_atk_bonus / compliance_atk のみを持つ未変更の旧データはその互換値を保持）
+    if (entry.compliance_pct !== undefined) {
+      row.compliance_pct = entry.compliance_pct;
+    } else if (entry.compliance_atk_bonus !== undefined && entry.compliance_atk_bonus > 0) {
+      row.compliance_atk_bonus = entry.compliance_atk_bonus;
+    } else if (entry.compliance_atk !== undefined && entry.compliance_atk > 0) {
+      row.compliance_atk = entry.compliance_atk;
+    } else if (entry.compliance !== undefined) {
+      row.compliance_pct = entry.compliance;
+    } else {
+      row.compliance_pct = getConvictComplianceMaxPct(convictMaster?.[entry.convict_id]);
+    }
     row.ecb_level = entry.ecb_level;
     row.skills = [...entry.skills];
     if (entry.reconstructions.length > 0) {

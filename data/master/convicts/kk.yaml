@@ -25,6 +25,13 @@ base_stats_lv90:
   mdf: 503
   block: 2
   max_energy: 25
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, def: 6 }
+  - { pct: 20, def: 6 }
+  - { pct: 30, def: 6 }
+  - { pct: 40, def: 6 }
+  - { pct: 50, def: 6 }
 frame_accuracy: provisional
 frame_notes:
   ja: "必殺『防御姿勢』のDEF UP継続12秒(180F)は確定。個別15fpsモーション着弾Fは暫定値。"

@@ -21,6 +21,13 @@ base_stats_lv90:
   mdf: 545
   block: 1
   max_energy: 18
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, atk: 6 }
+  - { pct: 20, atk: 6 }
+  - { pct: 30, atk: 6 }
+  - { pct: 40, atk: 6 }
+  - { pct: 50, atk: 7 }
 frame_accuracy: provisional
 frame_notes:
   ja: "堕日（前方3×3脱手5段ヒット・移動しても残段中断なし）および災祭15秒(225F)は検証済み。5段各段の15fps間隔(3/7/11/15/19F)は暫定値。"

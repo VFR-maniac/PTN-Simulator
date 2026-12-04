@@ -25,6 +25,16 @@ base_stats_lv90:
   mdf: 411
   block: 1
   max_energy: 21
+compliance_max_pct: 200
+compliance_bonuses:
+  - { pct: 10, atk: 5 }
+  - { pct: 20, atk: 5 }
+  - { pct: 30, atk: 5 }
+  - { pct: 40, atk: 5 }
+  - { pct: 50, atk: 5 }
+  - { pct: 125, atk: 4, def: 4, mdf: 3 }
+  - { pct: 150, atk: 5, def: 4, mdf: 3 }
+  - { pct: 175, atk: 5, def: 4, mdf: 4 }
 frame_accuracy: provisional
 frame_notes:
   ja: "必殺『熱血の町』継続10秒(150F)・1枷12秒(180F)は確定。通常・強化通常の個別15fpsモーション着弾Fは暫定値。"

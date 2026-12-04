@@ -88,13 +88,15 @@ export interface DamageStatContext {
   overflowLevel: number;
   /** 眼目の鍵・充溢による緑値%加算分（0 | 0.03 | 0.06 | 0.10）。白値 baseAtk には一切含めない */
   overflowBonusPct: number;
-  /** Lv1〜90 補間直後の素 ATK（白値） */
+  /** Lv1〜90 補間直後の素ステータス（白値・白値入替時は入替元の素値） */
   rawLevelAtk: number;
-  /** 服従度による白値基礎 ATK 加算 */
+  /** 服従度による白値加算（白値入替時は入替元の服従度加算） */
   complianceAtkBonus: number;
+  /** 解決された服従度パーセント（旧 ATK 直接加算フォールバック時は null） */
+  compliancePct?: number | null;
   /** 再構築深化による白値基礎 ATK 加算 */
   reforgeAtkBonus: number;
-  /** 純粋白値: rawLevelAtk + complianceAtkBonus + reforgeAtkBonus（充溢は含めない） */
+  /** 純粋白値: rawLevel + complianceBonus + reforgeAtkBonus（白値入替時は入替後白値、充溢は含めない） */
   baseAtk: number;
   /** 緑値合計: スキル・枷・刻印セット効果・刻印部位 slot_stats・コンビクト充溢 overflowBonusPct の ATK% 合計 */
   atkPctUp: number;

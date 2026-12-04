@@ -25,6 +25,13 @@ base_stats_lv90:
   mdf: 195
   block: 1
   max_energy: 28
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, atk: 6 }
+  - { pct: 20, atk: 6 }
+  - { pct: 30, atk: 6 }
+  - { pct: 40, atk: 6 }
+  - { pct: 50, atk: 6 }
 frame_accuracy: provisional
 frame_notes:
   ja: "必殺『インフィニティアロー』の1コアダメージ・単体高倍率・深化物理貫通15%は確定。15fps個別着弾Fは暫定値。"

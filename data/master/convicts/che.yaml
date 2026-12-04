@@ -25,6 +25,13 @@ base_stats_lv90:
   mdf: 415
   block: 1
   max_energy: 28
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, atk: 4, def: 6 }
+  - { pct: 20, atk: 4, def: 6 }
+  - { pct: 30, atk: 4, def: 6 }
+  - { pct: 40, atk: 4, def: 6 }
+  - { pct: 50, atk: 4, def: 6 }
 frame_accuracy: provisional
 frame_notes:
   ja: "必殺『狩猟開始』の広範囲2コアダメージ（深化込み）・【追跡】11秒(165F)/1枷15秒(225F)・P1被ダメUP5秒(75F)最大5層は確定。個別15fps着弾Fは暫定値。"

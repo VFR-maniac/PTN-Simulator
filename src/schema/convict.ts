@@ -76,6 +76,34 @@ export const ConvictCodeObjectSchema = z.object({
 // 従来の構造化オブジェクト形式と短縮文字列形式（例: "MBCC-S-124"）の双方を許容
 export const ConvictCodeSchema = z.union([z.string().min(1), ConvictCodeObjectSchema]);
 
+export const DEFAULT_COMPLIANCE_MAX_PCT = 100;
+
+// コンビクト固有の服従度ステータス報酬（増分形式：各段階到達時に白値へ加算される増分）
+export const ConvictComplianceBonusStepSchema = z.object({
+  pct: z.number().int().positive(),
+  hp: z.number().min(0).optional(),
+  atk: z.number().min(0).optional(),
+  def: z.number().min(0).optional(),
+  mdf: z.number().min(0).optional(),
+});
+
+export const ConvictComplianceBonusesSchema = z
+  .array(ConvictComplianceBonusStepSchema)
+  .superRefine((steps, ctx) => {
+    let prevPct = 0;
+    for (let i = 0; i < steps.length; i += 1) {
+      const step = steps[i]!;
+      if (step.pct <= prevPct) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [i, 'pct'],
+          message: `compliance_bonuses[${i}].pct (${step.pct}) must be strictly ascending without duplicates (previous: ${prevPct})`,
+        });
+      }
+      prevPct = step.pct;
+    }
+  });
+
 export const ConvictEcbSchema = z
   .object({
     name: LocalizedTextSchema,
@@ -102,6 +130,8 @@ export const ConvictSchema = z.object({
   profile: ConvictProfileSchema,
   base_stats: ConvictBaseStatsRangeSchema,
   base_stats_lv90: ConvictBaseStatsSchema,
+  compliance_max_pct: z.number().int().min(0).max(200).optional(),
+  compliance_bonuses: ConvictComplianceBonusesSchema.optional(),
   frame_accuracy: FrameAccuracySchema.optional(),
   frame_notes: LocalizedTextSchema.optional(),
   description: LocalizedTextSchema.optional(),
@@ -111,12 +141,25 @@ export const ConvictSchema = z.object({
   actions: z.array(ActionSpecSchema).default([]),
   listeners: z.array(ListenerSpecSchema).default([]),
   reconstructions: z.array(ReconstructionPatchSchema).default([]),
+}).superRefine((convict, ctx) => {
+  if (!convict.compliance_bonuses) return;
+  const maxPct = convict.compliance_max_pct ?? DEFAULT_COMPLIANCE_MAX_PCT;
+  convict.compliance_bonuses.forEach((step, idx) => {
+    if (step.pct > maxPct) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['compliance_bonuses', idx, 'pct'],
+        message: `compliance_bonuses[${idx}].pct (${step.pct}) exceeds compliance_max_pct (${maxPct})`,
+      });
+    }
+  });
 });
 
 export type ConvictProfile = z.infer<typeof ConvictProfileSchema>;
 export type ConvictBaseStats = z.infer<typeof ConvictBaseStatsSchema>;
 export type ConvictStatPoint = z.infer<typeof ConvictStatPointSchema>;
 export type ConvictBaseStatsRange = z.infer<typeof ConvictBaseStatsRangeSchema>;
+export type ConvictComplianceBonusStep = z.infer<typeof ConvictComplianceBonusStepSchema>;
 export type FrameAccuracy = z.infer<typeof FrameAccuracySchema>;
 export type UltResource = z.infer<typeof UltResourceSchema>;
 export type SecondaryResource = z.infer<typeof SecondaryResourceSchema>;
@@ -161,4 +204,15 @@ export function resolveActionCostResource(
 export function formatConvictCode(code: ConvictCode | undefined): string {
   if (!code) return '';
   return typeof code === 'string' ? code : code.raw;
+}
+
+// コンビクトの服従度上限（%）を解決する純粋ヘルパ（既定 100、200% 対応キャラは 200）
+export function getConvictComplianceMaxPct(
+  convict: Pick<Convict, 'compliance_max_pct'> | undefined
+): number {
+  const maxPct = convict?.compliance_max_pct;
+  if (typeof maxPct === 'number' && Number.isFinite(maxPct) && maxPct >= 0) {
+    return Math.round(maxPct);
+  }
+  return DEFAULT_COMPLIANCE_MAX_PCT;
 }

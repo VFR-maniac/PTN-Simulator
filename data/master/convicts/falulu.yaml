@@ -21,6 +21,13 @@ base_stats_lv90:
   mdf: 369
   block: 1
   max_energy: 24
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, atk: 7 }
+  - { pct: 20, atk: 7 }
+  - { pct: 30, atk: 8 }
+  - { pct: 40, atk: 8 }
+  - { pct: 50, atk: 8 }
 frame_accuracy: measured_cn
 frame_notes:
   ja: "大陸15fps実測仕様（measured_cn）：必殺『幸福降臨式』・第二必殺『注目の的』ともに前隙 3F（0.20s）→ 直接起爆着弾 5F（0.33s＝前隙3F＋起爆2F）、連鎖起爆は +2F（+0.13s）刻み（7F, 9F...）。着弾ダメージ処理（pri 20）＆破核（pri 30）と同Fで後付け凍結マーク付与（pri 40）のため初撃は自身凍結バフ非適用。敵出現同Fは不発。"

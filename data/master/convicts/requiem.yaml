@@ -25,6 +25,13 @@ base_stats_lv90:
   mdf: 227
   block: 1
   max_energy: 20
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, atk: 8 }
+  - { pct: 20, atk: 8 }
+  - { pct: 30, atk: 8 }
+  - { pct: 40, atk: 8 }
+  - { pct: 50, atk: 8 }
 frame_accuracy: measured_gl
 frame_notes:
   ja: "必殺4『挽歌-憤怒の炎』は 1.60s (24F) 座標ロック遅延着弾＆楽章空切替キャンセル（大陸検証済み）。手元実機確定（measured_gl）：必殺1『挽歌-永遠の安息』本体ダメージ着弾は 8F（約0.53s・offset_f: 8 適用済み）、1枷『永遠の極寒』力場（8s=120F）の新規出現敵への自動追撃は敵出現から +2F 目発生（出現同F即死＝暗域理論値オート処理不可）。必殺2・必殺3・専属の細部着弾Fは暫定。"

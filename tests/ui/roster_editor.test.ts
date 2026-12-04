@@ -22,6 +22,7 @@ import { createChartEditorState } from '../../src/ui/chart_editor.ts';
 import {
   addConvictToRoster,
   areRostersEqual,
+  buildComplianceOptions,
   commitRosterAndChartEdit,
   commitRosterEdit,
   createRosterEditorState,
@@ -33,6 +34,7 @@ import {
   getConflictingCrimebrandIds,
   getOtherAlliesEquippingCrimebrand,
   getUnitCrimebrandSlots,
+  resolveSelectedComplianceOptionValue,
   MAX_ROSTER_UNITS,
   redoRosterAndChartEdit,
   redoRosterEdit,
@@ -1135,5 +1137,100 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
     expect(undoneReq.overflow_level).toBeUndefined();
     expect(undoneReq.compliance_atk_bonus).toBeUndefined();
     expect(undoneReq.reforge_atk_bonus).toBeUndefined();
+  });
+
+  it('builds convict-specific compliance options (100% & Hella 200%), defaults newly added convicts to MAX, supports Undo/Redo, and serializes compliance_pct', () => {
+    const dataset = loadClonedSampleDataset();
+
+    // 1. 通常キャラ（レクイエム 100% MAX）の選択肢生成（日英）
+    const reqOptsJa = buildComplianceOptions(dataset.convicts.requiem, 'ja');
+    expect(reqOptsJa.map((o) => o.value)).toEqual([0, 10, 20, 30, 40, 100]);
+    expect(reqOptsJa[0]!.label).toBe('0% (なし)');
+    expect(reqOptsJa[1]!.label).toBe('10% (ATK +8)');
+    expect(reqOptsJa[5]!.label).toBe('50%〜100% MAX (ATK +40)');
+    expect(reqOptsJa[5]!.isMax).toBe(true);
+
+    const reqOptsEn = buildComplianceOptions(dataset.convicts.requiem, 'en');
+    expect(reqOptsEn[0]!.label).toBe('0% (None)');
+    expect(reqOptsEn[5]!.label).toBe('50%-100% MAX (ATK +40)');
+
+    // 2. 複数ステ上昇キャラ（離塵）の選択肢生成
+    const lichenOpts = buildComplianceOptions(dataset.convicts.lichen, 'ja');
+    expect(lichenOpts[lichenOpts.length - 1]!.label).toBe('50%〜100% MAX (HP +440 / MDF +45)');
+    expect(lichenOpts[lichenOpts.length - 1]!.value).toBe(100);
+
+    // 3. 200% 対応キャラ（ヘラ）の選択肢生成＆選択値解決
+    const hellaOpts = buildComplianceOptions(dataset.convicts.hella, 'ja');
+    expect(hellaOpts.map((o) => o.value)).toEqual([0, 10, 20, 30, 40, 100, 125, 150, 200]);
+    expect(hellaOpts[5]!.label).toBe('50%〜100% (ATK +25)');
+    expect(hellaOpts[6]!.label).toBe('125% (ATK +29 / DEF +4 / MDF +3)');
+    expect(hellaOpts[8]!.label).toBe('175%〜200% MAX (ATK +39 / DEF +12 / MDF +10)');
+    expect(resolveSelectedComplianceOptionValue(hellaOpts, 200)).toBe(200);
+    expect(resolveSelectedComplianceOptionValue(hellaOpts, 175)).toBe(200);
+    expect(resolveSelectedComplianceOptionValue(hellaOpts, 60)).toBe(100);
+    expect(resolveSelectedComplianceOptionValue(hellaOpts, 0)).toBe(0);
+
+    // 4. [+ コンビクトを追加] で新規追加されたキャラの初期服従度は各キャラ MAX（通常 100 / ヘラ 200）
+    const baseRoster = dataset.rosters.sample_roster!;
+    const baseChart = dataset.charts.yakuzo_sample!;
+    const stage = dataset.stages[baseChart.stage_id]!;
+
+    const addLichen = addConvictToRoster(baseRoster, baseChart, 'lichen', dataset.convicts, stage);
+    expect(addLichen.changed).toBe(true);
+    expect(addLichen.roster.entries.find((e) => e.convict_id === 'lichen')?.compliance_pct).toBe(
+      100
+    );
+
+    const addHella = addConvictToRoster(
+      addLichen.roster,
+      addLichen.chart,
+      'hella',
+      dataset.convicts,
+      stage
+    );
+    expect(addHella.changed).toBe(true);
+    expect(addHella.roster.entries.find((e) => e.convict_id === 'hella')?.compliance_pct).toBe(200);
+
+    // 5. compliance_pct 更新時のクランプ（レクイエム上限 100 / ヘラ上限 200）・Undo/Redo・YAML シリアライズ
+    let state = createRosterEditorState(addHella.roster);
+    const updated1 = updateRosterUnitParams(
+      state.draftRoster,
+      'requiem',
+      { compliance_pct: 200 },
+      dataset.convicts
+    );
+    expect(updated1.entries.find((e) => e.convict_id === 'requiem')?.compliance_pct).toBe(100);
+
+    const updated2 = updateRosterUnitParams(
+      updated1,
+      'hella',
+      { compliance_pct: 125 },
+      dataset.convicts
+    );
+    state = commitRosterEdit(state, updated2);
+    expect(state.draftRoster.entries.find((e) => e.convict_id === 'hella')?.compliance_pct).toBe(
+      125
+    );
+
+    const yamlOut = serializeRosterToYaml(state.draftRoster, dataset.convicts);
+    expect(yamlOut).toContain('compliance_pct: 125');
+    expect(yamlOut).not.toMatch(/^\s+compliance:/m);
+
+    const reparsed = parseAndValidateYaml(yamlOut, RosterFileSchema, {
+      source: 'compliance_roundtrip.yaml',
+    });
+    expect(reparsed.ok).toBe(true);
+    if (reparsed.ok) {
+      expect(reparsed.data.entries.find((e) => e.convict_id === 'hella')?.compliance_pct).toBe(125);
+    }
+
+    state = undoRosterEdit(state);
+    expect(state.draftRoster.entries.find((e) => e.convict_id === 'hella')?.compliance_pct).toBe(
+      200
+    );
+    state = redoRosterEdit(state);
+    expect(state.draftRoster.entries.find((e) => e.convict_id === 'hella')?.compliance_pct).toBe(
+      125
+    );
   });
 });

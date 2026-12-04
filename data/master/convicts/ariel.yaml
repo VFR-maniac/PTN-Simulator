@@ -25,6 +25,13 @@ base_stats_lv90:
   mdf: 198
   block: 1
   max_energy: 35
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, hp: 46, atk: 4 }
+  - { pct: 20, hp: 46, atk: 4 }
+  - { pct: 30, hp: 46, atk: 4 }
+  - { pct: 40, hp: 46, atk: 4 }
+  - { pct: 50, hp: 46, atk: 4 }
 frame_accuracy: provisional
 frame_notes:
   ja: "必殺『暗域微光』の3×3【微光の域】5回(1枷6回)連続治癒は確定。15fps個別着弾Fおよび継続5秒(75F)は暫定値。"

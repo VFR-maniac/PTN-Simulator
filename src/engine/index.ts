@@ -5,6 +5,7 @@ export * from './expr.ts';
 export * from './waves.ts';
 export * from './timeline.ts';
 export * from './state.ts';
+export * from './resources.ts';
 export * from './lint.ts';
 export * from './stats.ts';
 export * from './breakdown.ts';

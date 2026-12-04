@@ -4,6 +4,7 @@ import { DEFAULT_LOCALE, translate, type Locale } from '../i18n/index.ts';
 import { getFootprintTiles } from '../safety/safety_guard.ts';
 import {
   getStructuredCrimebrandTriggers,
+  resolveActionCostResource,
   type ActionSpec,
   type ChartCommand,
   type ChartFile,
@@ -761,6 +762,35 @@ export function buildTimeline(
     allyPosMap.set(unitId, { x: pos.x, y: pos.y });
   }
   const chiefPos: GridPos = stage.grid.chief_pos ?? { x: 0, y: 0 };
+  const equippedPotestasId =
+    roster.chief_potestas ?? Object.keys(dataset.chiefPotestas)[0] ?? 'empower';
+  const overlimitDeepManiaBaseMod: ModifierSpec = (() => {
+    const pot = dataset.chiefPotestas.overlimit;
+    for (const step of pot?.action.events ?? []) {
+      for (const eff of step.effects) {
+        if (eff.type === 'buff' && eff.modifier.id === 'chief_overlimit_atk') {
+          return eff.modifier;
+        }
+      }
+    }
+    return {
+      id: 'chief_overlimit_atk',
+      label: {
+        ja: '局長権能【限界突破】深層狂瞳（ATK+4%/層・6s・最大10層）',
+        en: 'Chief Potestas [Overlimit] Deep Mania (ATK +4%/stack, 6s, max 10)',
+      },
+      source_type: 'chief',
+      scope: 'team',
+      bucket: 'atk_pct',
+      value: 0.04,
+      duration_f: 90,
+      stack: {
+        max: 10,
+        refresh_on_add: true,
+        add_stacks: 3,
+      },
+    };
+  })();
 
   for (const cmd of sortedCommands) {
     if (cmd.action_id === 'move') {
@@ -829,6 +859,45 @@ export function buildTimeline(
         reason: actionReq.reason ?? translate(locale, 'engine.req.fallback'),
       });
       continue;
+    }
+
+    // 味方が chief_energy 消費必殺を発動し、かつ編成の局長権能が overlimit の場合、
+    // 消費点数分の【深層狂瞳】（味方全体 ATK +4%/層・90F・最大 10 層）を自動展開する
+    if (cmd.actor !== 'chief' && equippedPotestasId === 'overlimit') {
+      const convict = dataset.convicts[cmd.actor];
+      const costResource = resolveActionCostResource(action, convict);
+      if (costResource === 'chief_energy' && action.energy_cost > 0) {
+        const spendPoints = Math.max(1, Math.min(10, Math.round(action.energy_cost)));
+        const durationF = overlimitDeepManiaBaseMod.duration_f ?? 90;
+        pendingQueue.push({
+          id: allocId('overlimit_auto'),
+          kind: 'buff_apply',
+          commandId: cmd.id,
+          actionId: cmd.action_id,
+          castAbsF: cmd.input_f,
+          castSubF: cmd.sub_f,
+          sourceUnitId: 'chief',
+          sourceType: 'chief',
+          targetScope: 'team',
+          targetUnitIds: roster.entries.map((r) => r.convict_id),
+          modifier: {
+            ...overlimitDeepManiaBaseMod,
+            source_type: 'chief',
+            scope: 'team',
+            duration_f: durationF,
+            stack: {
+              max: overlimitDeepManiaBaseMod.stack?.max ?? 10,
+              refresh_on_add: overlimitDeepManiaBaseMod.stack?.refresh_on_add ?? true,
+              add_stacks: spendPoints,
+            },
+          },
+          expiresAtF: durationF < PERMANENT_DURATION_F ? cmd.input_f + durationF : null,
+          abs_f: cmd.input_f,
+          sub_f: cmd.sub_f,
+          priority: 15,
+          seqOrder: allocSeq(),
+        });
+      }
     }
 
     const casterPos: GridPos =
@@ -943,6 +1012,33 @@ export function buildTimeline(
             ? cmd.target_unit
             : undefined;
 
+        // 局長権能『限界突破』の任意消費 EG（potestas_spend_eg: 1..10、未指定時は既定 3）を
+        // 【深層狂瞳】の add_stacks へ反映する（元マスタ定義は変更せずシャローコピー）
+        let effectiveEffect: EffectAtom = eff;
+        if (
+          cmd.actor === 'chief' &&
+          cmd.action_id === 'overlimit' &&
+          eff.type === 'buff' &&
+          eff.modifier.id === 'chief_overlimit_atk' &&
+          cmd.potestas_spend_eg !== undefined
+        ) {
+          const spendEg = Math.max(1, Math.min(10, Math.round(cmd.potestas_spend_eg)));
+          effectiveEffect = {
+            ...eff,
+            modifier: {
+              ...eff.modifier,
+              stack: {
+                max: eff.modifier.stack?.max ?? 10,
+                refresh_on_add: eff.modifier.stack?.refresh_on_add ?? true,
+                ...(eff.modifier.stack?.duration_bonus_per_stack_f !== undefined
+                  ? { duration_bonus_per_stack_f: eff.modifier.stack.duration_bonus_per_stack_f }
+                  : {}),
+                add_stacks: spendEg,
+              },
+            },
+          };
+        }
+
         pendingQueue.push({
           id: allocId('hit'),
           kind: 'effect_hit',
@@ -959,7 +1055,7 @@ export function buildTimeline(
           targetUnit: cmd.target_unit,
           affectedTiles,
           targetEnemyIds,
-          effect: eff,
+          effect: effectiveEffect,
           lockedPos,
           intendedTargetUnit,
           abs_f: hitF,

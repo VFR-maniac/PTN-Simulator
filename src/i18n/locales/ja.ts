@@ -1316,6 +1316,63 @@ export const jaMessages = {
   'finder.excludedDamageTypeMetaTipTitle': '属性フィルタ適用中',
   'finder.excludedDamageTypeMetaTipLine':
     '選択属性（{affinity}）と汎用刻印のみを残し、他属性専用刻印 {count} 件を事前除外しています',
+
+  // Resources, Overlimit Shared Pool, Action Uses/CD & Spend EG Editor
+  'resource.kind.energy': 'エネルギー',
+  'resource.kind.inspiration': '霊感値',
+  'resource.kind.tome': '書籍',
+  'resource.kind.mark': 'マーク',
+  'resource.kind.mValue': 'M値',
+  'resource.kind.chiefEnergy': '局長EG',
+  'resource.kind.none': 'なし',
+  'resource.short.energy': 'EG',
+  'resource.short.inspiration': '霊',
+  'resource.short.tome': '書',
+  'resource.short.mark': '印',
+  'resource.short.mValue': 'M',
+  'resource.short.chiefEnergy': '局EG',
+  'engine.lint.actionMaxUsesExceeded':
+    '{actor}「{action}」の使用回数上限を超過しています（{used}回目 / 上限 {maxUses}回）',
+  'engine.lint.actionOnCooldown':
+    '{actor}「{action}」はクールタイム中です（経過 {elapsedF}F / CT {cooldownF}F [{cdSec}s]・残 {remainingF}F [{remSec}s]）',
+  'engine.lint.chiefEnergyInsufficient':
+    '{actor}「{action}」の局長EGが不足見込みです（必要 {required} / 残 {available}・不足 {deficit}）',
+  'engine.lint.unitResourceInsufficient':
+    '{actor}「{action}」の{resource}が不足見込みです（必要 {required} / 残 {available}・不足 {deficit}）',
+  'resourceHud.aria': '現在フレームのリソース収支・専属回数・CT状況',
+  'resourceHud.title': 'リソース',
+  'resourceHud.toggleTipTitle': 'リソース状況ストリップの開閉',
+  'resourceHud.toggleTipLine': '現在フレームの局長EG・限界突破ゲージ・各味方残量・専属残回数・残CTを表示します',
+  'resourceHud.chiefLabel': '局長EG',
+  'resourceHud.chiefTipTitle': '局長エネルギー（{potestas}）',
+  'resourceHud.chiefTipCurrent': '現在残量: {current} / {max}',
+  'resourceHud.chiefTipShortfall': '※ このフレームまでに局長EG不足見込みの発動があります',
+  'resourceHud.overlimitLabel': '限界突破',
+  'resourceHud.overlimitPaused': '上限停止',
+  'resourceHud.overlimitTipTitle': '限界突破値 共有プール（100点→局長EG+1）',
+  'resourceHud.overlimitTipGauge': '現在ゲージ: {gauge} / 100（累計 {total}・変換 {conversions}回）',
+  'resourceHud.overlimitTipPaused': '局長EG満タン（{max}/{max}）のため変換停止中（消費後に再開）',
+  'resourceHud.overlimitTipUnitLine': '・{name}: 累計 {gained}点（{rate}/s × 回復速度 {regen}x）',
+  'resourceHud.overlimitTipNoSource': '編成内に限界突破値獲得キャラがいません',
+  'resourceHud.ecbRemain': '専 {rem}/{max}',
+  'resourceHud.ecbOver': '専 超過',
+  'resourceHud.cdRemain': 'CT {sec}s',
+  'resourceHud.unitTipTitle': '{name} のリソース状況',
+  'resourceHud.unitTipResource': '{resource}: {current} / {max}（開幕 {init}）',
+  'resourceHud.unitTipResourceNoCap': '{resource}: {current}',
+  'resourceHud.unitTipRegen': 'エネ回復速度倍率: {regen}x',
+  'resourceHud.unitTipOverlimit': '限界突破値 累計獲得: {gained}点（{rate}/s）',
+  'resourceHud.unitTipActionUses': '・{action}: 残 {rem}/{max}回（使用 {used}回）',
+  'resourceHud.unitTipActionCd': '  └ 残CT {remF}F（{remSec}s / CT {cdF}F）',
+  'resourceHud.unitTipViolation': '※ 専属回数上限またはCT違反を検知しています',
+  'resourceHud.unitTipShortfall': '※ このフレームまでにリソース不足見込みの発動があります',
+  'editor.potestasSpendEgLabel': '消費局長EG（限界突破: 1〜10）',
+  'editor.potestasSpendEgAria': '限界突破の消費局長EGを指定',
+  'editor.potestasSpendEgDefaultBtn': '既定 (3)',
+  'editor.potestasSpendEgPreview': '→ 深層狂瞳 +{stacks}層（ATK +{atkPct}%・6.0s）',
+  'editor.potestasSpendEgTipTitle': '限界突破の消費局長EG指定',
+  'editor.potestasSpendEgTipLine':
+    '消費1点ごとに味方全体へ【深層狂瞳】1層（ATK +4%・90F・最大10層）を付与します。未指定時は既定3（YAML省略）です',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

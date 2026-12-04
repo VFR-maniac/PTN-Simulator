@@ -15,6 +15,7 @@ import {
 } from '../schema/index.ts';
 import { evaluateCondition, extractReferencedTargetMarks } from './expr.ts';
 import { buildBattleExprContext, buildUnitExprContext } from './breakdown.ts';
+import { analyzeBattleResources } from './resources.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareTimePoint } from './time.ts';
 import {
@@ -39,7 +40,11 @@ export type LintCode =
   | 'ECB_NOT_UNLOCKED'
   | 'POTESTAS_MISSED'
   | 'POTESTAS_RETARGETED'
-  | 'CRIMEBRAND_COPY_LIMIT_EXCEEDED';
+  | 'CRIMEBRAND_COPY_LIMIT_EXCEEDED'
+  | 'ACTION_MAX_USES_EXCEEDED'
+  | 'ACTION_ON_COOLDOWN'
+  | 'CHIEF_ENERGY_INSUFFICIENT'
+  | 'UNIT_RESOURCE_INSUFFICIENT';
 
 export interface LintDiagnostic {
   abs_f: number;
@@ -212,7 +217,36 @@ function tilesOverlap(a: readonly GridPos[], b: readonly GridPos[]): boolean {
   return false;
 }
 
-// 展開済みタイムラインおよび状態遷移から全12種の戦術リント診断を検出する
+function formatResourceAmount(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+function resolveResourceLabel(
+  resource: string,
+  actorId: string,
+  locale: Locale
+): string {
+  if (resource === 'mark' && actorId === 'celine') {
+    return translate(locale, 'resource.kind.tome');
+  }
+  switch (resource) {
+    case 'energy':
+      return translate(locale, 'resource.kind.energy');
+    case 'inspiration':
+      return translate(locale, 'resource.kind.inspiration');
+    case 'mark':
+      return translate(locale, 'resource.kind.mark');
+    case 'm_value':
+      return translate(locale, 'resource.kind.mValue');
+    case 'chief_energy':
+      return translate(locale, 'resource.kind.chiefEnergy');
+    default:
+      return resource;
+  }
+}
+
+// 展開済みタイムラインおよび状態遷移から全16種の戦術リント診断を検出する
 export function lintTimeline(
   sim: SimulationTimeline,
   locale: Locale = DEFAULT_LOCALE
@@ -821,6 +855,110 @@ export function lintTimeline(
           });
         }
       }
+    }
+  }
+
+  // 3. 専属回数上限・クールタイム違反およびリソース不足リント（analyzeBattleResources 統合）
+  // 既存サンプル譜面の error / warning ゼロ互換を維持するため、回数・CT 違反は warning、リソース不足は info 区分とする
+  const resourceAnalysis = analyzeBattleResources(sim);
+  const resolveActorLabel = (actorId: string): string =>
+    actorId === 'chief'
+      ? translate(locale, 'actor.chief')
+      : resolveLocalizedText(sim.dataset.convicts[actorId]?.name, locale, undefined, actorId);
+  const resolveActionName = (actorId: string, actionId: string): string => {
+    if (actorId === 'chief') {
+      return resolveLocalizedText(
+        sim.dataset.chiefPotestas[actionId]?.name,
+        locale,
+        undefined,
+        actionId
+      );
+    }
+    const act = sim.dataset.convicts[actorId]?.actions.find((a) => a.id === actionId);
+    return resolveLocalizedText(act?.name, locale, undefined, actionId);
+  };
+
+  for (const v of resourceAnalysis.actionViolations) {
+    const actorLabel = resolveActorLabel(v.actor);
+    const actionLabel = resolveActionName(v.actor, v.actionId);
+    if (v.kind === 'max_uses_exceeded') {
+      diagnostics.push({
+        abs_f: v.abs_f,
+        sub_f: v.sub_f,
+        severity: 'warning',
+        code: 'ACTION_MAX_USES_EXCEEDED',
+        commandId: v.commandId,
+        actor: v.actor,
+        actionId: v.actionId,
+        message: translate(locale, 'engine.lint.actionMaxUsesExceeded', {
+          actor: actorLabel,
+          action: actionLabel,
+          used: v.usedCount ?? 0,
+          maxUses: v.maxUses ?? 0,
+        }),
+      });
+    } else if (v.kind === 'cooldown_violation') {
+      const cdSec = ((v.cooldownF ?? 0) / Math.max(1, sim.fps)).toFixed(1);
+      const remSec = ((v.remainingCooldownF ?? 0) / Math.max(1, sim.fps)).toFixed(1);
+      diagnostics.push({
+        abs_f: v.abs_f,
+        sub_f: v.sub_f,
+        severity: 'warning',
+        code: 'ACTION_ON_COOLDOWN',
+        commandId: v.commandId,
+        actor: v.actor,
+        actionId: v.actionId,
+        message: translate(locale, 'engine.lint.actionOnCooldown', {
+          actor: actorLabel,
+          action: actionLabel,
+          elapsedF: v.elapsedF ?? 0,
+          cooldownF: v.cooldownF ?? 0,
+          cdSec,
+          remainingF: v.remainingCooldownF ?? 0,
+          remSec,
+        }),
+      });
+    }
+  }
+
+  for (const sf of resourceAnalysis.resourceShortfalls) {
+    const actorLabel = resolveActorLabel(sf.actor);
+    const actionLabel = resolveActionName(sf.actor, sf.actionId);
+    if (sf.kind === 'chief_energy') {
+      diagnostics.push({
+        abs_f: sf.abs_f,
+        sub_f: sf.sub_f,
+        severity: 'info',
+        code: 'CHIEF_ENERGY_INSUFFICIENT',
+        commandId: sf.commandId,
+        actor: sf.actor,
+        actionId: sf.actionId,
+        message: translate(locale, 'engine.lint.chiefEnergyInsufficient', {
+          actor: actorLabel,
+          action: actionLabel,
+          required: formatResourceAmount(sf.required),
+          available: formatResourceAmount(sf.available),
+          deficit: formatResourceAmount(sf.deficit),
+        }),
+      });
+    } else {
+      diagnostics.push({
+        abs_f: sf.abs_f,
+        sub_f: sf.sub_f,
+        severity: 'info',
+        code: 'UNIT_RESOURCE_INSUFFICIENT',
+        commandId: sf.commandId,
+        actor: sf.actor,
+        actionId: sf.actionId,
+        message: translate(locale, 'engine.lint.unitResourceInsufficient', {
+          actor: actorLabel,
+          action: actionLabel,
+          resource: resolveResourceLabel(sf.resource, sf.actor, locale),
+          required: formatResourceAmount(sf.required),
+          available: formatResourceAmount(sf.available),
+          deficit: formatResourceAmount(sf.deficit),
+        }),
+      });
     }
   }
 

@@ -78,6 +78,10 @@ describe('i18n core resolution, dictionary parity, and persistence (src/i18n/)',
 
     expect(translate('ja', 'board.selectedEnemy', { name: '厄像' })).toBe('選択敵: 厄像');
     expect(translate('en', 'board.selectedEnemy', { name: 'Idol' })).toBe('Enemy: Idol');
+    expect(translate('ja', 'header.swapPanesBtn')).toBe('⇄ 左右入替');
+    expect(translate('en', 'header.swapPanesBtn')).toBe('⇄ Swap Panes');
+    expect(translate('ja', 'easyReplay.stepCount', { count: 8 })).toBe('手順 8件');
+    expect(translate('en', 'easyReplay.stepCount', { count: 8 })).toBe('8 steps');
   });
 
   it('normalizes, cycles, persists, and safely falls back on missing or throwing storage', () => {

@@ -15,6 +15,12 @@ export const enMessages: Record<MessageKey, string> = {
   'app.shortcutModalTitle': 'Left-Hand Keyboard Shortcuts',
   'app.shortcutModalClose': 'Close (Esc)',
   'app.shortcutModalNote': 'Shortcuts are automatically disabled while editing inputs or selects.',
+  'app.disclaimerTitle': 'About & Disclaimer',
+  'app.disclaimerVersion': 'Version: v{version} (ISC License / Fully client-side)',
+  'app.disclaimerBody':
+    'This is an unofficial fan-made tactical analyzer for Path to Nowhere and is not affiliated with its developers or publishers. No official game image or audio assets are bundled.',
+  'app.disclaimerPolicy':
+    'Data Scope Policy: Only publicly released Global-version specifications are included (no unreleased or leaked content). Items marked provisional may differ from live frame timing.',
 
   // Shortcuts help
   'shortcut.toggle_play': 'Play / Pause',
@@ -29,6 +35,10 @@ export const enMessages: Record<MessageKey, string> = {
   'shortcut.resolution': 'Detail mode (Flow / Buff Bands / 15fps Detail)',
 
   // Header
+  'header.unofficialTag': 'Unofficial',
+  'header.brandTipTitle': 'ptn_simulator v{version} (Unofficial Fan Tool)',
+  'header.brandTipLine1': 'Unofficial Path to Nowhere 15fps analyzer · No official assets bundled',
+  'header.brandTipLine2': 'Scope: Released Global-version specs only (no unreleased/leaked data)',
   'header.chart': 'Chart',
   'header.chartSelectAria': 'Select chart',
   'header.clockTipTitle': 'Main Clock (In-game Timer Format)',

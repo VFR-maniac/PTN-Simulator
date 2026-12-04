@@ -89,11 +89,15 @@ import {
   toggleDamageDisplayMode,
   togglePaneLayoutOrder,
 } from './ui/view_helpers.ts';
+import { APP_VERSION } from './ui/version.ts';
 import { applyUploadedYamlFiles } from './ui/yaml_upload.ts';
 
 function pickInitialChartId(dataset: GameDataset): string {
-  if (dataset.charts.yakuzo_sample) {
-    return 'yakuzo_sample';
+  if (dataset.charts.yakuzo_requiem6_sample) {
+    return 'yakuzo_requiem6_sample';
+  }
+  if (dataset.charts.starter6_sample) {
+    return 'starter6_sample';
   }
   return Object.keys(dataset.charts)[0] ?? '';
 }
@@ -1383,6 +1387,14 @@ export function App() {
                   ))}
                 </tbody>
               </table>
+              <section className="shortcut-modal-disclaimer" aria-label={t('app.disclaimerTitle')}>
+                <h3 className="shortcut-modal-disclaimer-title">{t('app.disclaimerTitle')}</h3>
+                <p className="shortcut-modal-disclaimer-meta">
+                  {t('app.disclaimerVersion', { version: APP_VERSION })}
+                </p>
+                <p className="shortcut-modal-disclaimer-text">{t('app.disclaimerBody')}</p>
+                <p className="shortcut-modal-disclaimer-text">{t('app.disclaimerPolicy')}</p>
+              </section>
             </div>
           </div>
         )}

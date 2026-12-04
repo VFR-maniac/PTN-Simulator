@@ -13,6 +13,12 @@ export const jaMessages = {
   'app.shortcutModalTitle': '左手完結キーボードショートカット',
   'app.shortcutModalClose': '閉じる (Esc)',
   'app.shortcutModalNote': '※ 入力欄・プルダウン選択中は自動で無効化されます。',
+  'app.disclaimerTitle': '本ツールについて・免責事項',
+  'app.disclaimerVersion': 'バージョン: v{version}（ISC License / 完全クライアントサイド動作）',
+  'app.disclaimerBody':
+    '本ツールは『無期迷途（Path to Nowhere）』の非公式ファンメイド解析ツールであり、開発・運営元とは一切関係ありません。公式の画像・音声アセットは一切同梱していません。',
+  'app.disclaimerPolicy':
+    '収録データ方針：グローバル版で実装済みの公開仕様のみを対象とし、未実装情報・リーク情報は収録しません。フレーム値に暫定表記がある項目は実機挙動と異なる場合があります。',
 
   // Shortcuts help
   'shortcut.toggle_play': '再生 / 一時停止',
@@ -27,6 +33,10 @@ export const jaMessages = {
   'shortcut.resolution': '解像度切替（フロー / バフ帯 / 15fps詳細）',
 
   // Header
+  'header.unofficialTag': '非公式',
+  'header.brandTipTitle': 'ptn_simulator v{version}（非公式ファンツール）',
+  'header.brandTipLine1': '『無期迷途』非公式15fps戦術解析SPA・公式アセット非同梱',
+  'header.brandTipLine2': '対象範囲：グローバル版実装済み仕様のみ（未実装・リーク非収録）',
   'header.chart': 'チャート',
   'header.chartSelectAria': 'チャート選択',
   'header.clockTipTitle': 'メイン時計（実機タイマー準拠）',

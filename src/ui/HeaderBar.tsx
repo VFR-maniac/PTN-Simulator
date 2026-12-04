@@ -140,9 +140,21 @@ export function HeaderBar({
       {/* 上段: ブランド / チャート切替 / メイン時計 / ローカルYAML読込・言語・文字倍率 */}
       <div className="header-row">
         <div className="header-group">
-          <div className="brand-title">
+          <div
+            className="brand-title"
+            {...tooltip.bind(
+              {
+                title: t('header.brandTipTitle', { version: APP_VERSION }),
+                lines: [t('header.brandTipLine1'), t('header.brandTipLine2')],
+                accent: 'cyan',
+              },
+              { includeFocus: false }
+            )}
+          >
             <span>ptn_simulator</span>
-            <span className="brand-version">v{APP_VERSION}</span>
+            <span className="brand-version">
+              v{APP_VERSION} · {t('header.unofficialTag')}
+            </span>
           </div>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
             <span className="pane-subtitle">{t('header.chart')}</span>

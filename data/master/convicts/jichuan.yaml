@@ -1,0 +1,223 @@
+id: jichuan
+name: { ja: 霽川, en: Jichuan }
+code: "MBCC-S-124"
+rarity: S
+tendency: catalyst
+combat_tags: [support, skill_dmg, wind_erosion, elemental]
+profile:
+  height_cm: null
+  gender: male
+base_stats:
+  lv1: { hp: 1033, atk: 147, def: 52, mdf: 52 }
+  lv90: { hp: 4441, atk: 631, def: 223, mdf: 223 }
+  attack_speed: 0.71
+  block: 1
+base_stats_lv90:
+  hp: 4441
+  atk: 631
+  def: 223
+  mdf: 223
+  block: 1
+  max_energy: 36
+frame_accuracy: provisional
+frame_notes:
+  ja: "必殺後の法陣活性化10秒(150F)は確定、個別モーション着弾Fは暫定。グローバル版では大陸初期の開幕0.6秒移動不能バグ修正済みのため開幕即移動可。"
+  en: "Post-Ult 10s (150F) array activation is verified; individual hit frames are provisional. Global build allows immediate opening movement (early CN 0.6s lock fixed)."
+description:
+  ja: "三才法陣（天道/地道/人道）切替と【天・地・人】印で後方アタッカーのスキル・全元素火力を大幅強化するカタリシス支援役。"
+  en: "Catalyst support switching Heaven/Earth/Human arrays and applying Heaven/Earth/Human seals to boost rear attackers' skill and elemental damage."
+notes:
+  ja: "特性：開幕【人道陣】展開。深化：エネ回復速度+10%。2枷：エネ回復+10%。4枷：開幕エネ+18＆人道陣常駐・天道陣と同時活性化。専属【活性化-人印】：天印所持者の必殺消費エネを霽川エネ回復バフの50/75/100%返還（活性化毎1回）。※【天】印所持者の元素ダメはクリダメ乗区不適用。"
+  en: "Trait: opens with Human Array. Deepen: Energy Regen +10%. S2: Energy Regen +10%. S4: +18 initial energy & permanent Human Array activating alongside Heaven Array. ECB [Activated Human Seal] refunds 50/75/100% of Jichuan's energy regen buff per activation. Note: Heaven Seal holders' elemental damage does not scale with Crit DMG."
+
+ecb:
+  name: { ja: 三才帰一, en: Unity of Three Powers }
+  uses_per_battle: 0
+  effects_by_level:
+    1: { elem_extra_mul: 0.10, energy_refund_ratio: 0.50 }
+    2: { elem_extra_mul: 0.15, energy_refund_ratio: 0.75 }
+    3: { elem_extra_mul: 0.20, energy_refund_ratio: 1.00 }
+
+passives:
+  - id: jichuan_p2_heaven_skill
+    label:
+      ja: P2『三才同息』【天】印（後方味方スキルダメUP）
+      en: "P2 [Heaven Seal] Rear Ally Skill DMG Up"
+    scope: other_allies
+    bucket: dmg_up
+    skill_slot: passive2
+    value: 0.20
+    values_by_level: [0.10, 0.111, 0.122, 0.133, 0.144, 0.156, 0.167, 0.178, 0.189, 0.20]
+    condition: "'skill' in event.damage_tags && caster.pos != null && bearer.pos != null && caster.pos.x < bearer.pos.x"
+    description:
+      ja: "開幕付与。霽川より後方（盤面左側 x < bx）の最高ATK味方（1枷で2名）のスキルダメ+10%→+20%。"
+      en: "Applied at start. Boosts rear highest-ATK ally (2 allies at S1) skill DMG by +10% to +20%."
+  - id: jichuan_p2_heaven_elem
+    label:
+      ja: P2『三才同息』【天】印（後方味方全元素ダメUP）
+      en: "P2 [Heaven Seal] Rear Ally All-Elem DMG Up"
+    scope: other_allies
+    bucket: elemental_dmg_up
+    skill_slot: passive2
+    value: 0.50
+    values_by_level: [0.25, 0.278, 0.306, 0.333, 0.361, 0.389, 0.417, 0.444, 0.472, 0.50]
+    condition: "('burn' in event.damage_tags || 'freeze' in event.damage_tags || 'wind_erosion' in event.damage_tags || 'electro' in event.damage_tags) && caster.pos != null && bearer.pos != null && caster.pos.x < bearer.pos.x"
+    description:
+      ja: "【天】印所持者の全元素（燃焼・感電・風蝕・凍結）ダメ+25%→+50%（クリダメ乗区不適用）。"
+      en: "Boosts Heaven Seal holder's elemental (Burn/Electro/Wind Erosion/Freeze) DMG by +25% to +50% (Crit DMG not applied)."
+  - id: jichuan_s1_heaven_elem
+    label:
+      ja: 1枷【天】印（対象2名＆全元素ダメ+50%）
+      en: "S1 [Heaven Seal] 2 Targets & Elem DMG +50%"
+    scope: other_allies
+    bucket: elemental_dmg_up
+    value: 0.50
+    requires: { min_shackle: 1 }
+    condition: "('burn' in event.damage_tags || 'freeze' in event.damage_tags || 'wind_erosion' in event.damage_tags || 'electro' in event.damage_tags) && caster.pos != null && bearer.pos != null && caster.pos.x < bearer.pos.x"
+
+actions:
+  - id: jichuan_normal
+    name: { ja: 通常『折梅』, en: Normal (Plucking Plum) }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.16
+            skill_slot: normal
+            level_multipliers: [0.58, 0.64, 0.71, 0.77, 0.84, 0.90, 0.97, 1.03, 1.10, 1.16]
+            defense_kind: physical
+            damage_tags: [normal, wind_erosion]
+      - seq: 2
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        requires: { min_shackle: 3 }
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            modifier:
+              id: jichuan_s3_skill_vuln
+              label: { ja: 3枷（敵被スキルダメ+4%×最大6層）, en: S3 (Enemy Skill DMG Taken +4% x6) }
+              source_type: convict
+              scope: enemy
+              bucket: dmg_taken_up
+              value: 0.04
+              condition: "'skill' in event.damage_tags"
+              duration_f: 9999
+              stack: { max: 6, refresh_on_add: true }
+
+  - id: jichuan_ult_heaven
+    name: { ja: 必殺『清風入道・天道陣』, en: Ult (Heaven Array) }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 36
+    notes:
+      ja: "天道陣へ切替し全味方ATK+10%→+20%。P1『風脈明瞭』により10秒(150F)活性化して効果+50%→+100%（Lv10計+40%）。専属開放時は活性化中の【天】印元素ダメへ10/15/20%独立追加ダメ。"
+      en: "Switches to Heaven Array (Team ATK +10% to +20%), activated for 10s (150F) by P1 (+50% to +100%, total +40% at Lv10). ECB adds 10/15/20% independent elemental DMG while activated."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: global
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            modifier:
+              id: jichuan_heaven_array_base
+              label: { ja: 天道陣（全味方ATK基本） , en: Heaven Array (Team ATK Base) }
+              source_type: convict
+              scope: team
+              bucket: atk_pct
+              skill_slot: ult
+              value: 0.20
+              values_by_level: [0.10, 0.111, 0.122, 0.133, 0.144, 0.156, 0.167, 0.178, 0.189, 0.20]
+              duration_f: 9999
+          - type: buff
+            pri: 40
+            modifier:
+              id: jichuan_p1_heaven_activate
+              label: { ja: P1『風脈明瞭』天道陣活性化（150F）, en: P1 Heaven Array Activated (150F) }
+              source_type: convict
+              scope: team
+              bucket: atk_pct
+              skill_slot: passive1
+              value: 0.20
+              values_by_level: [0.10, 0.111, 0.122, 0.133, 0.144, 0.156, 0.167, 0.178, 0.189, 0.20]
+              duration_f: 150
+      - seq: 2
+        timing: { mode: fixed, offset_f: 3 }
+        area: global
+        requires: { min_ecb_level: 1 }
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            modifier:
+              id: jichuan_ecb_heaven_extra
+              label: { ja: 専属【活性化-天印】元素独立追加ダメ, en: "ECB [Activated Heaven Seal] Elem Extra DMG" }
+              source_type: ecb
+              scope: other_allies
+              bucket: independent_mul
+              value: 0.20
+              values_by_ecb_level: [0.10, 0.15, 0.20]
+              condition: "('burn' in event.damage_tags || 'freeze' in event.damage_tags || 'wind_erosion' in event.damage_tags || 'electro' in event.damage_tags) && caster.pos != null && bearer.pos != null && caster.pos.x < bearer.pos.x"
+              duration_f: 150
+
+  - id: jichuan_ult_human
+    name: { ja: 必殺『清風入道・人道陣』, en: Ult (Human Array) }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 36
+    notes:
+      ja: "人道陣へ切替し全味方エネ回復速度+10%→+20%（活性化150Fで最大+40%）。専属【活性化-人印】で天印所持者の必殺エネを返還（未実装エネ計算はメモ管理）。"
+      en: "Switches to Human Array (Team Energy Regen +10% to +20%, doubled for 150F). ECB refunds Heaven Seal holders' Ult energy (energy sim tracked in notes)."
+    events: []
+
+  - id: jichuan_ult_earth
+    name: { ja: 必殺『清風入道・地道陣』, en: Ult (Earth Array) }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 36
+    notes:
+      ja: "地道陣へ切替し全味方被ダメ軽減-10%→-20%（活性化150Fで最大-40%）。"
+      en: "Switches to Earth Array (Team DMG Taken -10% to -20%, doubled for 150F)."
+    events: []
+
+  - id: jichuan_s5_burst
+    name: { ja: 5枷『人道陣活性化・3×3追撃』, en: S5 (Human Array 3x3 Follow-up) }
+    category: passive
+    input_lock_f: 0
+    cancel_guard_f: 0
+    cancel_mode: full_offhand
+    energy_cost: 0
+    requires: { min_shackle: 5 }
+    notes:
+      ja: "5枷効果：人道陣活性化中、通常攻撃命中で3×3範囲へATK 800%の物理（風蝕）追加ダメージ。"
+      en: "S5: During activated Human Array, normal attack hits trigger 800% ATK 3x3 physical (wind erosion) extra damage."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 8.0
+            defense_kind: physical
+            damage_tags: [skill, wind_erosion]

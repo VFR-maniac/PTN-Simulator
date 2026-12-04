@@ -1,0 +1,49 @@
+id: yakuzo_requiem6_roster
+name:
+  ja: 短期決戦レクイエム 6名編成
+  en: Short-Burst Requiem 6-Unit Roster
+description:
+  ja: "封印崩しの厄像 (4×5) 向けの短期決戦レクイエム6名フル編成（レクイエム・ファルル・霽川・離塵・シーリン・曜）。"
+  en: "Full 6-unit short-burst Requiem roster for Seal-Breaker Idol (4x5): Requiem, Falulu, Jichuan, Lichen, Celine, and Yao."
+chief_potestas: empower
+entries:
+  - convict_id: requiem
+    level: 90
+    shackle: 5
+    compliance: 100
+    ecb_level: 3
+    skills: [10, 10, 10, 10]
+    crimebrands: [belltower]
+  - convict_id: falulu
+    level: 90
+    shackle: 3
+    compliance: 100
+    ecb_level: 3
+    skills: [10, 10, 10, 10]
+    crimebrands: [nightmare_revelation]
+  - convict_id: jichuan
+    level: 90
+    shackle: 1
+    compliance: 100
+    ecb_level: 3
+    skills: [10, 10, 10, 10]
+    crimebrands: [soul_rift]
+  - convict_id: lichen
+    level: 90
+    shackle: 1
+    compliance: 100
+    ecb_level: 3
+    skills: [10, 10, 10, 10]
+  - convict_id: celine
+    level: 90
+    shackle: 1
+    compliance: 100
+    ecb_level: 3
+    skills: [10, 10, 10, 10]
+  - convict_id: yao
+    level: 90
+    shackle: 3
+    compliance: 100
+    ecb_level: 3
+    skills: [10, 10, 10, 10]
+    crimebrands: [embrace_of_the_dead]

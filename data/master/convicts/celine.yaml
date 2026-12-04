@@ -1,0 +1,162 @@
+id: celine
+name: { ja: シーリン, en: Celine }
+code: "MBCC-S-726"
+rarity: S
+tendency: catalyst
+combat_tags: [support, atk_speed, core_break, heal]
+profile:
+  height_cm: null
+  gender: female
+base_stats:
+  lv1: { hp: 1050, atk: 135, def: 53, mdf: 56 }
+  lv90: { hp: 4514, atk: 579, def: 227, mdf: 240 }
+  attack_speed: 0.86
+  block: 1
+base_stats_lv90:
+  hp: 4514
+  atk: 579
+  def: 227
+  mdf: 240
+  block: 1
+  max_energy: 0
+frame_accuracy: provisional
+frame_notes:
+  ja: "心流12秒(180F)・P1スタック持続3秒(45F)・専属CT30秒(450F)・書籍獲得周期30秒(450F)/4枷25秒(375F)は確定。個別モーション着弾Fは暫定。"
+  en: "Flow 12s (180F), P1 stack 3s (45F), ECB CD 30s (450F), and Tome gain 30s (450F) / S4 25s (375F) are verified; motion hit frames are provisional."
+description:
+  ja: "エネルギー非所持・【書籍】スタック転移で味方の攻速・与ダメ・ATKを強化し、専属『絶え間ない激流』で全体バフ増幅＆3×3破核を担うカタリシス支援役。"
+  en: "Energy-less Catalyst support transferring Tome stacks for ATK Speed, DMG Up, and ATK%, with ECB amplifying all Tome buffs and dealing 3x3 core damage."
+notes:
+  ja: "特性：エネ自動回復なし（付与/ピアノ非適用）。開幕【書籍】2層獲得、30秒(450F)毎（4枷で25秒=375F毎）に1層獲得。深化：攻速+15%。必殺1層毎攻速+15%→+30%（2/5枷で各+3%）、P1書籍所持者ダメージ毎与ダメ+0.5%→+1%×45F最大20層（Lv10背水最大：0枷+32%/1枷+38%）、P2累計3回ダメ毎ATK40%→80%回復(CT15F)。※書籍自動生成・攻速およびP1ヒット連打スタックは次フェーズ接続予定。"
+  en: "Trait: no energy bar (Empower/Tuning not applicable). Starts with 2 Tomes (+1 per 450F; S4: 375F). Deepen: ATK Speed +15%. Ult Tome grants +15% to +30% ATK Speed (+3% each at S2/S5). P1 grants +0.5% to +1% DMG per hit for 45F up to 20 stacks. P2 heals 40% to 80% ATK every 3 hits (CT 15F)."
+
+ecb:
+  name: { ja: 川の流れに踏み入る, en: Stepping into the Current }
+  uses_per_battle: 3
+  action_id: celine_ecb
+  effects_by_level:
+    1: { flow_amp: 0.20, burst_mult: 4.0 }
+    2: { flow_amp: 0.30, burst_mult: 6.0 }
+    3: { flow_amp: 0.40, burst_mult: 8.0 }
+
+passives:
+  - id: celine_s1_opening_tome_dmg
+    label:
+      ja: 1枷 開幕全員【書籍】1層（P1基礎与ダメUP）
+      en: "S1 Opening Team [Tome] x1 (P1 Base DMG Up)"
+    scope: team
+    bucket: dmg_up
+    skill_slot: passive1
+    value: 0.06
+    values_by_level: [0.03, 0.033, 0.037, 0.04, 0.043, 0.047, 0.05, 0.053, 0.057, 0.06]
+    requires: { min_shackle: 1 }
+    description:
+      ja: "1枷で【書籍】上限3層化＋開幕味方全員へ1層配布される基礎与ダメ(+3%→+6%)。"
+      en: "S1 raises Tome cap to 3 and grants 1 Tome to all allies at battle start (+3% to +6% base DMG)."
+  - id: celine_s3_opening_tome_atk
+    label:
+      ja: 3枷 開幕全員【書籍】1層（ATK+10%）
+      en: "S3 Opening Team [Tome] x1 (ATK +10%)"
+    scope: team
+    bucket: atk_pct
+    value: 0.10
+    requires: { min_shackle: 3 }
+    description:
+      ja: "3枷効果：【書籍】1層ごとにATK+10%（1枷開幕配布の1層分）。"
+      en: "S3: Grants +10% ATK per Tome stack (1 opening stack via S1)."
+
+actions:
+  - id: celine_normal
+    name: { ja: 通常『書巻を執る』, en: Normal (Holding the Scroll) }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.24
+            skill_slot: normal
+            level_multipliers: [0.62, 0.69, 0.76, 0.83, 0.90, 0.96, 1.03, 1.10, 1.17, 1.24]
+            defense_kind: magic
+            damage_tags: [normal, magic]
+
+  - id: celine_ult
+    name: { ja: 必殺『伝承書』（書籍転移）, en: Ult (Chronicle Transfer) }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 0
+    notes:
+      ja: "消費エネ0・【書籍】1層消費で指定味方へ1層転移（最大2層・1枷で3層）。1層毎攻速+15%→+30%（2/5枷各+3%）、P1基礎与ダメ+3%→+6%、3枷ATK+10%。"
+      en: "0 energy, consumes 1 Tome to transfer to target ally (max 2 stacks, 3 at S1). Grants +15% to +30% ATK Speed (+3% at S2/S5), P1 +3% to +6% DMG Up, and S3 +10% ATK per stack."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            modifier:
+              id: celine_tome_p1_dmg
+              label: { ja: 【書籍】P1与ダメUP（転移層）, en: "[Tome] P1 DMG Up (Transferred)" }
+              source_type: convict
+              scope: ally
+              bucket: dmg_up
+              skill_slot: passive1
+              value: 0.06
+              values_by_level: [0.03, 0.033, 0.037, 0.04, 0.043, 0.047, 0.05, 0.053, 0.057, 0.06]
+              duration_f: 9999
+              stack: { max: 3, refresh_on_add: true }
+      - seq: 2
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        requires: { min_shackle: 3 }
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            modifier:
+              id: celine_tome_s3_atk
+              label: { ja: 【書籍】3枷ATK+10%（転移層）, en: "[Tome] S3 ATK +10% (Transferred)" }
+              source_type: convict
+              scope: ally
+              bucket: atk_pct
+              value: 0.10
+              duration_f: 9999
+              stack: { max: 3, refresh_on_add: true }
+
+  - id: celine_ecb
+    name: { ja: 専属必殺『絶え間ない激流』, en: ECB (Ceaseless Torrent) }
+    category: ecb
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 0
+    reset_on_enter: false
+    uses_per_battle: 3
+    notes:
+      ja: "CT 30秒(450F)・最大3回。12秒(180F)【心流】突入し全【書籍】バフ（攻速・P1背水・3枷ATK）を+20%/+30%/+40%増幅＋全【書籍】所持者周囲3×3敵へATK 400%/600%/800%魔法＆1コアダメ（同敵最大2コアダメ）。"
+      en: "CD 30s (450F), max 3 uses. Enters Flow for 12s (180F) amplifying all Tome buffs by +20%/+30%/+40%, and deals 400%/600%/800% ATK magic DMG + 1 core DMG in 3x3 around Tome holders (max 2 core DMG per enemy)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 8.0
+            ecb_multipliers: [4.0, 6.0, 8.0]
+            defense_kind: magic
+            damage_tags: [skill, magic]
+          - { type: core, pri: 30, value: 1 }

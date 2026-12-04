@@ -1,0 +1,211 @@
+id: lichen
+name: { ja: 離塵, en: Lichen }
+code: "MBCC-S-396"
+rarity: S
+tendency: endura
+combat_tags: [burn, core_break, support, shield]
+profile:
+  height_cm: null
+  gender: male
+base_stats:
+  lv1: { hp: 1782, atk: 109, def: 155, mdf: 179 }
+  lv90: { hp: 7662, atk: 467, def: 666, mdf: 769 }
+  attack_speed: 1.00
+  block: 2
+base_stats_lv90:
+  hp: 7662
+  atk: 467
+  def: 666
+  mdf: 769
+  block: 2
+  max_energy: 60
+frame_accuracy: provisional
+frame_notes:
+  ja: "離火15F周期・破禁12秒(180F)・炎の符文8秒(120F)/3枷12秒(180F)は確定。必殺着弾Fは暫定。"
+  en: "Cross burn tick 15F, Unsealed 12s (180F), and Flame Rune 8s (120F) / S3 12s (180F) are verified; Ult hit frame is provisional."
+description:
+  ja: "霊感60消費で【破禁】へ突入し、3×3の1コア破壊・被スキルダメUP・【炎の符文】スキルダメバフと【帝鐘】死亡無効を提供するエンデュア支援役。"
+  en: "Endura support consuming 60 Inspiration to enter Unsealed state, delivering 3x3 1-core break, enemy skill DMG vulnerability, Flame Rune skill buffs, and fatal-hit/devour immunity."
+notes:
+  ja: "特性：霊感60で必殺→12秒(180F)【破禁】（基礎ATK/MDF白値入替、破禁中は霊感回復不可）、非破禁は【禁錮】。深化：禁錮MDF+10%・破禁ATK+5%。P1禁錮シールド：MDF 20%→40%。2/5枷：MDF+10%/+10%。専属『天地自然』：開幕霊感30/45/60（Lv3開幕即必殺可）＋破禁時【帝鐘】+1層。※霊感ゲージ・ATK/MDF白値入替は次フェーズのステータス計算接続時に対応。"
+  en: "Trait: 60 Inspiration triggers 12s (180F) Unsealed (swaps base ATK/MDF; no Inspiration gain while Unsealed). Deepen: Sealed MDF+10%, Unsealed ATK+5%. S2/S5: MDF+10%/+10%. ECB Lv1/2/3: +30/45/60 initial Inspiration (instant Ult at Lv3) and +1 Bell stack. Inspiration gauge and ATK/MDF swap connect in the next stat-engine phase."
+
+ecb:
+  name: { ja: 天地自然, en: Way of Heaven and Earth }
+  uses_per_battle: 0
+  effects_by_level:
+    1: { initial_inspiration: 30, extra_bell_stacks: 1 }
+    2: { initial_inspiration: 45, extra_bell_stacks: 1 }
+    3: { initial_inspiration: 60, extra_bell_stacks: 1 }
+
+passives:
+  - id: lichen_s4_burn_mark_scale
+    label:
+      ja: 4枷（味方燃焼マーク係数×1.5）
+      en: "S4 (Team Burn Mark Scale x1.5)"
+    scope: team
+    bucket: independent_mul
+    value: 0.50
+    requires: { min_shackle: 4 }
+    condition: "'burn_mark_dot' in event.damage_tags"
+    description:
+      ja: "4枷効果：味方が付与した燃焼マークの継続ダメージ係数を1.5倍化する。"
+      en: "S4: Multiplies allies' Burn mark DoT scaling by 1.5x."
+
+actions:
+  - id: lichen_normal_burn
+    name: { ja: 離火（十字燃焼・毎秒15F）, en: Departing Flame (Cross Burn 15F) }
+    category: normal
+    input_lock_f: 0
+    cancel_guard_f: 0
+    cancel_mode: full_offhand
+    energy_cost: 0
+    notes:
+      ja: "通常攻撃を行わず毎秒(15F周期)で十字範囲の全敵へ【燃焼-離塵】（毎秒ATK 50%→100%魔法×2秒）を付与。"
+      en: "Does not basic attack; every 1s (15F) applies Burn to cross-area enemies (50% to 100% ATK magic/sec for 2s)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 0 }
+        area: diamond_5
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.00
+            skill_slot: normal
+            level_multipliers: [0.50, 0.556, 0.611, 0.667, 0.722, 0.778, 0.833, 0.889, 0.944, 1.00]
+            defense_kind: magic
+            damage_tags: [burn, burn_mark_dot]
+          - { type: mark, pri: 40, tag: burn_mark, duration_f: 30, max_stacks: 3 }
+
+  - id: lichen_ult
+    name: { ja: 必殺『炎の要訣』（破禁180F・1コア）, en: Ult (Essence of Flame — Unsealed 180F) }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 60
+    notes:
+      ja: "霊感60消費。3×3全敵へ1点ダメ＋1コアダメ＋被スキルダメ+15%→+30%、12秒(180F)【破禁】突入＆【帝鐘】獲得。1枷で味方全員与ダメ+20%×180F。"
+      en: "Costs 60 Inspiration. 3x3 1-core break + enemy skill DMG taken +15% to +30%, enters Unsealed (180F) with Bell stack. S1 adds team DMG +20% for 180F."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - { type: core, pri: 30, value: 1 }
+          - type: buff
+            pri: 40
+            modifier:
+              id: lichen_ult_skill_vuln
+              label: { ja: 必殺『炎の要訣』被スキルダメUP, en: Ult (Enemy Skill DMG Taken Up) }
+              source_type: convict
+              scope: enemy
+              bucket: dmg_taken_up
+              skill_slot: ult
+              value: 0.30
+              values_by_level: [0.15, 0.167, 0.183, 0.20, 0.217, 0.233, 0.25, 0.267, 0.283, 0.30]
+              condition: "'skill' in event.damage_tags"
+              duration_f: 180
+          - type: buff
+            pri: 40
+            modifier:
+              id: lichen_deepen_unsealed_atk
+              label: { ja: 深化【破禁】ATK+5%, en: "Deepen [Unsealed] ATK +5%" }
+              source_type: convict
+              scope: self
+              bucket: atk_pct
+              value: 0.05
+              duration_f: 180
+      - seq: 2
+        timing: { mode: fixed, offset_f: 3 }
+        area: global
+        requires: { min_shackle: 1 }
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            modifier:
+              id: lichen_s1_team_dmg
+              label: { ja: 1枷【破禁】味方全員与ダメ+20%（180F）, en: "S1 [Unsealed] Team DMG +20% (180F)" }
+              source_type: convict
+              scope: team
+              bucket: dmg_up
+              value: 0.20
+              duration_f: 180
+
+  - id: lichen_p1_flame_rune
+    name: { ja: P1『炎の符文』付与（最大5層）, en: "P1 Apply [Flame Rune] (Max 5)" }
+    category: passive
+    input_lock_f: 0
+    cancel_guard_f: 0
+    cancel_mode: full_offhand
+    energy_cost: 0
+    notes:
+      ja: "破禁中、燃焼付与を行った味方へ【炎の符文】（スキルダメ+5%→+10%×8秒=120F、最大5層=+50%）。3枷で効果+50%（最大+75%）＆持続+4秒(180F)。"
+      en: "During Unsealed, grants Flame Rune (+5% to +10% skill DMG for 120F, max 5 stacks = +50%) to allies applying Burn; S3 boosts effect by +50% (max +75%) and duration to 180F."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 0 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            modifier:
+              id: lichen_p1_flame_rune_base
+              label: { ja: P1【炎の符文】スキルダメUP, en: "P1 [Flame Rune] Skill DMG Up" }
+              source_type: convict
+              scope: ally
+              bucket: dmg_up
+              skill_slot: passive1
+              value: 0.10
+              values_by_level: [0.05, 0.056, 0.061, 0.067, 0.072, 0.078, 0.083, 0.089, 0.094, 0.10]
+              condition: "'skill' in event.damage_tags"
+              duration_f: 120
+              stack: { max: 5, refresh_on_add: true }
+      - seq: 2
+        timing: { mode: fixed, offset_f: 0 }
+        area: target_unit
+        requires: { min_shackle: 3 }
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            modifier:
+              id: lichen_s3_flame_rune_bonus
+              label: { ja: 3枷【炎の符文】効果+50%＆180F延長, en: "S3 [Flame Rune] +50% Bonus (180F)" }
+              source_type: convict
+              scope: ally
+              bucket: dmg_up
+              skill_slot: passive1
+              value: 0.05
+              values_by_level: [0.025, 0.028, 0.031, 0.033, 0.036, 0.039, 0.042, 0.044, 0.047, 0.05]
+              condition: "'skill' in event.damage_tags"
+              duration_f: 180
+              stack: { max: 5, refresh_on_add: true }
+
+  - id: lichen_p2_bell
+    name: { ja: P2『三清の響き』【帝鐘】発動, en: "P2 [Imperial Bell] Detonation" }
+    category: passive
+    input_lock_f: 0
+    cancel_guard_f: 0
+    cancel_mode: full_offhand
+    energy_cost: 0
+    notes:
+      ja: "破禁中の致死ダメージまたは味方飲み込み（曜『災祭』等）時に【帝鐘】を1層消費して死亡無効＋最大HP回復＋3×3魔法ダメ（Lv1 300%→Lv10 600%）。"
+      en: "Consumes 1 Bell stack on fatal damage or ally devour (e.g., Yao's Calamity) to negate death, heal HP, and deal 3x3 magic DMG (300% to 600% ATK)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 2 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 6.00
+            skill_slot: passive2
+            level_multipliers: [3.00, 3.33, 3.67, 4.00, 4.33, 4.67, 5.00, 5.33, 5.67, 6.00]
+            defense_kind: magic
+            damage_tags: [skill, magic]

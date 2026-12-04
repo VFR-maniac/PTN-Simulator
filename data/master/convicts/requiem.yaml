@@ -9,6 +9,15 @@ profile:
   gender: female
   birthplace: null
   trait: null
+base_stats:
+  lv1: { hp: 885, atk: 173, def: 52, mdf: 53 }
+  lv90: { hp: 3805, atk: 743, def: 223, mdf: 227 }
+  attack_speed: 0.20
+  block: 1
+frame_accuracy: measured_cn
+frame_notes:
+  ja: "必殺4の24F遅延着弾・座標ロックおよび楽章空切替キャンセルは大陸検証ベース。必殺1・専属の細部着弾Fは暫定。"
+  en: "Ult 4 24F delayed hit, tile-lock, and Movement Switch cancel are CN-verified; Ult 1 and ECB hit frames are provisional."
 
 ecb:
   name: { ja: 絶響, en: Final Resonance }

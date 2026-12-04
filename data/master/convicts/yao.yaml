@@ -1,0 +1,265 @@
+id: yao
+name: { ja: 曜, en: Yao }
+code: "MBCC-S-192"
+rarity: S
+tendency: fury
+combat_tags: [skill_dmg, burn, core_break]
+profile:
+  height_cm: null
+  gender: female
+base_stats:
+  lv1: { hp: 1333, atk: 153, def: 123, mdf: 127 }
+  lv90: { hp: 5731, atk: 657, def: 528, mdf: 545 }
+  attack_speed: 0.71
+  block: 1
+base_stats_lv90:
+  hp: 5731
+  atk: 657
+  def: 528
+  mdf: 545
+  block: 1
+  max_energy: 18
+frame_accuracy: provisional
+frame_notes:
+  ja: "堕日（前方3×3脱手5段ヒット・移動しても残段中断なし）および災祭15秒(225F)は検証済み。5段各段の15fps間隔(3/7/11/15/19F)は暫定値。"
+  en: "Sinking Sun off-hand 5-hit 3x3 (uninterrupted by movement) and Calamity 15s (225F) are verified; per-hit 15fps intervals (3/7/11/15/19F) are provisional."
+description:
+  ja: "味方飲み込みで破格のATKを獲得し、脱手5段ヒット必殺『堕日』とチーム全体燃焼強化で短期決戦火力を牽引するフューリー燃焼アタッカー。"
+  en: "Fury Burn carry devouring an ally for massive flat ATK and unleashing off-hand 5-hit Sinking Sun while amplifying team-wide Burn damage."
+notes:
+  ja: "特性：エネ満タン時攻速+50%。1枷：飲み込み基礎ATK獲得割合+20%（40%→60%が60%→80%へ）。4枷：開幕エネ+18。5枷：ATK+5%（2枷と合わせ+10%）。※味方飲み込みの固定ATK加算およびグローバル版実装済みの極域再構築差分は次フェーズのステータス計算＆再構築エンジン接続時に対応。"
+  en: "Trait: +50% ATK Speed at full energy. S1: +20% devoured ally base ATK ratio (60% to 80%). S4: +18 initial energy. S5: ATK +5% (+10% total with S2). Ally-devour flat ATK transfer and Global Reconstruction upgrades connect in the next stat/reconstruction engine phase."
+
+ecb:
+  name: { ja: 熾灼の約束, en: Scorching Promise }
+  uses_per_battle: 1
+  action_id: yao_ecb
+  effects_by_level:
+    1: { mult: 5.0 }
+    2: { mult: 7.5 }
+    3: { mult: 10.0 }
+
+passives:
+  - id: yao_deepen_dmg
+    label:
+      ja: 深化（与ダメ+10%）
+      en: Deepen (DMG +10%)
+    scope: self
+    bucket: dmg_up
+    value: 0.10
+  - id: yao_deepen_broken_dmg
+    label:
+      ja: 深化（コア破壊敵与ダメ+10%）
+      en: Deepen (Broken-Core DMG +10%)
+    scope: self
+    bucket: dmg_up
+    value: 0.10
+    condition: "target.core_state == 'broken'"
+  - id: yao_p2_burn_dmg
+    label:
+      ja: P2『照臨万物』（全味方燃焼ダメUP）
+      en: P2 (Team Burn DMG Up)
+    scope: team
+    bucket: elemental_dmg_up
+    skill_slot: passive2
+    value: 0.70
+    values_by_level: [0.35, 0.389, 0.428, 0.467, 0.506, 0.544, 0.583, 0.622, 0.661, 0.70]
+    condition: "'burn' in event.damage_tags"
+  - id: yao_s2_atk
+    label:
+      ja: 2枷『枷共鳴Ⅰ』（ATK+5%）
+      en: S2 (ATK +5%)
+    scope: self
+    bucket: atk_pct
+    value: 0.05
+    requires: { min_shackle: 2 }
+  - id: yao_s3_burn_vuln
+    label:
+      ja: 3枷『玄暉』（燃焼敵の被ダメ+15%）
+      en: S3 (Burned Enemy DMG Taken +15%)
+    scope: all_enemies
+    bucket: dmg_taken_up
+    value: 0.15
+    condition: "'burn_mark' in target.marks"
+    requires: { min_shackle: 3 }
+  - id: yao_s5_atk
+    label:
+      ja: 5枷『枷共鳴Ⅱ』（ATK+5%）
+      en: S5 (ATK +5%)
+    scope: self
+    bucket: atk_pct
+    value: 0.05
+    requires: { min_shackle: 5 }
+  - id: yao_ult_sun_broken_bonus
+    label:
+      ja: 必殺②『堕日』（コア破壊敵与ダメ+40%）
+      en: Ult 2 Sinking Sun (Broken-Core DMG +40%)
+    scope: self
+    bucket: dmg_up
+    value: 0.40
+    condition: "action.id == 'yao_ult_sun' && target.core_state == 'broken'"
+
+actions:
+  - id: yao_normal
+    name: { ja: 通常『焔斬』, en: Normal (Flame Slash) }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.87
+            skill_slot: normal
+            level_multipliers: [0.94, 1.04, 1.15, 1.25, 1.35, 1.46, 1.56, 1.66, 1.77, 1.87]
+            defense_kind: magic
+            damage_tags: [normal, magic]
+
+  - id: yao_p1_enhanced
+    name: { ja: P1『金烏の炎』（強化通常＋燃焼）, en: P1 (Golden Crow Flame) }
+    category: passive
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    energy_cost: 0
+    notes:
+      ja: "通常4回毎に強化通常（+234%→+468%魔法）＆【燃焼-曜】（毎秒ATK 60%→120%魔法×2秒）付与。"
+      en: "Every 4th basic attack triggers enhanced hit (+234% to +468% magic) and applies Burn (60% to 120% ATK magic/sec for 2s)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 4.68
+            skill_slot: passive1
+            level_multipliers: [2.34, 2.60, 2.86, 3.12, 3.38, 3.64, 3.90, 4.16, 4.42, 4.68]
+            defense_kind: magic
+            damage_tags: [normal, burn]
+          - { type: mark, pri: 40, tag: burn_mark, duration_f: 30, max_stacks: 3 }
+
+  - id: yao_ult_calamity
+    name: { ja: 必殺①『災祭』（味方飲み込み・225F）, en: Ult 1 (Calamity — Devour 225F) }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 18
+    notes:
+      ja: "味方1名を飲み込み対象基礎ATKの40%→60%（1枷60%→80%）を固定ATKとして15秒(225F)獲得、即エネ満タン＆『堕日』へ切替（離塵【帝鐘】所持時は死亡無効化可）。※固定ATK変換は次フェーズのステータス計算接続時に対応。"
+      en: "Devours 1 ally to gain 40% to 60% (S1: 60% to 80%) of their base ATK as flat ATK for 15s (225F), refills energy, and switches to Sinking Sun (Lichen's Bell negates ally death)."
+    events: []
+
+  - id: yao_ult_sun
+    name: { ja: 必殺②『堕日』（3×3脱手5段・計3000%）, en: Ult 2 (Sinking Sun — 5-Hit 3x3) }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: full_offhand
+    snapshot_mode: on_cast_tile
+    energy_cost: 2
+    notes:
+      ja: "前方3×3全敵へ脱手5段ヒット（移動しても残段中断なし）。各段ATK 300%→600%魔法（Lv10計3000%）、コア破壊敵ダメ+40%、各段【燃焼-曜】付与。"
+      en: "Off-hand 5-hit 3x3 magic burst (uninterrupted on movement). 300% to 600% ATK per hit (3000% total at Lv10), +40% DMG vs broken-core enemies, applies Burn each hit."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 6.00
+            skill_slot: ult
+            level_multipliers: [3.00, 3.33, 3.67, 4.00, 4.33, 4.67, 5.00, 5.33, 5.67, 6.00]
+            defense_kind: magic
+            damage_tags: [skill, ult, burn]
+          - { type: mark, pri: 40, tag: burn_mark, duration_f: 30, max_stacks: 3 }
+      - seq: 2
+        timing: { mode: fixed, offset_f: 7 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 6.00
+            skill_slot: ult
+            level_multipliers: [3.00, 3.33, 3.67, 4.00, 4.33, 4.67, 5.00, 5.33, 5.67, 6.00]
+            defense_kind: magic
+            damage_tags: [skill, ult, burn]
+          - { type: mark, pri: 40, tag: burn_mark, duration_f: 30, max_stacks: 3 }
+      - seq: 3
+        timing: { mode: fixed, offset_f: 11 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 6.00
+            skill_slot: ult
+            level_multipliers: [3.00, 3.33, 3.67, 4.00, 4.33, 4.67, 5.00, 5.33, 5.67, 6.00]
+            defense_kind: magic
+            damage_tags: [skill, ult, burn]
+          - { type: mark, pri: 40, tag: burn_mark, duration_f: 30, max_stacks: 3 }
+      - seq: 4
+        timing: { mode: fixed, offset_f: 15 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 6.00
+            skill_slot: ult
+            level_multipliers: [3.00, 3.33, 3.67, 4.00, 4.33, 4.67, 5.00, 5.33, 5.67, 6.00]
+            defense_kind: magic
+            damage_tags: [skill, ult, burn]
+          - { type: mark, pri: 40, tag: burn_mark, duration_f: 30, max_stacks: 3 }
+      - seq: 5
+        timing: { mode: fixed, offset_f: 19 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 6.00
+            skill_slot: ult
+            level_multipliers: [3.00, 3.33, 3.67, 4.00, 4.33, 4.67, 5.00, 5.33, 5.67, 6.00]
+            defense_kind: magic
+            damage_tags: [skill, ult, burn]
+          - { type: mark, pri: 40, tag: burn_mark, duration_f: 30, max_stacks: 3 }
+
+  - id: yao_ecb
+    name: { ja: 専属必殺『熾灼の約束』（3×3・1コア）, en: ECB (Scorching Promise — 3x3 1-Core) }
+    category: ecb
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 0
+    reset_on_enter: false
+    uses_per_battle: 1
+    notes:
+      ja: "ATK 500%/750%/1000%の3×3魔法ダメ＋1コアダメ＋燃焼付与。"
+      en: "Deals 500%/750%/1000% ATK 3x3 magic DMG + 1 core DMG + applies Burn."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 4 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 10.0
+            ecb_multipliers: [5.0, 7.5, 10.0]
+            defense_kind: magic
+            damage_tags: [skill, burn]
+          - { type: core, pri: 30, value: 1 }
+          - { type: mark, pri: 40, tag: burn_mark, duration_f: 30, max_stacks: 3 }

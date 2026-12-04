@@ -1,0 +1,116 @@
+id: yakuzo_requiem6_sample
+name:
+  ja: 厄像4×5・短期決戦レクイエム6名編成
+  en: Idol 4x5 — Short-Burst Requiem 6-Unit Chart
+description:
+  ja: "4×5巨大ボス（x=4..7, y=0..4）上への味方重なり配置・三才天道陣・炎の要訣＆万衆焦点の4コア破壊・レクイエム空切替2連＆曜堕日5段バースト実演チャート。"
+  en: "Demonstrates ally overlap on the 4x5 giant boss (x=4..7, y=0..4), Jichuan Heaven Array, Lichen + Falulu 4-core break, Requiem double Ult 4 cancel, and Yao 5-hit Sinking Sun burst."
+stage_id: black_abyss_yakuzo
+roster_id: yakuzo_requiem6_roster
+initial_positions:
+  requiem: { x: 3, y: 2 }
+  celine: { x: 2, y: 1 }
+  falulu: { x: 4, y: 1 }
+  jichuan: { x: 5, y: 2 }
+  lichen: { x: 5, y: 1 }
+  yao: { x: 4, y: 3 }
+commands:
+  - id: cmd_1
+    input_f: 20
+    actor: falulu
+    action_id: fal_ult
+    target_pos: { x: 5, y: 1 }
+    phase: { ja: 開幕仕込み, en: Opening Setup }
+    memo:
+      ja: 厄像4×5マス上へ専属起爆用の事前地雷を設置
+      en: Pre-place mine on the 4x5 boss tiles for ECB detonation
+  - id: cmd_2
+    input_f: 30
+    actor: celine
+    action_id: celine_ult
+    target_unit: requiem
+    target_pos: { x: 3, y: 2 }
+    phase: { ja: 開幕仕込み, en: Opening Setup }
+    memo:
+      ja: 伝承書でレクイエムへ【書籍】1層転移
+      en: Transfer 1 Tome stack to Requiem via Chronicle Transfer
+  - id: cmd_3
+    input_f: 60
+    actor: jichuan
+    action_id: jichuan_ult_heaven
+    target_pos: { x: 5, y: 2 }
+    phase: { ja: バフ展開, en: Buff Setup }
+    memo:
+      ja: 天道陣切替＆P1活性化(150F)＋専属【活性化-天印】起動
+      en: Activate Heaven Array (150F) + ECB Activated Heaven Seal
+  - id: cmd_4
+    input_f: 72
+    actor: requiem
+    action_id: req_ult4
+    target_pos: { x: 5, y: 2 }
+    phase: { ja: バースト準備, en: Burst Prep }
+    depends_on: [cmd_3]
+    memo:
+      ja: 24F後の96F着弾（94Fブレイク直後に直撃）
+      en: Lands 24F later at 96F right after the 94F core break
+  - id: cmd_5
+    input_f: 76
+    actor: requiem
+    action_id: req_switch
+    purpose: cancel
+    phase: { ja: バースト準備, en: Burst Prep }
+    tier: frame_perfect
+    memo:
+      ja: 楽章空切替で必殺4硬直キャンセル
+      en: Cancel Ult 4 recovery via Movement Switch
+  - id: cmd_6
+    input_f: 79
+    actor: requiem
+    action_id: req_ult4
+    target_pos: { x: 5, y: 2 }
+    phase: { ja: バースト準備, en: Burst Prep }
+    depends_on: [cmd_5]
+    memo:
+      ja: 空切替後の2発目（103F着弾）
+      en: Second Ult 4 cast after cancel (lands at 103F)
+  - id: cmd_7
+    input_f: 87
+    actor: falulu
+    action_id: fal_ecb
+    target_pos: { x: 5, y: 1 }
+    max_seq: 2
+    phase: { ja: コアブレイク, en: Core Break }
+    depends_on: [cmd_1]
+    memo:
+      ja: 92Fに1爆目(2コア)＋94Fに2爆目(残1コア破壊)でブレイク成立
+      en: 1st blast at 92F (2 cores) + 2nd blast at 94F finishes the 4-core break
+  - id: cmd_8
+    input_f: 90
+    actor: lichen
+    action_id: lichen_ult
+    target_pos: { x: 5, y: 0 }
+    phase: { ja: コアブレイク, en: Core Break }
+    memo:
+      ja: 93F着弾で1コア削り＋被スキルダメ+30%＋1枷全体与ダメ+20%(180F)
+      en: Lands at 93F for 1 core DMG + 30% skill vuln + S1 team DMG +20% (180F)
+  - id: cmd_9
+    input_f: 95
+    actor: yao
+    action_id: yao_ult_calamity
+    target_unit: lichen
+    target_pos: { x: 5, y: 1 }
+    phase: { ja: バースト, en: Burst }
+    depends_on: [cmd_8]
+    memo:
+      ja: 破禁中の離塵を災祭で飲み込み（帝鐘で死亡無効）→堕日へ切替
+      en: Devour Unsealed Lichen with Calamity (Bell negates death) to unlock Sinking Sun
+  - id: cmd_10
+    input_f: 98
+    actor: yao
+    action_id: yao_ult_sun
+    target_pos: { x: 5, y: 2 }
+    phase: { ja: バースト, en: Burst }
+    depends_on: [cmd_9, cmd_7]
+    memo:
+      ja: ブレイク中の厄像4×5へ前方3×3脱手5段ヒット（101〜117F）
+      en: Off-hand 5-hit 3x3 Sinking Sun burst onto broken 4x5 Idol (101F-117F)

@@ -15,10 +15,12 @@ enemies:
       ja: 封印崩しの厄像
       en: Seal-Breaker Idol
     classification: boss
-    size: "2x2"
+    size: "4x5"
+    footprint: { w: 4, h: 5 }
+    allow_ally_overlap: true
     stat_grades: { hp: S, atk: S, def: B, mdf: A }
     stats: { hp: null, def: null, mdf: null }
-    spawn: { pos: { x: 6, y: 1 }, appear_f: 0, targetable_f: 0 }
+    spawn: { pos: { x: 4, y: 0 }, appear_f: 0, targetable_f: 0 }
     core_spec:
       has_core: true
       initial_state: hidden
@@ -31,7 +33,7 @@ enemies:
             ja: 仮・00:06.00(残02:24.00)コア露出
             en: "Provisional: 00:06.00 (Rem 02:24.00) core expose"
     path:
-      - { f: 0, pos: { x: 6, y: 1 } }
+      - { f: 0, pos: { x: 4, y: 0 } }
   - instance_id: mob_1
     name:
       ja: 雑魚A

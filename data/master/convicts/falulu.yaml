@@ -7,6 +7,15 @@ combat_tags: [skill_dmg, freeze]
 profile:
   height_cm: null
   gender: female
+base_stats:
+  lv1: { hp: 1086, atk: 154, def: 88, mdf: 86 }
+  lv90: { hp: 4669, atk: 661, def: 378, mdf: 369 }
+  attack_speed: 0.75
+  block: 1
+frame_accuracy: measured_cn
+frame_notes:
+  ja: "専属必殺の3F前揺・5F初爆・7F以降2F刻み連鎖は大陸検証ベース。地雷設置Fは暫定。"
+  en: "ECB 3F windup, 5F initial blast, and 2F chain intervals from 7F onward are CN-verified; mine placement frame is provisional."
 
 ecb:
   name: { ja: 万衆焦点, en: Center Spotlight }

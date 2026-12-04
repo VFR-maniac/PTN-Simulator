@@ -4,6 +4,8 @@ code: "MBCC-S-124"
 rarity: S
 tendency: catalyst
 combat_tags: [support, skill_dmg, wind_erosion, elemental]
+ult_resource: energy
+secondary_resources: [overlimit]
 profile:
   height_cm: null
   gender: male

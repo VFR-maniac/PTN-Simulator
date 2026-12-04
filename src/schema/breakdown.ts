@@ -4,6 +4,15 @@ import type { CombineRule, DefenseKind, ModifierSourceType } from './common.ts';
 
 export type BucketEntryStatus = 'active' | 'discarded_by_max' | 'inactive_condition';
 
+export type AssumedActionRequirement =
+  | 'move'
+  | 'front_tile'
+  | 'reposition'
+  | 'potestas'
+  | 'ult'
+  | 'core_break'
+  | 'enemy_defeat';
+
 export type DependencyKind =
   | 'mark'
   | 'core_break'
@@ -39,6 +48,8 @@ export interface BucketEntryTrace {
   dependencies?: DependencyTrace[];
   conditionExpr?: string;
   modifierId?: string;
+  /** 発動仮定モードで仮定充足・仮定発火に依存した場合の要アクション種別 */
+  assumedRequirements?: AssumedActionRequirement[];
 }
 
 export interface BucketTrace {

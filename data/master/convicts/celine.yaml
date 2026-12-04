@@ -4,6 +4,9 @@ code: "MBCC-S-726"
 rarity: S
 tendency: catalyst
 combat_tags: [support, atk_speed, core_break, heal]
+ult_resource: mark
+ignores_attack_speed: false
+no_normal_attack: false
 profile:
   height_cm: null
   gender: female

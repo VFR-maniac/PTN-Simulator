@@ -4,6 +4,9 @@ code: { raw: "MBCC-S-REQ", prefix: "MBCC", number: "REQ" }
 rarity: S
 tendency: arcane
 combat_tags: [skill_dmg, burn, freeze]
+ult_resource: energy
+ignores_attack_speed: true
+no_normal_attack: true
 profile:
   height_cm: null
   gender: female

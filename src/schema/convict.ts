@@ -54,6 +54,23 @@ export const ConvictBaseStatsRangeSchema = z
 // フレーム精度区分（グローバル実機 15fps 計測済み / 大陸検証ベース / 暫定フレーム値）
 export const FrameAccuracySchema = z.enum(['measured_gl', 'measured_cn', 'provisional']);
 
+// 2 軸リソース定義（主消費リソース ＋ 併用サブリソース：不朽 M 値・限界突破値・霊感値・マーク等）
+export const UltResourceSchema = z.enum([
+  'energy',
+  'm_value',
+  'inspiration',
+  'chief_energy',
+  'mark',
+  'none',
+]);
+
+export const SecondaryResourceSchema = z.enum([
+  'm_value',
+  'overlimit',
+  'inspiration',
+  'mark',
+]);
+
 export const ConvictCodeObjectSchema = z.object({
   raw: z.string().min(1),
   prefix: z.string().min(1), // MBCC / DIM / コラボ番号体系など
@@ -79,6 +96,10 @@ export const ConvictSchema = z.object({
   rarity: RaritySchema.default('S'),
   tendency: TendencySchema,
   combat_tags: z.array(z.string().min(1)).default([]),
+  ult_resource: UltResourceSchema.optional(),
+  secondary_resources: z.array(SecondaryResourceSchema).optional(),
+  ignores_attack_speed: z.boolean().optional(),
+  no_normal_attack: z.boolean().optional(),
   profile: ConvictProfileSchema,
   base_stats: ConvictBaseStatsRangeSchema,
   base_stats_lv90: ConvictBaseStatsSchema,
@@ -98,9 +119,28 @@ export type ConvictBaseStats = z.infer<typeof ConvictBaseStatsSchema>;
 export type ConvictStatPoint = z.infer<typeof ConvictStatPointSchema>;
 export type ConvictBaseStatsRange = z.infer<typeof ConvictBaseStatsRangeSchema>;
 export type FrameAccuracy = z.infer<typeof FrameAccuracySchema>;
+export type UltResource = z.infer<typeof UltResourceSchema>;
+export type SecondaryResource = z.infer<typeof SecondaryResourceSchema>;
+export type ConvictResource = UltResource | SecondaryResource;
 export type ConvictCode = z.infer<typeof ConvictCodeSchema>;
 export type ConvictEcb = z.infer<typeof ConvictEcbSchema>;
 export type Convict = z.infer<typeof ConvictSchema>;
+
+// 通常エネルギー回復・初期エネルギー系刻印が有効か（主消費リソースが 'energy' のみ有効）
+export function usesStandardEnergy(convict: Pick<Convict, 'ult_resource'> | undefined): boolean {
+  return (convict?.ult_resource ?? 'energy') === 'energy';
+}
+
+// 主消費リソースまたは併用サブリソースに指定リソースを含むかを判定する純粋ヘルパ
+export function usesResource(
+  convict: Pick<Convict, 'ult_resource' | 'secondary_resources'> | undefined,
+  resource: ConvictResource
+): boolean {
+  if (!convict) return false;
+  const primary: UltResource = convict.ult_resource ?? 'energy';
+  if (primary === resource) return true;
+  return (convict.secondary_resources ?? []).includes(resource as SecondaryResource);
+}
 
 // コンビクト識別コード（文字列・オブジェクト両対応）を表示用文字列へ正規化する純粋ヘルパ
 export function formatConvictCode(code: ConvictCode | undefined): string {

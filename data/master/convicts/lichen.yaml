@@ -4,6 +4,9 @@ code: "MBCC-S-396"
 rarity: S
 tendency: endura
 combat_tags: [burn, core_break, support, shield]
+ult_resource: inspiration
+ignores_attack_speed: true
+no_normal_attack: true
 profile:
   height_cm: null
   gender: male

@@ -4,6 +4,7 @@ code: { raw: "MBCC-S-FAL", prefix: "MBCC", number: "FAL" }
 rarity: S
 tendency: umbra
 combat_tags: [skill_dmg, freeze]
+ult_resource: energy
 profile:
   height_cm: null
   gender: female

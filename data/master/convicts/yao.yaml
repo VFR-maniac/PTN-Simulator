@@ -4,6 +4,7 @@ code: "MBCC-S-192"
 rarity: S
 tendency: fury
 combat_tags: [skill_dmg, burn, core_break]
+ult_resource: energy
 profile:
   height_cm: null
   gender: female

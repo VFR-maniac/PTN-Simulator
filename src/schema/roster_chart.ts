@@ -5,6 +5,8 @@ import { GridPosSchema, LocalizedTextSchema } from './common.ts';
 
 export const RosterEntrySchema = z.object({
   convict_id: z.string().min(1),
+  // 在庫プール識別子（未指定または 'self' = 自前局長、'assist:<unitId>' 等 = 他局長の助戦枠）
+  owner_id: z.string().min(1).optional(),
   level: z.number().int().min(1).max(90).default(90),
   shackle: z.number().int().min(0).max(5).default(0),
   compliance: z.number().int().min(0).max(100).default(100),
@@ -80,3 +82,20 @@ export type RosterFile = z.infer<typeof RosterFileSchema>;
 export type ChartCommand = z.infer<typeof ChartCommandSchema>;
 export type ChartLintConfig = z.infer<typeof ChartLintConfigSchema>;
 export type ChartFile = z.infer<typeof ChartFileSchema>;
+
+export const SELF_ROSTER_OWNER_ID = 'self';
+
+// 編成エントリの在庫プール識別子を解決する単一純粋ヘルパ（未指定・空白・'self' は自前プール扱い）
+export function resolveRosterUnitOwnerId(
+  unit: { owner_id?: string } | null | undefined
+): string {
+  const raw = unit?.owner_id?.trim();
+  return raw && raw.length > 0 ? raw : SELF_ROSTER_OWNER_ID;
+}
+
+// 編成エントリが他局長の助戦（アシスト）枠に属するかを判定する単一純粋ヘルパ
+export function isAssistRosterUnit(
+  unit: { owner_id?: string } | null | undefined
+): boolean {
+  return resolveRosterUnitOwnerId(unit) !== SELF_ROSTER_OWNER_ID;
+}

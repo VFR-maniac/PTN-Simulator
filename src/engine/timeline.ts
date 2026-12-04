@@ -649,28 +649,52 @@ export function buildTimeline(
   }
 
   // 2. 登場時（on_enter）時限刻印バフ（例: 奏鳴鐘塔 450F）の開始を 0F でスケジュール
+  //    unique_in_team: true の刻印は対象ユニットごとに 1 回のみ適用し二重加算を防ぐ
+  const appliedUniqueEnterTargets = new Set<string>();
   for (const entry of roster.entries) {
     for (const cbId of entry.crimebrands) {
       const cb = dataset.crimebrands[cbId];
       if (!cb || !cb.triggers.includes('on_enter')) {
         continue;
       }
+      const cbDefaultScope = cb.scope ?? 'self';
+      const newlyCoveredTargets = new Set<string>();
       for (const mod of cb.modifiers) {
         const reqCheck = checkRequires(mod.requires, entry);
         if (!reqCheck.satisfied) {
           continue;
         }
+        const effectiveScope =
+          mod.scope === 'self' && cbDefaultScope !== 'self' ? cbDefaultScope : mod.scope;
         const duration = mod.duration_f;
         const expiresAtF =
           duration !== undefined && duration < PERMANENT_DURATION_F ? duration : null;
+        const rawTargetUnitIds =
+          effectiveScope === 'team'
+            ? roster.entries.map((r) => r.convict_id)
+            : effectiveScope === 'other_allies'
+              ? roster.entries
+                  .filter((r) => r.convict_id !== entry.convict_id)
+                  .map((r) => r.convict_id)
+              : [entry.convict_id];
+        const targetUnitIds = cb.unique_in_team
+          ? rawTargetUnitIds.filter((tid) => !appliedUniqueEnterTargets.has(`${cb.id}:${tid}`))
+          : rawTargetUnitIds;
+        if (targetUnitIds.length === 0) {
+          continue;
+        }
+        if (cb.unique_in_team) {
+          for (const tid of targetUnitIds) {
+            newlyCoveredTargets.add(tid);
+          }
+        }
         pendingQueue.push({
           id: allocId('cb_enter'),
           kind: 'buff_apply',
           sourceUnitId: entry.convict_id,
           sourceType: 'crimebrand',
-          targetScope: mod.scope,
-          targetUnitIds:
-            mod.scope === 'team' ? roster.entries.map((r) => r.convict_id) : [entry.convict_id],
+          targetScope: effectiveScope,
+          targetUnitIds,
           modifier: mod,
           expiresAtF,
           abs_f: 0,
@@ -678,6 +702,11 @@ export function buildTimeline(
           priority: 5,
           seqOrder: allocSeq(),
         });
+      }
+      if (cb.unique_in_team) {
+        for (const tid of newlyCoveredTargets) {
+          appliedUniqueEnterTargets.add(`${cb.id}:${tid}`);
+        }
       }
     }
   }
@@ -1111,6 +1140,10 @@ export function buildTimeline(
           targets = [ev.actor];
         } else if (mod.scope === 'team') {
           targets = roster.entries.map((r) => r.convict_id);
+        } else if (mod.scope === 'other_allies') {
+          targets = roster.entries
+            .filter((r) => r.convict_id !== ev.actor)
+            .map((r) => r.convict_id);
         } else if (mod.scope === 'ally') {
           targets = ev.targetUnit ? [ev.targetUnit] : [ev.actor];
         } else if (mod.scope === 'all_enemies') {

@@ -92,6 +92,7 @@ export const ModifierScopeSchema = z.enum([
   'target',
   'ally',
   'team',
+  'other_allies',
   'enemy',
   'all_enemies',
   'tile',

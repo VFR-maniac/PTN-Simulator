@@ -591,6 +591,12 @@ export function getStateAt(
             for (const ally of allyStates.values()) {
               upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
             }
+          } else if (mod.scope === 'other_allies') {
+            for (const ally of allyStates.values()) {
+              if (ally.convictId !== ev.actor) {
+                upsertBuff(ally.buffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
+              }
+            }
           } else if (mod.scope === 'ally') {
             const targetAllyId = ev.targetUnit ?? ev.actor;
             const ally = allyStates.get(targetAllyId);

@@ -10,6 +10,8 @@ import {
 } from './common.ts';
 
 // 汎用刻印マスタ（data/master/crimebrands.yaml）
+export const CrimebrandScopeSchema = z.enum(['self', 'team', 'other_allies']);
+
 export const CrimebrandTriggerSchema = z.enum([
   'always',
   'battle_init',
@@ -29,6 +31,12 @@ export const CrimebrandSchema = z.object({
   set_size: z.number().int().min(1).max(3).default(3),
   slots: z.array(z.number().int().min(1).max(3)).default([1, 2, 3]),
   triggers: z.array(CrimebrandTriggerSchema).default(['always']),
+  // サポーター／デバッファー向け刻印の既定適用範囲（未指定時は 'self' 扱い）
+  scope: CrimebrandScopeSchema.optional(),
+  // 編成内唯一効果フラグ（複数味方が同時装着しても二重加算しない、未指定時は false）
+  unique_in_team: z.boolean().optional(),
+  // 任意ロールタグ（energy / damage / debuff / support / core_break / summon / crit 等）
+  role_tags: z.array(z.string().min(1)).optional(),
   modifiers: z.array(ModifierSpecSchema).default([]),
   listeners: z.array(ListenerSpecSchema).default([]),
   notes: LocalizedTextSchema.optional(),
@@ -69,6 +77,7 @@ export const ModulesFileSchema = z.object({
   modules: z.array(ModuleSpecSchema).default([]),
 });
 
+export type CrimebrandScope = z.infer<typeof CrimebrandScopeSchema>;
 export type CrimebrandTrigger = z.infer<typeof CrimebrandTriggerSchema>;
 export type Crimebrand = z.infer<typeof CrimebrandSchema>;
 export type CrimebrandsFile = z.infer<typeof CrimebrandsFileSchema>;

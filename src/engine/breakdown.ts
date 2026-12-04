@@ -467,12 +467,15 @@ function collectCandidateModifiers(
   const enemySnap = state.enemies[targetEnemyId];
 
   // 1. 編成メンバーの有効パッシブ・常時／戦闘開始刻印・有効バフ
+  //    unique_in_team: true の刻印は同 ID を編成内で 1 回のみ適用し二重加算を防止する
+  const appliedUniqueCrimebrandIds = new Set<string>();
   for (const ally of Object.values(state.allies)) {
     const isCaster = ally.convictId === casterId;
 
     for (const passive of ally.activePassives) {
       const applies =
-        isCaster ||
+        (isCaster && passive.scope !== 'other_allies') ||
+        (!isCaster && passive.scope === 'other_allies') ||
         passive.scope === 'team' ||
         passive.scope === 'all_enemies' ||
         passive.scope === 'enemy';
@@ -491,7 +494,8 @@ function collectCandidateModifiers(
     for (const inactive of ally.inactivePassives) {
       const passive = inactive.modifier;
       const applies =
-        isCaster ||
+        (isCaster && passive.scope !== 'other_allies') ||
+        (!isCaster && passive.scope === 'other_allies') ||
         passive.scope === 'team' ||
         passive.scope === 'all_enemies' ||
         passive.scope === 'enemy';
@@ -516,15 +520,24 @@ function collectCandidateModifiers(
         if (!cb.triggers.includes('always') && !cb.triggers.includes('battle_init')) {
           continue;
         }
+        if (cb.unique_in_team && appliedUniqueCrimebrandIds.has(cb.id)) {
+          continue;
+        }
+        const cbDefaultScope = cb.scope ?? 'self';
+        let appliedAnyFromCb = false;
         for (const mod of cb.modifiers) {
           if (!checkRequires(mod.requires, rosterEntry).satisfied) {
             continue;
           }
+          // モディファイア固有の scope を優先し、'self'（既定値）かつ刻印側に team/other_allies 指定があれば継承する
+          const effectiveScope =
+            mod.scope === 'self' && cbDefaultScope !== 'self' ? cbDefaultScope : mod.scope;
           const applies =
-            isCaster ||
-            mod.scope === 'team' ||
-            mod.scope === 'all_enemies' ||
-            mod.scope === 'enemy';
+            effectiveScope === 'team' ||
+            effectiveScope === 'all_enemies' ||
+            effectiveScope === 'enemy' ||
+            (effectiveScope === 'self' && isCaster) ||
+            (effectiveScope === 'other_allies' && !isCaster);
           if (applies) {
             candidates.push({
               sourceUnitId: ally.convictId,
@@ -533,7 +546,11 @@ function collectCandidateModifiers(
               stacks: 1,
               originKind: 'crimebrand_always',
             });
+            appliedAnyFromCb = true;
           }
+        }
+        if (cb.unique_in_team && appliedAnyFromCb) {
+          appliedUniqueCrimebrandIds.add(cb.id);
         }
       }
     }

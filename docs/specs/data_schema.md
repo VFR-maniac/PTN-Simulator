@@ -55,9 +55,10 @@
 - **2 軸リソース＆戦闘適性メタ（すべて後方互換オプショナル）**：
   - `ult_resource?: 'energy' | 'm_value' | 'inspiration' | 'chief_energy' | 'mark' | 'none'`（未指定時既定 `'energy'`：必殺技の主消費リソース。通常エネルギー回復・初期エネルギー系刻印が有効なのは `'energy'` のみ）。
   - `secondary_resources?: Array<'m_value' | 'overlimit' | 'inspiration' | 'mark'>`（未指定時既定 `[]`：通常 EG と併用する不朽 M 値・限界突破値等のサブリソース表現用。例：`jichuan` は `ult_resource: energy, secondary_resources: [overlimit]`）。
+  - `max_energy?: number`（必殺主リソースの上限値。例：レクイエム `20`・曜 `18`・離塵 `60`・霽川 `36`・ファルル `24`・シーリン `0`）、`initial_energy?: number`（戦闘開始時の基本初期値）、`overlimit_gain_per_sec?: number`（局長権能『限界突破』装備時に毎秒局長共有プールへ供給する限界突破値。例：霽川 `6`）。
   - `ignores_attack_speed?: boolean`（既定 `false`：固定間隔で攻速バフ非依存。例：`lichen`, `requiem`）。
   - `no_normal_attack?: boolean`（既定 `false`：通常攻撃を行わず `on_normal_attack` トリガー不発。例：`lichen`, `requiem`）。
-  - 純粋ヘルパ `usesStandardEnergy(convict)`（`(convict?.ult_resource ?? 'energy') === 'energy'`）および `usesResource(convict, resource)`（`ult_resource === resource || (secondary_resources ?? []).includes(resource)`）を `src/schema/convict.ts` から提供する。
+  - 純粋ヘルパ `usesStandardEnergy(convict)`（`(convict?.ult_resource ?? 'energy') === 'energy'`）、`usesResource(convict, resource)`（`ult_resource === resource || (secondary_resources ?? []).includes(resource)`）、および `resolveActionCostResource(action, convict)`（`action.cost_resource` 明示優先、未指定時は `ecb` なら `'none'`、それ以外は `convict.ult_resource ?? 'energy'`）を `src/schema/convict.ts` から提供する。
 - **図鑑プロフィール（`profile`・全項目任意／不明は `null` 許容）**：
   - `height_cm`, `gender`, `birthplace`, `trait`, `faction`, `birthday`。汎用刻印（例：出身地・身長等の条件参照）の判定データとして利用する。
 - **基礎ステータス・フレーム精度メタ・専属刻印**：
@@ -66,7 +67,7 @@
   - `frame_accuracy?: 'measured_gl' | 'measured_cn' | 'provisional'`（グローバル実機 15fps 計測済み／大陸検証ベース／暫定フレーム値の 3 区分）、および `frame_notes?: LocalizedText`（フレーム換算根拠・挙動メモ）。
   - `ecb`（`name`, `uses_per_battle`, `action_id`, `effects_by_level`）。`action_id` を指定した場合、同一コンビクトの `actions` に該当 ID が定義されている必要がある。
 - **アクション＆効果プリミティブ（`src/schema/common.ts`）**：
-  - `ActionSpec`：`id`, `name`, `category`（`normal | ult | ecb | passive | opening | switch | move`）, `input_lock_f`, `cancel_guard_f`, `cancel_mode`（`full_offhand | after_lock | move_interrupt | movement_switch_cancel`）, `snapshot_mode`（`on_cast_tile | on_cast_unit | on_hit`）, `speed_scaling`（`fixed | atk_speed`）, `energy_cost`, `energy_refund_base`, `reset_on_enter`（専属など戦闘通し回数管理のものは `false`）, `uses_per_battle`, `events`, `requires`, `notes`。
+  - `ActionSpec`：`id`, `name`, `category`（`normal | ult | ecb | passive | opening | switch | move`）, `input_lock_f`, `cancel_guard_f`, `cancel_mode`（`full_offhand | after_lock | move_interrupt | movement_switch_cancel`）, `snapshot_mode`（`on_cast_tile | on_cast_unit | on_hit`）, `speed_scaling`（`fixed | atk_speed`）, `energy_cost`（`>= 0`, 既定 `0`）, 任意 `cost_resource?: 'energy' | 'm_value' | 'inspiration' | 'chief_energy' | 'mark' | 'none'`（未指定時は `ecb` なら `'none'`、それ以外は `convict.ult_resource ?? 'energy'`。例：`celine_ult` は `cost_resource: mark, energy_cost: 1`、`lichen_ult` は `cost_resource: inspiration, energy_cost: 60`、`fal_ecb` は第二必殺として `cost_resource: energy, energy_cost: 24`）, `energy_refund_base`, `reset_on_enter`（専属など戦闘通し回数管理のものは `false`）, `uses_per_battle`, 任意 `max_uses?: number`（`int >= 1`、戦闘中最大使用回数上限。例：`req_ecb: 1`、`yao_ecb: 1`、`celine_ecb: 3`）, 任意 `cooldown_f?: number`（`int >= 0`、15fps クールタイム。例：`celine_ecb: 450`）, `events`, `requires`, `notes`。
   - `Timing`（`mode` による 3 方式判別共用体）：
     1. `fixed`：`offset_f`（固定フレーム遅延）
     2. `axis_scan`：`start_x`, `base_f`, `f_per_col`（X 軸マス進行に伴う順次着弾）
@@ -93,7 +94,7 @@
 
 ### 3.4. Stages（`src/schema/stage.ts`）
 - `grid`：`cols`, `rows`, `blocked_tiles`, `spawn_tiles`, `chief_pos`。
-- `name: LocalizedText`, `description?: LocalizedText`, `time_limit_f`（既定 `2250`＝150 秒）、`chief_enabled`（既定 `true`）、`waves?: StageWave[]`、`stage_modifiers`、`enemies`。
+- `name: LocalizedText`, `description?: LocalizedText`, `time_limit_f`（既定 `2250`＝150 秒）、`chief_enabled`（既定 `true`）、任意 `initial_chief_energy?: number`（未指定時既定 `3`）、`waves?: StageWave[]`、`stage_modifiers`、`enemies`。
 - `StageWave`（任意・マルチ Wave ステージ用）：
   - `id`（非空一意 ID）、`name?: LocalizedText`、`order`（1 以上の整数、進行順）、`initial_delay_f?`（先頭 Wave の開始オフセット F、既定 `0`）、`timeout_f?: number | null`（当該 Wave 開始から強制的に次 Wave を起動するタイマー上限 F。`null` または未指定は全滅のみ／最終 Wave 扱い）、`next_wave_delay_f?`（全滅またはタイムアウト確定から次 Wave タイマー開始までの遷移遅延 F、既定 `0`）。
 - `EnemyInstance`：
@@ -107,7 +108,7 @@
 
 ### 3.5. Rosters & Charts（`src/schema/roster_chart.ts`）
 - `RosterFile`：`id`, `name: LocalizedText`, `description?: LocalizedText`, `chief_potestas?: string`（編成が装備している 1 戦闘 1 種類の局長権能 ID。未指定時はマスタ先頭の局長権能を既定選択とし、既存編成 YAML と 100% 後方互換を維持）, `entries`（`convict_id`, 任意 `owner_id?: string`（在庫プール識別子：未指定または `'self'` は自前局長プール、`'assist:<unitId>'` 等の `'self'` 以外は他局長の助戦在庫プール。単一純粋ヘルパ `resolveRosterUnitOwnerId` / `isAssistRosterUnit` で解決。`serializeRosterToYaml` では自前時は出力を省略して既存 YAML 互換を保ち、助戦時のみ出力する）, `level` 1〜90 既定 90, 任意 `overflow_level?: number`（0〜3 整数、既定 0。コンビクト充溢／眼目の鍵の段階で `level === 90` 到達時のみ有効となり 4 ステータスへ緑値 `0% / +3% / +6% / +10%` を付与。白値へは混入しない）, 任意 `compliance_atk_bonus?: number`（0〜200、既定 0。服従度による純粋白値基礎 ATK 加算、S 級 MAX 目安 `38` 等）, 任意 `reforge_atk_bonus?: number`（0〜300、既定 0。再構築深化による純粋白値基礎 ATK 加算。これら 3 項目は `serializeRosterToYaml` で既定 `0` 時に省略・非ゼロ時のみ出力し既存 YAML 互換を維持）, `shackle` 0〜5 既定 0, `compliance` 0〜100 既定 100, `ecb_level` 0〜3 既定 1・`0` は未開放, `skills` `[normal, ult, passive1, passive2]` 各 1〜10 の 4 要素タプル 既定 `[10, 10, 10, 10]`, `reconstructions`, `crimebrands`, `stat_override`）。
-- `ChartFile`：`id`, `name: LocalizedText`, `description?: LocalizedText`, `stage_id`, `roster_id`, `selected_buffs`, `selected_modules`, `initial_positions`, `lint_config`（`min_global_input_gap_f` 既定 `2`）, `enemy_defeats?: Record<string, number>`（敵インスタンス ID → 撃破／退場絶対フレーム）, `wave_clears?: Record<string, number>`（Wave ID → Wave 全滅確定絶対フレームの簡易指定）, `commands`（`id`, `input_f`, `sub_f`, `actor`, `action_id`, `purpose: 'action' | 'reposition' | 'cancel'`, `target_pos`, `target_unit`, `max_seq`, `override_hit_f`, `phase?: LocalizedText`, `depends_on`, `tier: 'core' | 'optimize' | 'frame_perfect'`, `memo?: LocalizedText`）。
+- `ChartFile`：`id`, `name: LocalizedText`, `description?: LocalizedText`, `stage_id`, `roster_id`, `selected_buffs`, `selected_modules`, `initial_positions`, `lint_config`（`min_global_input_gap_f` 既定 `2`）, `enemy_defeats?: Record<string, number>`（敵インスタンス ID → 撃破／退場絶対フレーム）, `wave_clears?: Record<string, number>`（Wave ID → Wave 全滅確定絶対フレームの簡易指定）, `commands`（`id`, `input_f`, `sub_f`, `actor`, `action_id`, `purpose: 'action' | 'reposition' | 'cancel'`, `target_pos`, `target_unit`, `max_seq`, `override_hit_f`, 任意 `potestas_spend_eg?: number`［`int 1..10`、`overlimit` 発動時の消費局長 EG 指定、未指定時は既定 `3` かつ YAML 出力省略］, `phase?: LocalizedText`, `depends_on`, `tier: 'core' | 'optimize' | 'frame_perfect'`, `memo?: LocalizedText`）。
 
 ### 3.6. エンジン出力契約（`src/schema/breakdown.ts`）
 - `BucketEntryTrace`：`sourceUnitId`, `sourceType`, `label`, `rawValue`, `status`（`'active' | 'discarded_by_max' | 'inactive_condition'`）, `reason?`, `effectiveGainPct?`, `dependencies?`, `conditionExpr?`, `modifierId?`, 任意 `assumedRequirements?: AssumedActionRequirement[]`（発動仮定モード時に仮定充足・仮定発火に依存した要アクション種別）。

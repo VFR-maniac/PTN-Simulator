@@ -4,6 +4,23 @@
 
 ---
 
+## v0.20.0 — 専属必殺の使用回数・CT 管理 ＋ 局長 EG・限界突破共有プール＆キャラ別リソース収支基盤（`src/engine/resources.ts`）
+
+- **スキーマ ＆ 収録 6 コンビクトマスタ拡張（`src/schema/{common,convict,stage,roster_chart}.ts`, `data/master/convicts/*.yaml`）**：
+  - `ActionSpecSchema` へ後方互換オプショナル項目 `max_uses`（`int >= 1`）・`cooldown_f`（`int >= 0`）・`cost_resource`（`'energy' | 'm_value' | 'inspiration' | 'chief_energy' | 'mark' | 'none'`）および `energy_cost >= 0` 検証を追加し、`ConvictSchema` へ `max_energy`・`initial_energy`・`overlimit_gain_per_sec`、純粋ヘルパ `resolveActionCostResource` を追加。`StageSchema` へ任意 `initial_chief_energy`、`ChartCommandSchema` へ `potestas_spend_eg`（`int 1..10`、未指定時は既定 `3`・YAML 省略）を追加。
+  - 収録 6 コンビクト YAML へ実機仕様を反映（`requiem`: `req_ecb` `max_uses: 1`・必殺 1〜4 `energy_cost: 20`、`yao`: `yao_ecb` `max_uses: 1`・災祭 `18`／堕日 `2`、`celine`: `celine_ecb` `max_uses: 3, cooldown_f: 450`・伝承書 `energy_cost: 1, cost_resource: mark`、`lichen`: 炎の要訣 `energy_cost: 60, cost_resource: inspiration`、`jichuan`: 必殺 `36`・`overlimit_gain_per_sec: 6`、`falulu`: 必殺・第二必殺 `24`・第二必殺 `cost_resource: energy` 回数無制限）。
+- **純粋リソース収支・限界突破共有プールエンジン ＆ リント統合（`src/engine/resources.ts` 新設, `src/engine/{timeline,lint,index}.ts`）**：
+  - `timeline.ts` で `overlimit` 手動発動時の `potestas_spend_eg`（`1..10`）を【深層狂瞳】`add_stacks` へ連動し、編成権能 `overlimit` かつ味方の `chief_energy` 消費必殺発動時に消費点数分の【深層狂瞳】（全体 ATK `+4%/層`・`90F`・最大 10 層）を自動展開。
+  - React/DOM 非依存の `src/engine/resources.ts`（`app-core` チャンク収容）を新設し、`analyzeBattleResources` / `getResourceSnapshotAt` により、専属回数超過・CT 違反検出、局長 EG ＆ 限界突破共有プール（`100` 点ごと局長 EG `+1`・上限 `5/10` 満タン時変換停止＆消費後再開・キャラ別累計 `perUnitOverlimitGained` 追跡・コア破壊報酬 `+1`）、およびキャラ別収支（通常 EG 自然回復・4 枷 `+18`・開幕刻印 `hope` `+5`／`corridor_echo` `+8`・`empower` 着弾 `+10`／空振り非加算・刻印 `energy_gain`・ファルル狂熱フォーカス `+2`・曜『災祭』満タン回復、離塵霊感値 専属 Lv0〜3 開幕 `0/30/45/60`、シーリン【書籍】開幕 `2`・`450F`/4 枷 `375F` 周期回復）を実装。
+  - `lint.ts` へ全 4 種の新規リント（`ACTION_MAX_USES_EXCEEDED` [`warning`]、`ACTION_ON_COOLDOWN` [`warning`]、`CHIEF_ENERGY_INSUFFICIENT` [`info`]、`UNIT_RESOURCE_INSUFFICIENT` [`info`]）を統合し、既存 3 サンプル譜面および全 170 単体テストの互換性を 100% 維持。
+- **コンパクトリソース HUD ＆ `[編集]` 消費 EG 指定 UI・日英 1:1 i18n（`src/ui/{ResourceHudStrip.tsx,InspectorPane.tsx,CommandEditorPane.tsx,chart_editor.ts,styles.css}`, `src/App.tsx`, `src/i18n/locales/{ja,en}.ts`）**：
+  - インスペクタ上部に折りたたみ式コンパクト帯 `ResourceHudStrip` を追加し、`.board-canvas-wrap` の 0px レイアウト不変を厳守したまま現在フレームの局長 EG・限界突破プログレスバー（キャラ別累計ツールチップ）・各味方残量／専属残回数／残 CT チップを表示（共通 `useTooltip` のみ使用、ネイティブ `title` ゼロ）。
+  - `[編集]` タブの `overlimit` コマンド選択時へ消費局長 EG（`1..10`・クイックピル `3 / 5 / 8 / 10`・既定リセット・深層狂瞳付与プレビュー、Undo/Redo・YAML ラウンドトリップ対応）を追加。
+- **単体テスト追加・同期（`tests/engine/resources.test.ts` 新設, `tests/schema/convicts_catalog.test.ts`, `tests/ui/playback_and_filters.test.ts`, `tests/i18n/i18n.test.ts`）**：
+  - 専属回数／CT（レクイエム 2 回超過・シーリン `450F` 未満 CT 違反・`450F` 間隔 3 回無違反・4 回目超過）、限界突破共有プール（`100` 点変換・上限 `10` 停止／消費後再開・`perUnitOverlimitGained`・`potestas_spend_eg: 5` の ATK `+20%`・合成 `chief_energy` 必殺の自動【深層狂瞳】）、キャラ別収支（通常 EG・能力付与着弾／空振り・離塵専属 Lv0〜3・シーリン書籍 `450F`/`375F`）、6 コンビクトマスタ整合、日英 1:1 辞書一致、および `APP_VERSION` (`0.20.0`) を Vitest でロック。
+
+---
+
 ## v0.19.3 — 最適刻印ファインダー効果単位コアブレイク除外（0 コア速攻向け）＆ 4 属性ダメージフィルタ追加
 
 - **効果単位コアブレイク依存分類 ＆ 4 属性ダメージ親和性フィルタ（`src/engine/breakdown.ts`, `src/engine/crimebrand_finder.ts`）**：

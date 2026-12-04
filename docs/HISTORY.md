@@ -4,6 +4,23 @@
 
 ---
 
+## v0.17.0 — 左右ペイン配置反転（左インスペクタ／右2D盤面・左右入替永続化）＆ 高密度インタラクティブ「かんたんリプレイ」アクションストリップ刷新
+
+- **左右ペイン配置反転 ＆ 左右入替トグル永続化（`src/App.tsx`, `src/ui/HeaderBar.tsx`, `src/ui/TacticalBoard.tsx`, `src/ui/InspectorPane.tsx`, `src/ui/view_helpers.ts`, `src/ui/styles.css`）**：
+  - 実機リプレイの視線導線（左にアクション手順・右に盤面・画面右下に丸型局長権能ボタン）に合わせ、既定レイアウトを `PaneLayoutOrder = 'inspector-left'`（左インスペクタ 45% / 右 2D 盤面 55%）へ変更。`localStorage` キー `ptn_simulator:pane_layout` で永続化（破損・例外時は `'inspector-left'` へ安全フォールバック）し、ヘッダ右側ユーティリティの **`[⇄ 左右入替]`**（EN: `⇄ Swap Panes`）ボタンから CSS `order` 切替で状態維持のまま従来配置（`'board-left'`）へ 1 クリック切替可能とした。
+  - 盤面ヘッダの固定高さルールを物理位置クラス `.pane-left` から意味ベースクラス `.pane-board` へ移行し、左右どちらの配置でも全状態遷移で `.board-canvas-wrap` の寸法変動 **0px** を厳密維持。
+- **純粋「かんたんリプレイ」アクションフィード整形ヘルパの新設（`src/ui/easy_replay_feed.ts`, `src/ui/types.ts`, `vite.config.ts`）**：
+  - React/DOM 非依存の純粋 TypeScript モジュール `src/ui/easy_replay_feed.ts` を新設し、`vite.config.ts` の `app-ui-logic` チャンクへ収容。
+  - `buildEasyReplayFeed` によりチャートの全操作アクションを `(abs_f, sub_f)` 時系列順の `EasyReplayActionItem[]` へ整形し、同一フレームまたは連続 `sub_f` の 2 人位置交換（`moveUnitOnBoard` 等）を操作主体先頭の **1 行スワップ項目**（`from → to ⇄ 交換相手`）へスマート統合。指定マス・移動元・効果範囲マス一覧・着弾ディレイ・与ダメ実効倍率合算・破核数・局長権能 `+3F` 着弾結果（`hit` / `missed` / `retargeted`）・キャンセルバッジ・メモを集約。
+  - `filterEasyReplayFeed`（移動・入替表示切替）、`countEasyReplayMoveItems`、および `findActiveEasyReplayIndex`（現在フレーム優先・直近通過済みインデックス算出）を実装。
+- **高密度「かんたんリプレイ」ストリップ UI ＆ 2D 盤面ライブハイライト連動（`src/ui/InspectorPane.tsx`, `src/ui/TacticalBoard.tsx`, `src/App.tsx`, `src/ui/styles.css`, `src/i18n/locales/{ja,en}.ts`）**：
+  - `[ログ]` タブ解像度 `1: かんたんリプレイ`（EN: `1: Easy Replay`）を従来の縦長カードから 1〜2 行高密度アクションストリップへ全面刷新。上部 1 行固定ミニツールバー（件数サマリ・`移動 (N)` トグル・`再生追従` 自動スクロールトグル）、特化／局長カラー 3px 左アクセントバー、モノスペース残り時間＋フレーム表示、指定マス＆対象チップ、権能 `MISS`/`誤爆`・倍率・破核・ディレイバッジ、メモ有無に応じた 1 行／2 行最適化、および極薄インラインフェーズ区切りを整備（全新規文言は日英 1:1 i18n＋共通 `useTooltip`）。
+  - ストリップ行ホバーで 2D 盤面 SVG オーバーレイ層（`highlightedActionPreview`・0px レイアウト不変）に指定マス発光パルス枠＋viewBox 収容ラベル・効果範囲・移動／双方向スワップ矢印（`⇄`）・発動キャラリングを即座に描画。クリックで発動フレームへシーク＆ピン留めハイライト（編集モード時は `selectedCommandId` も同期）、手動シーク・再生再開・盤面クリック・再クリック・`Escape` で自然解除。
+- **単体テスト追加・同期（`tests/ui/easy_replay_feed.test.ts`, `tests/build/vite_config.test.ts`, `tests/i18n/i18n.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - `buildEasyReplayFeed`（`yakuzo_sample`、単独移動、2 人スワップ 1 行統合、`empower` 正常／空振り／誤爆、日英ロケール）、`filterEasyReplayFeed`、`findActiveEasyReplayIndex`、`PaneLayoutOrder` 永続化＆破損フォールバック、`easy_replay_feed.ts` チャンク振り分け、日英辞書 1:1 一致、および `APP_VERSION` (`0.17.0`) を Vitest でロック。
+
+---
+
 ## v0.16.3 — 1セット限定刻印のグレーアウト表示＆入替試着（ファインダー／ピッカー両対応）・アシスト（助戦）在庫プール（`owner_id`）対応
 
 - **スキーマ拡張 ＆ 在庫プールモデル（`src/schema/roster_chart.ts`, `src/engine/lint.ts`, `src/ui/roster_editor.ts`）**：

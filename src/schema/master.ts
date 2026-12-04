@@ -100,6 +100,8 @@ export const CrimebrandSchema = z.object({
   scope: CrimebrandScopeSchema.optional(),
   // 編成内唯一効果フラグ（複数味方が同時装着しても二重加算しない、未指定時は false）
   unique_in_team: z.boolean().optional(),
+  // 編成全体で同時装着できる最大セット数（1セット限定刻印は 1、未指定時は複数セット所持可＝制限なし）
+  max_copies: z.number().int().positive().optional(),
   // 任意ロールタグ（energy / damage / debuff / support / core_break / summon / crit 等）
   role_tags: z.array(z.string().min(1)).optional(),
   modifiers: z.array(ModifierSpecSchema).default([]),

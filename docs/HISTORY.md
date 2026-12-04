@@ -4,6 +4,21 @@
 
 ---
 
+## v0.22.0 — コンビクト固有の服従度 4 ステータス白値ボーナス導入・全 15 体実データ登録・編成ドロップダウン化
+
+- **スキーマ拡張 ＆ 全 15 コンビクト実データ・公開編成プリセット更新（`src/schema/{convict,roster_chart,breakdown}.ts`, `data/master/convicts/*.yaml`, `data/rosters/*.yaml`）**：
+  - `ConvictSchema` へ服従度上限 `compliance_max_pct`（既定 `100`、ヘラは `200`）および厳密昇順・正整数・上限以下をバリデーション保証する増分形式の `compliance_bonuses`（`HP / ATK / DEF / MDF`）と純粋ヘルパ `getConvictComplianceMaxPct` を追加。
+  - グローバル版実装済みの実データに基づき、全 15 コンビクト（S 級 6 体＋スターター 9 体）へ服従度ステータス報酬を登録（レクイエム `ATK+40`・ファルル `ATK+38`・霽川 `HP+260/ATK+23`・離塵 `HP+440/MDF+45`・シーリン `HP+254/ATK+20`・曜 `ATK+31`・ヘラ 200% `ATK+39/DEF+12/MDF+10` 等）。
+  - `RosterEntrySchema` へ `compliance_pct`（省略時は対象キャラ MAX：通常 `100`・ヘラ `200`）を追加し、旧 `compliance_atk_bonus` / `compliance_atk` / `compliance` 指定時の後方互換フォールバックを維持。公開編成プリセット 2 件（`yakuzo_requiem6_roster.yaml`, `starter6_roster.yaml`）を各キャラ MAX の `compliance_pct` へ更新。
+- **白値 4 ステータス計算エンジン配線 ＆ 白値入替・`stat_transfer` 連動（`src/engine/{stats,breakdown}.ts`）**：
+  - 純粋ヘルパ `resolveComplianceBonus` を新設し、服従度 4 ステータスをすべて純粋白値へ加算。離塵【破禁】白値入替（`swap_white_stats: atk_mdf`）では服従度 `MDF +45` 加算済みの白値 `814`（`769 + 45`）が ATK へ入れ替わり、曜『災祭』の `stat_transfer`（`814 × 80% = 651.2`）や計算式インスペクタの白値内訳へ正確に連動することを保証。
+- **編成 UI 服従度ドロップダウン化 ＆ 日英 1:1 i18n 同期（`src/ui/{roster_editor.ts,RosterEditorPane.tsx,useChartEditor.ts,styles.css}`, `src/i18n/locales/{ja,en}.ts`）**：
+  - 一律「服従ATK」数値入力および固定 `MAX(+38)` ボタンを廃止し、ステータスが変化する段階のみを累計ボーナス付きで提示するドロップダウン（`buildComplianceOptions` / `resolveSelectedComplianceOptionValue`）へ置換。新規追加／入替時の初期服従度を各キャラ MAX（通常 `100%`・ヘラ `200%`）へ自動設定し、Roster YAML 書き出しを `compliance_pct` 形式へ統一。
+- **単体テスト追加・更新 ＆ バージョン更新（`tests/`, `package.json`, `package-lock.json`）**：
+  - 全 15 コンビクトの累計 MAX 値・昇順／上限バリデーション、白値 4 ステ加算・省略時 MAX（ヘラ `200%`）・旧互換フォールバック・離塵【破禁】`MDF +45` 入替＆曜『災祭』連動、および編成エディタの選択肢生成・新規追加 MAX・Undo/Redo・YAML ラウンドトリップを Vitest でロック（全 26 ファイル / 179 件合格）。バージョンを `v0.22.0` へ更新。
+
+---
+
 ## v0.21.1 — レクイエム必殺 1 実測 8F 移行・ファルル公式 Lv10 数値キャリブレーション
 
 - **レクイエム ＆ ファルル マスタ定義のグローバル版実測・公式 Lv10 移行（`data/master/convicts/{requiem,falulu}.yaml`, `data/charts/waves_sample.yaml`）**：

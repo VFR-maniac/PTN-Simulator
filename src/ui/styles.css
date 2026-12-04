@@ -5517,3 +5517,271 @@ input {
   color: #94a3b8;
   font-weight: 600;
 }
+
+/* ============================================================================
+   コンパクト・リソース状況ストリップ（インスペクタ上部・盤面 0px 不変）
+   ============================================================================ */
+
+.resource-hud {
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.82);
+  padding: 0.34rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+}
+
+.resource-hud-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  flex-wrap: wrap;
+  min-height: 1.65rem;
+}
+
+.resource-hud-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.24rem;
+  padding: 0.14rem 0.42rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: rgba(30, 41, 59, 0.72);
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.resource-hud-toggle:hover {
+  color: var(--text-primary);
+  border-color: var(--accent-cyan);
+}
+
+.resource-hud-chevron {
+  font-size: 0.82rem;
+  line-height: 1;
+}
+
+.resource-hud-title {
+  white-space: nowrap;
+}
+
+.resource-hud-chief-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  background: rgba(14, 116, 144, 0.24);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #e0f2fe;
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.resource-hud-chief-pill.is-shortfall {
+  background: rgba(180, 83, 9, 0.24);
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #fde68a;
+}
+
+.resource-hud-chief-label {
+  color: #94a3b8;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.resource-hud-chief-val {
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
+.resource-hud-overlimit {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  background: rgba(109, 40, 217, 0.22);
+  border: 1px solid rgba(167, 139, 250, 0.5);
+  color: #ede9fe;
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.resource-hud-overlimit.is-paused {
+  border-color: rgba(251, 191, 36, 0.65);
+}
+
+.resource-hud-overlimit-label {
+  font-size: 0.78rem;
+  color: #c4b5fd;
+  font-weight: 700;
+}
+
+.resource-hud-progress-track {
+  display: inline-block;
+  width: 4.2rem;
+  height: 0.42rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(167, 139, 250, 0.35);
+  overflow: hidden;
+}
+
+.resource-hud-progress-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #8b5cf6, #38bdf8);
+  transition: width 120ms ease-out;
+}
+
+.resource-hud-overlimit-num {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.resource-hud-cap-badge {
+  padding: 0.04rem 0.3rem;
+  border-radius: 3px;
+  background: rgba(245, 158, 11, 0.28);
+  border: 1px solid rgba(251, 191, 36, 0.65);
+  color: #fde68a;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.resource-hud-alert-dot {
+  width: 0.52rem;
+  height: 0.52rem;
+  border-radius: 50%;
+}
+
+.resource-hud-alert-dot.is-violation {
+  background: #f87171;
+}
+
+.resource-hud-alert-dot.is-shortfall {
+  background: #fbbf24;
+}
+
+.resource-hud-units {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+
+.resource-hud-unit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.14rem 0.44rem;
+  border-radius: 5px;
+  background: rgba(30, 41, 59, 0.75);
+  border: 1px solid rgba(71, 85, 105, 0.55);
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.resource-hud-unit-chip:hover {
+  border-color: var(--accent-cyan);
+}
+
+.resource-hud-unit-chip.is-shortfall {
+  background: rgba(120, 53, 15, 0.26);
+  border-color: rgba(251, 191, 36, 0.55);
+}
+
+.resource-hud-unit-chip.is-violation {
+  background: rgba(127, 29, 29, 0.32);
+  border-color: rgba(248, 113, 113, 0.65);
+}
+
+.resource-hud-unit-name {
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+.resource-hud-unit-val {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: #7dd3fc;
+}
+
+.resource-hud-ecb-tag {
+  padding: 0.04rem 0.28rem;
+  border-radius: 3px;
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #a7f3d0;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.resource-hud-ecb-tag.is-empty {
+  background: rgba(71, 85, 105, 0.3);
+  border-color: rgba(100, 116, 139, 0.45);
+  color: #94a3b8;
+}
+
+.resource-hud-ecb-tag.is-exceeded {
+  background: rgba(220, 38, 38, 0.28);
+  border-color: rgba(248, 113, 113, 0.75);
+  color: #fecaca;
+}
+
+.resource-hud-cd-tag {
+  padding: 0.04rem 0.28rem;
+  border-radius: 3px;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+/* [編集] タブ: 限界突破 消費局長 EG 指定 UI */
+.editor-spend-eg-field {
+  padding: 0.45rem 0.55rem;
+  border-radius: 6px;
+  background: rgba(109, 40, 217, 0.12);
+  border: 1px solid rgba(167, 139, 250, 0.35);
+}
+
+.editor-spend-eg-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.editor-spend-eg-input {
+  width: 4.5rem;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
+.editor-spend-eg-pills {
+  display: flex;
+  align-items: center;
+  gap: 0.26rem;
+  flex-wrap: wrap;
+}
+
+.editor-spend-eg-pill {
+  min-width: 2.1rem;
+  font-family: var(--font-mono);
+  font-weight: 700;
+}

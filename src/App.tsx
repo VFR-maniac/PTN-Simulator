@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getBundledRawFiles, loadDatasetFromRawFiles } from './data/loader.ts';
 import {
+  analyzeBattleResources,
   buildDamageLedger,
   buildTimeline,
   evaluateDamageBreakdown,
+  getResourceSnapshotAt,
   getStateAt,
   lintTimeline,
   summarizeEnemyDamageAt,
@@ -294,6 +296,14 @@ export function App() {
   }, [editor.workingDataset, effectiveChartId, locale]);
 
   const diagnostics = useMemo(() => (sim ? lintTimeline(sim, locale) : []), [sim, locale]);
+  const resourceAnalysis = useMemo(
+    () => (sim ? analyzeBattleResources(sim) : null),
+    [sim]
+  );
+  const resourceSnapshot = useMemo(
+    () => (resourceAnalysis ? getResourceSnapshotAt(resourceAnalysis, timePoint.abs_f) : null),
+    [resourceAnalysis, timePoint.abs_f]
+  );
   const damageEvalOptions = useMemo(
     () => ({
       enemyDefOverride,
@@ -1159,6 +1169,7 @@ export function App() {
           <InspectorPane
             sim={sim}
             evalSnapshot={evalSnapshot}
+            resourceSnapshot={resourceSnapshot}
             causalIndex={causalIndex}
             activeTab={activeTab}
             onSelectTab={setActiveTab}

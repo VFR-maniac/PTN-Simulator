@@ -38,6 +38,7 @@ export interface CommandUpdatePatch {
   target_unit?: string | null;
   max_seq?: number | null;
   override_hit_f?: number | null;
+  potestas_spend_eg?: number | null;
   phase?: LocalizedText | string | null;
   depends_on?: string[];
   tier?: ChartCommand['tier'];
@@ -55,6 +56,7 @@ export interface AddCommandInput {
   target_unit?: string;
   max_seq?: number;
   override_hit_f?: number;
+  potestas_spend_eg?: number;
   phase?: LocalizedText;
   depends_on?: string[];
   tier?: ChartCommand['tier'];
@@ -139,6 +141,14 @@ function sanitizePositiveInt(value: number): number | undefined {
   return rounded >= 1 ? rounded : undefined;
 }
 
+function sanitizePotestasSpendEg(value: number): number | undefined {
+  if (!Number.isFinite(value)) {
+    return undefined;
+  }
+  const rounded = Math.round(value);
+  return Math.max(1, Math.min(10, rounded));
+}
+
 function cleanLocalizedText(
   value: LocalizedText | string | null | undefined
 ): LocalizedText | undefined {
@@ -215,6 +225,13 @@ function cleanCommand(cmd: ChartCommand): ChartCommand {
 
   if (cmd.override_hit_f !== undefined && Number.isFinite(cmd.override_hit_f)) {
     cleaned.override_hit_f = sanitizeNonNegativeInt(cmd.override_hit_f, 0);
+  }
+
+  if (cmd.potestas_spend_eg !== undefined) {
+    const spendEg = sanitizePotestasSpendEg(cmd.potestas_spend_eg);
+    if (spendEg !== undefined) {
+      cleaned.potestas_spend_eg = spendEg;
+    }
   }
 
   const cleanedPhase = cleanLocalizedText(cmd.phase);
@@ -468,6 +485,12 @@ export function updateCommand(
         ? sanitizeNonNegativeInt(patch.override_hit_f, 0)
         : undefined;
   }
+  if ('potestas_spend_eg' in patch) {
+    merged.potestas_spend_eg =
+      patch.potestas_spend_eg !== null && patch.potestas_spend_eg !== undefined
+        ? sanitizePotestasSpendEg(patch.potestas_spend_eg)
+        : undefined;
+  }
   if ('phase' in patch) {
     merged.phase = cleanLocalizedText(patch.phase);
   }
@@ -507,6 +530,7 @@ export function addCommand(
     target_unit: partial.target_unit,
     max_seq: partial.max_seq,
     override_hit_f: partial.override_hit_f,
+    potestas_spend_eg: partial.potestas_spend_eg,
     phase: partial.phase,
     depends_on: partial.depends_on ?? [],
     tier: partial.tier ?? 'core',
@@ -1210,6 +1234,9 @@ function buildSerializableCommand(cmd: ChartCommand): Record<string, unknown> {
   }
   if (cleaned.override_hit_f !== undefined) {
     out.override_hit_f = cleaned.override_hit_f;
+  }
+  if (cleaned.potestas_spend_eg !== undefined) {
+    out.potestas_spend_eg = cleaned.potestas_spend_eg;
   }
   if (cleaned.phase !== undefined) {
     out.phase = cleaned.phase;

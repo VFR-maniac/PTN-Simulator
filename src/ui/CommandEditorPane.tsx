@@ -385,6 +385,91 @@ export function CommandEditorPane({
               </div>
             </div>
 
+            {/* 局長権能『限界突破』の消費局長 EG 指定（1..10、未指定時は既定 3・YAML 省略） */}
+            {selectedCommand.actor === 'chief' && selectedCommand.action_id === 'overlimit' && (
+              <div
+                className="editor-field editor-spend-eg-field"
+                {...tooltip.bind(
+                  {
+                    title: t('editor.potestasSpendEgTipTitle'),
+                    lines: [t('editor.potestasSpendEgTipLine')],
+                    badge: '1–10 EG',
+                    accent: 'violet',
+                  },
+                  { includeFocus: false }
+                )}
+              >
+                <div className="editor-label-row">
+                  <span className="editor-label">{t('editor.potestasSpendEgLabel')}</span>
+                  <span className="pane-subtitle">
+                    {t('editor.potestasSpendEgPreview', {
+                      stacks: selectedCommand.potestas_spend_eg ?? 3,
+                      atkPct: (selectedCommand.potestas_spend_eg ?? 3) * 4,
+                    })}
+                  </span>
+                </div>
+                <div className="editor-spend-eg-controls">
+                  <input
+                    type="number"
+                    className="ui-input editor-spend-eg-input"
+                    aria-label={t('editor.potestasSpendEgAria')}
+                    min={1}
+                    max={10}
+                    step={1}
+                    placeholder="3"
+                    value={selectedCommand.potestas_spend_eg ?? ''}
+                    onChange={(e) => {
+                      if (e.target.value === '') {
+                        onUpdateCommand(selectedCommand.id, { potestas_spend_eg: null });
+                        return;
+                      }
+                      const val = Number.parseInt(e.target.value, 10);
+                      if (Number.isFinite(val)) {
+                        const clamped = Math.max(1, Math.min(10, val));
+                        onUpdateCommand(selectedCommand.id, { potestas_spend_eg: clamped });
+                      }
+                    }}
+                  />
+                  <div className="editor-spend-eg-pills">
+                    {([3, 5, 8, 10] as const).map((preset) => {
+                      const effective = selectedCommand.potestas_spend_eg ?? 3;
+                      const isActive =
+                        selectedCommand.potestas_spend_eg !== undefined
+                          ? selectedCommand.potestas_spend_eg === preset
+                          : preset === 3;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          className={`btn btn-sm editor-spend-eg-pill${
+                            isActive && effective === preset ? ' btn-primary' : ''
+                          }`}
+                          onClick={() =>
+                            onUpdateCommand(selectedCommand.id, {
+                              potestas_spend_eg: preset,
+                            })
+                          }
+                        >
+                          {preset}
+                        </button>
+                      );
+                    })}
+                    {selectedCommand.potestas_spend_eg !== undefined && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() =>
+                          onUpdateCommand(selectedCommand.id, { potestas_spend_eg: null })
+                        }
+                      >
+                        {t('editor.potestasSpendEgDefaultBtn')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* 対象確認＆盤面マス変更ボタン */}
             <div className="editor-field">
               <div className="editor-label-row">
@@ -496,6 +581,9 @@ export function CommandEditorPane({
               {selectedCommand.purpose}
               {selectedCommand.sub_f > 0 ? ` · sub:${selectedCommand.sub_f}` : ''}
               {selectedCommand.max_seq !== undefined ? ` · seq≤${selectedCommand.max_seq}` : ''}
+              {selectedCommand.potestas_spend_eg !== undefined
+                ? ` · EG:${selectedCommand.potestas_spend_eg}`
+                : ''}
             </span>
           </button>
 

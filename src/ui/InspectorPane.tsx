@@ -9,6 +9,7 @@ import {
   type BattleSnapshot,
   type EnemyDamageSummary,
   type LintDiagnostic,
+  type ResourceFrameSnapshot,
   type SimulationTimeline,
 } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
@@ -25,6 +26,7 @@ import { formatShortTime } from './playback.ts';
 import type { OwnershipState } from './ownership_store.ts';
 import type { RosterUnitParamsPatch } from './roster_editor.ts';
 import { RosterEditorPane } from './RosterEditorPane.tsx';
+import { ResourceHudStrip } from './ResourceHudStrip.tsx';
 import { useTooltip } from './TooltipLayer.tsx';
 import type {
   CommandCausalIndex,
@@ -55,6 +57,7 @@ import {
 export interface InspectorPaneProps {
   sim: SimulationTimeline;
   evalSnapshot: BattleSnapshot;
+  resourceSnapshot?: ResourceFrameSnapshot | null;
   causalIndex: CommandCausalIndex;
   activeTab: InspectorTab;
   onSelectTab: (tab: InspectorTab) => void;
@@ -166,6 +169,7 @@ export interface InspectorPaneProps {
 export function InspectorPane({
   sim,
   evalSnapshot,
+  resourceSnapshot = null,
   causalIndex,
   activeTab,
   onSelectTab,
@@ -395,6 +399,14 @@ export function InspectorPane({
           </span>
         </button>
       </div>
+
+      {resourceSnapshot && (
+        <ResourceHudStrip
+          sim={sim}
+          snapshot={resourceSnapshot}
+          onHoverSource={onHoverSource}
+        />
+      )}
 
       <div ref={inspectorBodyRef} className="inspector-body">
         {/* [ログ] タブ: マルチ Wave サマリ ＋ 解像度1は phase 別手順カード、解像度2/3は時刻・アクター・アクション一覧 */}

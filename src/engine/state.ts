@@ -7,14 +7,16 @@ import {
   type Locale,
 } from '../i18n/index.ts';
 import { getFootprintTiles } from '../safety/safety_guard.ts';
-import type {
-  ActionSpec,
-  CrimebrandTriggerEvent,
-  EnemyInstance,
-  GridPos,
-  GridSize,
-  ModifierSourceType,
-  ModifierSpec,
+import {
+  resolveEnemyFootprintDims,
+  type ActionSpec,
+  type CrimebrandTriggerEvent,
+  type EnemyInstance,
+  type FootprintDims,
+  type GridPos,
+  type GridSize,
+  type ModifierSourceType,
+  type ModifierSpec,
 } from '../schema/index.ts';
 import { compareTimePoint } from './time.ts';
 import {
@@ -117,6 +119,8 @@ export interface EnemySnapshot {
   name: string;
   classification: EnemyInstance['classification'];
   size: GridSize;
+  footprintDims: FootprintDims;
+  allowAllyOverlap: boolean;
   waveId?: string;
   appeared: boolean;
   targetable: boolean;
@@ -889,7 +893,8 @@ export function getStateAt(
     const targetable = appeared && absF >= resolved.targetableF && !isDefeated;
     const pos = getEnemyPositionAt(st.spec, absF, resolved.path);
     const gridPos = toGridPos(pos);
-    const footprint = getFootprintTiles(gridPos, st.spec.size);
+    const footprintDims = resolveEnemyFootprintDims(st.spec);
+    const footprint = getFootprintTiles(gridPos, st.spec.size, st.spec.footprint);
 
     const marks: Record<string, ActiveMarkInstance> = {};
     if (!isDefeated) {
@@ -927,6 +932,8 @@ export function getStateAt(
       name: resolveLocalizedText(st.spec.name, locale, undefined, st.spec.instance_id),
       classification: st.spec.classification,
       size: st.spec.size,
+      footprintDims,
+      allowAllyOverlap: Boolean(st.spec.allow_ally_overlap),
       waveId: resolved.waveId,
       appeared,
       targetable,

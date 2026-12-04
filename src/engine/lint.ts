@@ -627,7 +627,7 @@ export function lintTimeline(
             continue;
           }
           const lastPos = toGridPos(getEnemyPositionAt(re.enemy, re.defeatedF, re.path));
-          const footprint = getFootprintTiles(lastPos, re.enemy.size);
+          const footprint = getFootprintTiles(lastPos, re.enemy.size, re.enemy.footprint);
           if (tilesOverlap(ev.affectedTiles, footprint)) {
             defeatedTargets.add(re.instanceId);
           }

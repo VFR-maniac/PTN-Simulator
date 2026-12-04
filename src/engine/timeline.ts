@@ -534,7 +534,7 @@ function resolveTargetEnemyIds(
       continue;
     }
     const gridPos = toGridPos(getEnemyPositionAt(re.enemy, evalF, re.path));
-    const footprint = getFootprintTiles(gridPos, re.enemy.size);
+    const footprint = getFootprintTiles(gridPos, re.enemy.size, re.enemy.footprint);
     if (tilesOverlap(affectedTiles, footprint)) {
       matched.add(re.instanceId);
     }
@@ -904,7 +904,7 @@ export function buildTimeline(
             (re.defeatedF === null || refF < re.defeatedF)
           ) {
             const gPos = toGridPos(getEnemyPositionAt(re.enemy, refF, re.path));
-            locked.push(...getFootprintTiles(gPos, re.enemy.size));
+            locked.push(...getFootprintTiles(gPos, re.enemy.size, re.enemy.footprint));
           }
         }
         affectedTiles = locked.length > 0 ? locked : getAreaTiles('tile', targetPos, stage.grid.cols, stage.grid.rows);

@@ -58,7 +58,15 @@ export const GridPosSchema = z.object({
   y: z.number().int().min(0),
 });
 
-export const GridSizeSchema = z.enum(['1x1', '2x2', '3x3', '1x2', '2x1']).default('1x1');
+export const GridSizeSchema = z
+  .string()
+  .regex(/^[1-9]\d*x[1-9]\d*$/, "Grid size must match '<w>x<h>' with positive integers (e.g. '1x1', '4x5')")
+  .default('1x1');
+
+export const FootprintDimsSchema = z.object({
+  w: z.number().int().min(1),
+  h: z.number().int().min(1),
+});
 
 export const TendencySchema = z.enum([
   'endura',
@@ -341,6 +349,7 @@ export const ReconstructionPatchSchema = z.object({
 export type LocalizedText = z.infer<typeof LocalizedTextSchema>;
 export type GridPos = z.infer<typeof GridPosSchema>;
 export type GridSize = z.infer<typeof GridSizeSchema>;
+export type FootprintDims = z.infer<typeof FootprintDimsSchema>;
 export type Tendency = z.infer<typeof TendencySchema>;
 export type Rarity = z.infer<typeof RaritySchema>;
 export type StatGrade = z.infer<typeof StatGradeSchema>;

@@ -8,6 +8,7 @@ import {
   type ChartCommand,
   type Convict,
   type EnemyCoreSpec,
+  type FootprintDims,
   type GameDataset,
   type GridPos,
   type GridSize,
@@ -164,10 +165,21 @@ function formatYamlError(err: unknown): { path: string; message: string } {
   return { path: '(syntax)', message: String(err) };
 }
 
-export function getFootprintTiles(pos: GridPos, size: GridSize): GridPos[] {
-  const [wStr, hStr] = size.split('x');
-  const width = Number(wStr);
-  const height = Number(hStr);
+export function getFootprintTiles(
+  pos: GridPos,
+  size: GridSize,
+  footprint?: FootprintDims
+): GridPos[] {
+  let width: number;
+  let height: number;
+  if (footprint) {
+    width = footprint.w;
+    height = footprint.h;
+  } else {
+    const [wStr, hStr] = size.split('x');
+    width = Number(wStr);
+    height = Number(hStr);
+  }
   const tiles: GridPos[] = [];
   for (let dx = 0; dx < width; dx += 1) {
     for (let dy = 0; dy < height; dy += 1) {
@@ -184,6 +196,7 @@ function isTileInBounds(pos: GridPos, cols: number, rows: number): boolean {
 function checkFootprintInBounds(
   pos: GridPos,
   size: GridSize,
+  footprint: FootprintDims | undefined,
   stage: Stage,
   source: string,
   path: string,
@@ -191,7 +204,8 @@ function checkFootprintInBounds(
   locale: Locale = 'en'
 ): void {
   const { cols, rows } = stage.grid;
-  const tiles = getFootprintTiles(pos, size);
+  const tiles = getFootprintTiles(pos, size, footprint);
+  const sizeLabel = footprint ? `${footprint.w}x${footprint.h}` : size;
   for (const tile of tiles) {
     if (!isTileInBounds(tile, cols, rows)) {
       issues.push({
@@ -201,7 +215,7 @@ function checkFootprintInBounds(
         message: translate(locale, 'safety.outOfBoundsFootprint', {
           x: pos.x,
           y: pos.y,
-          size,
+          size: sizeLabel,
           tx: tile.x,
           ty: tile.y,
           cols,
@@ -638,6 +652,7 @@ export function validateDatasetIntegrity(
       checkFootprintInBounds(
         enemy.spawn.pos,
         enemy.size,
+        enemy.footprint,
         stage,
         source,
         `enemies[${eIdx}].spawn.pos`,
@@ -649,6 +664,7 @@ export function validateDatasetIntegrity(
         checkFootprintInBounds(
           kf.pos,
           enemy.size,
+          enemy.footprint,
           stage,
           source,
           `enemies[${eIdx}].path[${pIdx}].pos`,

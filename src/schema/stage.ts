@@ -2,11 +2,14 @@
 
 import { z } from 'zod';
 import {
+  FootprintDimsSchema,
   GridPosSchema,
   GridSizeSchema,
   LocalizedTextSchema,
   ModifierSpecSchema,
   StatGradeSchema,
+  type FootprintDims,
+  type GridSize,
 } from './common.ts';
 
 export const EnemyExposeEventSchema = z.object({
@@ -73,6 +76,10 @@ export const EnemyInstanceSchema = z.object({
   name: LocalizedTextSchema,
   classification: z.enum(['normal', 'elite', 'boss', 'summon']),
   size: GridSizeSchema,
+  // 任意フットプリント寸法（指定時は size より優先して占有マス WxH を決定）
+  footprint: FootprintDimsSchema.optional(),
+  // 巨大ボス等のダメージ判定マス上へ味方の初期配置・移動・スワップを許可するか（既定 false）
+  allow_ally_overlap: z.boolean().default(false),
   // 所属 Wave ID（指定時、appear_f / targetable_f / path[*].f / expose_events[*] は所属 Wave 実開始フレームからの相対Fとして解釈）
   wave_id: z.string().min(1).optional(),
   stat_grades: z
@@ -133,3 +140,21 @@ export type EnemyCoreSpec = z.infer<typeof EnemyCoreSpecSchema>;
 export type EnemyInstance = z.infer<typeof EnemyInstanceSchema>;
 export type StageGrid = z.infer<typeof StageGridSchema>;
 export type Stage = z.infer<typeof StageSchema>;
+
+// 敵の占有フットプリント寸法 (w, h) を決定論的に解決する純粋ヘルパ（footprint 明示時は優先）
+export function resolveEnemyFootprintDims(enemy: {
+  size?: GridSize;
+  footprint?: FootprintDims;
+}): FootprintDims {
+  if (enemy.footprint) {
+    return {
+      w: Math.max(1, Math.floor(enemy.footprint.w)),
+      h: Math.max(1, Math.floor(enemy.footprint.h)),
+    };
+  }
+  const [wStr, hStr] = (enemy.size ?? '1x1').split('x');
+  return {
+    w: Math.max(1, Number(wStr) || 1),
+    h: Math.max(1, Number(hStr) || 1),
+  };
+}

@@ -26,9 +26,9 @@ describe('Damage breakdown evaluation (breakdown.ts)', () => {
     );
 
     expect(bd92.mode).toBe('multiplier_only'); // boss_yakuzo の stats.hp/def/mdf が null
-    expect(bd92.baseMultiplier).toBe(12.0);
-    // req_s2_elem_vuln (+0.24) のみ有効 => 12.0 * 1.24 = 14.88
-    expect(bd92.totalEffectiveMultiplier).toBeCloseTo(14.88, 5);
+    expect(bd92.baseMultiplier).toBe(24.0);
+    // fal_s2_atk (+0.05, Falulu S3) * req_s2_elem_vuln (+0.24) => 24.0 * 1.05 * 1.24 = 31.248
+    expect(bd92.totalEffectiveMultiplier).toBeCloseTo(31.248, 5);
 
     const elemVuln92 = bd92.buckets.find((b) => b.bucketId === 'elemental_vuln');
     expect(elemVuln92?.effectiveValue).toBeCloseTo(1.24, 5);
@@ -46,7 +46,7 @@ describe('Damage breakdown evaluation (breakdown.ts)', () => {
     expect(coreBreak92?.entries[0]?.status).toBe('inactive_condition');
     expect(coreBreak92?.entries[0]?.reason).toContain('残コア 4');
 
-    // 94F 終了時点（freeze_mark 付与済み・コアブレイク済み）
+    // 94F 終了時点（freeze_mark 2層付与済み・コアブレイク済み）
     const state94Broken = getStateAt(sim, 94);
     const bd94 = evaluateDamageBreakdown(
       state94Broken,
@@ -57,9 +57,9 @@ describe('Damage breakdown evaluation (breakdown.ts)', () => {
       'boss_yakuzo',
       { seq: 2 }
     );
-    // elemental_vuln: 1 + 0.24 + 0.25 = 1.49, dmg_taken_up: 1.25, core_break_mul: 1.50
-    // 12.0 * 1.49 * 1.25 * 1.50 = 33.525
-    expect(bd94.totalEffectiveMultiplier).toBeCloseTo(33.525, 5);
+    // atk_pct: 1.05 (S2), elemental_vuln: 1 + 0.24 + 0.50 = 1.74, dmg_taken_up: 1 + 2 * 0.072 = 1.144, core_break_mul: 1.50
+    // 24.0 * 1.05 * 1.74 * 1.144 * 1.50 = 75.243168
+    expect(bd94.totalEffectiveMultiplier).toBeCloseTo(75.243168, 5);
     expect(bd94.buckets.find((b) => b.bucketId === 'core_break_mul')?.entries[0]?.status).toBe(
       'active'
     );
@@ -67,7 +67,7 @@ describe('Damage breakdown evaluation (breakdown.ts)', () => {
       'active'
     );
 
-    // 96F レクイエム req_ult4（burn タグ＋freeze_mark 付与済み＋ブレイク済み）
+    // 96F レクイエム req_ult4（burn タグ＋freeze_mark 2層付与済み＋ブレイク済み）
     const state96 = getStateAt(sim, 96);
     const bd96Req = evaluateDamageBreakdown(
       state96,
@@ -77,9 +77,9 @@ describe('Damage breakdown evaluation (breakdown.ts)', () => {
       'req_ult4',
       'boss_yakuzo'
     );
-    // elemental_vuln(1.49) * dmg_taken_up(1.25) * independent_mul(req_p2_resonance_burn: 1.15) * core_break_mul(1.50)
-    // 12.0 * 1.49 * 1.25 * 1.15 * 1.50 = 38.55375
-    expect(bd96Req.totalEffectiveMultiplier).toBeCloseTo(38.55375, 5);
+    // elemental_vuln(req_s2 1.24 のみ、fal_p2 被凍結は burn 非適用) * dmg_taken_up(1.144) * independent_mul(1.15) * core_break_mul(1.50)
+    // 12.0 * 1.24 * 1.144 * 1.15 * 1.50 = 29.364192
+    expect(bd96Req.totalEffectiveMultiplier).toBeCloseTo(29.364192, 5);
     const ind96 = bd96Req.buckets.find((b) => b.bucketId === 'independent_mul');
     expect(ind96?.entries.find((e) => e.label.includes('交錯共鳴'))?.status).toBe('active');
     expect(ind96?.entries.find((e) => e.label.includes('直前と別必殺'))?.status).toBe(
@@ -125,12 +125,21 @@ describe('Damage breakdown evaluation (breakdown.ts)', () => {
     // module: 0.20 / (1 + 0.64) * 100 = 12.20%
     expect(moduleEntry?.effectiveGainPct).toBeCloseTo(12.2, 2);
 
-    // elemental_vuln 側でも +0.24 と +0.25 の希釈が算出されること
-    const elemVuln = bd.buckets.find((b) => b.bucketId === 'elemental_vuln');
+    // elemental_vuln 側でも凍結攻撃（req_ult1）で +0.24 と +0.50 の加算希釈が算出されること
+    const bdFreeze = evaluateDamageBreakdown(
+      state96,
+      dataset.rules,
+      dataset,
+      'requiem',
+      'req_ult1',
+      'boss_yakuzo'
+    );
+    const elemVuln = bdFreeze.buckets.find((b) => b.bucketId === 'elemental_vuln');
     const reqS2 = elemVuln?.entries.find((e) => e.sourceUnitId === 'requiem');
     const falP2 = elemVuln?.entries.find((e) => e.sourceUnitId === 'falulu');
-    expect(reqS2?.effectiveGainPct).toBeCloseTo(19.2, 2); // 0.24 / 1.25 * 100
-    expect(falP2?.effectiveGainPct).toBeCloseTo(20.16, 2); // 0.25 / 1.24 * 100
+    expect(elemVuln?.effectiveValue).toBeCloseTo(1.74, 5); // 1 + 0.24 + 0.50
+    expect(reqS2?.effectiveGainPct).toBeCloseTo(16.0, 2); // 0.24 / 1.50 * 100 = 16.00%
+    expect(falP2?.effectiveGainPct).toBeCloseTo(40.32, 2); // 0.50 / 1.24 * 100 = 40.32%
   });
 
   it('retains losing entries as discarded_by_max for both max_group and combine=max buckets', () => {

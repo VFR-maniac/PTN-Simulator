@@ -620,4 +620,166 @@ describe('Convicts catalog (15 units), starter6 sample, 4x5 Yakuzo overlap, and 
       expect(ledger.hits.length).toBeGreaterThan(0);
     }
   });
+
+  it('locks calibrated Global specs for Requiem Ult 1 (8F measured_gl) and Falulu Lv10 (2400% ECB, P1 +7.2%x5=+36%, P2 +50% Freeze, S2/S5 ATK +5%)', () => {
+    const loaded = loadDatasetWithLegacyFixtures();
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) throw new Error('Expected valid dataset');
+
+    const { data } = loaded;
+    const requiem = data.convicts.requiem;
+    const falulu = data.convicts.falulu;
+
+    // 1. Requiem: frame_accuracy = measured_gl, req_ult1 offset_f = 8 (measured), no 4F compatibility caveats
+    expect(requiem.frame_accuracy).toBe('measured_gl');
+    const reqUlt1 = requiem.actions.find((a) => a.id === 'req_ult1');
+    expect(reqUlt1?.events[0]?.timing).toEqual({ mode: 'fixed', offset_f: 8 });
+    expect(reqUlt1?.events[0]?.confidence).toBe('measured');
+    const reqNotesJa = typeof requiem.frame_notes === 'object' ? requiem.frame_notes.ja : requiem.frame_notes ?? '';
+    const reqNotesEn = typeof requiem.frame_notes === 'object' ? requiem.frame_notes.en : '';
+    expect(reqNotesJa).not.toContain('offset_f は 4');
+    expect(reqNotesEn).not.toContain('kept at 4');
+
+    // Timeline verification: casting req_ult1 at 20F lands at 28F (20 + 8)
+    const dsReq8 = structuredClone(data);
+    dsReq8.charts.yakuzo_sample.commands = [
+      {
+        id: 'cmd_req_ult1_8f',
+        input_f: 20,
+        sub_f: 0,
+        actor: 'requiem',
+        action_id: 'req_ult1',
+        purpose: 'action',
+        depends_on: [],
+        tier: 'core',
+      },
+    ];
+    const simReq8 = buildTimeline(dsReq8, 'yakuzo_sample');
+    const ult1DmgEv = simReq8.events.find(
+      (ev) => ev.kind === 'effect_hit' && ev.commandId === 'cmd_req_ult1_8f' && ev.effect.type === 'dmg'
+    );
+    expect(ult1DmgEv?.abs_f).toBe(28);
+
+    // 2. Falulu: fal_ecb 2400% (Lv1 1200% -> Lv10 2400%) across all 3 blasts
+    const falEcb = falulu.actions.find((a) => a.id === 'fal_ecb');
+    expect(falEcb?.events).toHaveLength(3);
+    for (const step of falEcb?.events ?? []) {
+      const dmg = step.effects.find((e) => e.type === 'dmg');
+      expect(dmg?.type === 'dmg' ? dmg.mult : null).toBe(24.0);
+      expect(dmg?.type === 'dmg' ? dmg.level_multipliers?.[0] : null).toBe(12.0);
+      expect(dmg?.type === 'dmg' ? dmg.level_multipliers?.[9] : null).toBe(24.0);
+    }
+
+    // 3. Falulu P1 (+7.2%/Freeze stack up to 5 stacks = +36% Skill DMG Taken, active from S0, Lv1=+3.6%/stack),
+    //    P2 (+50% Freeze Vuln on Freeze tags only, Lv1=+25%), and S2/S5 (ATK +5% each)
+    const dsFal = structuredClone(data);
+    dsFal.rosters.sample_roster.entries = dsFal.rosters.sample_roster.entries.map((entry) => ({
+      ...entry,
+      shackle: 0,
+      ecb_level: 3,
+      skills: [10, 10, 10, 10],
+      crimebrands: [],
+    }));
+    // Cast 5 req_ult1s (each +1 freeze_mark) to verify 1 -> 5 stack scaling and 5-stack cap
+    dsFal.charts.yakuzo_sample.commands = [
+      { id: 'f1', input_f: 10, sub_f: 0, actor: 'requiem', action_id: 'req_ult1', purpose: 'action', depends_on: [], tier: 'core' },
+      { id: 'f2', input_f: 20, sub_f: 0, actor: 'requiem', action_id: 'req_ult1', purpose: 'action', depends_on: [], tier: 'core' },
+      { id: 'f3', input_f: 30, sub_f: 0, actor: 'requiem', action_id: 'req_ult1', purpose: 'action', depends_on: [], tier: 'core' },
+      { id: 'f4', input_f: 40, sub_f: 0, actor: 'requiem', action_id: 'req_ult1', purpose: 'action', depends_on: [], tier: 'core' },
+      { id: 'f5', input_f: 50, sub_f: 0, actor: 'requiem', action_id: 'req_ult1', purpose: 'action', depends_on: [], tier: 'core' },
+      { id: 'f6', input_f: 60, sub_f: 0, actor: 'requiem', action_id: 'req_ult1', purpose: 'action', depends_on: [], tier: 'core' },
+    ];
+    const simFal = buildTimeline(dsFal, 'yakuzo_sample');
+
+    // Before first freeze_mark (at 10F): P1 must be inactive_condition with condFailed (never formulaError)
+    const bdBeforeFreeze = evaluateDamageBreakdown(
+      getStateAt(simFal, 10),
+      dsFal.rules,
+      dsFal,
+      'falulu',
+      'fal_ecb',
+      'boss_yakuzo',
+      { seq: 1 }
+    );
+    const p1Before = bdBeforeFreeze.buckets
+      .find((b) => b.bucketId === 'dmg_taken_up')
+      ?.entries.find((e) => e.modifierId === 'fal_p1_sanctuary');
+    expect(p1Before?.status).toBe('inactive_condition');
+    expect(p1Before?.reason).toContain('freeze_mark');
+    expect(p1Before?.reason).not.toContain('数式エラー');
+
+    // At 18F (1 stack): P1 = +7.2%, P2 = +50% on Freeze skill (fal_ecb)
+    const bd1Stack = evaluateDamageBreakdown(
+      getStateAt(simFal, 18),
+      dsFal.rules,
+      dsFal,
+      'falulu',
+      'fal_ecb',
+      'boss_yakuzo',
+      { seq: 1 }
+    );
+    expect(bd1Stack.buckets.find((b) => b.bucketId === 'dmg_taken_up')?.effectiveValue).toBeCloseTo(1.072, 6);
+    expect(bd1Stack.buckets.find((b) => b.bucketId === 'elemental_vuln')?.effectiveValue).toBeCloseTo(1.5, 6);
+    // S0 Falulu: S2/S5 ATK inactive => atk_pct = 1.0
+    expect(bd1Stack.buckets.find((b) => b.bucketId === 'atk_pct')?.effectiveValue).toBeCloseTo(1.0, 6);
+
+    // At 68F (6 casts applied -> capped at 5 freeze_mark stacks): P1 = 5 * 7.2% = +36% (1.36)
+    const bd5Stack = evaluateDamageBreakdown(
+      getStateAt(simFal, 68),
+      dsFal.rules,
+      dsFal,
+      'falulu',
+      'fal_ecb',
+      'boss_yakuzo',
+      { seq: 1 }
+    );
+    expect(bd5Stack.buckets.find((b) => b.bucketId === 'dmg_taken_up')?.effectiveValue).toBeCloseTo(1.36, 6);
+    expect(bd5Stack.buckets.find((b) => b.bucketId === 'elemental_vuln')?.effectiveValue).toBeCloseTo(1.5, 6);
+    // Non-skill normal attack (fal_normal): P1 skill vuln & P2 freeze vuln both inactive
+    const bdNormal = evaluateDamageBreakdown(
+      getStateAt(simFal, 68),
+      dsFal.rules,
+      dsFal,
+      'falulu',
+      'fal_normal',
+      'boss_yakuzo'
+    );
+    expect(bdNormal.buckets.find((b) => b.bucketId === 'dmg_taken_up')?.effectiveValue).toBeCloseTo(1.0, 6);
+    expect(bdNormal.buckets.find((b) => b.bucketId === 'elemental_vuln')?.effectiveValue).toBeCloseTo(1.0, 6);
+
+    // Burn skill (req_ult4) on frozen boss: P1 skill vuln (+36%) active, P2 freeze vuln inactive
+    const bdBurn = evaluateDamageBreakdown(
+      getStateAt(simFal, 68),
+      dsFal.rules,
+      dsFal,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo'
+    );
+    expect(bdBurn.buckets.find((b) => b.bucketId === 'dmg_taken_up')?.effectiveValue).toBeCloseTo(1.36, 6);
+    expect(bdBurn.buckets.find((b) => b.bucketId === 'elemental_vuln')?.effectiveValue).toBeCloseTo(1.0, 6);
+
+    // S2 (+5%) and S5 (+5% => +10% total) ATK verification + Lv1 skill scaling (P1 +3.6%x5=+18%, P2 +25%, ECB 12.0)
+    const dsS2 = structuredClone(dsFal);
+    dsS2.rosters.sample_roster.entries[1]!.shackle = 2;
+    const simS2 = buildTimeline(dsS2, 'yakuzo_sample');
+    const bdS2 = evaluateDamageBreakdown(getStateAt(simS2, 68), dsS2.rules, dsS2, 'falulu', 'fal_ecb', 'boss_yakuzo', { seq: 1 });
+    expect(bdS2.buckets.find((b) => b.bucketId === 'atk_pct')?.effectiveValue).toBeCloseTo(1.05, 6);
+
+    const dsS5 = structuredClone(dsFal);
+    dsS5.rosters.sample_roster.entries[1]!.shackle = 5;
+    const simS5 = buildTimeline(dsS5, 'yakuzo_sample');
+    const bdS5 = evaluateDamageBreakdown(getStateAt(simS5, 68), dsS5.rules, dsS5, 'falulu', 'fal_ecb', 'boss_yakuzo', { seq: 1 });
+    expect(bdS5.buckets.find((b) => b.bucketId === 'atk_pct')?.effectiveValue).toBeCloseTo(1.10, 6);
+    // 24.0 * 1.10 (S2+S5) * 1.50 (P2) * 1.36 (P1 5 stacks) = 53.856
+    expect(bdS5.totalEffectiveMultiplier).toBeCloseTo(53.856, 5);
+
+    const dsLv1 = structuredClone(dsFal);
+    dsLv1.rosters.sample_roster.entries[1]!.skills = [1, 1, 1, 1];
+    const simLv1 = buildTimeline(dsLv1, 'yakuzo_sample');
+    const bdLv1 = evaluateDamageBreakdown(getStateAt(simLv1, 68), dsLv1.rules, dsLv1, 'falulu', 'fal_ecb', 'boss_yakuzo', { seq: 1 });
+    expect(bdLv1.baseMultiplier).toBe(12.0);
+    expect(bdLv1.buckets.find((b) => b.bucketId === 'dmg_taken_up')?.effectiveValue).toBeCloseTo(1.18, 6);
+    expect(bdLv1.buckets.find((b) => b.bucketId === 'elemental_vuln')?.effectiveValue).toBeCloseTo(1.25, 6);
+  });
 });

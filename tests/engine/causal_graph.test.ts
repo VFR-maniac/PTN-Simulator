@@ -24,7 +24,7 @@ describe('Provenance tracking and focused causal mini-timeline (causal_graph.ts)
       'boss_yakuzo'
     );
 
-    expect(bd96.totalEffectiveMultiplier).toBeCloseTo(38.55375, 5);
+    expect(bd96.totalEffectiveMultiplier).toBeCloseTo(29.364192, 5);
 
     const causal = buildBreakdownCausalTimeline(sim, dataset.rules, dataset, bd96);
 
@@ -34,9 +34,9 @@ describe('Provenance tracking and focused causal mini-timeline (causal_graph.ts)
     expect(causal.primaryAttack.castAbsF).toBe(72);
     expect(causal.primaryAttack.hitAbsF).toBe(96);
     expect(causal.primaryAttack.delayF).toBe(24);
-    expect(causal.primaryAttack.totalEffectiveMultiplier).toBeCloseTo(38.55375, 5);
+    expect(causal.primaryAttack.totalEffectiveMultiplier).toBeCloseTo(29.364192, 5);
 
-    // 2. 動的依存ノード: 92F 凍結マーク付与（3乗区エントリを1ノードへ束ねる）＋ 94F コアブレイク
+    // 2. 動的依存ノード: 92F 凍結マーク付与（P1被スキルダメUP・交錯共鳴の2乗区を1ノードへ束ねる）＋ 94F コアブレイク
     expect(causal.activeDependencies).toHaveLength(2);
 
     const markDep = causal.activeDependencies.find((d) => d.kind === 'mark');
@@ -50,12 +50,15 @@ describe('Provenance tracking and focused causal mini-timeline (causal_graph.ts)
     expect(markDep?.delayF).toBe(5);
     expect(markDep?.leadBeforeHitF).toBe(4);
     expect(markDep?.bucketIds).toEqual(
-      expect.arrayContaining(['elemental_vuln', 'dmg_taken_up', 'independent_mul'])
+      expect.arrayContaining(['dmg_taken_up', 'independent_mul'])
     );
-    expect(markDep?.contributedEntries).toHaveLength(3);
+    expect(markDep?.contributedEntries).toHaveLength(2);
     expect(markDep?.entryLabels.some((l) => l.includes('交錯共鳴'))).toBe(true);
     expect(markDep?.entryLabels.some((l) => l.includes('幸福聖域'))).toBe(true);
-    expect(markDep?.entryLabels.some((l) => l.includes('被凍結+25%'))).toBe(true);
+    // 被凍結+50% (fal_p2_freeze_vuln) は燃焼攻撃のため未適用項目へ整理される
+    expect(
+      causal.neverTriggeredEntries.some((e) => e.entryLabel.includes('被凍結+50%'))
+    ).toBe(true);
 
     const breakDep = causal.activeDependencies.find((d) => d.kind === 'core_break');
     expect(breakDep).toBeDefined();
@@ -100,7 +103,7 @@ describe('Provenance tracking and focused causal mini-timeline (causal_graph.ts)
       { seq: 1 }
     );
 
-    expect(bd92.totalEffectiveMultiplier).toBeCloseTo(14.88, 5);
+    expect(bd92.totalEffectiveMultiplier).toBeCloseTo(31.248, 5);
 
     const causal = buildBreakdownCausalTimeline(sim, dataset.rules, dataset, bd92, { seq: 1 });
 
@@ -110,7 +113,8 @@ describe('Provenance tracking and focused causal mini-timeline (causal_graph.ts)
     expect(causal.primaryAttack.hitAbsF).toBe(92);
     expect(causal.primaryAttack.delayF).toBe(5);
     expect(causal.activeDependencies).toHaveLength(0);
-    expect(causal.alwaysOnEntries).toHaveLength(1);
+    // 常駐: レクイエム 2枷 (+24% elemental_vuln) + ファルル 2枷 (+5% atk_pct)
+    expect(causal.alwaysOnEntries).toHaveLength(2);
 
     // ニアミス 2 件: 92F pri 40 凍結付与 (same_frame_after_hit) ＋ 94F ブレイク (upcoming_after_hit, +2F)
     expect(causal.nearMissDependencies).toHaveLength(2);
@@ -153,7 +157,7 @@ describe('Provenance tracking and focused causal mini-timeline (causal_graph.ts)
       { seq: 2 }
     );
 
-    expect(bd94.totalEffectiveMultiplier).toBeCloseTo(22.35, 5);
+    expect(bd94.totalEffectiveMultiplier).toBeCloseTo(47.005056, 5);
 
     const causal = buildBreakdownCausalTimeline(sim, dataset.rules, dataset, bd94, { seq: 2 });
 
@@ -222,7 +226,7 @@ describe('Provenance tracking and focused causal mini-timeline (causal_graph.ts)
     const sim = buildTimeline(dataset, 'yakuzo_sample');
 
     // 60F（着弾コマンドのない待機フレーム）で req_ult4 を手動試算
-    // この時点で req_ecb (20F発→23F付与), fal_ult 力場 (30F発→33F設置), req_ult1 (40F発→last_ult_id='req_ult1', 44F凍結付与) が成立済み
+    // この時点で req_ecb (20F発→23F付与), fal_ult 力場 (30F発→33F設置), req_ult1 (40F発→last_ult_id='req_ult1', 48F凍結付与) が成立済み
     const state60 = getStateAt(sim, 60);
     expect(state60.allies.requiem?.lastUlt).toEqual({
       actionId: 'req_ult1',

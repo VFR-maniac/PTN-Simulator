@@ -36,7 +36,7 @@ describe('Causal link index and board cast/hit separation (src/ui/view_helpers.t
     expect(req1?.hits[0]?.delayF).toBe(24);
     expect(req1?.hits[0]?.seq).toBe(1);
     expect(req1?.hits[0]?.hasDamage).toBe(true);
-    expect(req1?.hits[0]?.representativeMultiplier).toBeCloseTo(38.55, 2);
+    expect(req1?.hits[0]?.representativeMultiplier).toBeCloseTo(29.36, 2);
 
     expect(req2?.actorId).toBe('requiem');
     expect(req2?.actionId).toBe('req_ult4');
@@ -50,7 +50,7 @@ describe('Causal link index and board cast/hit separation (src/ui/view_helpers.t
     expect(req2?.hits[0]?.delayF).toBe(24);
     expect(req2?.hits[0]?.seq).toBe(1);
     expect(req2?.hits[0]?.hasDamage).toBe(true);
-    expect(req2?.hits[0]?.representativeMultiplier).toBeCloseTo(38.55, 2);
+    expect(req2?.hits[0]?.representativeMultiplier).toBeCloseTo(29.36, 2);
 
     // ファルル fal_ecb（単発コマンド）は instanceLabel を省略し、87F -> [92F (+5F, seq1), 94F (+7F, seq2)] へ分岐
     const falEcb = index.byCommandId.get('cmd_2');
@@ -65,11 +65,11 @@ describe('Causal link index and board cast/hit separation (src/ui/view_helpers.t
     expect(falEcb?.hits[0]?.hitAbsF).toBe(92);
     expect(falEcb?.hits[0]?.delayF).toBe(5);
     expect(falEcb?.hits[0]?.seq).toBe(1);
-    expect(falEcb?.hits[0]?.representativeMultiplier).toBeCloseTo(14.88, 2);
+    expect(falEcb?.hits[0]?.representativeMultiplier).toBeCloseTo(31.25, 2);
     expect(falEcb?.hits[1]?.hitAbsF).toBe(94);
     expect(falEcb?.hits[1]?.delayF).toBe(7);
     expect(falEcb?.hits[1]?.seq).toBe(2);
-    expect(falEcb?.hits[1]?.representativeMultiplier).toBeCloseTo(22.35, 2);
+    expect(falEcb?.hits[1]?.representativeMultiplier).toBeCloseTo(47.01, 2);
 
     // 空切替 (cmd_4) は着弾なし・単発
     const reqSwitch = index.byCommandId.get('cmd_4');
@@ -181,8 +181,8 @@ describe('Causal link index and board cast/hit separation (src/ui/view_helpers.t
 
     expect(cast1Pin?.shortLabel).toBe('必殺4 #1');
     expect(cast2Pin?.shortLabel).toBe('必殺4 #2');
-    expect(hit1Pin?.shortLabel).toBe('×38.6 #1');
-    expect(hit2Pin?.shortLabel).toBe('×38.6 #2');
+    expect(hit1Pin?.shortLabel).toBe('×29.4 #1');
+    expect(hit2Pin?.shortLabel).toBe('×29.4 #2');
     expect(hit2Pin?.delayF).toBe(24);
     expect(hit2Pin?.castAbsF).toBe(77);
 

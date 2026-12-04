@@ -50,7 +50,7 @@ describe('Wave progression, relative sliding, enemy defeats, and loss analysis (
     expect(ledger.damageFrames).toHaveLength(4);
     const bossHits = ledger.hits.filter((h) => h.targetEnemyId === 'boss_yakuzo');
     expect(bossHits).toHaveLength(4);
-    expect(bossHits[2]?.effectiveMultiplier).toBeCloseTo(38.55, 2);
+    expect(bossHits[2]?.effectiveMultiplier).toBeCloseTo(29.364192, 4);
   });
 
   it('computes optimal 0-loss early clears, timeout transitions, and cascading relative sliding across 3 waves', () => {

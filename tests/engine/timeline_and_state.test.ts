@@ -239,7 +239,7 @@ describe('15fps timeline resolution and state snapshots', () => {
 
   it('filters actions/passives when roster shackle or ecb_level does not satisfy requires', () => {
     const dataset = loadClonedSampleDataset();
-    // ファルルを0枷へ変更 -> 1枷パッシブ fal_p1_sanctuary が除外・未適用理由付き記録されること
+    // ファルルを0枷へ変更 -> 2枷/5枷パッシブ (fal_s2_atk / fal_s5_atk) が除外・未適用理由付き記録され、0枷解放の P1 (fal_p1_sanctuary) は有効維持されること
     const falEntry = dataset.rosters.sample_roster.entries.find((e) => e.convict_id === 'falulu');
     if (falEntry) {
       falEntry.shackle = 0;
@@ -253,9 +253,14 @@ describe('15fps timeline resolution and state snapshots', () => {
     const sim = buildTimeline(dataset, 'yakuzo_sample');
     expect(sim.skippedSteps.some((s) => s.commandId === 'cmd_2' && s.seq === 2)).toBe(true);
     const snap = getStateAt(sim, 0);
-    expect(snap.allies.falulu?.activePassives.some((p) => p.id === 'fal_p1_sanctuary')).toBe(false);
+    expect(snap.allies.falulu?.activePassives.some((p) => p.id === 'fal_p1_sanctuary')).toBe(true);
+    expect(snap.allies.falulu?.activePassives.some((p) => p.id === 'fal_s2_atk')).toBe(false);
+    expect(snap.allies.falulu?.activePassives.some((p) => p.id === 'fal_s5_atk')).toBe(false);
     expect(
-      snap.allies.falulu?.inactivePassives.some((p) => p.modifier.id === 'fal_p1_sanctuary')
+      snap.allies.falulu?.inactivePassives.some((p) => p.modifier.id === 'fal_s2_atk')
+    ).toBe(true);
+    expect(
+      snap.allies.falulu?.inactivePassives.some((p) => p.modifier.id === 'fal_s5_atk')
     ).toBe(true);
   });
 });

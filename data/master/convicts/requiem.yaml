@@ -25,10 +25,10 @@ base_stats_lv90:
   mdf: 227
   block: 1
   max_energy: 20
-frame_accuracy: measured_cn
+frame_accuracy: measured_gl
 frame_notes:
-  ja: "必殺4『挽歌-憤怒の炎』は 1.60s (24F) 座標ロック遅延着弾＆楽章空切替キャンセル（大陸検証済み）。手元実機確定（measured_gl）：必殺1『挽歌-永遠の安息』本体ダメージ着弾は 8F（約0.53s、既存検証サンプル互換維持のためアクション offset_f は 4 を保持）、1枷『永遠の極寒』力場（8s=120F）の新規出現敵への自動追撃は敵出現から +2F 目発生（出現同F即死＝暗域理論値オート処理不可）。必殺2・必殺3・専属の細部着弾Fは暫定。"
-  en: "Ult 4 (Elegy - Wrath Flame) has CN-verified 1.60s (24F) tile-locked delayed impact and Movement Switch cancel. Global live-measured (measured_gl): Ult 1 (Eternal Rest) main hit lands at 8F (~0.53s; offset_f kept at 4 for existing sample compatibility), and S1 Eternal Frost field (8s=120F) auto-follow-up against newly spawned enemies triggers at spawn +2F (cannot frame-0 insta-kill spawns). Ult 2, Ult 3, and ECB hit frames are provisional."
+  ja: "必殺4『挽歌-憤怒の炎』は 1.60s (24F) 座標ロック遅延着弾＆楽章空切替キャンセル（大陸検証済み）。手元実機確定（measured_gl）：必殺1『挽歌-永遠の安息』本体ダメージ着弾は 8F（約0.53s・offset_f: 8 適用済み）、1枷『永遠の極寒』力場（8s=120F）の新規出現敵への自動追撃は敵出現から +2F 目発生（出現同F即死＝暗域理論値オート処理不可）。必殺2・必殺3・専属の細部着弾Fは暫定。"
+  en: "Ult 4 (Elegy - Wrath Flame) has CN-verified 1.60s (24F) tile-locked delayed impact and Movement Switch cancel. Global live-measured (measured_gl): Ult 1 (Eternal Rest) main hit lands at 8F (~0.53s, offset_f: 8 applied), and S1 Eternal Frost field (8s=120F) auto-follow-up against newly spawned enemies triggers at spawn +2F (cannot frame-0 insta-kill spawns). Ult 2, Ult 3, and ECB hit frames are provisional."
 description:
   ja: "4種の楽章（永遠の安息・残り火の慈悲・落日の涙・憤怒の炎）を切り替え、凍結と燃焼の交錯共鳴および24F座標ロック遅延着弾バーストで戦うアーケイン主砲。"
   en: "Arcane main DPS cycling four musical movements (Eternal Rest, Mercy of Embers, Tears of Dusk, Wrath Flame) to trigger Freeze/Burn Cross Resonance and 24F tile-locked bursts."
@@ -113,13 +113,13 @@ actions:
     cancel_mode: after_lock
     energy_cost: 20
     notes:
-      ja: "全体凍結ダメージ＋【凍結】付与。手元実機確定（measured_gl）：本体ダメージ着弾は 8F（約0.53s、既存サンプル互換のため offset_f=4 を維持）。1枷『永遠の極寒』力場（8s=120F）の新規出現敵への追撃は入場+2F目発生（出現同F即死不可）。"
-      en: "Global Freeze DMG + Freeze mark. Global live-measured (measured_gl): main hit lands at 8F (~0.53s; offset_f=4 retained for sample compatibility). S1 Eternal Frost field (8s=120F) follow-up against newly spawned enemies triggers at spawn +2F (cannot frame-0 spawn-kill)."
+      ja: "全体凍結ダメージ＋【凍結】付与。手元実機確定（measured_gl）：本体ダメージ着弾は 8F（約0.53s）。1枷『永遠の極寒』力場（8s=120F）の新規出現敵への追撃は入場+2F目発生（出現同F即死不可）。"
+      en: "Global Freeze DMG + Freeze mark. Global live-measured (measured_gl): main hit lands at 8F (~0.53s). S1 Eternal Frost field (8s=120F) follow-up against newly spawned enemies triggers at spawn +2F (cannot frame-0 spawn-kill)."
     events:
       - seq: 1
-        timing: { mode: fixed, offset_f: 4 }
+        timing: { mode: fixed, offset_f: 8 }
         area: global
-        confidence: assumed
+        confidence: measured
         effects:
           - { type: dmg, pri: 20, mult: 6.0, defense_kind: magic, damage_tags: [skill, ult, freeze] }
           - { type: mark, pri: 40, tag: freeze_mark, duration_f: 9999, max_stacks: 5 }

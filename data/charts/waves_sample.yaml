@@ -17,22 +17,22 @@ enemy_defeats:
   w3_boss: 365
 commands:
   - id: wcmd_1
-    input_f: 18
+    input_f: 14
     actor: requiem
     action_id: req_ult1
     phase: { ja: "Wave 1: 先鋒掃討", en: "Wave 1: Vanguard Sweep" }
     memo:
-      ja: 22F着弾で先鋒斥候Aを処理（24F退場）
-      en: Lands at 22F to finish Vanguard Scout A (defeated at 24F)
+      ja: 22F着弾（14F発+8F）で先鋒斥候Aを処理（24F退場）
+      en: Lands at 22F (14F+8F) to finish Vanguard Scout A (defeated at 24F)
   - id: wcmd_2
-    input_f: 30
+    input_f: 26
     actor: requiem
     action_id: req_ult1
     phase: { ja: "Wave 1: 先鋒掃討", en: "Wave 1: Vanguard Sweep" }
     depends_on: [wcmd_1]
     memo:
-      ja: 34F着弾→35F全滅確定（理論最速30Fに対し+5FロスでWave 2を50Fに湧き早め）
-      en: Lands at 34F -> Wave 1 cleared at 35F (+5F over 30F optimal, pulling Wave 2 to 50F)
+      ja: 34F着弾（26F発+8F）→35F全滅確定（理論最速30Fに対し+5FロスでWave 2を50Fに湧き早め）
+      en: Lands at 34F (26F+8F) -> Wave 1 cleared at 35F (+5F over 30F optimal, pulling Wave 2 to 50F)
   - id: wcmd_3
     input_f: 65
     actor: falulu
@@ -43,14 +43,14 @@ commands:
       ja: Wave 2（50F開始）に合わせて聖域地雷を設置
       en: Places sanctuary mine aligned with Wave 2 start (50F)
   - id: wcmd_4
-    input_f: 78
+    input_f: 74
     actor: requiem
     action_id: req_ult1
     phase: { ja: "Wave 2: 中ボス処理", en: "Wave 2: Mini-Boss Clear" }
     depends_on: [wcmd_3]
     memo:
-      ja: 82F着弾で中ボス＆護衛へ凍結マーク付与
-      en: Lands at 82F to apply Freeze Mark to Mini-Boss & Escort
+      ja: 82F着弾（74F発+8F）で中ボス＆護衛へ凍結マーク付与
+      en: Lands at 82F (74F+8F) to apply Freeze Mark to Mini-Boss & Escort
   - id: wcmd_5
     input_f: 84
     actor: requiem

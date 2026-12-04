@@ -45,7 +45,7 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
     expect(s1.phaseTag).toBe('開幕仕込み');
     expect(s1.note).toContain('地雷');
 
-    // 2. 72F レクイエム必殺4 #1（+24F着弾・厄像 38.55 + 雑魚A 14.88 = 合計与ダメ倍率 53.43）
+    // 2. 72F レクイエム必殺4 #1（+24F着弾・厄像 29.364192 + 雑魚A 14.88 = 合計与ダメ倍率 44.244192）
     const expectedCmd3Total = ledger.hits
       .filter((h) => h.commandId === 'cmd_3')
       .reduce((acc, h) => acc + h.effectiveMultiplier, 0);
@@ -58,7 +58,7 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
     expect(s2.targetLabel).toBe('封印崩しの厄像 +1');
     expect(s2.impactDelayF).toBe(24);
     expect(s2.totalDamageMultiplier).toBeCloseTo(expectedCmd3Total, 6);
-    expect(s2.totalDamageMultiplier).toBeCloseTo(53.43, 2);
+    expect(s2.totalDamageMultiplier).toBeCloseTo(44.24, 2);
     expect(s2.instanceLabel).toBe('#1');
 
     // 3. 76F 楽章空切替（キャンセルバッジ）
@@ -79,10 +79,10 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
     expect(s4.commandId).toBe('cmd_5');
     expect(s4.absF).toBe(77);
     expect(s4.totalDamageMultiplier).toBeCloseTo(expectedCmd5Total, 6);
-    expect(s4.totalDamageMultiplier).toBeCloseTo(53.43, 2);
+    expect(s4.totalDamageMultiplier).toBeCloseTo(44.24, 2);
     expect(s4.instanceLabel).toBe('#2');
 
-    // 5. 87F ファルル専属（2爆合算: 14.88 + 22.35 = 37.23・破核4）
+    // 5. 87F ファルル専属（2爆合算: 31.248 + 47.005056 = 78.253056・破核4）
     const s5 = feed[4]!;
     expect(s5.index).toBe(5);
     expect(s5.commandId).toBe('cmd_2');
@@ -91,7 +91,7 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
     expect(s5.targetPos).toEqual({ x: 6, y: 1 });
     expect(s5.targetLabel).toBe('封印崩しの厄像');
     expect(s5.impactDelayF).toBe(5);
-    expect(s5.totalDamageMultiplier).toBeCloseTo(37.23, 2);
+    expect(s5.totalDamageMultiplier).toBeCloseTo(78.25, 2);
     expect(s5.coreBreakCount).toBe(4);
 
     // 英語ロケールでも構造・数値が一致しラベルのみ英語化されること
@@ -101,7 +101,7 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
     const feedEn = buildEasyReplayFeed(simEn, ledgerEn, causalEn, 'en');
     expect(feedEn).toHaveLength(5);
     expect(feedEn[1]?.targetLabel).toBe('Seal-Breaker Idol +1');
-    expect(feedEn[4]?.totalDamageMultiplier).toBeCloseTo(37.23, 2);
+    expect(feedEn[4]?.totalDamageMultiplier).toBeCloseTo(78.25, 2);
   });
 
   it('merges 2-unit swaps from moveUnitOnBoard into a single swap item and reports Chief Potestas hit/missed/retargeted outcomes', () => {

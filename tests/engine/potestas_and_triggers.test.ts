@@ -1075,10 +1075,10 @@ describe('Event-triggered crimebrands (timeline, state, causal graph, safety, an
         maxPriority: 20,
       },
     });
-    // early_demise (+35% -> +28% 実効 on 1.25) > shepherd (+25% -> +20% 実効 on 1.25) > steady (+10%)
+    // early_demise (+35% on 1.144 -> +30.59%) > shepherd (+25% on 1.144 -> +21.85%) > steady (+10%)
     expect(withPotRes.rankings[0]?.crimebrandIds).toEqual(['early_demise_strong']);
     expect(withPotRes.rankings[1]?.crimebrandIds).toEqual(['shepherd_strong']);
-    expect(withPotRes.rankings[1]?.deltaPct).toBeCloseTo(20.0, 1);
+    expect(withPotRes.rankings[1]?.deltaPct).toBeCloseTo((0.25 / 1.144) * 100, 1);
     expect(withPotRes.rankings[2]?.crimebrandIds).toEqual(['steady_support']);
   });
 });

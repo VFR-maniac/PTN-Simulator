@@ -559,7 +559,7 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
   });
 
   it('propagates shackle, ECB level 0, crimebrand, and level-scaling edits live into breakdown, lint, and ledger', () => {
-    // 1. Baseline 96F Requiem Ult 4 = 38.55375x
+    // 1. Baseline 96F Requiem Ult 4 = 29.364192x (12.0 * 1.24 * 1.144 * 1.15 * 1.50)
     const baseDataset = loadClonedSampleDataset();
     const baseSim = buildTimeline(baseDataset, 'yakuzo_sample');
     const baseBd96 = evaluateDamageBreakdown(
@@ -570,43 +570,56 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
       'req_ult4',
       'boss_yakuzo'
     );
-    expect(baseBd96.totalEffectiveMultiplier).toBeCloseTo(38.55375, 5);
+    expect(baseBd96.totalEffectiveMultiplier).toBeCloseTo(29.364192, 5);
 
-    // 2. Falulu 1枷 -> 0枷: 1枷「幸福聖域」が即座に inactive_condition へ変化し実効倍率が下がる（因果ミニ図で誤ニアミスにならない）
+    // 2. Falulu 3枷 -> 1枷: 2枷「枷共鳴Ⅰ (ATK+5%)」が即座に inactive_condition へ変化し実効倍率が下がる（因果ミニ図で誤ニアミスにならない）
+    const baseBd94Fal = evaluateDamageBreakdown(
+      getStateAt(baseSim, 94, 0, { maxPriority: 20 }),
+      baseDataset.rules,
+      baseDataset,
+      'falulu',
+      'fal_ecb',
+      'boss_yakuzo',
+      { seq: 2 }
+    );
+    expect(baseBd94Fal.totalEffectiveMultiplier).toBeCloseTo(47.005056, 5);
+
     const shackleDataset = loadClonedSampleDataset();
     shackleDataset.rosters.sample_roster = updateRosterUnitParams(
       shackleDataset.rosters.sample_roster!,
       'falulu',
-      { shackle: 0 }
+      { shackle: 1 }
     );
     const shackleSim = buildTimeline(shackleDataset, 'yakuzo_sample');
-    const shackleBd96 = evaluateDamageBreakdown(
-      getStateAt(shackleSim, 96),
+    const shackleBd94Fal = evaluateDamageBreakdown(
+      getStateAt(shackleSim, 94, 0, { maxPriority: 20 }),
       shackleDataset.rules,
       shackleDataset,
-      'requiem',
-      'req_ult4',
-      'boss_yakuzo'
+      'falulu',
+      'fal_ecb',
+      'boss_yakuzo',
+      { seq: 2 }
     );
-    const dmgTaken = shackleBd96.buckets.find((b) => b.bucketId === 'dmg_taken_up');
-    const sanctuaryEntry = dmgTaken?.entries.find((e) => e.modifierId === 'fal_p1_sanctuary');
-    expect(sanctuaryEntry?.status).toBe('inactive_condition');
-    expect(sanctuaryEntry?.reason).toContain('1');
-    expect(dmgTaken?.effectiveValue).toBeCloseTo(1.0, 5);
-    expect(shackleBd96.totalEffectiveMultiplier).toBeLessThan(baseBd96.totalEffectiveMultiplier);
-    expect(shackleBd96.totalEffectiveMultiplier).toBeCloseTo(38.55375 / 1.25, 5);
+    const atkPctFal = shackleBd94Fal.buckets.find((b) => b.bucketId === 'atk_pct');
+    const s2AtkEntry = atkPctFal?.entries.find((e) => e.modifierId === 'fal_s2_atk');
+    expect(s2AtkEntry?.status).toBe('inactive_condition');
+    expect(s2AtkEntry?.reason).toContain('2');
+    expect(atkPctFal?.effectiveValue).toBeCloseTo(1.0, 5);
+    expect(shackleBd94Fal.totalEffectiveMultiplier).toBeLessThan(baseBd94Fal.totalEffectiveMultiplier);
+    expect(shackleBd94Fal.totalEffectiveMultiplier).toBeCloseTo(47.005056 / 1.05, 5);
 
     const causal = buildBreakdownCausalTimeline(
       shackleSim,
       shackleDataset.rules,
       shackleDataset,
-      shackleBd96
+      shackleBd94Fal,
+      { seq: 2 }
     );
     expect(
-      causal.neverTriggeredEntries.some((e) => e.entryLabel.includes('幸福聖域'))
+      causal.neverTriggeredEntries.some((e) => e.entryLabel.includes('枷共鳴Ⅰ'))
     ).toBe(true);
 
-    // 3. Requiem 2枷 -> 1枷: 2枷常駐パッシブが inactive_condition になり elemental_vuln が 1.49 -> 1.25 へ下がる
+    // 3. Requiem 5枷 -> 1枷: 2枷常駐パッシブが inactive_condition になり elemental_vuln が 1.24 -> 1.00 へ下がる
     const reqS1Dataset = loadClonedSampleDataset();
     reqS1Dataset.rosters.sample_roster = updateRosterUnitParams(
       reqS1Dataset.rosters.sample_roster!,
@@ -623,7 +636,7 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
       'boss_yakuzo'
     );
     const elemVuln = reqS1Bd96.buckets.find((b) => b.bucketId === 'elemental_vuln');
-    expect(elemVuln?.effectiveValue).toBeCloseTo(1.25, 5);
+    expect(elemVuln?.effectiveValue).toBeCloseTo(1.0, 5);
     expect(
       elemVuln?.entries.find((e) => e.modifierId === 'req_s2_elem_vuln')?.status
     ).toBe('inactive_condition');
@@ -692,8 +705,8 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
     const hit96WithCb = cbLedger.hits.find(
       (h) => h.casterId === 'requiem' && h.absF === 96 && h.targetEnemyId === 'boss_yakuzo'
     );
-    // 亡者の抱擁 (+40% dmg_up on broken target) => 38.55375 * 1.4 = 53.97525
-    expect(hit96WithCb?.effectiveMultiplier).toBeCloseTo(38.55375 * 1.4, 4);
+    // 亡者の抱擁 (+40% dmg_up on broken target) => 29.364192 * 1.4 = 41.1098688
+    expect(hit96WithCb?.effectiveMultiplier).toBeCloseTo(29.364192 * 1.4, 4);
 
     // 6. スキルLv・キャラLv・専属Lvのオプショナルスケール配列＆exprコンテキスト連動
     const scaleDataset = loadClonedSampleDataset();

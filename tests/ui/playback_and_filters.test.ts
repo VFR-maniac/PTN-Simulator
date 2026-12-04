@@ -309,10 +309,10 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
     const rows = buildLogRows(sim, ledger);
     const dmgRows = rows.filter((r) => r.isDamageHit);
     expect(dmgRows).toHaveLength(4);
-    expect(dmgRows[0]?.effectiveMultiplier).toBeCloseTo(14.88, 2);
-    expect(dmgRows[1]?.effectiveMultiplier).toBeCloseTo(22.35, 2);
-    expect(dmgRows[2]?.effectiveMultiplier).toBeCloseTo(38.55, 2);
-    expect(dmgRows[3]?.effectiveMultiplier).toBeCloseTo(38.55, 2);
+    expect(dmgRows[0]?.effectiveMultiplier).toBeCloseTo(31.25, 2);
+    expect(dmgRows[1]?.effectiveMultiplier).toBeCloseTo(47.01, 2);
+    expect(dmgRows[2]?.effectiveMultiplier).toBeCloseTo(29.36, 2);
+    expect(dmgRows[3]?.effectiveMultiplier).toBeCloseTo(29.36, 2);
 
     const lanes = buildTimelineLanes(sim, sim.timeLimitF, ledger);
     expect(lanes[0]?.kind).toBe('damage_summary');
@@ -572,6 +572,6 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
   });
 
   it('syncs APP_VERSION automatically from package.json', () => {
-    expect(APP_VERSION).toBe('0.21.0');
+    expect(APP_VERSION).toBe('0.21.1');
   });
 });

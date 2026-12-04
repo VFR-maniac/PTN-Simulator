@@ -239,7 +239,7 @@ describe('Crimebrand Finder — single_hit, chart_total, dilution, supporter sco
     const chart = dataset.charts.yakuzo_sample!;
 
     // Single hit: Requiem Ult4 at 96F on broken boss_yakuzo
-    // Baseline (no cb): 38.55375x
+    // Baseline (no cb): 29.364192x (12.0 * 1.24 * 1.144 * 1.15 * 1.50)
     // atk_crest_1 (+15% atk_pct) + indep_pair_23 (+30% independent_mul) => 1.15 * 1.30 = 1.495x (+49.5%)
     // embrace_of_the_dead (+40% dmg_up) => 1.40x (+40.0%)
     const singleRes = findOptimalCrimebrands({
@@ -260,10 +260,10 @@ describe('Crimebrand Finder — single_hit, chart_total, dilution, supporter sco
       },
     });
 
-    expect(singleRes.baseline.score).toBeCloseTo(38.55375, 4);
+    expect(singleRes.baseline.score).toBeCloseTo(29.364192, 4);
     expect(singleRes.meta.evaluatedHitCount).toBe(1);
     expect(singleRes.rankings[0]?.crimebrandIds).toEqual(['atk_crest_1', 'indep_pair_23']);
-    expect(singleRes.rankings[0]?.score).toBeCloseTo(38.55375 * 1.15 * 1.3, 3);
+    expect(singleRes.rankings[0]?.score).toBeCloseTo(29.364192 * 1.15 * 1.3, 3);
     expect(singleRes.rankings[0]?.deltaPct).toBeCloseTo(49.5, 1);
     expect(singleRes.rankings[0]?.activeHighlights.length).toBeGreaterThanOrEqual(2);
 
@@ -469,7 +469,14 @@ describe('Crimebrand Finder — single_hit, chart_total, dilution, supporter sco
     });
     expect(teamRes.meta.evaluatedHitCount).toBe(6);
     expect(teamRes.rankings[0]?.score).toBeGreaterThan(teamRes.baseline.score);
-    expect(['nightmare_rev', 'shepherd_aura']).toContain(teamRes.rankings[0]?.crimebrandIds[0]);
+    // Falulu 2400% ECB accounts for ~47% of 2-unit chart damage, so belltower (+40% on Falulu = +31.30) leads team_total,
+    // while both supporter sets (nightmare_rev +29.34, shepherd_aura +22.12) also contribute positive team delta
+    expect(teamRes.rankings[0]?.crimebrandIds).toEqual(['belltower']);
+    const teamNightmare = teamRes.rankings.find((r) => r.crimebrandIds.includes('nightmare_rev'));
+    const teamShepherd = teamRes.rankings.find((r) => r.crimebrandIds.includes('shepherd_aura'));
+    expect(teamNightmare?.deltaScore ?? 0).toBeGreaterThan(0);
+    expect(teamShepherd?.deltaScore ?? 0).toBeGreaterThan(0);
+    expect(teamNightmare!.deltaScore).toBeGreaterThan(teamShepherd!.deltaScore);
 
     // 3. unique_in_team: If Requiem ALREADY equips nightmare_rev, Falulu equipping nightmare_rev MUST NOT double-count!
     const dupDataset = loadClonedSampleDataset();
@@ -944,9 +951,9 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
         maxPriority: 20,
       },
     });
-    // baseline は belltower の実計算倍率（+40% dmg_up => 38.55375 * 1.4 = 53.97525）を正確に保持
+    // baseline は belltower の実計算倍率（+40% dmg_up => 29.364192 * 1.4 = 41.1098688）を正確に保持
     expect(unownedBaselineRes.baseline.crimebrandIds).toEqual(['belltower']);
-    expect(unownedBaselineRes.baseline.score).toBeCloseTo(38.55375 * 1.4, 3);
+    expect(unownedBaselineRes.baseline.score).toBeCloseTo(29.364192 * 1.4, 3);
     // ランキングには未所持 belltower が一切混入せず、代替の手持ち最適セットが #1 に提案される
     expect(unownedBaselineRes.rankings.length).toBeGreaterThan(0);
     expect(unownedBaselineRes.rankings.some((r) => r.crimebrandIds.includes('belltower'))).toBe(false);
@@ -1160,7 +1167,7 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
     });
     expect(resOverlap.meta.excludedCopyLimitCount).toBe(1);
     expect(resOverlap.baseline.crimebrandIds).toEqual(['belltower']);
-    expect(resOverlap.baseline.score).toBeCloseTo(38.55375 * 1.4, 3);
+    expect(resOverlap.baseline.score).toBeCloseTo(29.364192 * 1.4, 3);
     const overlapBell = resOverlap.rankings.find((r) => r.crimebrandIds.includes('belltower'));
     expect(overlapBell?.isCopyLimitBlocked).toBe(true);
     expect(overlapBell?.availableRank).toBeNull();

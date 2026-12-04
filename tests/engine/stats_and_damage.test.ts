@@ -412,7 +412,7 @@ describe('Estimated real damage, zero double-counting, green dilution, defense f
       'boss_yakuzo'
     );
     expect(bdDefault.statContext!.slotStatsApplied).toBe(false);
-    expect(bdDefault.totalEffectiveMultiplier).toBeCloseTo(38.55375 * 1.4, 5);
+    expect(bdDefault.totalEffectiveMultiplier).toBeCloseTo(29.364192 * 1.4, 5);
 
     // slot_stats 合算有効時: ATK%・与ダメ% が反映され実ダメージ・倍率ともに上昇する
     const bdWithSlots = evaluateDamageBreakdown(

@@ -1716,6 +1716,9 @@ export function evaluateDamageBreakdown(
       const fRes = evaluateFormula(cand.modifier.formula, candExprEnv);
       if (!fRes.ok) {
         formulaError = fRes.error;
+        // 条件未達により target.mark_stacks.<tag> 等が未付与(null)の状態で式が失敗するケースに備え、
+        // 非アクティブ表示用の参考値として静的な value があればフォールバック保持する
+        rawValue = roundTo((cand.modifier.value ?? 0) * cand.stacks, 6);
       } else {
         rawValue = roundTo(fRes.value * cand.stacks, 6);
       }
@@ -1764,25 +1767,6 @@ export function evaluateDamageBreakdown(
           rawValue,
           status: 'inactive_condition',
           reason: preInactiveReason,
-          modifierId: cand.modifier.id,
-        },
-      });
-      continue;
-    }
-
-    if (formulaError !== undefined) {
-      bucketList.push({
-        bucketId: cand.modifier.bucket,
-        maxGroup: cand.modifier.max_group,
-        combineOverride: cand.modifier.combine_override,
-        trace: {
-          sourceUnitId: cand.sourceUnitId,
-          sourceType: cand.sourceType,
-          label: resolvedModLabel,
-          rawValue: 0,
-          status: 'inactive_condition',
-          reason: translate(locale, 'engine.bd.formulaError', { error: formulaError }),
-          conditionExpr: cand.modifier.condition,
           modifierId: cand.modifier.id,
         },
       });
@@ -1914,6 +1898,27 @@ export function evaluateDamageBreakdown(
           continue;
         }
       }
+    }
+
+    // 条件成立後にのみ数式エラーを判定する（マーク未付与で condition 未達のモディファイアが
+    // target.mark_stacks.<tag> === null を踏んで誤って「数式エラー」扱いになるのを防止）
+    if (formulaError !== undefined) {
+      bucketList.push({
+        bucketId: cand.modifier.bucket,
+        maxGroup: cand.modifier.max_group,
+        combineOverride: cand.modifier.combine_override,
+        trace: {
+          sourceUnitId: cand.sourceUnitId,
+          sourceType: cand.sourceType,
+          label: resolvedModLabel,
+          rawValue: 0,
+          status: 'inactive_condition',
+          reason: translate(locale, 'engine.bd.formulaError', { error: formulaError }),
+          conditionExpr: cand.modifier.condition,
+          modifierId: cand.modifier.id,
+        },
+      });
+      continue;
     }
 
     const dependencies = options.skipDependencies

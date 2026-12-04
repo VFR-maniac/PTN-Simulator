@@ -11,7 +11,7 @@ import {
 } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
 import type { ChartFile, DamageBreakdown } from '../schema/index.ts';
-import type { AddCommandInput, CommandUpdatePatch } from './chart_editor.ts';
+import type { CommandUpdatePatch } from './chart_editor.ts';
 import { CommandEditorPane } from './CommandEditorPane.tsx';
 import { FormulaInspector } from './FormulaInspector.tsx';
 import { formatShortTime } from './playback.ts';
@@ -85,7 +85,6 @@ export interface InspectorPaneProps {
   onEnableEditMode: () => void;
   selectedCommandId: string | null;
   onSelectCommand: (commandId: string | null) => void;
-  onAddCommand: (input: AddCommandInput) => void;
   onUpdateCommand: (commandId: string, patch: CommandUpdatePatch) => void;
   onDuplicateCommand: (commandId: string) => void;
   onDeleteCommand: (commandId: string) => void;
@@ -139,7 +138,6 @@ export function InspectorPane({
   onEnableEditMode,
   selectedCommandId,
   onSelectCommand,
-  onAddCommand,
   onUpdateCommand,
   onDuplicateCommand,
   onDeleteCommand,
@@ -935,14 +933,12 @@ export function InspectorPane({
             sim={sim}
             draftChart={draftChart}
             absF={absF}
-            subF={subF}
             maxFrame={maxFrame}
             timeDisplayMode={timeDisplayMode}
             isEditMode={isEditMode}
             onEnableEditMode={onEnableEditMode}
             selectedCommandId={selectedCommandId}
             onSelectCommand={onSelectCommand}
-            onAddCommand={onAddCommand}
             onUpdateCommand={onUpdateCommand}
             onDuplicateCommand={onDuplicateCommand}
             onDeleteCommand={onDeleteCommand}

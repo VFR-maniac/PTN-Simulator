@@ -6,10 +6,9 @@ import {
   type SimulationTimeline,
 } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
-import type { ChartCommand, ChartFile, GridPos } from '../schema/index.ts';
+import type { ChartCommand, ChartFile } from '../schema/index.ts';
 import {
   updateLocalizedTextField,
-  type AddCommandInput,
   type CommandUpdatePatch,
 } from './chart_editor.ts';
 import { formatShortTime } from './playback.ts';
@@ -17,6 +16,7 @@ import { useTooltip } from './TooltipLayer.tsx';
 import type { TimeDisplayMode } from './types.ts';
 import {
   formatEnemySelectOptionLabel,
+  formatTargetLabel,
   getActorActionOptions,
   resolveActionLabel,
   resolveActorName,
@@ -26,14 +26,12 @@ export interface CommandEditorPaneProps {
   sim: SimulationTimeline;
   draftChart: ChartFile;
   absF: number;
-  subF: number;
   maxFrame: number;
   timeDisplayMode: TimeDisplayMode;
   isEditMode: boolean;
   onEnableEditMode: () => void;
   selectedCommandId: string | null;
   onSelectCommand: (commandId: string | null) => void;
-  onAddCommand: (input: AddCommandInput) => void;
   onUpdateCommand: (commandId: string, patch: CommandUpdatePatch) => void;
   onDuplicateCommand: (commandId: string) => void;
   onDeleteCommand: (commandId: string) => void;
@@ -46,18 +44,19 @@ export interface CommandEditorPaneProps {
   onHoverCommand: (commandId: string | null) => void;
 }
 
+// 右ペイン [編集] タブ（スリム化構成）:
+// 新規追加は左ペイン 2D 盤面ダイレクト操作（D&D移動・アクションドック・右下局長権能 / Fキー）へ一本化し、
+// 本パネルは「1. 選択コマンドのクイック調整」「2. 詳細オプション（折りたたみ・既定閉じ）」「3. 敵撃破＆Wave全滅（折りたたみ）」の 3 階層へ整理する。
 export function CommandEditorPane({
   sim,
   draftChart,
   absF,
-  subF,
   maxFrame,
   timeDisplayMode,
   isEditMode,
   onEnableEditMode,
   selectedCommandId,
   onSelectCommand,
-  onAddCommand,
   onUpdateCommand,
   onDuplicateCommand,
   onDeleteCommand,
@@ -73,7 +72,9 @@ export function CommandEditorPane({
   const tooltip = useTooltip();
   const { cols, rows } = sim.stage.grid;
 
-  // 編成中コンビクト＋（許可時は）局長をアクター選択肢として構築
+  const [advancedOpen, setAdvancedOpen] = useState<boolean>(false);
+  const [defeatsOpen, setDefeatsOpen] = useState<boolean>(false);
+
   const actorOptions = useMemo(() => {
     const list: Array<{ id: string; label: string }> = sim.roster.entries.map((entry) => ({
       id: entry.convict_id,
@@ -84,34 +85,6 @@ export function CommandEditorPane({
     }
     return list;
   }, [sim.roster.entries, sim.stage.chief_enabled, sim.dataset, locale]);
-
-  // 新規コマンド追加バー用のローカル選択状態
-  const [newActorId, setNewActorId] = useState<string>(() => actorOptions[0]?.id ?? '');
-  const effectiveNewActorId = actorOptions.some((a) => a.id === newActorId)
-    ? newActorId
-    : (actorOptions[0]?.id ?? '');
-
-  const newActorActionOptions = useMemo(
-    () => getActorActionOptions(sim.dataset, effectiveNewActorId, locale),
-    [sim.dataset, effectiveNewActorId, locale]
-  );
-
-  const [newActionId, setNewActionId] = useState<string>(() => newActorActionOptions[0]?.id ?? '');
-  const effectiveNewActionId = newActorActionOptions.some((a) => a.id === newActionId)
-    ? newActionId
-    : (newActorActionOptions[0]?.id ?? '');
-
-  useEffect(() => {
-    if (effectiveNewActorId !== newActorId) {
-      setNewActorId(effectiveNewActorId);
-    }
-  }, [effectiveNewActorId, newActorId]);
-
-  useEffect(() => {
-    if (effectiveNewActionId !== newActionId) {
-      setNewActionId(effectiveNewActionId);
-    }
-  }, [effectiveNewActionId, newActionId]);
 
   // コマンド一覧（時系列順）
   const sortedCommands = useMemo(() => {
@@ -131,7 +104,6 @@ export function CommandEditorPane({
     return sortedCommands[0] ?? null;
   }, [sortedCommands, selectedCommandId]);
 
-  // 選択中コマンドが有効な ID とずれた場合は親へ安全同期
   useEffect(() => {
     if (selectedCommand && selectedCommand.id !== selectedCommandId) {
       onSelectCommand(selectedCommand.id);
@@ -148,118 +120,49 @@ export function CommandEditorPane({
     [sim.dataset, selectedCommand, locale]
   );
 
-  const currentFrameTime = formatShortTime(
-    absF,
-    subF,
-    sim.timeLimitF,
-    sim.fps,
-    timeDisplayMode,
-    locale
-  );
-
-  const handleQuickAdd = () => {
-    if (!effectiveNewActorId || !effectiveNewActionId) {
-      return;
-    }
-    const defaultPos: GridPos | undefined =
-      effectiveNewActionId === 'move'
-        ? (draftChart.initial_positions[effectiveNewActorId] ?? { x: 0, y: 0 })
-        : undefined;
-    onAddCommand({
-      input_f: absF,
-      sub_f: subF,
-      actor: effectiveNewActorId,
-      action_id: effectiveNewActionId,
-      purpose: effectiveNewActionId === 'move' ? 'reposition' : 'action',
-      target_pos: defaultPos,
-      tier: 'core',
-    });
-  };
-
   const clampX = (val: number): number => Math.max(0, Math.min(cols - 1, Math.round(val)));
   const clampY = (val: number): number => Math.max(0, Math.min(rows - 1, Math.round(val)));
 
+  const configuredDefeatCount = Object.keys(draftChart.enemy_defeats ?? {}).length;
+  const configuredWaveClearCount = Object.keys(draftChart.wave_clears ?? {}).length;
+
   return (
     <div className="editor-pane" aria-label={t('editor.aria')}>
-      {!isEditMode && (
+      {!isEditMode ? (
         <div className="editor-mode-notice">
           <span>{t('editor.editModeBannerOff')}</span>
           <button type="button" className="btn btn-sm btn-primary" onClick={onEnableEditMode}>
             {t('editor.enableEditBtn')}
           </button>
         </div>
+      ) : (
+        <div className="editor-direct-hint">{t('editor.boardDirectHint')}</div>
       )}
 
-      {/* 1. 新規コマンド追加バー */}
+      {/* セクション 1: 選択コマンドのクイック調整 */}
       <section className="editor-card">
         <div className="editor-card-head">
-          <strong>{t('editor.addSectionTitle')}</strong>
-          <span className="badge badge-info">
-            {t('editor.currentFrameBadge', { absF, time: currentFrameTime })}
-          </span>
-        </div>
-        <div className="editor-add-grid">
-          <label className="editor-field">
-            <span className="editor-label">{t('editor.actorLabel')}</span>
-            <select
-              className="ui-select editor-select"
-              value={effectiveNewActorId}
-              onChange={(e) => {
-                const nextActor = e.target.value;
-                setNewActorId(nextActor);
-                const opts = getActorActionOptions(sim.dataset, nextActor, locale);
-                setNewActionId(opts[0]?.id ?? '');
-              }}
-            >
-              {actorOptions.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="editor-field">
-            <span className="editor-label">{t('editor.actionLabel')}</span>
-            <select
-              className="ui-select editor-select"
-              value={effectiveNewActionId}
-              onChange={(e) => setNewActionId(e.target.value)}
-            >
-              {newActorActionOptions.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label} ({opt.id})
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            type="button"
-            className="btn btn-sm btn-primary editor-add-btn"
-            disabled={!effectiveNewActorId || !effectiveNewActionId}
-            onClick={handleQuickAdd}
-            {...tooltip.bind({
-              title: t('editor.addCommandTipTitle'),
-              lines: [t('editor.addCommandTipLine')],
-              accent: 'cyan',
-            })}
-          >
-            {t('editor.addCommandBtn')}
-          </button>
-        </div>
-      </section>
-
-      {/* 2. 選択コマンド詳細エディタ */}
-      <section className="editor-card">
-        <div className="editor-card-head">
-          <strong>{t('editor.selectSectionTitle')}</strong>
+          <strong>{t('editor.quickSectionTitle')}</strong>
           {selectedCommand && (
-            <span className="badge badge-muted">{selectedCommand.id}</span>
+            <div className="header-group">
+              <span className="badge badge-info">
+                {resolveActorName(sim.dataset, selectedCommand.actor, locale)}「
+                {resolveActionLabel(
+                  sim.dataset,
+                  selectedCommand.actor,
+                  selectedCommand.action_id,
+                  locale
+                )}
+                」
+              </span>
+              <span className="badge badge-muted">{selectedCommand.id}</span>
+            </div>
           )}
         </div>
 
         {sortedCommands.length === 0 || !selectedCommand ? (
           <div className="pane-subtitle" style={{ padding: '8px 2px' }}>
-            {t('editor.emptyCommands')}
+            {t('editor.emptyCommandsDirect')}
           </div>
         ) : (
           <div className="editor-form">
@@ -289,230 +192,99 @@ export function CommandEditorPane({
               </select>
             </label>
 
-            {/* input_f / sub_f */}
-            <div className="editor-row-split">
-              <div className="editor-field">
-                <div className="editor-label-row">
-                  <span className="editor-label">{t('editor.inputFLabel')}</span>
-                  <span className="pane-subtitle">
-                    {formatShortTime(
-                      selectedCommand.input_f,
-                      selectedCommand.sub_f,
-                      sim.timeLimitF,
-                      sim.fps,
-                      timeDisplayMode,
-                      locale
-                    )}
-                  </span>
-                </div>
-                <div className="editor-stepper">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() =>
-                      onUpdateCommand(selectedCommand.id, {
-                        input_f: selectedCommand.input_f - 5,
-                      })
-                    }
-                  >
-                    -5F
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() =>
-                      onUpdateCommand(selectedCommand.id, {
-                        input_f: selectedCommand.input_f - 1,
-                      })
-                    }
-                  >
-                    -1F
-                  </button>
-                  <input
-                    type="number"
-                    className="ui-input editor-num-input"
-                    min={0}
-                    max={maxFrame}
-                    step={1}
-                    value={selectedCommand.input_f}
-                    onChange={(e) => {
-                      const val = Number.parseInt(e.target.value, 10);
-                      if (Number.isFinite(val)) {
-                        onUpdateCommand(selectedCommand.id, { input_f: val });
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() =>
-                      onUpdateCommand(selectedCommand.id, {
-                        input_f: selectedCommand.input_f + 1,
-                      })
-                    }
-                  >
-                    +1F
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() =>
-                      onUpdateCommand(selectedCommand.id, {
-                        input_f: selectedCommand.input_f + 5,
-                      })
-                    }
-                  >
-                    +5F
-                  </button>
-                </div>
+            {/* 時刻微調整 (-5F / -1F / 入力 / +1F / +5F ＋ 残り時間 mm:ss.mm) */}
+            <div className="editor-field">
+              <div className="editor-label-row">
+                <span className="editor-label">{t('editor.inputFLabel')}</span>
+                <span className="pane-subtitle">
+                  {formatShortTime(
+                    selectedCommand.input_f,
+                    selectedCommand.sub_f,
+                    sim.timeLimitF,
+                    sim.fps,
+                    timeDisplayMode,
+                    locale
+                  )}
+                </span>
               </div>
-
-              <label className="editor-field editor-subf-field">
-                <span className="editor-label">{t('editor.subFLabel')}</span>
+              <div className="editor-stepper">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    onUpdateCommand(selectedCommand.id, {
+                      input_f: selectedCommand.input_f - 5,
+                    })
+                  }
+                >
+                  -5F
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    onUpdateCommand(selectedCommand.id, {
+                      input_f: selectedCommand.input_f - 1,
+                    })
+                  }
+                >
+                  -1F
+                </button>
                 <input
                   type="number"
                   className="ui-input editor-num-input"
                   min={0}
+                  max={maxFrame}
                   step={1}
-                  value={selectedCommand.sub_f}
+                  value={selectedCommand.input_f}
                   onChange={(e) => {
                     const val = Number.parseInt(e.target.value, 10);
                     if (Number.isFinite(val)) {
-                      onUpdateCommand(selectedCommand.id, { sub_f: Math.max(0, val) });
+                      onUpdateCommand(selectedCommand.id, { input_f: val });
                     }
                   }}
                 />
-              </label>
-            </div>
-
-            {/* actor & action_id */}
-            <div className="editor-row-2col">
-              <label className="editor-field">
-                <span className="editor-label">{t('editor.actorLabel')}</span>
-                <select
-                  className="ui-select editor-select"
-                  value={selectedCommand.actor}
-                  onChange={(e) => {
-                    const nextActor = e.target.value;
-                    const nextActions = getActorActionOptions(sim.dataset, nextActor, locale);
-                    const keepAction = nextActions.some((a) => a.id === selectedCommand.action_id);
-                    const nextActionId = keepAction
-                      ? selectedCommand.action_id
-                      : (nextActions[0]?.id ?? 'move');
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
                     onUpdateCommand(selectedCommand.id, {
-                      actor: nextActor,
-                      action_id: nextActionId,
-                    });
-                  }}
-                >
-                  {actorOptions.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="editor-field">
-                <span className="editor-label">{t('editor.actionLabel')}</span>
-                <select
-                  className="ui-select editor-select"
-                  value={selectedCommand.action_id}
-                  onChange={(e) =>
-                    onUpdateCommand(selectedCommand.id, { action_id: e.target.value })
+                      input_f: selectedCommand.input_f + 1,
+                    })
                   }
                 >
-                  {selectedActionOptions.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label} ({opt.id})
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  +1F
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    onUpdateCommand(selectedCommand.id, {
+                      input_f: selectedCommand.input_f + 5,
+                    })
+                  }
+                >
+                  +5F
+                </button>
+              </div>
             </div>
 
-            {/* target_unit */}
-            <label className="editor-field">
-              <span className="editor-label">{t('editor.targetUnitLabel')}</span>
-              <select
-                className="ui-select editor-select"
-                value={selectedCommand.target_unit ?? ''}
-                onChange={(e) =>
-                  onUpdateCommand(selectedCommand.id, {
-                    target_unit: e.target.value || null,
-                  })
-                }
-              >
-                <option value="">{t('editor.unsetOption')}</option>
-                {sim.stage.enemies.map((enemy) => (
-                  <option key={enemy.instance_id} value={enemy.instance_id}>
-                    {formatEnemySelectOptionLabel(sim, enemy, locale)}
-                  </option>
-                ))}
-                {sim.roster.entries.map((entry) => (
-                  <option key={`ally-${entry.convict_id}`} value={entry.convict_id}>
-                    {resolveActorName(sim.dataset, entry.convict_id, locale)} ({entry.convict_id})
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            {/* target_pos + 盤面マス指定 */}
+            {/* 対象確認＆盤面マス変更ボタン */}
             <div className="editor-field">
-              <span className="editor-label">{t('editor.targetPosLabel')}</span>
+              <div className="editor-label-row">
+                <span className="editor-label">{t('editor.targetSummaryLabel')}</span>
+                <span className="pane-subtitle">
+                  {selectedCommand.target_unit || selectedCommand.target_pos
+                    ? formatTargetLabel(
+                        sim,
+                        selectedCommand.target_pos,
+                        selectedCommand.target_unit,
+                        locale
+                      )
+                    : t('editor.targetNone')}
+                </span>
+              </div>
               <div className="editor-pos-row">
-                <label className="editor-inline-num">
-                  <span>X</span>
-                  <input
-                    type="number"
-                    className="ui-input editor-coord-input"
-                    min={0}
-                    max={cols - 1}
-                    placeholder="—"
-                    value={selectedCommand.target_pos?.x ?? ''}
-                    onChange={(e) => {
-                      if (e.target.value === '') {
-                        onUpdateCommand(selectedCommand.id, { target_pos: null });
-                        return;
-                      }
-                      const x = Number.parseInt(e.target.value, 10);
-                      if (Number.isFinite(x)) {
-                        onUpdateCommand(selectedCommand.id, {
-                          target_pos: {
-                            x: clampX(x),
-                            y: clampY(selectedCommand.target_pos?.y ?? 0),
-                          },
-                        });
-                      }
-                    }}
-                  />
-                </label>
-                <label className="editor-inline-num">
-                  <span>Y</span>
-                  <input
-                    type="number"
-                    className="ui-input editor-coord-input"
-                    min={0}
-                    max={rows - 1}
-                    placeholder="—"
-                    value={selectedCommand.target_pos?.y ?? ''}
-                    onChange={(e) => {
-                      if (e.target.value === '') {
-                        onUpdateCommand(selectedCommand.id, { target_pos: null });
-                        return;
-                      }
-                      const y = Number.parseInt(e.target.value, 10);
-                      if (Number.isFinite(y)) {
-                        onUpdateCommand(selectedCommand.id, {
-                          target_pos: {
-                            x: clampX(selectedCommand.target_pos?.x ?? 0),
-                            y: clampY(y),
-                          },
-                        });
-                      }
-                    }}
-                  />
-                </label>
                 <button
                   type="button"
                   className={`btn btn-sm${isPickingTile ? ' btn-warn' : ' btn-primary'}`}
@@ -540,109 +312,7 @@ export function CommandEditorPane({
               </div>
             </div>
 
-            {/* purpose & tier */}
-            <div className="editor-row-2col">
-              <label className="editor-field">
-                <span className="editor-label">{t('editor.purposeLabel')}</span>
-                <select
-                  className="ui-select editor-select"
-                  value={selectedCommand.purpose}
-                  onChange={(e) =>
-                    onUpdateCommand(selectedCommand.id, {
-                      purpose: e.target.value as ChartCommand['purpose'],
-                    })
-                  }
-                >
-                  <option value="action">{t('editor.purposeAction')}</option>
-                  <option value="cancel">{t('editor.purposeCancel')}</option>
-                  <option value="reposition">{t('editor.purposeReposition')}</option>
-                </select>
-              </label>
-
-              <label className="editor-field">
-                <span className="editor-label">{t('editor.tierLabel')}</span>
-                <select
-                  className="ui-select editor-select"
-                  value={selectedCommand.tier}
-                  onChange={(e) =>
-                    onUpdateCommand(selectedCommand.id, {
-                      tier: e.target.value as ChartCommand['tier'],
-                    })
-                  }
-                >
-                  <option value="core">{t('editor.tierCore')}</option>
-                  <option value="optimize">{t('editor.tierOptimize')}</option>
-                  <option value="frame_perfect">{t('editor.tierFramePerfect')}</option>
-                </select>
-              </label>
-            </div>
-
-            {/* max_seq & override_hit_f */}
-            <div className="editor-row-2col">
-              <label className="editor-field">
-                <span className="editor-label">{t('editor.maxSeqLabel')}</span>
-                <input
-                  type="number"
-                  className="ui-input"
-                  min={1}
-                  step={1}
-                  placeholder={t('editor.optionalPlaceholder')}
-                  value={selectedCommand.max_seq ?? ''}
-                  onChange={(e) => {
-                    if (e.target.value === '') {
-                      onUpdateCommand(selectedCommand.id, { max_seq: null });
-                      return;
-                    }
-                    const val = Number.parseInt(e.target.value, 10);
-                    if (Number.isFinite(val) && val >= 1) {
-                      onUpdateCommand(selectedCommand.id, { max_seq: val });
-                    }
-                  }}
-                />
-              </label>
-
-              <label className="editor-field">
-                <span className="editor-label">{t('editor.overrideHitFLabel')}</span>
-                <input
-                  type="number"
-                  className="ui-input"
-                  min={0}
-                  max={maxFrame}
-                  step={1}
-                  placeholder={t('editor.optionalPlaceholder')}
-                  value={selectedCommand.override_hit_f ?? ''}
-                  onChange={(e) => {
-                    if (e.target.value === '') {
-                      onUpdateCommand(selectedCommand.id, { override_hit_f: null });
-                      return;
-                    }
-                    const val = Number.parseInt(e.target.value, 10);
-                    if (Number.isFinite(val) && val >= 0) {
-                      onUpdateCommand(selectedCommand.id, { override_hit_f: val });
-                    }
-                  }}
-                />
-              </label>
-            </div>
-
-            {/* phase & memo */}
-            <label className="editor-field">
-              <span className="editor-label">{t('editor.phaseLabel')}</span>
-              <input
-                type="text"
-                className="ui-input"
-                placeholder={t('editor.optionalPlaceholder')}
-                value={resolveText(selectedCommand.phase)}
-                onChange={(e) =>
-                  onUpdateCommand(selectedCommand.id, {
-                    phase:
-                      updateLocalizedTextField(selectedCommand.phase, e.target.value, locale) ??
-                      null,
-                  })
-                }
-              />
-            </label>
-
+            {/* メモ */}
             <label className="editor-field">
               <span className="editor-label">{t('editor.memoLabel')}</span>
               <input
@@ -660,7 +330,7 @@ export function CommandEditorPane({
               />
             </label>
 
-            {/* コマンド操作ボタン群 */}
+            {/* クイック操作ボタン群 */}
             <div className="editor-action-bar">
               <button
                 type="button"
@@ -693,217 +363,513 @@ export function CommandEditorPane({
         )}
       </section>
 
-      {/* 3. 敵撃破フレーム（enemy_defeats）エディタ */}
-      <section className="editor-card">
-        <div className="editor-card-head">
-          <strong>{t('editor.defeatsSectionTitle')}</strong>
-          <span className="badge badge-muted">
-            {Object.keys(draftChart.enemy_defeats ?? {}).length} / {sim.stage.enemies.length}
-          </span>
-        </div>
-        <div className="pane-subtitle" style={{ marginBottom: '0.45rem' }}>
-          {t('editor.defeatsSectionDesc')}
-        </div>
-        <div className="editor-defeat-list">
-          {sim.stage.enemies.map((enemy) => {
-            const resolved = sim.waveResolution.enemyById[enemy.instance_id];
-            const waveInfo =
-              resolved?.waveId !== undefined
-                ? sim.waveResolution.waveById[resolved.waveId]
-                : undefined;
-            const defeatF = draftChart.enemy_defeats?.[enemy.instance_id];
-            const hasDefeat = defeatF !== undefined;
+      {/* セクション 2: 詳細オプション（折りたたみ・既定閉じ） */}
+      {selectedCommand && (
+        <section className="editor-card editor-collapsible-card">
+          <button
+            type="button"
+            className="editor-collapse-toggle"
+            aria-expanded={advancedOpen}
+            onClick={() => setAdvancedOpen((prev) => !prev)}
+          >
+            <span className="editor-collapse-title">
+              <span>{advancedOpen ? '▾' : '▸'}</span>
+              <strong>{t('editor.advancedToggle')}</strong>
+            </span>
+            <span className="badge badge-muted">
+              {selectedCommand.purpose}
+              {selectedCommand.sub_f > 0 ? ` · sub:${selectedCommand.sub_f}` : ''}
+              {selectedCommand.max_seq !== undefined ? ` · seq≤${selectedCommand.max_seq}` : ''}
+            </span>
+          </button>
 
-            return (
-              <div
-                key={enemy.instance_id}
-                className="editor-defeat-row"
-                onMouseEnter={() => onHoverSource(enemy.instance_id)}
-                onMouseLeave={() => onHoverSource(null)}
-              >
-                <div className="editor-defeat-info">
-                  <div className="editor-defeat-name">
-                    {waveInfo && !waveInfo.isImplicit && (
-                      <span className="badge badge-wave">W{waveInfo.order}</span>
-                    )}
-                    <strong>{resolveText(enemy.name, enemy.instance_id)}</strong>
-                  </div>
-                  <span className="pane-subtitle">
-                    {resolved?.reachable
-                      ? t('editor.enemyAppearMeta', { appearF: resolved.appearF })
-                      : t('editor.enemyUnreachedMeta')}
-                  </span>
-                </div>
-                <div className="editor-defeat-controls">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={!hasDefeat}
-                    onClick={() => {
-                      if (hasDefeat) {
-                        onSetEnemyDefeat(enemy.instance_id, defeatF - 1);
-                      }
+          {advancedOpen && (
+            <div className="editor-form editor-collapse-body">
+              {/* actor & action_id */}
+              <div className="editor-row-2col">
+                <label className="editor-field">
+                  <span className="editor-label">{t('editor.actorLabel')}</span>
+                  <select
+                    className="ui-select editor-select"
+                    value={selectedCommand.actor}
+                    onChange={(e) => {
+                      const nextActor = e.target.value;
+                      const nextActions = getActorActionOptions(sim.dataset, nextActor, locale);
+                      const keepAction = nextActions.some(
+                        (a) => a.id === selectedCommand.action_id
+                      );
+                      const nextActionId = keepAction
+                        ? selectedCommand.action_id
+                        : (nextActions[0]?.id ?? 'move');
+                      onUpdateCommand(selectedCommand.id, {
+                        actor: nextActor,
+                        action_id: nextActionId,
+                      });
                     }}
                   >
-                    -1F
-                  </button>
+                    {actorOptions.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="editor-field">
+                  <span className="editor-label">{t('editor.actionLabel')}</span>
+                  <select
+                    className="ui-select editor-select"
+                    value={selectedCommand.action_id}
+                    onChange={(e) =>
+                      onUpdateCommand(selectedCommand.id, { action_id: e.target.value })
+                    }
+                  >
+                    {selectedActionOptions.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label} ({opt.id})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {/* target_unit & manual X/Y */}
+              <label className="editor-field">
+                <span className="editor-label">{t('editor.targetUnitLabel')}</span>
+                <select
+                  className="ui-select editor-select"
+                  value={selectedCommand.target_unit ?? ''}
+                  onChange={(e) =>
+                    onUpdateCommand(selectedCommand.id, {
+                      target_unit: e.target.value || null,
+                    })
+                  }
+                >
+                  <option value="">{t('editor.unsetOption')}</option>
+                  {sim.stage.enemies.map((enemy) => (
+                    <option key={enemy.instance_id} value={enemy.instance_id}>
+                      {formatEnemySelectOptionLabel(sim, enemy, locale)}
+                    </option>
+                  ))}
+                  {sim.roster.entries.map((entry) => (
+                    <option key={`ally-${entry.convict_id}`} value={entry.convict_id}>
+                      {resolveActorName(sim.dataset, entry.convict_id, locale)} ({entry.convict_id})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="editor-row-split">
+                <div className="editor-field">
+                  <span className="editor-label">{t('editor.targetPosLabel')}</span>
+                  <div className="editor-pos-row">
+                    <label className="editor-inline-num">
+                      <span>X</span>
+                      <input
+                        type="number"
+                        className="ui-input editor-coord-input"
+                        min={0}
+                        max={cols - 1}
+                        placeholder="—"
+                        value={selectedCommand.target_pos?.x ?? ''}
+                        onChange={(e) => {
+                          if (e.target.value === '') {
+                            onUpdateCommand(selectedCommand.id, { target_pos: null });
+                            return;
+                          }
+                          const x = Number.parseInt(e.target.value, 10);
+                          if (Number.isFinite(x)) {
+                            onUpdateCommand(selectedCommand.id, {
+                              target_pos: {
+                                x: clampX(x),
+                                y: clampY(selectedCommand.target_pos?.y ?? 0),
+                              },
+                            });
+                          }
+                        }}
+                      />
+                    </label>
+                    <label className="editor-inline-num">
+                      <span>Y</span>
+                      <input
+                        type="number"
+                        className="ui-input editor-coord-input"
+                        min={0}
+                        max={rows - 1}
+                        placeholder="—"
+                        value={selectedCommand.target_pos?.y ?? ''}
+                        onChange={(e) => {
+                          if (e.target.value === '') {
+                            onUpdateCommand(selectedCommand.id, { target_pos: null });
+                            return;
+                          }
+                          const y = Number.parseInt(e.target.value, 10);
+                          if (Number.isFinite(y)) {
+                            onUpdateCommand(selectedCommand.id, {
+                              target_pos: {
+                                x: clampX(selectedCommand.target_pos?.x ?? 0),
+                                y: clampY(y),
+                              },
+                            });
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <label className="editor-field editor-subf-field">
+                  <span className="editor-label">{t('editor.subFLabel')}</span>
                   <input
                     type="number"
-                    className="ui-input editor-defeat-input"
+                    className="ui-input editor-num-input"
                     min={0}
-                    max={maxFrame}
                     step={1}
-                    placeholder="—"
-                    value={defeatF ?? ''}
+                    value={selectedCommand.sub_f}
                     onChange={(e) => {
-                      if (e.target.value === '') {
-                        onSetEnemyDefeat(enemy.instance_id, null);
-                        return;
-                      }
                       const val = Number.parseInt(e.target.value, 10);
                       if (Number.isFinite(val)) {
-                        onSetEnemyDefeat(enemy.instance_id, val);
+                        onUpdateCommand(selectedCommand.id, { sub_f: Math.max(0, val) });
                       }
                     }}
                   />
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={!hasDefeat}
-                    onClick={() => {
-                      if (hasDefeat) {
-                        onSetEnemyDefeat(enemy.instance_id, defeatF + 1);
+                </label>
+              </div>
+
+              {/* purpose & tier */}
+              <div className="editor-row-2col">
+                <label className="editor-field">
+                  <span className="editor-label">{t('editor.purposeLabel')}</span>
+                  <select
+                    className="ui-select editor-select"
+                    value={selectedCommand.purpose}
+                    onChange={(e) =>
+                      onUpdateCommand(selectedCommand.id, {
+                        purpose: e.target.value as ChartCommand['purpose'],
+                      })
+                    }
+                  >
+                    <option value="action">{t('editor.purposeAction')}</option>
+                    <option value="cancel">{t('editor.purposeCancel')}</option>
+                    <option value="reposition">{t('editor.purposeReposition')}</option>
+                  </select>
+                </label>
+
+                <label className="editor-field">
+                  <span className="editor-label">{t('editor.tierLabel')}</span>
+                  <select
+                    className="ui-select editor-select"
+                    value={selectedCommand.tier}
+                    onChange={(e) =>
+                      onUpdateCommand(selectedCommand.id, {
+                        tier: e.target.value as ChartCommand['tier'],
+                      })
+                    }
+                  >
+                    <option value="core">{t('editor.tierCore')}</option>
+                    <option value="optimize">{t('editor.tierOptimize')}</option>
+                    <option value="frame_perfect">{t('editor.tierFramePerfect')}</option>
+                  </select>
+                </label>
+              </div>
+
+              {/* max_seq & override_hit_f */}
+              <div className="editor-row-2col">
+                <label className="editor-field">
+                  <span className="editor-label">{t('editor.maxSeqLabel')}</span>
+                  <input
+                    type="number"
+                    className="ui-input"
+                    min={1}
+                    step={1}
+                    placeholder={t('editor.optionalPlaceholder')}
+                    value={selectedCommand.max_seq ?? ''}
+                    onChange={(e) => {
+                      if (e.target.value === '') {
+                        onUpdateCommand(selectedCommand.id, { max_seq: null });
+                        return;
+                      }
+                      const val = Number.parseInt(e.target.value, 10);
+                      if (Number.isFinite(val) && val >= 1) {
+                        onUpdateCommand(selectedCommand.id, { max_seq: val });
                       }
                     }}
-                  >
-                    +1F
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    onClick={() => onSetEnemyDefeat(enemy.instance_id, absF)}
-                    {...tooltip.bind({
-                      title: t('editor.setCurrentFTip', { absF }),
-                      accent: 'cyan',
-                    })}
-                  >
-                    {t('editor.setCurrentFBtn')}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={!hasDefeat}
-                    onClick={() => onSetEnemyDefeat(enemy.instance_id, null)}
-                  >
-                    {t('editor.unsetBtn')}
-                  </button>
-                </div>
+                  />
+                </label>
+
+                <label className="editor-field">
+                  <span className="editor-label">{t('editor.overrideHitFLabel')}</span>
+                  <input
+                    type="number"
+                    className="ui-input"
+                    min={0}
+                    max={maxFrame}
+                    step={1}
+                    placeholder={t('editor.optionalPlaceholder')}
+                    value={selectedCommand.override_hit_f ?? ''}
+                    onChange={(e) => {
+                      if (e.target.value === '') {
+                        onUpdateCommand(selectedCommand.id, { override_hit_f: null });
+                        return;
+                      }
+                      const val = Number.parseInt(e.target.value, 10);
+                      if (Number.isFinite(val) && val >= 0) {
+                        onUpdateCommand(selectedCommand.id, { override_hit_f: val });
+                      }
+                    }}
+                  />
+                </label>
               </div>
-            );
-          })}
-        </div>
-      </section>
 
-      {/* 4. マルチ Wave 全滅指定（wave_clears）エディタ */}
-      {sim.waveResolution.hasExplicitWaves && (
-        <section className="editor-card">
-          <div className="editor-card-head">
-            <strong>{t('editor.waveClearsSectionTitle')}</strong>
-            <span className="badge badge-muted">
-              {Object.keys(draftChart.wave_clears ?? {}).length} / {sim.waveResolution.waves.length}
-            </span>
-          </div>
-          <div className="editor-defeat-list">
-            {sim.waveResolution.waves.map((wave) => {
-              const clearF = draftChart.wave_clears?.[wave.id];
-              const hasClear = clearF !== undefined;
-
-              return (
-                <div key={wave.id} className="editor-defeat-row">
-                  <div className="editor-defeat-info">
-                    <div className="editor-defeat-name">
-                      <span className="badge badge-wave">W{wave.order}</span>
-                      <strong>{resolveWaveDisplayName(wave, locale)}</strong>
-                    </div>
-                    <span className="pane-subtitle">
-                      {wave.startF !== null && wave.theoreticalEarliestClearF !== null
-                        ? t('editor.waveClearMeta', {
-                            startF: wave.startF,
-                            earliestF: wave.theoreticalEarliestClearF,
-                          })
-                        : t('editor.waveUnreachedMeta')}
-                    </span>
-                  </div>
-                  <div className="editor-defeat-controls">
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={!hasClear}
-                      onClick={() => {
-                        if (hasClear) {
-                          onSetWaveClear(wave.id, clearF - 1);
-                        }
-                      }}
-                    >
-                      -1F
-                    </button>
-                    <input
-                      type="number"
-                      className="ui-input editor-defeat-input"
-                      min={0}
-                      max={maxFrame}
-                      step={1}
-                      placeholder="—"
-                      value={clearF ?? ''}
-                      onChange={(e) => {
-                        if (e.target.value === '') {
-                          onSetWaveClear(wave.id, null);
-                          return;
-                        }
-                        const val = Number.parseInt(e.target.value, 10);
-                        if (Number.isFinite(val)) {
-                          onSetWaveClear(wave.id, val);
-                        }
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={!hasClear}
-                      onClick={() => {
-                        if (hasClear) {
-                          onSetWaveClear(wave.id, clearF + 1);
-                        }
-                      }}
-                    >
-                      +1F
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      onClick={() => onSetWaveClear(wave.id, absF)}
-                      {...tooltip.bind({
-                        title: t('editor.setCurrentFTip', { absF }),
-                        accent: 'cyan',
-                      })}
-                    >
-                      {t('editor.setCurrentFBtn')}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={!hasClear}
-                      onClick={() => onSetWaveClear(wave.id, null)}
-                    >
-                      {t('editor.unsetBtn')}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+              {/* phase */}
+              <label className="editor-field">
+                <span className="editor-label">{t('editor.phaseLabel')}</span>
+                <input
+                  type="text"
+                  className="ui-input"
+                  placeholder={t('editor.optionalPlaceholder')}
+                  value={resolveText(selectedCommand.phase)}
+                  onChange={(e) =>
+                    onUpdateCommand(selectedCommand.id, {
+                      phase:
+                        updateLocalizedTextField(selectedCommand.phase, e.target.value, locale) ??
+                        null,
+                    })
+                  }
+                />
+              </label>
+            </div>
+          )}
         </section>
       )}
+
+      {/* セクション 3: 敵撃破 ＆ Wave 全滅設定（折りたたみ） */}
+      <section className="editor-card editor-collapsible-card">
+        <button
+          type="button"
+          className="editor-collapse-toggle"
+          aria-expanded={defeatsOpen}
+          onClick={() => setDefeatsOpen((prev) => !prev)}
+        >
+          <span className="editor-collapse-title">
+            <span>{defeatsOpen ? '▾' : '▸'}</span>
+            <strong>{t('editor.defeatsToggle')}</strong>
+          </span>
+          <span className="badge badge-muted">
+            {configuredDefeatCount}/{sim.stage.enemies.length}
+            {sim.waveResolution.hasExplicitWaves
+              ? ` · W ${configuredWaveClearCount}/${sim.waveResolution.waves.length}`
+              : ''}
+          </span>
+        </button>
+
+        {defeatsOpen && (
+          <div className="editor-collapse-body">
+            <div className="pane-subtitle" style={{ marginBottom: '0.45rem' }}>
+              {t('editor.defeatsSectionDesc')}
+            </div>
+
+            <div className="editor-defeat-list">
+              {sim.stage.enemies.map((enemy) => {
+                const resolved = sim.waveResolution.enemyById[enemy.instance_id];
+                const waveInfo =
+                  resolved?.waveId !== undefined
+                    ? sim.waveResolution.waveById[resolved.waveId]
+                    : undefined;
+                const defeatF = draftChart.enemy_defeats?.[enemy.instance_id];
+                const hasDefeat = defeatF !== undefined;
+
+                return (
+                  <div
+                    key={enemy.instance_id}
+                    className="editor-defeat-row"
+                    onMouseEnter={() => onHoverSource(enemy.instance_id)}
+                    onMouseLeave={() => onHoverSource(null)}
+                  >
+                    <div className="editor-defeat-info">
+                      <div className="editor-defeat-name">
+                        {waveInfo && !waveInfo.isImplicit && (
+                          <span className="badge badge-wave">W{waveInfo.order}</span>
+                        )}
+                        <strong>{resolveText(enemy.name, enemy.instance_id)}</strong>
+                      </div>
+                      <span className="pane-subtitle">
+                        {resolved?.reachable
+                          ? t('editor.enemyAppearMeta', { appearF: resolved.appearF })
+                          : t('editor.enemyUnreachedMeta')}
+                      </span>
+                    </div>
+                    <div className="editor-defeat-controls">
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={!hasDefeat}
+                        onClick={() => {
+                          if (hasDefeat) {
+                            onSetEnemyDefeat(enemy.instance_id, defeatF - 1);
+                          }
+                        }}
+                      >
+                        -1F
+                      </button>
+                      <input
+                        type="number"
+                        className="ui-input editor-defeat-input"
+                        min={0}
+                        max={maxFrame}
+                        step={1}
+                        placeholder="—"
+                        value={defeatF ?? ''}
+                        onChange={(e) => {
+                          if (e.target.value === '') {
+                            onSetEnemyDefeat(enemy.instance_id, null);
+                            return;
+                          }
+                          const val = Number.parseInt(e.target.value, 10);
+                          if (Number.isFinite(val)) {
+                            onSetEnemyDefeat(enemy.instance_id, val);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={!hasDefeat}
+                        onClick={() => {
+                          if (hasDefeat) {
+                            onSetEnemyDefeat(enemy.instance_id, defeatF + 1);
+                          }
+                        }}
+                      >
+                        +1F
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => onSetEnemyDefeat(enemy.instance_id, absF)}
+                        {...tooltip.bind({
+                          title: t('editor.setCurrentFTip', { absF }),
+                          accent: 'cyan',
+                        })}
+                      >
+                        {t('editor.setCurrentFBtn')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={!hasDefeat}
+                        onClick={() => onSetEnemyDefeat(enemy.instance_id, null)}
+                      >
+                        {t('editor.unsetBtn')}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {sim.waveResolution.hasExplicitWaves && (
+              <div className="editor-wave-subblock">
+                <div className="editor-card-head" style={{ marginTop: '0.6rem' }}>
+                  <strong>{t('editor.waveClearsSectionTitle')}</strong>
+                  <span className="badge badge-muted">
+                    {configuredWaveClearCount} / {sim.waveResolution.waves.length}
+                  </span>
+                </div>
+                <div className="editor-defeat-list">
+                  {sim.waveResolution.waves.map((wave) => {
+                    const clearF = draftChart.wave_clears?.[wave.id];
+                    const hasClear = clearF !== undefined;
+
+                    return (
+                      <div key={wave.id} className="editor-defeat-row">
+                        <div className="editor-defeat-info">
+                          <div className="editor-defeat-name">
+                            <span className="badge badge-wave">W{wave.order}</span>
+                            <strong>{resolveWaveDisplayName(wave, locale)}</strong>
+                          </div>
+                          <span className="pane-subtitle">
+                            {wave.startF !== null && wave.theoreticalEarliestClearF !== null
+                              ? t('editor.waveClearMeta', {
+                                  startF: wave.startF,
+                                  earliestF: wave.theoreticalEarliestClearF,
+                                })
+                              : t('editor.waveUnreachedMeta')}
+                          </span>
+                        </div>
+                        <div className="editor-defeat-controls">
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={!hasClear}
+                            onClick={() => {
+                              if (hasClear) {
+                                onSetWaveClear(wave.id, clearF - 1);
+                              }
+                            }}
+                          >
+                            -1F
+                          </button>
+                          <input
+                            type="number"
+                            className="ui-input editor-defeat-input"
+                            min={0}
+                            max={maxFrame}
+                            step={1}
+                            placeholder="—"
+                            value={clearF ?? ''}
+                            onChange={(e) => {
+                              if (e.target.value === '') {
+                                onSetWaveClear(wave.id, null);
+                                return;
+                              }
+                              const val = Number.parseInt(e.target.value, 10);
+                              if (Number.isFinite(val)) {
+                                onSetWaveClear(wave.id, val);
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={!hasClear}
+                            onClick={() => {
+                              if (hasClear) {
+                                onSetWaveClear(wave.id, clearF + 1);
+                              }
+                            }}
+                          >
+                            +1F
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            onClick={() => onSetWaveClear(wave.id, absF)}
+                            {...tooltip.bind({
+                              title: t('editor.setCurrentFTip', { absF }),
+                              accent: 'cyan',
+                            })}
+                          >
+                            {t('editor.setCurrentFBtn')}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={!hasClear}
+                            onClick={() => onSetWaveClear(wave.id, null)}
+                          >
+                            {t('editor.unsetBtn')}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

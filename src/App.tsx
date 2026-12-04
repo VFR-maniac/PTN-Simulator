@@ -13,27 +13,7 @@ import {
 } from './engine/index.ts';
 import { useLocale } from './i18n/LocaleContext.tsx';
 import type { SafetyValidationIssue } from './safety/safety_guard.ts';
-import type { ChartFile, GameDataset, GridPos } from './schema/index.ts';
-import {
-  addCommand,
-  commitChartEdit,
-  createChartEditorState,
-  deleteCommand,
-  duplicateCommand,
-  finalizeChartDragEdit,
-  moveCommandFrame,
-  previewChartEdit,
-  redoChartEdit,
-  resetChartEdits,
-  serializeChartToYaml,
-  setEnemyDefeatFrame,
-  setWaveClearFrame,
-  undoChartEdit,
-  updateCommand,
-  type AddCommandInput,
-  type ChartEditorState,
-  type CommandUpdatePatch,
-} from './ui/chart_editor.ts';
+import type { GameDataset, GridPos } from './schema/index.ts';
 import { ErrorPanel } from './ui/ErrorPanel.tsx';
 import { HeaderBar } from './ui/HeaderBar.tsx';
 import { InspectorPane } from './ui/InspectorPane.tsx';
@@ -55,6 +35,7 @@ import { TacticalBoard } from './ui/TacticalBoard.tsx';
 import { TimelinePane } from './ui/TimelinePane.tsx';
 import { TooltipProvider } from './ui/TooltipLayer.tsx';
 import type {
+  BoardTargetingState,
   EvalMomentMode,
   InspectorTab,
   PlaybackSpeed,
@@ -63,6 +44,10 @@ import type {
   UiScale,
   UploadedYamlFile,
 } from './ui/types.ts';
+import {
+  useChartEditor,
+  type ChartEditorRuntimeContext,
+} from './ui/useChartEditor.ts';
 import {
   buildCommandCausalIndex,
   buildLogRows,
@@ -111,28 +96,6 @@ export function App() {
   );
   const [datasetRevision, setDatasetRevision] = useState<number>(0);
 
-  // GUI タイムライン編集モード・Draft Chart 状態（観覧中の誤操作防止のため既定 OFF）
-  const [isEditMode, setIsEditMode] = useState<boolean>(false);
-  const [editorState, setEditorState] = useState<ChartEditorState | null>(() => {
-    if (!initialBundled.res.ok) return null;
-    const initId = pickInitialChartId(initialBundled.res.data);
-    const initChart = initialBundled.res.data.charts[initId];
-    return initChart ? createChartEditorState(initChart) : null;
-  });
-  const [selectedCommandId, setSelectedCommandId] = useState<string | null>(null);
-  const [isPickingTile, setIsPickingTile] = useState<boolean>(false);
-  const [yamlCopied, setYamlCopied] = useState<boolean>(false);
-  const dragBeforeChartRef = useRef<ChartFile | null>(null);
-  const copyTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-    };
-  }, []);
-
   // 再生・時刻・表示モード状態
   const [timePoint, setTimePoint] = useState<TimePoint>({ abs_f: 0, sub_f: 0 });
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -175,51 +138,41 @@ export function App() {
     return pickInitialChartId(dataset);
   }, [dataset, selectedChartId]);
 
-  const baseChart = useMemo(
-    () => (dataset && effectiveChartId ? (dataset.charts[effectiveChartId] ?? null) : null),
-    [dataset, effectiveChartId]
-  );
+  const handleOpenEditTab = useCallback(() => {
+    setActiveTab('edit');
+  }, []);
 
-  // チャート切替・再読込直後でも確実に現在の baseChart に同期した編集状態を参照する
-  const activeEditorState = useMemo(() => {
-    if (!baseChart) return null;
-    if (editorState && editorState.baseChart.id === baseChart.id) {
-      return editorState;
-    }
-    return createChartEditorState(baseChart);
-  }, [baseChart, editorState]);
+  // GUI チャート編集コントローラフック（Draft Chart・Undo/Redo・盤面操作・オートホールド・YAML出力）
+  const editorRuntimeRef = useRef<ChartEditorRuntimeContext>({
+    sim: null,
+    boardSnapshot: null,
+    maxFrame: 0,
+    absF: 0,
+    subF: 0,
+    isPlaying: false,
+  });
 
-  const activeEditorStateRef = useRef<ChartEditorState | null>(activeEditorState);
-  activeEditorStateRef.current = activeEditorState;
-
-  // Draft Chart を合成した作業用データセット（全ペインと計算エンジンへライブ反映）
-  const workingDataset = useMemo<GameDataset | null>(() => {
-    if (!dataset) return null;
-    if (!effectiveChartId || !activeEditorState) {
-      return dataset;
-    }
-    return {
-      ...dataset,
-      charts: {
-        ...dataset.charts,
-        [effectiveChartId]: activeEditorState.draftChart,
-      },
-    };
-  }, [dataset, effectiveChartId, activeEditorState]);
+  const editor = useChartEditor({
+    dataset,
+    effectiveChartId,
+    runtimeRef: editorRuntimeRef,
+    onSetPlaying: setIsPlaying,
+    onOpenEditTab: handleOpenEditTab,
+  });
 
   const charts = useMemo(
-    () => (workingDataset ? Object.values(workingDataset.charts) : []),
-    [workingDataset]
+    () => (editor.workingDataset ? Object.values(editor.workingDataset.charts) : []),
+    [editor.workingDataset]
   );
 
   const sim = useMemo(() => {
-    if (!workingDataset || !effectiveChartId) return null;
+    if (!editor.workingDataset || !effectiveChartId) return null;
     try {
-      return buildTimeline(workingDataset, effectiveChartId, locale);
+      return buildTimeline(editor.workingDataset, effectiveChartId, locale);
     } catch {
       return null;
     }
-  }, [workingDataset, effectiveChartId, locale]);
+  }, [editor.workingDataset, effectiveChartId, locale]);
 
   const diagnostics = useMemo(() => (sim ? lintTimeline(sim, locale) : []), [sim, locale]);
   const damageLedger = useMemo(
@@ -234,7 +187,10 @@ export function App() {
     [sim, damageLedger, locale]
   );
   const maxFrame = useMemo(() => (sim ? getTimelineMaxFrame(sim) : 0), [sim]);
-  const subFrameIndex = useMemo(() => (sim ? buildSubFrameIndex(sim) : new Map<number, number[]>()), [sim]);
+  const subFrameIndex = useMemo(
+    () => (sim ? buildSubFrameIndex(sim) : new Map<number, number[]>()),
+    [sim]
+  );
   const eventTimePoints = useMemo(() => (sim ? extractEventTimePoints(sim) : []), [sim]);
   const damageFrames = useMemo(
     () => (damageLedger ? damageLedger.damageFrames : []),
@@ -253,7 +209,10 @@ export function App() {
     [sim, showAllMoves, locale]
   );
   const timelineLanes = useMemo(
-    () => (sim ? buildTimelineLanes(sim, maxFrame, damageLedger ?? undefined, causalIndex, locale) : []),
+    () =>
+      sim
+        ? buildTimelineLanes(sim, maxFrame, damageLedger ?? undefined, causalIndex, locale)
+        : [],
     [sim, maxFrame, damageLedger, causalIndex, locale]
   );
   const availableDamageActions = useMemo(
@@ -262,303 +221,21 @@ export function App() {
   );
   const shortcutHelpItems = useMemo(() => getShortcutHelpItems(locale), [locale]);
 
-  // チャート切替時の安全な状態リセット（編集ドラフト・履歴・座標指定もクリーン初期化）
-  const resetEditorForChart = useCallback((chart: ChartFile | undefined) => {
-    dragBeforeChartRef.current = null;
-    setEditorState(chart ? createChartEditorState(chart) : null);
-    setSelectedCommandId(chart?.commands[0]?.id ?? null);
-    setIsPickingTile(false);
-    setYamlCopied(false);
-  }, []);
-
-  const handleSelectChart = useCallback(
-    (chartId: string, nextDataset?: GameDataset) => {
-      const targetDataset = nextDataset ?? dataset;
-      setSelectedChartId(chartId);
-      setIsPlaying(false);
-      setTimePoint({ abs_f: 0, sub_f: 0 });
-      setSelectedEnemyId(null);
-      setSelectedAllyId(null);
-      setHoveredSourceUnitId(null);
-      setHoveredCommandId(null);
-      setManualFormulaAction(null);
-      resetEditorForChart(targetDataset?.charts[chartId]);
-    },
-    [dataset, resetEditorForChart]
-  );
-
-  // ---- GUI タイムライン編集ハンドラ群 ----
-  const handleToggleEditMode = useCallback(() => {
-    setIsEditMode((prev) => {
-      const next = !prev;
-      if (next) {
-        setActiveTab('edit');
-        const cur = activeEditorStateRef.current;
-        if (cur && !selectedCommandId) {
-          setSelectedCommandId(cur.draftChart.commands[0]?.id ?? null);
-        }
-      } else {
-        setIsPickingTile(false);
-      }
-      return next;
-    });
-  }, [selectedCommandId]);
-
-  const handleEnableEditMode = useCallback(() => {
-    setIsEditMode(true);
-  }, []);
-
-  const handleUndoEdit = useCallback(() => {
-    setIsPickingTile(false);
-    setEditorState((prev) => {
-      const cur = prev ?? activeEditorStateRef.current;
-      return cur ? undoChartEdit(cur) : cur;
-    });
-  }, []);
-
-  const handleRedoEdit = useCallback(() => {
-    setIsPickingTile(false);
-    setEditorState((prev) => {
-      const cur = prev ?? activeEditorStateRef.current;
-      return cur ? redoChartEdit(cur) : cur;
-    });
-  }, []);
-
-  const handleResetEdits = useCallback(() => {
-    setIsPickingTile(false);
-    dragBeforeChartRef.current = null;
-    setEditorState((prev) => {
-      const cur = prev ?? activeEditorStateRef.current;
-      if (!cur) return cur;
-      const reverted = resetChartEdits(cur);
-      setSelectedCommandId(reverted.draftChart.commands[0]?.id ?? null);
-      return reverted;
-    });
-  }, []);
-
-  const handleSelectCommandForEdit = useCallback(
-    (commandId: string, openEditTab = false) => {
-      setSelectedCommandId(commandId);
-      if (openEditTab) {
-        setActiveTab('edit');
-      }
-    },
-    []
-  );
-
-  const handleAddCommand = useCallback(
-    (input: AddCommandInput) => {
-      const cur = activeEditorStateRef.current;
-      if (!cur) return;
-      const { chart: nextChart, command } = addCommand(cur.draftChart, input, maxFrame);
-      setEditorState(commitChartEdit(cur, nextChart));
-      setSelectedCommandId(command.id);
-      setIsEditMode(true);
-      setActiveTab('edit');
-    },
-    [maxFrame]
-  );
-
-  const handleUpdateCommand = useCallback(
-    (commandId: string, patch: CommandUpdatePatch) => {
-      setIsEditMode(true);
-      setEditorState((prev) => {
-        const cur = prev ?? activeEditorStateRef.current;
-        if (!cur) return cur;
-        const nextChart = updateCommand(cur.draftChart, commandId, patch, maxFrame);
-        return commitChartEdit(cur, nextChart);
-      });
-    },
-    [maxFrame]
-  );
-
-  const handleDuplicateCommand = useCallback(
-    (commandId: string) => {
-      const cur = activeEditorStateRef.current;
-      if (!cur) return;
-      const dup = duplicateCommand(cur.draftChart, commandId, 1, maxFrame);
-      if (!dup) return;
-      setIsEditMode(true);
-      setEditorState(commitChartEdit(cur, dup.chart));
-      setSelectedCommandId(dup.command.id);
-    },
-    [maxFrame]
-  );
-
-  const handleDeleteCommand = useCallback((commandId: string) => {
-    const cur = activeEditorStateRef.current;
-    if (!cur) return;
-    const nextChart = deleteCommand(cur.draftChart, commandId);
-    setIsEditMode(true);
-    setIsPickingTile(false);
-    setEditorState(commitChartEdit(cur, nextChart));
-    setSelectedCommandId(nextChart.commands[0]?.id ?? null);
-  }, []);
-
-  const handleSetEnemyDefeat = useCallback(
-    (enemyId: string, absF: number | null) => {
-      setIsEditMode(true);
-      setEditorState((prev) => {
-        const cur = prev ?? activeEditorStateRef.current;
-        if (!cur) return cur;
-        const nextChart = setEnemyDefeatFrame(cur.draftChart, enemyId, absF, maxFrame);
-        return commitChartEdit(cur, nextChart);
-      });
-    },
-    [maxFrame]
-  );
-
-  const handleSetWaveClear = useCallback(
-    (waveId: string, absF: number | null) => {
-      setIsEditMode(true);
-      setEditorState((prev) => {
-        const cur = prev ?? activeEditorStateRef.current;
-        if (!cur) return cur;
-        const nextChart = setWaveClearFrame(cur.draftChart, waveId, absF, maxFrame);
-        return commitChartEdit(cur, nextChart);
-      });
-    },
-    [maxFrame]
-  );
-
-  // タイムライン 1F 直接ドラッグ編集コールバック群（ドラッグ中は履歴肥大化させず解放時に 1 ステップ確定）
-  const handleDragStartEdit = useCallback(() => {
-    setIsPlaying(false);
-    setIsPickingTile(false);
-    const cur = activeEditorStateRef.current;
-    dragBeforeChartRef.current = cur ? cur.draftChart : null;
-  }, []);
-
-  const handleDragPreviewCommand = useCallback(
-    (commandId: string, nextAbsF: number) => {
-      setEditorState((prev) => {
-        const cur = prev ?? activeEditorStateRef.current;
-        if (!cur) return cur;
-        const nextChart = moveCommandFrame(cur.draftChart, commandId, nextAbsF, maxFrame);
-        return previewChartEdit(cur, nextChart);
-      });
-    },
-    [maxFrame]
-  );
-
-  const handleDragPreviewEnemyDefeat = useCallback(
-    (enemyId: string, nextAbsF: number) => {
-      setEditorState((prev) => {
-        const cur = prev ?? activeEditorStateRef.current;
-        if (!cur) return cur;
-        const nextChart = setEnemyDefeatFrame(cur.draftChart, enemyId, nextAbsF, maxFrame);
-        return previewChartEdit(cur, nextChart);
-      });
-    },
-    [maxFrame]
-  );
-
-  const handleDragEndEdit = useCallback(() => {
-    const before = dragBeforeChartRef.current;
-    dragBeforeChartRef.current = null;
-    if (!before) return;
-    setEditorState((prev) => {
-      const cur = prev ?? activeEditorStateRef.current;
-      if (!cur) return cur;
-      return finalizeChartDragEdit(cur, before, cur.draftChart);
-    });
-  }, []);
-
-  const handleDragCancelEdit = useCallback(() => {
-    const before = dragBeforeChartRef.current;
-    dragBeforeChartRef.current = null;
-    if (!before) return;
-    setEditorState((prev) => {
-      const cur = prev ?? activeEditorStateRef.current;
-      if (!cur) return cur;
-      return previewChartEdit(cur, before);
-    });
-  }, []);
-
-  // 盤面クリックによる座標 (x, y) ピックアップ反映
-  const handlePickTile = useCallback(
-    (pos: GridPos) => {
-      const cur = activeEditorStateRef.current;
-      const targetCmdId = selectedCommandId ?? cur?.draftChart.commands[0]?.id ?? null;
-      if (targetCmdId) {
-        handleUpdateCommand(targetCmdId, { target_pos: pos });
-      }
-      setIsPickingTile(false);
-    },
-    [selectedCommandId, handleUpdateCommand]
-  );
-
-  // YAML クリップボードコピー ＆ ファイル保存（ObjectURL は即時解放）
-  const handleCopyYaml = useCallback(() => {
-    const cur = activeEditorStateRef.current;
-    if (!cur) return;
-    const yamlText = serializeChartToYaml(cur.draftChart);
-    const markCopied = () => {
-      setYamlCopied(true);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        setYamlCopied(false);
-        copyTimerRef.current = null;
-      }, 2000);
-    };
-
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      void navigator.clipboard.writeText(yamlText).then(markCopied, () => {
-        // クリップボード API 不可時のフォールバック
-        const ta = document.createElement('textarea');
-        ta.value = yamlText;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        try {
-          document.execCommand('copy');
-          markCopied();
-        } finally {
-          document.body.removeChild(ta);
-        }
-      });
-    } else {
-      const ta = document.createElement('textarea');
-      ta.value = yamlText;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      try {
-        document.execCommand('copy');
-        markCopied();
-      } finally {
-        document.body.removeChild(ta);
-      }
-    }
-  }, []);
-
-  const handleDownloadYaml = useCallback(() => {
-    const cur = activeEditorStateRef.current;
-    if (!cur) return;
-    const yamlText = serializeChartToYaml(cur.draftChart);
-    const blob = new Blob([yamlText], { type: 'text/yaml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    try {
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${cur.draftChart.id || 'chart'}.yaml`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  }, []);
-
   // 盤面描画用スナップショット（フレーム終了時点の全イベント反映状態）
   const boardSnapshot = useMemo(() => {
     if (!sim) return null;
     return getStateAt(sim, timePoint.abs_f, timePoint.sub_f, { locale });
   }, [sim, timePoint.abs_f, timePoint.sub_f, locale]);
+
+  // 編集フックが常に最新の sim / snapshot / 時刻 / 再生状態を参照できるよう同期更新
+  editorRuntimeRef.current = {
+    sim,
+    boardSnapshot,
+    maxFrame,
+    absF: timePoint.abs_f,
+    subF: timePoint.sub_f,
+    isPlaying,
+  };
 
   // 現在時点までの敵別累積ダメージ集計
   const damageSummary = useMemo(() => {
@@ -606,7 +283,13 @@ export function App() {
   }, [sim, timePoint.abs_f, timePoint.sub_f, evalMoment.maxPriority, locale]);
 
   const activeBreakdown = useMemo(() => {
-    if (!sim || !evalSnapshot || !formulaTargetEnemyId || !activeFormulaCasterId || !activeFormulaActionId) {
+    if (
+      !sim ||
+      !evalSnapshot ||
+      !formulaTargetEnemyId ||
+      !activeFormulaCasterId ||
+      !activeFormulaActionId
+    ) {
       return null;
     }
     return evaluateDamageBreakdown(
@@ -631,11 +314,31 @@ export function App() {
     locale,
   ]);
 
+  // チャート切替ハンドラ
+  const handleSelectChart = useCallback(
+    (chartId: string, nextDataset?: GameDataset) => {
+      const targetDataset = nextDataset ?? dataset;
+      setSelectedChartId(chartId);
+      setIsPlaying(false);
+      setTimePoint({ abs_f: 0, sub_f: 0 });
+      setSelectedEnemyId(null);
+      setSelectedAllyId(null);
+      setHoveredSourceUnitId(null);
+      setHoveredCommandId(null);
+      setManualFormulaAction(null);
+      editor.resetEditorForChart(targetDataset?.charts[chartId]);
+    },
+    [dataset, editor.resetEditorForChart]
+  );
+
   // シーク・コマ送りハンドラ群
-  const handleSeek = useCallback((absF: number, subF: number) => {
-    setIsPlaying(false);
-    setTimePoint({ abs_f: Math.max(0, Math.min(maxFrame, absF)), sub_f: Math.max(0, subF) });
-  }, [maxFrame]);
+  const handleSeek = useCallback(
+    (absF: number, subF: number) => {
+      setIsPlaying(false);
+      setTimePoint({ abs_f: Math.max(0, Math.min(maxFrame, absF)), sub_f: Math.max(0, subF) });
+    },
+    [maxFrame]
+  );
 
   const handleStepForward = useCallback(() => {
     setIsPlaying(false);
@@ -760,13 +463,50 @@ export function App() {
     };
   }, [isPlaying, sim, playbackSpeed, maxFrame, subFrameIndex]);
 
-  // 左手完結キーボードショートカット（input/textarea/select/contentEditable フォーカス時は無効化）
+  // Fキー押しっぱなし局長権能ターゲティング制御（1回発動で即解除・再押下まで再待機しない安全設計）
+  const fKeyHeldRef = useRef<boolean>(false);
+  const fKeyConsumedRef = useRef<boolean>(false);
+  const targetingActionRef = useRef<BoardTargetingState | null>(editor.targetingAction);
+  targetingActionRef.current = editor.targetingAction;
+
+  const handleExecuteTargetingAtTile = useCallback(
+    (pos: GridPos) => {
+      const currentTarget = targetingActionRef.current;
+      if (!currentTarget) return;
+      editor.handleCastSkillOnBoard(currentTarget.actorId, currentTarget.actionId, pos);
+      if (currentTarget.source === 'hotkey_f') {
+        fKeyConsumedRef.current = true;
+      }
+      editor.clearTargeting(true);
+    },
+    [editor.handleCastSkillOnBoard, editor.clearTargeting]
+  );
+
+  const handleCancelTargeting = useCallback(() => {
+    if (targetingActionRef.current?.source === 'hotkey_f') {
+      fKeyConsumedRef.current = true;
+    }
+    editor.clearTargeting(true);
+  }, [editor.clearTargeting]);
+
+  // 左手完結キーボードショートカット ＋ Fキー押しっぱなし局長権能（入力欄フォーカス時は無効化）
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        if (isPickingTile) {
+        if (editor.isPickingTile) {
           event.preventDefault();
-          setIsPickingTile(false);
+          editor.setIsPickingTile(false);
+          return;
+        }
+        if (targetingActionRef.current) {
+          event.preventDefault();
+          handleCancelTargeting();
+          return;
+        }
+        if (editor.activeEditorActorId) {
+          event.preventDefault();
+          editor.setActiveEditorActorId(null);
+          setSelectedAllyId(null);
           return;
         }
         if (showShortcutHelp) {
@@ -776,37 +516,52 @@ export function App() {
       }
 
       const target = event.target as HTMLElement | null;
-      const match = resolveShortcutAction({
-        key: event.key,
-        code: event.code,
-        shiftKey: event.shiftKey,
-        ctrlKey: event.ctrlKey,
-        metaKey: event.metaKey,
-        altKey: event.altKey,
-        target: target
-          ? {
-              tagName: target.tagName,
-              isContentEditable: target.isContentEditable,
-              contentEditable: target.contentEditable,
-            }
-          : null,
-      });
+      const match = resolveShortcutAction(
+        {
+          key: event.key,
+          code: event.code,
+          shiftKey: event.shiftKey,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          altKey: event.altKey,
+          target: target
+            ? {
+                tagName: target.tagName,
+                isContentEditable: target.isContentEditable,
+                contentEditable: target.contentEditable,
+              }
+            : null,
+        },
+        { isEditMode: editor.isEditMode }
+      );
 
       if (!match) {
         return;
       }
 
+      if (match.action === 'hold_chief_potestas') {
+        const chiefEnabled = Boolean(editorRuntimeRef.current.sim?.stage.chief_enabled);
+        if (!chiefEnabled || !editor.activePotestasId) {
+          return;
+        }
+        if (!event.repeat && !fKeyHeldRef.current && !fKeyConsumedRef.current) {
+          fKeyHeldRef.current = true;
+          editor.startTargeting('chief', editor.activePotestasId, 'hotkey_f');
+        }
+        return;
+      }
+
       if (match.action === 'undo_edit' || match.action === 'redo_edit') {
         const canTriggerEditHistory =
-          isEditMode || Boolean(activeEditorStateRef.current?.isDirty);
+          editor.isEditMode || Boolean(editor.activeEditorStateRef.current?.isDirty);
         if (!canTriggerEditHistory) {
           return;
         }
         event.preventDefault();
         if (match.action === 'undo_edit') {
-          handleUndoEdit();
+          editor.handleUndoEdit();
         } else {
-          handleRedoEdit();
+          editor.handleRedoEdit();
         }
         return;
       }
@@ -870,16 +625,46 @@ export function App() {
       }
     };
 
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() === 'f') {
+        fKeyHeldRef.current = false;
+        fKeyConsumedRef.current = false;
+        if (targetingActionRef.current?.source === 'hotkey_f') {
+          editor.clearTargeting(true);
+        }
+      }
+    };
+
+    const onWindowBlur = () => {
+      fKeyHeldRef.current = false;
+      fKeyConsumedRef.current = false;
+      if (targetingActionRef.current?.source === 'hotkey_f') {
+        editor.clearTargeting(true);
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
     };
   }, [
     showShortcutHelp,
-    isPickingTile,
-    isEditMode,
-    handleUndoEdit,
-    handleRedoEdit,
+    editor.isPickingTile,
+    editor.setIsPickingTile,
+    editor.isEditMode,
+    editor.activeEditorActorId,
+    editor.setActiveEditorActorId,
+    editor.activePotestasId,
+    editor.activeEditorStateRef,
+    editor.startTargeting,
+    editor.clearTargeting,
+    editor.handleUndoEdit,
+    editor.handleRedoEdit,
+    handleCancelTargeting,
     handleTogglePlay,
     handleStepBackward,
     handleStepForward,
@@ -945,10 +730,10 @@ export function App() {
           effectiveChartId && mergeOutcome.result.data.charts[effectiveChartId]
             ? effectiveChartId
             : pickInitialChartId(mergeOutcome.result.data);
-        resetEditorForChart(mergeOutcome.result.data.charts[keepId]);
+        editor.resetEditorForChart(mergeOutcome.result.data.charts[keepId]);
       }
     },
-    [rawFiles, handleSelectChart, effectiveChartId, resetEditorForChart, locale, t]
+    [rawFiles, handleSelectChart, effectiveChartId, editor.resetEditorForChart, locale, t]
   );
 
   const handleResetBundledData = useCallback(() => {
@@ -965,9 +750,9 @@ export function App() {
     } else {
       setDataset(null);
       setFatalIssues(res.issues);
-      resetEditorForChart(undefined);
+      editor.resetEditorForChart(undefined);
     }
-  }, [handleSelectChart, resetEditorForChart, locale]);
+  }, [handleSelectChart, editor.resetEditorForChart, locale]);
 
   // 盤面ユニット選択連動
   const handleSelectEnemyFromBoard = useCallback((enemyId: string) => {
@@ -984,10 +769,25 @@ export function App() {
   const handleClearSelection = useCallback(() => {
     setSelectedEnemyId(null);
     setSelectedAllyId(null);
-  }, []);
+    editor.setActiveEditorActorId(null);
+    if (targetingActionRef.current) {
+      handleCancelTargeting();
+    }
+  }, [editor.setActiveEditorActorId, handleCancelTargeting]);
+
+  const handleClearTargetingSilent = useCallback(() => {
+    editor.clearTargeting(false);
+  }, [editor.clearTargeting]);
 
   // バンドル初期データそのものが破損している場合の安全フォールバック画面
-  if (!dataset || !activeEditorState || !sim || !boardSnapshot || !evalSnapshot || !damageSummary) {
+  if (
+    !dataset ||
+    !editor.activeEditorState ||
+    !sim ||
+    !boardSnapshot ||
+    !evalSnapshot ||
+    !damageSummary
+  ) {
     return (
       <div style={{ padding: '20px', height: '100vh', overflow: 'auto' }}>
         <ErrorPanel
@@ -1012,8 +812,8 @@ export function App() {
   }
 
   const selectedCommandForEdit =
-    activeEditorState.draftChart.commands.find((c) => c.id === selectedCommandId) ??
-    activeEditorState.draftChart.commands[0] ??
+    editor.activeEditorState.draftChart.commands.find((c) => c.id === editor.selectedCommandId) ??
+    editor.activeEditorState.draftChart.commands[0] ??
     null;
   const pickingTargetLabel = selectedCommandForEdit
     ? `${resolveActorName(sim.dataset, selectedCommandForEdit.actor, locale)}「${resolveActionLabel(
@@ -1029,248 +829,262 @@ export function App() {
       <div
         className={`app-shell${isDraggingOver ? ' is-dragging' : ''}`}
         data-drop-hint={t('app.dropHint')}
-      onDragEnter={(e) => {
-        e.preventDefault();
-        dragDepthRef.current += 1;
-        setIsDraggingOver(true);
-      }}
-      onDragOver={(e) => {
-        e.preventDefault();
-      }}
-      onDragLeave={(e) => {
-        e.preventDefault();
-        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-        if (dragDepthRef.current === 0) {
-          setIsDraggingOver(false);
-        }
-      }}
-      onDrop={(e) => {
-        e.preventDefault();
-        dragDepthRef.current = 0;
-        setIsDraggingOver(false);
-        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-          void handleUploadFiles(e.dataTransfer.files);
-        }
-      }}
-    >
-      {/* 上部ヘッダ ＋ ローカルYAML検証エラーバナー（発生時のみ） */}
-      <div>
-        <HeaderBar
-          charts={charts}
-          selectedChartId={effectiveChartId}
-          onSelectChart={handleSelectChart}
-          absF={timePoint.abs_f}
-          subF={timePoint.sub_f}
-          timeLimitF={sim.timeLimitF}
-          fps={sim.fps}
-          timeDisplayMode={timeDisplayMode}
-          onCycleTimeDisplayMode={() => setTimeDisplayMode((prev) => cycleTimeDisplayMode(prev))}
-          uiScale={uiScale}
-          onCycleUiScale={handleCycleUiScale}
-          isPlaying={isPlaying}
-          onTogglePlay={handleTogglePlay}
-          playbackSpeed={playbackSpeed}
-          onSelectSpeed={setPlaybackSpeed}
-          onStepBackward={handleStepBackward}
-          onStepForward={handleStepForward}
-          onJumpBackward1s={handleJumpBackward1s}
-          onJumpForward1s={handleJumpForward1s}
-          onSnapPrevEvent={handleSnapPrevEvent}
-          onSnapNextEvent={handleSnapNextEvent}
-          onSnapPrevDamage={handleSnapPrevDamage}
-          onSnapNextDamage={handleSnapNextDamage}
-          damageFrameCount={damageFrames.length}
-          onResetStart={handleResetStart}
-          showAllMoves={showAllMoves}
-          onToggleShowAllMoves={() => setShowAllMoves((prev) => !prev)}
-          resolutionMode={resolutionMode}
-          onSelectResolutionMode={setResolutionMode}
-          onUploadFiles={(files) => void handleUploadFiles(files)}
-          hasLocalOverrides={uploadedLabels.length > 0}
-          uploadedLabels={uploadedLabels}
-          onResetBundledData={handleResetBundledData}
-          onOpenShortcutHelp={() => setShowShortcutHelp(true)}
-          isEditMode={isEditMode}
-          onToggleEditMode={handleToggleEditMode}
-          isDirty={activeEditorState.isDirty}
-          canUndo={activeEditorState.past.length > 0}
-          canRedo={activeEditorState.future.length > 0}
-          onUndo={handleUndoEdit}
-          onRedo={handleRedoEdit}
-          onResetEdits={handleResetEdits}
-          onCopyYaml={handleCopyYaml}
-          yamlCopied={yamlCopied}
-          onDownloadYaml={handleDownloadYaml}
-        />
-        {uploadErrors.length > 0 && (
-          <ErrorPanel
-            title={t('app.uploadErrorTitle')}
-            issues={uploadErrors}
-            onDismiss={() => setUploadErrors([])}
-            onResetBundled={uploadedLabels.length > 0 ? handleResetBundledData : undefined}
-          />
-        )}
-      </div>
-
-      {/* 中段: 左 2Dタクティカル盤面 / 右 ログ・警告・計算式インスペクタ */}
-      <main className="middle-panes">
-        <TacticalBoard
-          sim={sim}
-          snapshot={boardSnapshot}
-          damageSummary={damageSummary}
-          causalIndex={causalIndex}
-          selectedEnemyId={selectedEnemyId}
-          selectedAllyId={selectedAllyId}
-          hoveredSourceUnitId={hoveredSourceUnitId}
-          hoveredCommandId={hoveredCommandId}
-          activeBreakdown={activeBreakdown}
-          onSelectEnemy={handleSelectEnemyFromBoard}
-          onSelectAlly={handleSelectAllyFromBoard}
-          onClearSelection={handleClearSelection}
-          onHoverSource={setHoveredSourceUnitId}
-          onHoverCommand={setHoveredCommandId}
-          isPickingTile={isPickingTile}
-          pickingTargetLabel={pickingTargetLabel}
-          pickedPos={selectedCommandForEdit?.target_pos ?? null}
-          onPickTile={handlePickTile}
-          onCancelPickTile={() => setIsPickingTile(false)}
-        />
-
-        <InspectorPane
-          sim={sim}
-          evalSnapshot={evalSnapshot}
-          causalIndex={causalIndex}
-          activeTab={activeTab}
-          onSelectTab={setActiveTab}
-          absF={timePoint.abs_f}
-          subF={timePoint.sub_f}
-          timeDisplayMode={timeDisplayMode}
-          uiScale={uiScale}
-          resolutionMode={resolutionMode}
-          showAllMoves={showAllMoves}
-          filteredLogRows={filteredLogRows}
-          phaseFlowGroups={phaseFlowGroups}
-          diagnostics={diagnostics}
-          onSeek={handleSeek}
-          breakdown={activeBreakdown}
-          enemyDamageSummary={
-            formulaTargetEnemyId ? (damageSummary.byEnemy[formulaTargetEnemyId] ?? null) : null
-          }
-          selectedEnemyId={formulaTargetEnemyId}
-          onSelectEnemy={(enemyId) => {
-            setSelectedEnemyId(enemyId);
-            setSelectedAllyId(null);
-          }}
-          onJumpToHit={(f, sf, enemyId) => handleClickDamagePin(f, sf, enemyId)}
-          availableActions={availableDamageActions}
-          activeCasterId={activeFormulaCasterId}
-          activeActionId={activeFormulaActionId}
-          activeCommandId={manualFormulaAction ? undefined : autoFormulaTarget?.commandId}
-          activeSeq={manualFormulaAction ? undefined : autoFormulaTarget?.seq}
-          isManualAction={manualFormulaAction !== null}
-          isAutoHit={hasActiveDmgHit}
-          onSelectManualAction={(casterId, actionId) =>
-            setManualFormulaAction({ casterId, actionId })
-          }
-          onResetAutoAction={() => setManualFormulaAction(null)}
-          evalMomentMode={evalMomentMode}
-          evalMomentLabel={evalMoment.label}
-          onChangeEvalMomentMode={setEvalMomentMode}
-          hoveredSourceUnitId={hoveredSourceUnitId}
-          onHoverSource={setHoveredSourceUnitId}
-          hoveredCommandId={hoveredCommandId}
-          onHoverCommand={setHoveredCommandId}
-          draftChart={activeEditorState.draftChart}
-          maxFrame={maxFrame}
-          isEditMode={isEditMode}
-          isDirty={activeEditorState.isDirty}
-          onEnableEditMode={handleEnableEditMode}
-          selectedCommandId={selectedCommandForEdit?.id ?? null}
-          onSelectCommand={setSelectedCommandId}
-          onAddCommand={handleAddCommand}
-          onUpdateCommand={handleUpdateCommand}
-          onDuplicateCommand={handleDuplicateCommand}
-          onDeleteCommand={handleDeleteCommand}
-          onSetEnemyDefeat={handleSetEnemyDefeat}
-          onSetWaveClear={handleSetWaveClear}
-          isPickingTile={isPickingTile}
-          onTogglePickTile={() => setIsPickingTile((prev) => !prev)}
-        />
-      </main>
-
-      {/* 下段: 15fps インタラクティブ・タイムライン */}
-      <TimelinePane
-        sim={sim}
-        lanes={timelineLanes}
-        causalIndex={causalIndex}
-        diagnostics={diagnostics}
-        absF={timePoint.abs_f}
-        subF={timePoint.sub_f}
-        timeDisplayMode={timeDisplayMode}
-        resolutionMode={resolutionMode}
-        uiScale={uiScale}
-        hoveredSourceUnitId={hoveredSourceUnitId}
-        hoveredCommandId={hoveredCommandId}
-        onSeek={handleSeek}
-        onHoverSource={setHoveredSourceUnitId}
-        onHoverCommand={setHoveredCommandId}
-        onClickLintMarker={(f, sf) => {
-          handleSeek(f, sf);
-          setActiveTab('lint');
+        onDragEnter={(e) => {
+          e.preventDefault();
+          dragDepthRef.current += 1;
+          setIsDraggingOver(true);
         }}
-        onClickDamagePin={handleClickDamagePin}
-        isEditMode={isEditMode}
-        onToggleEditMode={handleToggleEditMode}
-        selectedCommandId={selectedCommandForEdit?.id ?? null}
-        onSelectCommandForEdit={handleSelectCommandForEdit}
-        onDragStartEdit={handleDragStartEdit}
-        onDragPreviewCommand={handleDragPreviewCommand}
-        onDragPreviewEnemyDefeat={handleDragPreviewEnemyDefeat}
-        onDragEndEdit={handleDragEndEdit}
-        onDragCancelEdit={handleDragCancelEdit}
-        datasetRevision={datasetRevision}
-      />
-
-      {/* ショートカット一覧モーダル */}
-      {showShortcutHelp && (
-        <div
-          className="shortcut-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('app.shortcutModalAria')}
-          onClick={() => setShowShortcutHelp(false)}
-        >
-          <div className="shortcut-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="header-row">
-              <h2 style={{ margin: 0, fontSize: '1.15rem', color: '#bae6fd' }}>
-                {t('app.shortcutModalTitle')}
-              </h2>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setShowShortcutHelp(false)}
-              >
-                {t('app.shortcutModalClose')}
-              </button>
-            </div>
-            <p className="pane-subtitle" style={{ margin: '6px 0 4px' }}>
-              {t('app.shortcutModalNote')}
-            </p>
-            <table className="shortcut-table">
-              <tbody>
-                {shortcutHelpItems.map((item) => (
-                  <tr key={item.keys}>
-                    <td style={{ whiteSpace: 'nowrap' }}>
-                      <span className="kbd">{item.keys}</span>
-                    </td>
-                    <td>{item.desc}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        onDragOver={(e) => {
+          e.preventDefault();
+        }}
+        onDragLeave={(e) => {
+          e.preventDefault();
+          dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+          if (dragDepthRef.current === 0) {
+            setIsDraggingOver(false);
+          }
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          dragDepthRef.current = 0;
+          setIsDraggingOver(false);
+          if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            void handleUploadFiles(e.dataTransfer.files);
+          }
+        }}
+      >
+        {/* 上部ヘッダ ＋ ローカルYAML検証エラーバナー（発生時のみ） */}
+        <div>
+          <HeaderBar
+            charts={charts}
+            selectedChartId={effectiveChartId}
+            onSelectChart={handleSelectChart}
+            absF={timePoint.abs_f}
+            subF={timePoint.sub_f}
+            timeLimitF={sim.timeLimitF}
+            fps={sim.fps}
+            timeDisplayMode={timeDisplayMode}
+            onCycleTimeDisplayMode={() => setTimeDisplayMode((prev) => cycleTimeDisplayMode(prev))}
+            uiScale={uiScale}
+            onCycleUiScale={handleCycleUiScale}
+            isPlaying={isPlaying}
+            onTogglePlay={handleTogglePlay}
+            playbackSpeed={playbackSpeed}
+            onSelectSpeed={setPlaybackSpeed}
+            onStepBackward={handleStepBackward}
+            onStepForward={handleStepForward}
+            onJumpBackward1s={handleJumpBackward1s}
+            onJumpForward1s={handleJumpForward1s}
+            onSnapPrevEvent={handleSnapPrevEvent}
+            onSnapNextEvent={handleSnapNextEvent}
+            onSnapPrevDamage={handleSnapPrevDamage}
+            onSnapNextDamage={handleSnapNextDamage}
+            damageFrameCount={damageFrames.length}
+            onResetStart={handleResetStart}
+            showAllMoves={showAllMoves}
+            onToggleShowAllMoves={() => setShowAllMoves((prev) => !prev)}
+            resolutionMode={resolutionMode}
+            onSelectResolutionMode={setResolutionMode}
+            onUploadFiles={(files) => void handleUploadFiles(files)}
+            hasLocalOverrides={uploadedLabels.length > 0}
+            uploadedLabels={uploadedLabels}
+            onResetBundledData={handleResetBundledData}
+            onOpenShortcutHelp={() => setShowShortcutHelp(true)}
+            isEditMode={editor.isEditMode}
+            onToggleEditMode={editor.handleToggleEditMode}
+            isDirty={editor.activeEditorState.isDirty}
+            canUndo={editor.activeEditorState.past.length > 0}
+            canRedo={editor.activeEditorState.future.length > 0}
+            onUndo={editor.handleUndoEdit}
+            onRedo={editor.handleRedoEdit}
+            onResetEdits={editor.handleResetEdits}
+            onCopyYaml={editor.handleCopyYaml}
+            yamlCopied={editor.yamlCopied}
+            onDownloadYaml={editor.handleDownloadYaml}
+          />
+          {uploadErrors.length > 0 && (
+            <ErrorPanel
+              title={t('app.uploadErrorTitle')}
+              issues={uploadErrors}
+              onDismiss={() => setUploadErrors([])}
+              onResetBundled={uploadedLabels.length > 0 ? handleResetBundledData : undefined}
+            />
+          )}
         </div>
-      )}
+
+        {/* 中段: 左 2Dタクティカル盤面（＋編集時アクションドック） / 右 インスペクタ */}
+        <main className="middle-panes">
+          <TacticalBoard
+            sim={sim}
+            snapshot={boardSnapshot}
+            damageSummary={damageSummary}
+            causalIndex={causalIndex}
+            selectedEnemyId={selectedEnemyId}
+            selectedAllyId={selectedAllyId}
+            hoveredSourceUnitId={hoveredSourceUnitId}
+            hoveredCommandId={hoveredCommandId}
+            activeBreakdown={activeBreakdown}
+            onSelectEnemy={handleSelectEnemyFromBoard}
+            onSelectAlly={handleSelectAllyFromBoard}
+            onClearSelection={handleClearSelection}
+            onHoverSource={setHoveredSourceUnitId}
+            onHoverCommand={setHoveredCommandId}
+            isPickingTile={editor.isPickingTile}
+            pickingTargetLabel={pickingTargetLabel}
+            pickedPos={selectedCommandForEdit?.target_pos ?? null}
+            onPickTile={editor.handlePickTile}
+            onCancelPickTile={() => editor.setIsPickingTile(false)}
+            isEditMode={editor.isEditMode}
+            isAutoHoldPaused={editor.isAutoHoldPaused}
+            activeEditorActorId={editor.activeEditorActorId}
+            onToggleActiveEditorActor={editor.handleToggleActiveEditorActor}
+            activePotestasId={editor.activePotestasId}
+            onSelectPotestas={editor.setActivePotestasId}
+            targetingAction={editor.targetingAction}
+            onToggleClickTargeting={editor.toggleClickTargeting}
+            onExecuteTargetingAtTile={handleExecuteTargetingAtTile}
+            onCancelTargeting={handleCancelTargeting}
+            onClearTargetingSilent={handleClearTargetingSilent}
+            onMoveUnitOnBoard={editor.handleMoveUnitOnBoard}
+            onCastSkillOnBoard={editor.handleCastSkillOnBoard}
+            onBeginLiveHold={editor.beginLiveHold}
+            onEndLiveHold={() => editor.endLiveHold(true)}
+          />
+
+          <InspectorPane
+            sim={sim}
+            evalSnapshot={evalSnapshot}
+            causalIndex={causalIndex}
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+            absF={timePoint.abs_f}
+            subF={timePoint.sub_f}
+            timeDisplayMode={timeDisplayMode}
+            uiScale={uiScale}
+            resolutionMode={resolutionMode}
+            showAllMoves={showAllMoves}
+            filteredLogRows={filteredLogRows}
+            phaseFlowGroups={phaseFlowGroups}
+            diagnostics={diagnostics}
+            onSeek={handleSeek}
+            breakdown={activeBreakdown}
+            enemyDamageSummary={
+              formulaTargetEnemyId ? (damageSummary.byEnemy[formulaTargetEnemyId] ?? null) : null
+            }
+            selectedEnemyId={formulaTargetEnemyId}
+            onSelectEnemy={(enemyId) => {
+              setSelectedEnemyId(enemyId);
+              setSelectedAllyId(null);
+            }}
+            onJumpToHit={(f, sf, enemyId) => handleClickDamagePin(f, sf, enemyId)}
+            availableActions={availableDamageActions}
+            activeCasterId={activeFormulaCasterId}
+            activeActionId={activeFormulaActionId}
+            activeCommandId={manualFormulaAction ? undefined : autoFormulaTarget?.commandId}
+            activeSeq={manualFormulaAction ? undefined : autoFormulaTarget?.seq}
+            isManualAction={manualFormulaAction !== null}
+            isAutoHit={hasActiveDmgHit}
+            onSelectManualAction={(casterId, actionId) =>
+              setManualFormulaAction({ casterId, actionId })
+            }
+            onResetAutoAction={() => setManualFormulaAction(null)}
+            evalMomentMode={evalMomentMode}
+            evalMomentLabel={evalMoment.label}
+            onChangeEvalMomentMode={setEvalMomentMode}
+            hoveredSourceUnitId={hoveredSourceUnitId}
+            onHoverSource={setHoveredSourceUnitId}
+            hoveredCommandId={hoveredCommandId}
+            onHoverCommand={setHoveredCommandId}
+            draftChart={editor.activeEditorState.draftChart}
+            maxFrame={maxFrame}
+            isEditMode={editor.isEditMode}
+            isDirty={editor.activeEditorState.isDirty}
+            onEnableEditMode={editor.handleEnableEditMode}
+            selectedCommandId={selectedCommandForEdit?.id ?? null}
+            onSelectCommand={editor.setSelectedCommandId}
+            onUpdateCommand={editor.handleUpdateCommand}
+            onDuplicateCommand={editor.handleDuplicateCommand}
+            onDeleteCommand={editor.handleDeleteCommand}
+            onSetEnemyDefeat={editor.handleSetEnemyDefeat}
+            onSetWaveClear={editor.handleSetWaveClear}
+            isPickingTile={editor.isPickingTile}
+            onTogglePickTile={() => editor.setIsPickingTile((prev) => !prev)}
+          />
+        </main>
+
+        {/* 下段: 15fps インタラクティブ・タイムライン */}
+        <TimelinePane
+          sim={sim}
+          lanes={timelineLanes}
+          causalIndex={causalIndex}
+          diagnostics={diagnostics}
+          absF={timePoint.abs_f}
+          subF={timePoint.sub_f}
+          timeDisplayMode={timeDisplayMode}
+          resolutionMode={resolutionMode}
+          uiScale={uiScale}
+          hoveredSourceUnitId={hoveredSourceUnitId}
+          hoveredCommandId={hoveredCommandId}
+          onSeek={handleSeek}
+          onHoverSource={setHoveredSourceUnitId}
+          onHoverCommand={setHoveredCommandId}
+          onClickLintMarker={(f, sf) => {
+            handleSeek(f, sf);
+            setActiveTab('lint');
+          }}
+          onClickDamagePin={handleClickDamagePin}
+          isEditMode={editor.isEditMode}
+          onToggleEditMode={editor.handleToggleEditMode}
+          selectedCommandId={selectedCommandForEdit?.id ?? null}
+          onSelectCommandForEdit={editor.handleSelectCommandForEdit}
+          onDragStartEdit={editor.handleDragStartEdit}
+          onDragPreviewCommand={editor.handleDragPreviewCommand}
+          onDragPreviewEnemyDefeat={editor.handleDragPreviewEnemyDefeat}
+          onDragEndEdit={editor.handleDragEndEdit}
+          onDragCancelEdit={editor.handleDragCancelEdit}
+          datasetRevision={datasetRevision}
+        />
+
+        {/* ショートカット一覧モーダル */}
+        {showShortcutHelp && (
+          <div
+            className="shortcut-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('app.shortcutModalAria')}
+            onClick={() => setShowShortcutHelp(false)}
+          >
+            <div className="shortcut-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="header-row">
+                <h2 style={{ margin: 0, fontSize: '1.15rem', color: '#bae6fd' }}>
+                  {t('app.shortcutModalTitle')}
+                </h2>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setShowShortcutHelp(false)}
+                >
+                  {t('app.shortcutModalClose')}
+                </button>
+              </div>
+              <p className="pane-subtitle" style={{ margin: '6px 0 4px' }}>
+                {t('app.shortcutModalNote')}
+              </p>
+              <table className="shortcut-table">
+                <tbody>
+                  {shortcutHelpItems.map((item) => (
+                    <tr key={item.keys}>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <span className="kbd">{item.keys}</span>
+                      </td>
+                      <td>{item.desc}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
     </TooltipProvider>
   );

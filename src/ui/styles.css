@@ -2709,3 +2709,349 @@ input {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ============================================================================
+ * 盤面ダイレクト編集・アクションドック・右下常設局長権能・オートホールド・スリム編集パネル
+ * ============================================================================ */
+
+.board-autohold-badge {
+  background: rgba(245, 158, 11, 0.24);
+  border: 1px solid rgba(251, 191, 36, 0.78);
+  color: #fef3c7;
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.board-pick-banner.is-hotkey-f {
+  background: rgba(245, 158, 11, 0.22);
+  border-bottom-color: #fbbf24;
+  color: #fef3c7;
+}
+
+.board-pick-banner.is-targeting {
+  background: rgba(14, 116, 144, 0.22);
+  border-bottom-color: rgba(56, 189, 248, 0.75);
+  color: #e0f2fe;
+}
+
+.board-stage.is-unit-dragging,
+.board-stage.is-unit-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
+/* 2D 盤面直下のコンパクト・アクションドック（左: コンビクト / 中央: スキル / 右端固定: 局長権能） */
+.board-action-dock {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.45rem 0.7rem;
+  background: linear-gradient(180deg, #161f31 0%, #111826 100%);
+  border-top: 1px solid rgba(251, 191, 36, 0.45);
+  flex-shrink: 0;
+}
+
+.dock-actors {
+  display: flex;
+  align-items: center;
+  gap: 0.34rem;
+  flex-wrap: wrap;
+}
+
+.dock-actor-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.26rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+
+.dock-actor-chip:hover {
+  background: var(--bg-card-hover);
+}
+
+.dock-actor-chip.is-active {
+  background: rgba(56, 189, 248, 0.2);
+  color: #f0f9ff;
+}
+
+.dock-actor-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.dock-skills {
+  display: flex;
+  align-items: center;
+  gap: 0.38rem;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 0 0.35rem;
+  border-left: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-subtle);
+}
+
+.dock-guide {
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.dock-skill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.28rem 0.58rem;
+  border-radius: 6px;
+  border: 1px solid rgba(56, 189, 248, 0.52);
+  background: rgba(14, 116, 144, 0.22);
+  color: #e0f2fe;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  white-space: nowrap;
+  transition: transform 0.1s, background-color 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+
+.dock-skill-btn:hover {
+  background: rgba(14, 116, 144, 0.38);
+  border-color: #38bdf8;
+}
+
+.dock-skill-btn.cat-ecb {
+  border-color: rgba(251, 113, 133, 0.62);
+  background: rgba(159, 18, 57, 0.26);
+  color: #ffe4e6;
+}
+
+.dock-skill-btn.cat-ecb:hover {
+  background: rgba(159, 18, 57, 0.42);
+  border-color: #fb7185;
+}
+
+.dock-skill-btn.cat-switch {
+  border-color: rgba(192, 132, 252, 0.62);
+  background: rgba(107, 33, 168, 0.28);
+  color: #f3e8ff;
+}
+
+.dock-skill-btn.cat-switch:hover {
+  background: rgba(107, 33, 168, 0.44);
+  border-color: #c084fc;
+}
+
+.dock-skill-btn.is-targeting {
+  background: rgba(245, 158, 11, 0.32);
+  border-color: #fbbf24;
+  color: #fef3c7;
+  box-shadow: 0 0 0 1.5px rgba(251, 191, 36, 0.72), 0 0 10px rgba(245, 158, 11, 0.35);
+}
+
+.dock-skill-cat {
+  padding: 0.04rem 0.32rem;
+  border-radius: 4px;
+  font-size: 0.78rem;
+  background: rgba(11, 14, 21, 0.56);
+  color: inherit;
+}
+
+.dock-skill-mode {
+  font-size: 0.86rem;
+  opacity: 0.88;
+}
+
+/* 右下固定エリア: 局長権能常設スロット */
+.dock-potestas {
+  display: flex;
+  align-items: center;
+  gap: 0.36rem;
+  padding-left: 0.2rem;
+  flex-shrink: 0;
+}
+
+.dock-potestas-heading {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #fde047;
+  white-space: nowrap;
+}
+
+.dock-potestas-buttons {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+}
+
+.dock-potestas-select {
+  max-width: 8.5rem;
+  min-height: 1.95rem;
+  padding: 0.16rem 0.4rem;
+  font-size: 0.88rem;
+}
+
+.dock-potestas-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.34rem;
+  padding: 0.28rem 0.62rem;
+  border-radius: 6px;
+  border: 1px solid rgba(234, 179, 8, 0.52);
+  background: rgba(133, 77, 14, 0.28);
+  color: #fef08a;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  white-space: nowrap;
+  transition: background-color 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+
+.dock-potestas-btn:hover {
+  background: rgba(161, 98, 7, 0.44);
+  border-color: #fde047;
+}
+
+.dock-potestas-btn.is-equipped {
+  border-color: rgba(251, 191, 36, 0.85);
+  background: rgba(161, 98, 7, 0.42);
+}
+
+.dock-potestas-btn.is-targeting,
+.dock-potestas-btn.is-hotkey-held {
+  background: rgba(245, 158, 11, 0.5);
+  border-color: #fef08a;
+  color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(253, 224, 71, 0.8), 0 0 12px rgba(250, 204, 21, 0.48);
+}
+
+.dock-fkey-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.25rem;
+  border-radius: 4px;
+  background: rgba(11, 14, 21, 0.82);
+  border: 1px solid rgba(253, 224, 71, 0.72);
+  color: #fef08a;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+/* スキル／局長権能 ドラッグ中のフローティングゴースト */
+.board-skill-drag-ghost {
+  position: fixed;
+  z-index: 1600;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.32rem 0.68rem;
+  border-radius: 999px;
+  background: rgba(11, 14, 21, 0.96);
+  border: 1.5px solid #38bdf8;
+  color: #f8fafc;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.68);
+}
+
+.board-skill-drag-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+}
+
+.board-skill-drag-coord {
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  color: #bae6fd;
+}
+
+/* 右ペイン [編集] タブ スリム化スタイル */
+.editor-direct-hint {
+  padding: 0.44rem 0.68rem;
+  border-radius: 6px;
+  background: rgba(14, 116, 144, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #bae6fd;
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.editor-collapsible-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.editor-collapse-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.56rem 0.78rem;
+  border: none;
+  background: rgba(15, 23, 42, 0.36);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  font-size: 0.96rem;
+  transition: background-color 0.12s;
+}
+
+.editor-collapse-toggle:hover {
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.editor-collapse-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.editor-collapse-body {
+  padding: 0.62rem 0.78rem 0.72rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.editor-wave-subblock {
+  padding-top: 0.4rem;
+  border-top: 1px dashed var(--border-subtle);
+  margin-top: 0.55rem;
+}
+
+@media (max-width: 1220px) {
+  .board-action-dock {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.4rem;
+  }
+  .dock-skills {
+    border-left: none;
+    border-right: none;
+    border-top: 1px solid var(--border-subtle);
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 0.35rem 0;
+  }
+  .dock-potestas {
+    justify-content: flex-end;
+    padding-left: 0;
+  }
+}

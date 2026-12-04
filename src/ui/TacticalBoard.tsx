@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   formatRemainingTime,
+  getAreaTiles,
   getCurrentWaveAt,
   resolveWaveDisplayName,
   type BattleSnapshot,
@@ -13,8 +14,17 @@ import {
 import { resolveMarkLabel } from '../i18n/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
 import type { DamageBreakdown, GridPos, GridSize } from '../schema/index.ts';
+import { BoardActionDock } from './BoardActionDock.tsx';
+import { canMoveUnitToTile, inspectActionTargeting } from './chart_editor.ts';
 import { useTooltip } from './TooltipLayer.tsx';
-import type { BoardPopupInput, BoardRect, CommandCausalIndex, TooltipContent } from './types.ts';
+import type {
+  BoardPopupInput,
+  BoardRect,
+  BoardSkillDragState,
+  BoardTargetingState,
+  CommandCausalIndex,
+  TooltipContent,
+} from './types.ts';
 import {
   BOARD_CELL_SIZE,
   BOARD_PAD_BOTTOM,
@@ -56,6 +66,30 @@ export interface TacticalBoardProps {
   pickedPos?: GridPos | null;
   onPickTile?: (pos: GridPos) => void;
   onCancelPickTile?: () => void;
+  // GUI ダイレクト編集用: キャラアクティブ化・D&D移動・アクションドック・局長権能・オートホールド
+  isEditMode?: boolean;
+  isAutoHoldPaused?: boolean;
+  activeEditorActorId?: string | null;
+  onToggleActiveEditorActor?: (actorId: string) => void;
+  activePotestasId?: string;
+  onSelectPotestas?: (potestasId: string) => void;
+  targetingAction?: BoardTargetingState | null;
+  onToggleClickTargeting?: (actorId: string, actionId: string) => void;
+  onExecuteTargetingAtTile?: (pos: GridPos) => void;
+  onCancelTargeting?: () => void;
+  onClearTargetingSilent?: () => void;
+  onMoveUnitOnBoard?: (unitId: string, toPos: GridPos) => void;
+  onCastSkillOnBoard?: (actorId: string, actionId: string, targetPos?: GridPos) => void;
+  onBeginLiveHold?: () => void;
+  onEndLiveHold?: () => void;
+}
+
+const UNIT_DRAG_THRESHOLD_PX = 3;
+
+interface ActiveUnitDragState {
+  unitId: string;
+  fromPos: GridPos;
+  hoveredTile: GridPos | null;
 }
 
 const CELL_SIZE = BOARD_CELL_SIZE;
@@ -106,15 +140,173 @@ export function TacticalBoard({
   pickedPos = null,
   onPickTile,
   onCancelPickTile,
+  isEditMode = false,
+  isAutoHoldPaused = false,
+  activeEditorActorId = null,
+  onToggleActiveEditorActor,
+  activePotestasId = '',
+  onSelectPotestas,
+  targetingAction = null,
+  onToggleClickTargeting,
+  onExecuteTargetingAtTile,
+  onCancelTargeting,
+  onClearTargetingSilent,
+  onMoveUnitOnBoard,
+  onCastSkillOnBoard,
+  onBeginLiveHold,
+  onEndLiveHold,
 }: TacticalBoardProps) {
   const { locale, t, resolveText } = useLocale();
   const tooltip = useTooltip();
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const unitDragCleanupRef = useRef<(() => void) | null>(null);
+  const suppressAllyClickRef = useRef<boolean>(false);
+
   const [hoveredPickTile, setHoveredPickTile] = useState<GridPos | null>(null);
+  const [hoveredTargetTile, setHoveredTargetTile] = useState<GridPos | null>(null);
+  const [unitDrag, setUnitDrag] = useState<ActiveUnitDragState | null>(null);
+  const [skillDrag, setSkillDrag] = useState<BoardSkillDragState | null>(null);
+
+  useEffect(() => {
+    return () => {
+      unitDragCleanupRef.current?.();
+      unitDragCleanupRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!targetingAction) {
+      setHoveredTargetTile(null);
+    }
+  }, [targetingAction]);
+
   const formatMarkShort = (tag: string): string =>
     resolveMarkLabel(tag, locale, sim.dataset.rules.mark_labels);
   const { cols, rows, blocked_tiles, spawn_tiles, chief_pos } = sim.stage.grid;
   const svgW = PAD_X * 2 + cols * CELL_SIZE;
   const svgH = PAD_TOP + rows * CELL_SIZE + PAD_BOTTOM;
+
+  // クライアント座標 (clientX, clientY) を SVG viewBox 逆変換で盤面タイル (x, y) へ正確マッピングする
+  const resolveTileAtClientPoint = useCallback(
+    (clientX: number, clientY: number): GridPos | null => {
+      const svg = svgRef.current;
+      if (!svg) return null;
+
+      let svgX: number;
+      let svgY: number;
+
+      const ctm = typeof svg.getScreenCTM === 'function' ? svg.getScreenCTM() : null;
+      if (ctm && ctm.a !== 0 && ctm.d !== 0) {
+        const pt = svg.createSVGPoint();
+        pt.x = clientX;
+        pt.y = clientY;
+        const transformed = pt.matrixTransform(ctm.inverse());
+        svgX = transformed.x;
+        svgY = transformed.y;
+      } else {
+        const rect = svg.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return null;
+        const scale = Math.min(rect.width / svgW, rect.height / svgH);
+        const renderedW = svgW * scale;
+        const renderedH = svgH * scale;
+        const offsetX = rect.left + (rect.width - renderedW) / 2;
+        const offsetY = rect.top + (rect.height - renderedH) / 2;
+        svgX = (clientX - offsetX) / scale;
+        svgY = (clientY - offsetY) / scale;
+      }
+
+      const tx = Math.floor((svgX - PAD_X) / CELL_SIZE);
+      const ty = Math.floor((svgY - PAD_TOP) / CELL_SIZE);
+      if (tx < 0 || tx >= cols || ty < 0 || ty >= rows) {
+        return null;
+      }
+      return { x: tx, y: ty };
+    },
+    [cols, rows, svgW, svgH]
+  );
+
+  // 編集モード時の味方コマ直接ドラッグ＆ドロップ（3px 未満はタップ＝アクティブ切替／再タップ解除）
+  const handleAllyPointerDown = (
+    e: React.PointerEvent<SVGGElement>,
+    unitId: string,
+    fromPos: GridPos
+  ) => {
+    if (!isEditMode || isPickingTile || targetingAction !== null || e.button !== 0) {
+      return;
+    }
+    e.stopPropagation();
+    unitDragCleanupRef.current?.();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let hasDragged = false;
+    let latestTile: GridPos | null = fromPos;
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKeyDown);
+      unitDragCleanupRef.current = null;
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+      if (!hasDragged) {
+        if (dist < UNIT_DRAG_THRESHOLD_PX) {
+          return;
+        }
+        hasDragged = true;
+        onBeginLiveHold?.();
+      }
+      latestTile = resolveTileAtClientPoint(ev.clientX, ev.clientY);
+      setUnitDrag({
+        unitId,
+        fromPos,
+        hoveredTile: latestTile,
+      });
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      cleanup();
+      if (!hasDragged) {
+        return;
+      }
+      suppressAllyClickRef.current = true;
+      const dropTile = resolveTileAtClientPoint(ev.clientX, ev.clientY);
+      setUnitDrag(null);
+      if (
+        dropTile &&
+        canMoveUnitToTile(sim.stage, dropTile) &&
+        (dropTile.x !== fromPos.x || dropTile.y !== fromPos.y)
+      ) {
+        onMoveUnitOnBoard?.(unitId, dropTile);
+      }
+      onEndLiveHold?.();
+    };
+
+    const onCancel = () => {
+      cleanup();
+      if (hasDragged) {
+        suppressAllyClickRef.current = true;
+        setUnitDrag(null);
+        onEndLiveHold?.();
+      }
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && hasDragged) {
+        ev.preventDefault();
+        onCancel();
+      }
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('keydown', onKeyDown);
+    unitDragCleanupRef.current = cleanup;
+  };
 
   const blockedSet = new Set(blocked_tiles.map((t) => `${t.x},${t.y}`));
   const spawnSet = new Set(spawn_tiles.map((t) => `${t.x},${t.y}`));
@@ -589,11 +781,97 @@ export function TacticalBoard({
     : null;
   const totalWaves = sim.waveResolution.waves.length;
 
-  const selectedLabel = selectedEnemyId
-    ? t('board.selectedEnemy', { name: snapshot.enemies[selectedEnemyId]?.name ?? selectedEnemyId })
-    : selectedAllyId
-      ? t('board.selectedAlly', { name: resolveActorName(sim.dataset, selectedAllyId, locale) })
-      : t('board.selectHint');
+  const selectedLabel =
+    isEditMode && activeEditorActorId
+      ? t('board.activeEditAlly', {
+          name: resolveActorName(sim.dataset, activeEditorActorId, locale),
+        })
+      : selectedEnemyId
+        ? t('board.selectedEnemy', {
+            name: snapshot.enemies[selectedEnemyId]?.name ?? selectedEnemyId,
+          })
+        : selectedAllyId
+          ? t('board.selectedAlly', { name: resolveActorName(sim.dataset, selectedAllyId, locale) })
+          : t('board.selectHint');
+
+  // スキル D&D または ターゲティング待機（クリック／F押下）の盤面プレビュー算出
+  const activePreviewSpec = skillDrag
+    ? { actorId: skillDrag.actorId, actionId: skillDrag.actionId, tile: skillDrag.hoveredTile }
+    : targetingAction
+      ? {
+          actorId: targetingAction.actorId,
+          actionId: targetingAction.actionId,
+          tile: hoveredTargetTile,
+        }
+      : null;
+
+  const activePreviewTargeting = activePreviewSpec
+    ? inspectActionTargeting(sim.dataset, activePreviewSpec.actorId, activePreviewSpec.actionId)
+    : null;
+
+  const previewAreaTiles: GridPos[] = (() => {
+    if (!activePreviewSpec || !activePreviewSpec.tile || !activePreviewTargeting) {
+      return [];
+    }
+    if (activePreviewTargeting.previewArea === 'all_enemy_tiles') {
+      const seen = new Set<string>();
+      const tiles: GridPos[] = [];
+      for (const enemy of Object.values(snapshot.enemies)) {
+        if (!enemy.appeared || enemy.defeated) continue;
+        for (const ft of enemy.footprint) {
+          const k = `${ft.x},${ft.y}`;
+          if (!seen.has(k)) {
+            seen.add(k);
+            tiles.push(ft);
+          }
+        }
+      }
+      return tiles.length > 0
+        ? tiles
+        : getAreaTiles('all_enemy_tiles', activePreviewSpec.tile, cols, rows);
+    }
+    return getAreaTiles(activePreviewTargeting.previewArea, activePreviewSpec.tile, cols, rows);
+  })();
+
+  const previewAreaTileKeySet = new Set(previewAreaTiles.map((pt) => `${pt.x},${pt.y}`));
+
+  const previewMatchedAllyId =
+    activePreviewSpec?.tile && activePreviewTargeting?.isAllyTargeted
+      ? (Object.values(snapshot.allies).find(
+          (a) =>
+            a.pos.x === activePreviewSpec.tile!.x && a.pos.y === activePreviewSpec.tile!.y
+        )?.convictId ?? null)
+      : null;
+
+  const previewMatchedEnemyIds = new Set<string>();
+  if (
+    activePreviewSpec?.tile &&
+    activePreviewTargeting &&
+    !activePreviewTargeting.isAllyTargeted &&
+    activePreviewTargeting.previewArea !== 'self'
+  ) {
+    for (const enemy of Object.values(snapshot.enemies)) {
+      if (!enemy.appeared || enemy.defeated) continue;
+      if (enemy.footprint.some((ft) => previewAreaTileKeySet.has(`${ft.x},${ft.y}`))) {
+        previewMatchedEnemyIds.add(enemy.instanceId);
+      }
+    }
+  }
+
+  // ユニット直接 D&D プレビュー用の相手味方・有効性チェック
+  const unitDragHoveredTile = unitDrag?.hoveredTile ?? null;
+  const unitDragIsValid = unitDragHoveredTile
+    ? canMoveUnitToTile(sim.stage, unitDragHoveredTile)
+    : false;
+  const unitDragSwapAlly =
+    unitDrag && unitDragHoveredTile && unitDragIsValid
+      ? (Object.values(snapshot.allies).find(
+          (a) =>
+            a.convictId !== unitDrag.unitId &&
+            a.pos.x === unitDragHoveredTile.x &&
+            a.pos.y === unitDragHoveredTile.y
+        ) ?? null)
+      : null;
 
   return (
     <section className="pane pane-left" aria-label={t('board.aria')}>
@@ -647,10 +925,25 @@ export function TacticalBoard({
               </span>
             </span>
           )}
+          {isAutoHoldPaused && (
+            <span
+              className="badge board-autohold-badge"
+              {...tooltip.bind(
+                {
+                  title: t('board.autoHoldTipTitle'),
+                  lines: [t('board.autoHoldTipLine')],
+                  accent: 'amber',
+                },
+                { includeFocus: false }
+              )}
+            >
+              ❚❚ {t('board.autoHoldBadge')}
+            </span>
+          )}
         </div>
         <div className="header-group">
           <span className="pane-subtitle">{selectedLabel}</span>
-          {(selectedEnemyId || selectedAllyId) && (
+          {(selectedEnemyId || selectedAllyId || activeEditorActorId) && (
             <button type="button" className="btn btn-sm" onClick={onClearSelection}>
               {t('board.clearSelection')}
             </button>
@@ -675,8 +968,49 @@ export function TacticalBoard({
         </div>
       )}
 
-      <div className={`board-stage${isPickingTile ? ' is-picking-tile' : ''}`}>
+      {/* スキル／局長権能 ターゲティング待機バナー（クリック指定または F 押しっぱなし） */}
+      {!isPickingTile && targetingAction && (
+        <div
+          className={`board-pick-banner${
+            targetingAction.source === 'hotkey_f' ? ' is-hotkey-f' : ' is-targeting'
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="header-group">
+            <span className="badge badge-warning">
+              {targetingAction.source === 'hotkey_f' ? '★ F' : '⌖'}{' '}
+              {t('board.targetingBannerTitle')}
+            </span>
+            <span>
+              {targetingAction.source === 'hotkey_f'
+                ? t('board.targetingBannerFHint')
+                : t('board.targetingBannerDesc', {
+                    actor: resolveActorName(sim.dataset, targetingAction.actorId, locale),
+                    action: resolveActionLabel(
+                      sim.dataset,
+                      targetingAction.actorId,
+                      targetingAction.actionId,
+                      locale
+                    ),
+                  })}
+            </span>
+          </div>
+          {onCancelTargeting && (
+            <button type="button" className="btn btn-sm" onClick={onCancelTargeting}>
+              {t('board.targetingCancelBtn')}
+            </button>
+          )}
+        </div>
+      )}
+
+      <div
+        className={`board-stage${isPickingTile || targetingAction ? ' is-picking-tile' : ''}${
+          unitDrag ? ' is-unit-dragging' : ''
+        }`}
+      >
         <svg
+          ref={svgRef}
           className="board-svg"
           viewBox={`0 0 ${svgW} ${svgH}`}
           preserveAspectRatio="xMidYMid meet"
@@ -1507,7 +1841,13 @@ export function TacticalBoard({
                 );
               }
             }
-            allyTipLines.push(t('board.allyTipClickHint'));
+            allyTipLines.push(
+              isEditMode ? t('board.allyTipEditHint') : t('board.allyTipClickHint')
+            );
+
+            const isEditorActive = isEditMode && activeEditorActorId === ally.convictId;
+            const isBeingDragged = unitDrag?.unitId === ally.convictId;
+            const isPreviewTargetAlly = previewMatchedAllyId === ally.convictId;
 
             const allyTooltip: TooltipContent = {
               title: t('board.allyTitle', { name: ally.name, tendency: tendencyLabel }),
@@ -1547,9 +1887,21 @@ export function TacticalBoard({
             return (
               <g
                 key={ally.convictId}
-                style={{ cursor: 'pointer' }}
+                opacity={isBeingDragged ? 0.55 : 1}
+                style={{
+                  cursor: isEditMode ? (isBeingDragged ? 'grabbing' : 'grab') : 'pointer',
+                  touchAction: isEditMode ? 'none' : undefined,
+                }}
+                onPointerDown={(e) => handleAllyPointerDown(e, ally.convictId, ally.pos)}
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (suppressAllyClickRef.current) {
+                    suppressAllyClickRef.current = false;
+                    return;
+                  }
+                  if (isEditMode && onToggleActiveEditorActor) {
+                    onToggleActiveEditorActor(ally.convictId);
+                  }
                   onSelectAlly(ally.convictId);
                 }}
                 onMouseEnter={() => {
@@ -1565,7 +1917,38 @@ export function TacticalBoard({
                 }}
                 {...tooltip.bind(allyTooltip, { includeFocus: false })}
               >
-                {(isHovered || isSelected) && (
+                {isEditorActive && (
+                  <>
+                    <circle
+                      cx={cx}
+                      cy={circleCy}
+                      r={26.5}
+                      fill="rgba(56, 189, 248, 0.16)"
+                      stroke="#38bdf8"
+                      strokeWidth={2.8}
+                    />
+                    <circle
+                      cx={cx}
+                      cy={circleCy}
+                      r={23}
+                      fill="none"
+                      stroke="#fde047"
+                      strokeWidth={1.6}
+                      strokeDasharray="5 3"
+                    />
+                  </>
+                )}
+                {isPreviewTargetAlly && (
+                  <circle
+                    cx={cx}
+                    cy={circleCy}
+                    r={27}
+                    fill="rgba(251, 191, 36, 0.24)"
+                    stroke="#fde047"
+                    strokeWidth={3}
+                  />
+                )}
+                {(isHovered || (isSelected && !isEditorActive)) && (
                   <circle
                     cx={cx}
                     cy={circleCy}
@@ -1879,6 +2262,190 @@ export function TacticalBoard({
             );
           })}
 
+          {/* 7.5. 盤面コマ直接 D&D 移動プレビュー（有効＝緑〜シアン / スワップ＝アンバー / 不可＝赤） */}
+          {unitDrag && (
+            <g style={{ pointerEvents: 'none' }}>
+              {(() => {
+                const fromPt = tileCenter(unitDrag.fromPos.x, unitDrag.fromPos.y);
+                const toTile = unitDragHoveredTile;
+                const toPt = toTile ? tileCenter(toTile.x, toTile.y) : null;
+                const isSameTile =
+                  toTile !== null &&
+                  toTile.x === unitDrag.fromPos.x &&
+                  toTile.y === unitDrag.fromPos.y;
+                const accentStroke = !toTile
+                  ? '#94a3b8'
+                  : !unitDragIsValid
+                    ? '#fb7185'
+                    : unitDragSwapAlly
+                      ? '#fbbf24'
+                      : '#34d399';
+                const accentFill = !toTile
+                  ? 'transparent'
+                  : !unitDragIsValid
+                    ? 'rgba(251, 113, 133, 0.24)'
+                    : unitDragSwapAlly
+                      ? 'rgba(251, 191, 36, 0.26)'
+                      : 'rgba(52, 211, 153, 0.24)';
+
+                return (
+                  <>
+                    <rect
+                      x={PAD_X + unitDrag.fromPos.x * CELL_SIZE + 3}
+                      y={PAD_TOP + unitDrag.fromPos.y * CELL_SIZE + 3}
+                      width={CELL_SIZE - 6}
+                      height={CELL_SIZE - 6}
+                      rx={6}
+                      fill="rgba(56, 189, 248, 0.14)"
+                      stroke="#38bdf8"
+                      strokeWidth={2}
+                      strokeDasharray="4 3"
+                    />
+                    {toTile && toPt && (
+                      <>
+                        <rect
+                          x={PAD_X + toTile.x * CELL_SIZE + 3}
+                          y={PAD_TOP + toTile.y * CELL_SIZE + 3}
+                          width={CELL_SIZE - 6}
+                          height={CELL_SIZE - 6}
+                          rx={6}
+                          fill={accentFill}
+                          stroke={accentStroke}
+                          strokeWidth={2.6}
+                        />
+                        {!isSameTile && (
+                          <line
+                            x1={fromPt.cx}
+                            y1={fromPt.cy}
+                            x2={toPt.cx}
+                            y2={toPt.cy}
+                            stroke={accentStroke}
+                            strokeWidth={2.6}
+                            strokeDasharray="5 3"
+                            markerEnd={
+                              !unitDragIsValid
+                                ? 'url(#arrow-dmg)'
+                                : unitDragSwapAlly
+                                  ? 'url(#arrow-core)'
+                                  : 'url(#arrow-cyan)'
+                            }
+                          />
+                        )}
+                        <circle
+                          cx={toPt.cx}
+                          cy={toPt.cy - 4}
+                          r={16}
+                          fill="rgba(11, 14, 21, 0.62)"
+                          stroke={accentStroke}
+                          strokeWidth={2.2}
+                          strokeDasharray="4 2"
+                        />
+                        <rect
+                          x={toPt.cx - 26}
+                          y={toPt.cy + 11}
+                          width={52}
+                          height={16}
+                          rx={4}
+                          fill="rgba(11, 14, 21, 0.94)"
+                          stroke={accentStroke}
+                          strokeWidth={1.2}
+                        />
+                        <text
+                          x={toPt.cx}
+                          y={toPt.cy + 22.5}
+                          textAnchor="middle"
+                          fontSize="9.2"
+                          fontWeight="700"
+                          fill="#f8fafc"
+                        >
+                          {!unitDragIsValid
+                            ? t('board.dragBlockedBadge')
+                            : unitDragSwapAlly
+                              ? t('board.dragSwapBadge')
+                              : `${toTile.x},${toTile.y}`}
+                        </text>
+                      </>
+                    )}
+                  </>
+                );
+              })()}
+            </g>
+          )}
+
+          {/* 7.6. スキル＆局長権能 D&D / ターゲティング時の効果範囲・対象プレビュー */}
+          {activePreviewSpec && activePreviewSpec.tile && activePreviewTargeting && (
+            <g style={{ pointerEvents: 'none' }}>
+              {previewAreaTiles.map((pt) => {
+                const isCenter =
+                  pt.x === activePreviewSpec.tile!.x && pt.y === activePreviewSpec.tile!.y;
+                const isChiefSkill = activePreviewSpec.actorId === 'chief';
+                return (
+                  <rect
+                    key={`skill-preview-${pt.x}-${pt.y}`}
+                    x={PAD_X + pt.x * CELL_SIZE + 3}
+                    y={PAD_TOP + pt.y * CELL_SIZE + 3}
+                    width={CELL_SIZE - 6}
+                    height={CELL_SIZE - 6}
+                    rx={6}
+                    fill={
+                      isChiefSkill
+                        ? isCenter
+                          ? 'rgba(251, 191, 36, 0.34)'
+                          : 'rgba(251, 191, 36, 0.16)'
+                        : isCenter
+                          ? 'rgba(56, 189, 248, 0.34)'
+                          : 'rgba(56, 189, 248, 0.16)'
+                    }
+                    stroke={isChiefSkill ? '#fbbf24' : '#38bdf8'}
+                    strokeWidth={isCenter ? 2.5 : 1.4}
+                    strokeDasharray={isCenter ? undefined : '4 2'}
+                  />
+                );
+              })}
+
+              {/* 範囲内の対象敵ハイライト枠 */}
+              {enemyLayouts
+                .filter((layout) => previewMatchedEnemyIds.has(layout.enemy.instanceId))
+                .map((layout) => (
+                  <rect
+                    key={`preview-enemy-${layout.enemy.instanceId}`}
+                    x={layout.ex - 4}
+                    y={layout.ey - 4}
+                    width={layout.ew + 8}
+                    height={layout.eh + 8}
+                    rx={10}
+                    fill="rgba(251, 113, 133, 0.18)"
+                    stroke="#fb7185"
+                    strokeWidth={2.8}
+                  />
+                ))}
+
+              {/* 発動元 → ターゲットタイル案内矢印 */}
+              {(() => {
+                const originPos =
+                  activePreviewSpec.actorId === 'chief'
+                    ? chief_pos
+                    : snapshot.allies[activePreviewSpec.actorId]?.pos;
+                if (!originPos) return null;
+                const fromPt = tileCenter(originPos.x, originPos.y);
+                const toPt = tileCenter(activePreviewSpec.tile.x, activePreviewSpec.tile.y);
+                const isChiefSkill = activePreviewSpec.actorId === 'chief';
+                return (
+                  <line
+                    x1={fromPt.cx}
+                    y1={fromPt.cy}
+                    x2={toPt.cx}
+                    y2={toPt.cy}
+                    stroke={isChiefSkill ? '#fbbf24' : '#38bdf8'}
+                    strokeWidth={2.4}
+                    strokeDasharray="5 3"
+                    markerEnd={isChiefSkill ? 'url(#arrow-core)' : 'url(#arrow-cyan)'}
+                  />
+                );
+              })()}
+            </g>
+          )}
+
           {/* 8. 座標ピックアップ待機オーバーレイ（敵・味方・力場の上からも 1 クリックで任意マス指定可能） */}
           {isPickingTile && (
             <g
@@ -1963,8 +2530,101 @@ export function TacticalBoard({
               )}
             </g>
           )}
+
+          {/* 8.5. スキル／局長権能 ターゲティング待機クリック層（味方・敵コマ上を含め 1 タップ即発動） */}
+          {!isPickingTile && targetingAction && (
+            <g
+              className="board-tile-picker-layer"
+              onMouseLeave={() => setHoveredTargetTile(null)}
+            >
+              {Array.from({ length: rows }).map((_, y) =>
+                Array.from({ length: cols }).map((__, x) => {
+                  const rx = PAD_X + x * CELL_SIZE;
+                  const ry = PAD_TOP + y * CELL_SIZE;
+                  const isHovered = hoveredTargetTile?.x === x && hoveredTargetTile?.y === y;
+                  const allyOnTile = Object.values(snapshot.allies).find(
+                    (a) => a.pos.x === x && a.pos.y === y
+                  );
+                  const enemyOnTile = Object.values(snapshot.enemies).find(
+                    (en) =>
+                      en.appeared &&
+                      !en.defeated &&
+                      en.footprint.some((ft) => ft.x === x && ft.y === y)
+                  );
+                  const unitLabel = activePreviewTargeting?.isAllyTargeted
+                    ? allyOnTile?.name
+                    : enemyOnTile?.name;
+
+                  return (
+                    <g
+                      key={`target-${x}-${y}`}
+                      style={{ cursor: 'crosshair' }}
+                      onMouseEnter={() => setHoveredTargetTile({ x, y })}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setHoveredTargetTile(null);
+                        onExecuteTargetingAtTile?.({ x, y });
+                      }}
+                      {...tooltip.bind(
+                        {
+                          title: unitLabel
+                            ? t('board.targetingTileUnitTip', { name: unitLabel, x, y })
+                            : t('board.targetingTileTip', { x, y }),
+                          accent: targetingAction.actorId === 'chief' ? 'amber' : 'cyan',
+                        },
+                        { stopPropagation: true, includeFocus: false }
+                      )}
+                    >
+                      <rect
+                        x={rx + 2}
+                        y={ry + 2}
+                        width={CELL_SIZE - 4}
+                        height={CELL_SIZE - 4}
+                        rx={6}
+                        fill={isHovered ? 'rgba(255, 255, 255, 0.04)' : 'transparent'}
+                        stroke={
+                          isHovered
+                            ? targetingAction.actorId === 'chief'
+                              ? '#fde047'
+                              : '#38bdf8'
+                            : 'rgba(148, 163, 184, 0.16)'
+                        }
+                        strokeWidth={isHovered ? 2 : 0.8}
+                      />
+                    </g>
+                  );
+                })
+              )}
+            </g>
+          )}
         </svg>
       </div>
+
+      {/* 編集モード ON 時のみ 2D 盤面直下にコンパクトなアクション・ドック＆右下固定の局長権能を表示 */}
+      {isEditMode &&
+        onToggleActiveEditorActor &&
+        onSelectPotestas &&
+        onToggleClickTargeting &&
+        onCastSkillOnBoard &&
+        onBeginLiveHold &&
+        onEndLiveHold &&
+        onClearTargetingSilent && (
+          <BoardActionDock
+            sim={sim}
+            activeEditorActorId={activeEditorActorId}
+            onToggleActiveActor={onToggleActiveEditorActor}
+            activePotestasId={activePotestasId}
+            onSelectPotestas={onSelectPotestas}
+            targetingAction={targetingAction}
+            onToggleClickTargeting={onToggleClickTargeting}
+            onCastSkillOnBoard={onCastSkillOnBoard}
+            onBeginLiveHold={onBeginLiveHold}
+            onEndLiveHold={onEndLiveHold}
+            onClearTargetingSilent={onClearTargetingSilent}
+            resolveTileAtClientPoint={resolveTileAtClientPoint}
+            onSkillDragChange={setSkillDrag}
+          />
+        )}
 
       <div className="board-footer">
         <div className="header-group">
@@ -1993,8 +2653,30 @@ export function TacticalBoard({
             {t('board.legendDmgFlash')}
           </span>
         </div>
-        <span>{t('board.footerHint')}</span>
+        <span>{isEditMode ? t('board.footerEditHint') : t('board.footerHint')}</span>
       </div>
+
+      {/* スキル／局長権能 ドラッグ中のフローティングゴーストピル */}
+      {skillDrag && (
+        <div
+          className="board-skill-drag-ghost"
+          style={{
+            left: `${skillDrag.clientX + 14}px`,
+            top: `${skillDrag.clientY - 14}px`,
+            borderColor: skillDrag.accentColor,
+          }}
+        >
+          <span className="board-skill-drag-dot" style={{ background: skillDrag.accentColor }} />
+          <strong>
+            {skillDrag.actorName}「{skillDrag.actionLabel}」
+          </strong>
+          <span className="board-skill-drag-coord">
+            {skillDrag.hoveredTile
+              ? `(${skillDrag.hoveredTile.x}, ${skillDrag.hoveredTile.y})`
+              : t('board.dragCancelOutside')}
+          </span>
+        </div>
+      )}
     </section>
   );
 }

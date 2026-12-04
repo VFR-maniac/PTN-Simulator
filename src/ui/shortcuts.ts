@@ -24,7 +24,12 @@ export type ShortcutAction =
   | 'set_resolution_2'
   | 'set_resolution_3'
   | 'undo_edit'
-  | 'redo_edit';
+  | 'redo_edit'
+  | 'hold_chief_potestas';
+
+export interface ResolveShortcutOptions {
+  isEditMode?: boolean;
+}
 
 export interface ShortcutTargetLike {
   tagName?: string;
@@ -65,7 +70,10 @@ export function isEditableTarget(target: ShortcutTargetLike | null | undefined):
   return false;
 }
 
-export function resolveShortcutAction(event: ShortcutKeyEventLike): ShortcutMatch | null {
+export function resolveShortcutAction(
+  event: ShortcutKeyEventLike,
+  options: ResolveShortcutOptions = {}
+): ShortcutMatch | null {
   // 編集フィールド入力中はブラウザ標準のテキスト入力・Undo/Redo を妨害しないため全ショートカットを無効化
   if (isEditableTarget(event.target)) {
     return null;
@@ -169,6 +177,11 @@ export function resolveShortcutAction(event: ShortcutKeyEventLike): ShortcutMatc
       return { action: 'set_resolution_2', preventDefault: false };
     case '3':
       return { action: 'set_resolution_3', preventDefault: false };
+    case 'f':
+      if (options.isEditMode) {
+        return { action: 'hold_chief_potestas', preventDefault: false };
+      }
+      return null;
     default:
       return null;
   }
@@ -185,6 +198,7 @@ const SHORTCUT_HELP_DEFS: ReadonlyArray<{ keys: string; descKey: MessageKey }> =
   { keys: 'T', descKey: 'shortcut.timeMode' },
   { keys: 'Z / X / [ / ]', descKey: 'shortcut.speed' },
   { keys: '1 / 2 / 3', descKey: 'shortcut.resolution' },
+  { keys: 'F (Hold)', descKey: 'shortcut.holdChiefPotestas' },
   { keys: 'Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z', descKey: 'shortcut.undoRedo' },
 ];
 

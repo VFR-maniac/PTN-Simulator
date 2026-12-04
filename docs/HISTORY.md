@@ -4,6 +4,24 @@
 
 ---
 
+## v0.16.3 — 1セット限定刻印のグレーアウト表示＆入替試着（ファインダー／ピッカー両対応）・アシスト（助戦）在庫プール（`owner_id`）対応
+
+- **スキーマ拡張 ＆ 在庫プールモデル（`src/schema/roster_chart.ts`, `src/engine/lint.ts`, `src/ui/roster_editor.ts`）**：
+  - `RosterEntrySchema` へ後方互換オプショナル項目 `owner_id?: string`（未指定または `'self'`＝自前局長、`'assist:<unitId>'` 等の `'self'` 以外＝他局長の助戦在庫プール）および単一純粋ヘルパ `resolveRosterUnitOwnerId` / `isAssistRosterUnit` を追加し、将来の複数局長からの複数助戦ルールにもスキーマ改修なしで対応できる基盤を確立。`serializeRosterToYaml` では自前時に `owner_id` 出力を省略し既存 YAML 互換を維持、助戦時のみ出力。
+  - `CRIMEBRAND_COPY_LIMIT_EXCEEDED` の集計キーを「`(owner_id, crimebrand_id)` の在庫プール単位」へ更新。自前と助戦の 1 セット限定刻印重複は別プールのため正規仕様として許可しつつ、同一 `owner_id` 内の重複時のみ警告発報。効果の `unique_in_team: true` は実機仕様どおり全プール横断で編成全体 1 回のみ適用を維持。
+  - `roster_editor.ts` へ `setRosterUnitAssist`・`getOtherAlliesEquippingCrimebrand` の同プール既定フィルタ（`sameOwnerOnly` 既定 `true`）・`transferCrimebrand` の同プール整合・およびファインダー `[入替試着]` 用の `replaceUnitCrimebrandsWithTransfer`（占有中の同プール他味方から上限超過分を解除しつつ 1 Undo ステップで一括装着）を追加。
+- **最適刻印ファインダーのグレーアウト行表示＆`topN` 非圧迫ランキング（`src/engine/crimebrand_finder.ts`）**：
+  - `CrimebrandFinderCandidate` に `copyLimitConflicts` / `isCopyLimitBlocked` / `availableRank`、`CrimebrandUtilityReference` に `copyLimitHolders`、`CrimebrandFinderMeta` に `copyLimitBlockedCandidateCount` を後方互換追加。
+  - `enforceCopyLimit !== false` 時、対象キャラと同一 `owner_id` プール他味方装備中の 1 セット限定刻印を探索集合から消去せず評価対象へ残し、装備可能候補（`!isCopyLimitBlocked`）を確実に最大 `topN` 件確保した上で、その最下位スコア以上に入る上限競合候補を最大 6 件までスコア順の該当位置へグレーアウト行（`availableRank: null`）として可視化。補助参考刻印も同様に `copyLimitHolders` 付きで保持し、助戦キャラ時は自前装備中の限定刻印をブロックせず通常順位で選出。
+- **UI 統合：編成 `[助戦]` トグル・ピッカー＆ファインダーのグレーアウト＋フルコントラスト入替（`src/ui/useChartEditor.ts`, `src/ui/RosterEditorPane.tsx`, `src/ui/CrimebrandFinderPane.tsx`, `src/ui/InspectorPane.tsx`, `src/App.tsx`, `src/ui/styles.css`, `src/i18n/locales/{ja,en}.ts`）**：
+  - コンビクト編成カードヘッダへ `[助戦]`（EN: `Assist`）トグルと `助戦` バッジ（別局長プール仕様カスタムツールチップ付き）を追加し、Draft Roster の Undo/Redo・YAML 書き出し・ピッカー／ファインダー連動へ結線。
+  - 刻印ピッカーの同プール他味方装備中カードは情報部のみ明確にグレーアウト（破線枠＋低彩度・ミュート透明度）しつつ右端 `[入替装着]` ボタンのみフルコントラスト表示。助戦キャラのピッカーでは自前装備中の限定刻印もグレーアウトせず通常 `[装着]` 可能。
+  - 最適刻印ファインダーの同プール上限競合行（ランキング・補助参考刻印双方）を左端 `使用中`（EN: `In use`）グレーバッジ＋行本体グレーアウト＋`1限定`・`<味方名>装備中` バッジ＋フルコントラスト **`[入替試着]`**（EN: `Swap try-on`）ボタンとして表示し、助戦キャラ選択時は条件カードへ別局長プール案内バッジを表示しつつ自前未所持除外チェックを自動バイパス。すべての新規文言を日英 1:1 i18n と共通 `useTooltip` で整備。
+- **単体テスト追加・同期（`tests/engine/lint.test.ts`, `tests/engine/crimebrand_finder.test.ts`, `tests/ui/roster_editor.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - 在庫プール別 `CRIMEBRAND_COPY_LIMIT_EXCEEDED` と全プール横断 `unique_in_team` 維持、ファインダーのグレーアウト行保持＆`topN` 非圧迫＆助戦キャラでの通常 1 位選出、`setRosterUnitAssist`・`owner_id` YAML ラウンドトリップ・`getOtherAlliesEquippingCrimebrand` 同プール動作・`replaceUnitCrimebrandsWithTransfer` の 1 Undo 双方復元、日英辞書 1:1 一致、および `APP_VERSION` (`0.16.3`) を Vitest でロック。
+
+---
+
 ## v0.16.2 — 1セット限定刻印の所持上限制約（`max_copies`）・上限超過リント・ファインダー自動除外・ピッカー入替装着対応
 
 - **刻印スキーマ拡張 ＆ 全 104 刻印への一次情報ベース `max_copies` 整備（`src/schema/master.ts`, `data/master/crimebrands.yaml`）**：

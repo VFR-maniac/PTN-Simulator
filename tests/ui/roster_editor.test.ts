@@ -292,6 +292,35 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
     expect(embraceStatsEn).toContain('I: ATK +6%');
     expect(formatCrimebrandSlotStats(dataset.crimebrands.end_of_the_road, 'ja')).toBe('III: 与ダメ +10%');
     expect(formatCrimebrandSlotStats(dataset.crimebrands.end_of_the_road, 'en')).toBe('III: DMG +10%');
+
+    // 未所持除外（hideUnowned: true）と rarityFilter / slotFilter / query の複合絞り込み
+    const unownedIds = new Set(['belltower', 'embrace_of_the_dead', 'tuning_zero', 'justice']);
+    // 既定（hideUnowned 未指定 / false）では未所持も表示される
+    expect(filterCrimebrands(allCbs, { unownedIds }).length).toBe(104);
+    expect(filterCrimebrands(allCbs, { hideUnowned: false, unownedIds }).length).toBe(104);
+
+    // hideUnowned: true で未所持 4 件が確実に除外される
+    const ownedOnly = filterCrimebrands(allCbs, { hideUnowned: true, unownedIds });
+    expect(ownedOnly).toHaveLength(100);
+    expect(ownedOnly.some((c) => unownedIds.has(c.id))).toBe(false);
+
+    // 複合条件: rarityFilter + slotFilter + hideUnowned
+    const ownedASlot1 = filterCrimebrands(allCbs, {
+      rarityFilter: 'A',
+      slotFilter: 1,
+      hideUnowned: true,
+      unownedIds,
+    });
+    expect(ownedASlot1.map((c) => c.id)).not.toContain('tuning_zero');
+    expect(ownedASlot1.every((c) => c.rarity === 'A' && c.slots.includes(1))).toBe(true);
+
+    // 複合条件: query + rarityFilter + hideUnowned
+    expect(
+      filterCrimebrands(allCbs, { rarityFilter: 'B', query: '正義', hideUnowned: true, unownedIds })
+    ).toEqual([]);
+    expect(
+      filterCrimebrands(allCbs, { rarityFilter: 'S', query: 'embrace', hideUnowned: true, unownedIds })
+    ).toEqual([]);
   });
 
   it('batch-replaces unit crimebrands with slot integrity guards and reverts in 1 Undo step', () => {

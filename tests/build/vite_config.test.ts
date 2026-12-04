@@ -56,6 +56,8 @@ describe('Vite server/preview ports, relative base, and manualChunks (vite.confi
     expect(resolveManualChunk('/repo/src/ui/view_helpers.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('/repo/src/ui/chart_editor.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('/repo/src/ui/roster_editor.ts')).toBe('app-ui-logic');
+    expect(resolveManualChunk('/repo/src/ui/ownership_store.ts')).toBe('app-ui-logic');
+    expect(resolveManualChunk('src\\ui\\ownership_store.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('/repo/src/ui/yaml_upload.ts')).toBe('app-ui-logic');
 
     // React UI components remain in index chunk (undefined)

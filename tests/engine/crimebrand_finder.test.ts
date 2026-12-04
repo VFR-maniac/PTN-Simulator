@@ -842,4 +842,154 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
     const reqPotIds = new Set(reqPotRes.rankings.flatMap((r) => r.crimebrandIds));
     expect(reqPotIds.has('deep_pollution')).toBe(true);
   });
+
+  it('excludes unowned crimebrands from rankings and utilityReferences, preserves unowned baseline comparison, and union-merges with excludeOtherAlliesEquipped', () => {
+    const dataset = loadClonedSampleDataset();
+    const roster = dataset.rosters.sample_roster!;
+    const chart = dataset.charts.yakuzo_sample!;
+
+    // 1. まず全所持で 96F レクイエム単発 1 位セットを確認
+    const fullRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    const top1Ids = fullRes.rankings[0]!.crimebrandIds;
+    expect(top1Ids.length).toBeGreaterThan(0);
+
+    // 2. 1位刻印と belltower・tuning_zero を未所持指定するとランキングおよび utilityReferences から完全除外され次善が 1 位へ浮上
+    const unownedSet = new Set<string>([...top1Ids, 'belltower', 'tuning_zero']);
+    const ownedOnlyRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      excludeCrimebrandIds: unownedSet,
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    expect(ownedOnlyRes.meta.excludedUnownedCount).toBe(unownedSet.size);
+    for (const cand of ownedOnlyRes.rankings) {
+      for (const id of cand.crimebrandIds) {
+        expect(unownedSet.has(id)).toBe(false);
+      }
+    }
+    expect(ownedOnlyRes.utilityReferences.some((u) => unownedSet.has(u.crimebrandId))).toBe(false);
+    expect(ownedOnlyRes.rankings[0]!.score).toBeGreaterThan(ownedOnlyRes.baseline.score);
+    expect(ownedOnlyRes.rankings[0]!.crimebrandIds).not.toEqual(top1Ids);
+
+    // 3. 重要エッジケース：現行装備（baseline）に未所持刻印 belltower を装着中でも、
+    //    baseline 自体は壊さず基準比較用として算出しつつ、ランキングからは除外して代替の手持ち最適解を提案すること
+    const dsUnownedBase = loadClonedSampleDataset();
+    dsUnownedBase.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
+      'belltower',
+    ];
+    // 同時に utility 刻印 tuning_zero が装着中でも未所持なら utilityReferences から隠れることも検証
+    const dsUnownedUtilBase = loadClonedSampleDataset();
+    dsUnownedUtilBase.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
+      'tuning_zero',
+    ];
+
+    const unownedBaselineRes = findOptimalCrimebrands({
+      dataset: dsUnownedBase,
+      roster: dsUnownedBase.rosters.sample_roster!,
+      chart: dsUnownedBase.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      excludeCrimebrandIds: new Set(['belltower']),
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    // baseline は belltower の実計算倍率（+40% dmg_up => 38.55375 * 1.4 = 53.97525）を正確に保持
+    expect(unownedBaselineRes.baseline.crimebrandIds).toEqual(['belltower']);
+    expect(unownedBaselineRes.baseline.score).toBeCloseTo(38.55375 * 1.4, 3);
+    // ランキングには未所持 belltower が一切混入せず、代替の手持ち最適セットが #1 に提案される
+    expect(unownedBaselineRes.rankings.length).toBeGreaterThan(0);
+    expect(unownedBaselineRes.rankings.some((r) => r.crimebrandIds.includes('belltower'))).toBe(false);
+    expect(unownedBaselineRes.rankings[0]!.rank).toBe(1);
+    expect(unownedBaselineRes.rankings[0]!.isCurrent).toBe(false);
+    expect(unownedBaselineRes.rankings[0]!.deltaScore).toBeCloseTo(
+      unownedBaselineRes.rankings[0]!.score - unownedBaselineRes.baseline.score,
+      4
+    );
+
+    const unownedUtilRes = findOptimalCrimebrands({
+      dataset: dsUnownedUtilBase,
+      roster: dsUnownedUtilBase.rosters.sample_roster!,
+      chart: dsUnownedUtilBase.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      excludeCrimebrandIds: new Set(['tuning_zero']),
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    expect(unownedUtilRes.baseline.crimebrandIds).toEqual(['tuning_zero']);
+    expect(unownedUtilRes.utilityReferences.some((u) => u.crimebrandId === 'tuning_zero')).toBe(false);
+
+    // 4. excludeOtherAlliesEquipped と excludeCrimebrandIds の和集合マージ検証
+    const unionDs = loadClonedSampleDataset();
+    unionDs.rosters.sample_roster!.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [
+      'embrace_of_the_dead',
+    ];
+    const unionRes = findOptimalCrimebrands({
+      dataset: unionDs,
+      roster: unionDs.rosters.sample_roster!,
+      chart: unionDs.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      excludeOtherAlliesEquipped: true,
+      excludeCrimebrandIds: new Set(['belltower']),
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    for (const cand of unionRes.rankings) {
+      expect(cand.crimebrandIds).not.toContain('embrace_of_the_dead');
+      expect(cand.crimebrandIds).not.toContain('belltower');
+    }
+  });
 });

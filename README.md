@@ -95,13 +95,13 @@ ptn_simulator/
 │       ├── version.ts            # package.json バージョン自動同期ヘルパ
 │       ├── playback.ts           # 15fps / sub_f コマ送り・イベント／DMGスナップ・mm:ss.mm 時計表記
 │       ├── shortcuts.ts          # 左手完結キーボードショートカット・編集 Undo/Redo・Fキー局長権能＆フォーカス保護ガード
-│       ├── chart_editor.ts       # React/DOM 非依存の純粋 Draft Chart・Undo/Redo・盤面移動＆スキル発動ヘルパ・アクティブキャラ最寄りコマンド同期・オートホールド状態遷移・ラウンドトリップ YAML シリアライザ
+│       ├── chart_editor.ts       # React/DOM 非依存の純粋 Draft Chart・Undo/Redo・盤面占有解決＆移動／2人スワップ＆スキル発動ヘルパ・アクティブキャラ最寄りコマンド同期・オートホールド状態遷移・ラウンドトリップ YAML シリアライザ
 │       ├── roster_editor.ts      # React/DOM 非依存の純粋 Draft Roster・Undo/Redo・助戦在庫プール切替（setRosterUnitAssist）・枷/Lv/専属/スキルLv更新・刻印 I/II/III スロット制約＆同プール他味方入替装着（transferCrimebrand）＆一括試着／入替試着（replaceUnitCrimebrands / replaceUnitCrimebrandsWithTransfer）＆レアリティ(ALL/S/A/B)・未所持除外・日英絞り込み検索＆部位ステ整形・局長権能同期・ラウンドトリップ Roster YAML シリアライザ
 │       ├── ownership_store.ts    # React/DOM 非依存の純粋所持管理ストア（ブラックリスト方式：未所持刻印・未所持コンビクト ID 配列の正規化・個別/一括トグル・リセット・localStorage 安全永続化）
 │       ├── useChartEditor.ts     # Draft Chart ＆ Draft Roster・Undo/Redo・盤面ダイレクト操作・単一ソース局長権能同期・アクティブキャラ編集同期・オートホールド・YAML 出力コントローラフック
 │       ├── yaml_upload.ts        # ローカル YAML 読込・差分統合・検証エラー整形
 │       ├── easy_replay_feed.ts   # React/DOM 非依存の純粋「かんたんリプレイ」アクションストリップ整形（2人スワップ統合・指定マス／範囲／倍率／権能成否集約・移動フィルタ・現在位置追従）
-│       ├── view_helpers.ts       # ログフィルタ・phase 手順カード・因果リンク索引／盤面状態分離・UI倍率／左右ペイン配置／スキルパレット表示方式管理・キャラ横スキルポップアップ衝突回避座標算出・盤面ポップアップ衝突回避・y=0 バッジ安全配置・ツールチップ4辺クランプ座標算出・2段ピン＆目盛り配置・因果ミニタイムライン縦レーン分離座標レイアウト・敵選択ラベル整形
+│       ├── view_helpers.ts       # ログフィルタ・phase 手順カード・状態／位置連動型の常駐刻印バフ区間導出・解像度別タイムライン帯フィルタ＆重複サブ行分離・因果リンク索引／盤面状態分離・UI倍率／左右ペイン配置／スキルパレット表示方式管理・キャラ横スキルポップアップ衝突回避座標算出・盤面ポップアップ衝突回避・y=0 バッジ安全配置・ツールチップ4辺クランプ座標算出・2段ピン＆目盛り配置・因果ミニタイムライン縦レーン分離座標レイアウト・敵選択ラベル整形
 │       ├── TooltipLayer.tsx      # アプリ共通の大型ダークテーマ・カスタムツールチップ基盤（--ui-scale 連動・SVG/HTML対応・ゴースト防止）
 │       ├── HeaderBar.tsx         # 上部ヘッダ（チャート切替・編集モード＆スキルUI切替＆Undo/Redo/YAML出力・mm:ss.mm時計・再生・前/次DMG・解像度・左右ペイン入替・UI倍率切替・JA/EN言語切替・YAML読込）
 │       ├── BoardActionDock.tsx   # 2D盤面ペイン編集モード下部ドック方式（固定高さのコンビクト切替＆アクティブコンビクト全スキルバー）
@@ -112,7 +112,7 @@ ptn_simulator/
 │       ├── CrimebrandFinderPane.tsx # [編成] サブビュー：最適刻印ファインダー（単発／チャート全体・本人／チーム全体／指定主砲・助戦プール自動連動＆自前未所持バイパス・レアリティ ALL/S/A/B フィルタ・未所持刻印除外＆同プール1セット限定グレーアウト行「使用中」＋[入替試着]＆topN非圧迫・他キャラ装着除外・1クリック試着＆1 Undo復帰・部位ステ＆1限定＆入替試着付き補助刻印参考セクション）
 │       ├── FormulaInspector.tsx  # 累積ダメージ集計・味方別寄与・発動元ジャンプ付き履歴・Waveラベル付き敵選択・[この1撃の最適刻印を探す] 直結導線・依存因果ミニタイムライン統合・DamageBreakdown 乗区カード
 │       ├── BreakdownCausalTimeline.tsx # [計算式] タブ内：選択ヒット専用の依存因果ミニタイムライン SVG/HTML フォーカス図（上段着弾ピル・ルーラー縦分離）
-│       ├── TimelinePane.tsx      # 下ペイン：15fps タイムライン（Wave帯レーン・理論最速マーカー・Wave境界縦破線・敵生存バー＆撃破ピン・コマンド／撃破ピン 1F ドラッグ編集・DMGサマリレーン・発動→着弾 SVG 因果アーク・2段ピン＆目盛り・スクラブ）
+│       ├── TimelinePane.tsx      # 下ペイン：15fps タイムライン（Wave帯レーン・理論最速マーカー・Wave境界縦破線・敵生存バー＆デバフ帯＆撃破ピン・解像度1/2/3常時表示の通常／状態連動刻印バフ帯＆重複サブ行分離・コマンド／撃破ピン 1F ドラッグ編集・DMGサマリレーン・発動→着弾 SVG 因果アーク・2段ピン＆目盛り・スクラブ）
 │       ├── ErrorPanel.tsx        # 検証エラー詳細パネル＆ワンクリックコピー
 │       └── styles.css            # 100vh 3 ペイン・--ui-scale 比例スケーリング高コントラストダークテーマ CSS
 └── tests/                        # サブシステム別 Vitest 単体テスト

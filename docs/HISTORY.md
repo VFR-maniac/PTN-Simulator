@@ -4,6 +4,21 @@
 
 ---
 
+## v0.17.1 — 盤面 D&D 2人スワップ同マス重複バグ修正・状態／位置連動刻印バフのタイムライン可視化・解像度1バフバー非省略化
+
+- **盤面 D&D 2人スワップの不可分解決 ＆ 同フレーム再移動・再スワップ堅牢化（`src/engine/state.ts`, `src/ui/chart_editor.ts`, `src/ui/TacticalBoard.tsx`）**：
+  - 戦闘中（`absF > 0`）の 2 人スワップ（操作主体 `sub_f: baseSubF` → 押し出された交換相手 `sub_f: baseSubF + 1`）を実行した直後の同一フレーム（`sub_f: baseSubF`）において、`getStateAt` および `deriveAllyPositionsAt` が `sub_f + 1` の押し出し移動を未適用で打ち切っていたため、操作主体と交換相手が同一マスに重なり `lastMovedAllyId` も操作主体側になってしまう真因を特定・修正。`getStateAt`（`findAtomicSwapPartnerMove`）と `deriveAllyPositionsAt` で同一フレームのペア押し出し移動を不可分に解決し、同マス重複ゼロと `lastMovedAllyId === 押し出された交換相手` を保証。
+  - `moveUnitOnBoard` の同フレーム既存移動上書き判定を `sub_f === targetSubF + 1` を含む範囲へ拡張し、同一フレームでの再移動・再スワップ時に孤立移動コマンドが残らないよう統合・重複除去を堅牢化。さらに盤面占有解決の純粋単一ソース `resolveBoardOccupantAtTile` を切り出して `TacticalBoard` の D&D プレビュー（双方向 `⇄` 矢印・交換相手名バッジ表示、0px レイアウト不変維持）と実スワップ判定を 100% 一致させた。
+- **状態／位置連動型の常駐刻印バフ（`道の果て`・`暗潮の灯台` 等）のタイムライン可視化（`src/ui/view_helpers.ts`, `src/ui/TimelinePane.tsx`, `src/ui/types.ts`, `src/ui/styles.css`, `src/i18n/locales/{ja,en}.ts`）**：
+  - 計算イベント列へ余計な `buff_apply` を注入せずダメージ計算（`breakdown.ts`）の二重加算を構造的にゼロに保ったまま、`0F`・全 `unit_move`（同 F スワップ不可分解決）・`maxFrame` に沿って状態遷移を走査する純粋ヘルパ `deriveConditionalCrimebrandBuffSpans` を実装。`caster_is_last_moved`（`道の果て` 等）および `is_in_front_of_bearer`（`暗潮の灯台` 等）の対象味方トラック向け有効区間バフバーを `unique_in_team` 尊重で生成し、刻印名・装備者・対象味方・発動根拠・効果要約・期間を日英 1:1 i18n＋共通 `useTooltip` で表示。
+  - 併せて対象敵向けデバフ（`心の早世`・`牧者` 等）を敵トラックへ、対象味方向けバフ（`奏鳴鐘塔`・`残照` 等）を適用先味方トラックへ正確に配置し、同一トラック上で時間重複するバフ／力場帯を `assignBuffBandSubRows` で縦サブ行へ自動分離（トラック高さ 60px×倍率を維持）。
+- **解像度 `1: かんたんリプレイ` 下ペインタイムラインでのバフ／デバフバー非省略化（`src/ui/view_helpers.ts`, `src/ui/TimelinePane.tsx`）**：
+  - 解像度別バンドフィルタ `filterTimelineBandsForResolution` を純粋関数化し、解像度 1 でも通常バフ・状態連動刻印バフ・敵デバフバー・力場・コア帯を省略せず常時表示（入力ロック帯・効果保証帯のみ解像度 3 専用を維持）。
+- **単体テスト追加・同期（`tests/ui/chart_editor.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - `yakuzo_sample` の `54F` `ファルル → レクイエム` スワップ（`sub_f` 順序、`getStateAt(sim, 54)` 重複ゼロ、`lastMovedAllyId === 'requiem'`、1 Undo 復帰、同 F 再スワップ、途中移動後スワップ、`0F` 初期配置スワップ、`resolveBoardOccupantAtTile`、`deriveAllyPositionsAt`）、`道の果て`・`暗潮の灯台` バフ区間導出＆`unique_in_team` 重複防止＆`evaluateDamageBreakdown` 非二重加算（+12% / +15%）、解像度 1 バフ／デバフ非省略＆重複サブ行分離、および `APP_VERSION` (`0.17.1`) を Vitest でロック（全 23 ファイル・140 テスト合格）。
+
+---
+
 ## v0.17.0 — 左右ペイン配置反転（左インスペクタ／右2D盤面・左右入替永続化）＆ 高密度インタラクティブ「かんたんリプレイ」アクションストリップ刷新
 
 - **左右ペイン配置反転 ＆ 左右入替トグル永続化（`src/App.tsx`, `src/ui/HeaderBar.tsx`, `src/ui/TacticalBoard.tsx`, `src/ui/InspectorPane.tsx`, `src/ui/view_helpers.ts`, `src/ui/styles.css`）**：

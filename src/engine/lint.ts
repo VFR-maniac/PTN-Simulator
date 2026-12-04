@@ -7,7 +7,12 @@ import {
   type Locale,
 } from '../i18n/index.ts';
 import { getFootprintTiles } from '../safety/safety_guard.ts';
-import type { ActionSpec, GridPos, ModifierSpec } from '../schema/index.ts';
+import {
+  resolveRosterUnitOwnerId,
+  type ActionSpec,
+  type GridPos,
+  type ModifierSpec,
+} from '../schema/index.ts';
 import { evaluateCondition, extractReferencedTargetMarks } from './expr.ts';
 import { buildBattleExprContext, buildUnitExprContext } from './breakdown.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
@@ -225,22 +230,33 @@ export function lintTimeline(
   const reportedDefeated = new Set<string>();
   const reportedPotestas = new Set<string>();
 
-  // 0a. 編成全体の 1 セット限定刻印など max_copies 上限超過診断（非破壊 warning）
-  const wearersByCrimebrand = new Map<string, string[]>();
+  // 0a. 在庫プール（owner_id）単位の 1 セット限定刻印など max_copies 上限超過診断（非破壊 warning）
+  // 助戦キャラは他局長の所持枠（別 owner_id）のため自前との重複装着を正規仕様として許可する。
+  // 一方で効果の unique_in_team は実機仕様どおり編成全体（全プール横断）で 1 回のみ適用を維持する。
+  const wearersByPoolAndCrimebrand = new Map<
+    string,
+    { ownerId: string; cbId: string; unitIds: string[] }
+  >();
   for (const entry of sim.roster.entries) {
+    const ownerId = resolveRosterUnitOwnerId(entry);
     const seenOnUnit = new Set<string>();
     for (const cbId of entry.crimebrands) {
       if (seenOnUnit.has(cbId)) continue;
       seenOnUnit.add(cbId);
-      const list = wearersByCrimebrand.get(cbId);
-      if (list) {
-        list.push(entry.convict_id);
+      const poolKey = `${ownerId}\0${cbId}`;
+      const bucket = wearersByPoolAndCrimebrand.get(poolKey);
+      if (bucket) {
+        bucket.unitIds.push(entry.convict_id);
       } else {
-        wearersByCrimebrand.set(cbId, [entry.convict_id]);
+        wearersByPoolAndCrimebrand.set(poolKey, {
+          ownerId,
+          cbId,
+          unitIds: [entry.convict_id],
+        });
       }
     }
   }
-  for (const [cbId, unitIds] of wearersByCrimebrand.entries()) {
+  for (const { cbId, unitIds } of wearersByPoolAndCrimebrand.values()) {
     const cb = sim.dataset.crimebrands[cbId];
     if (!cb || cb.max_copies === undefined || unitIds.length <= cb.max_copies) {
       continue;

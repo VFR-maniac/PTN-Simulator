@@ -13,6 +13,7 @@ import {
 } from '../i18n/index.ts';
 import {
   getStructuredCrimebrandTriggers,
+  resolveRosterUnitOwnerId,
   type ChartFile,
   type Crimebrand,
   type CrimebrandTriggerActorFilter,
@@ -88,6 +89,11 @@ export interface CrimebrandFinderOptions {
   maxLoadouts?: number;
 }
 
+export interface CrimebrandCopyLimitConflict {
+  crimebrandId: string;
+  holderUnitIds: string[];
+}
+
 export interface CrimebrandFinderCandidate {
   rank: number;
   crimebrandIds: string[];
@@ -99,6 +105,9 @@ export interface CrimebrandFinderCandidate {
   activeHighlights: string[];
   inactiveReasons: string[];
   roleTags: string[];
+  copyLimitConflicts?: CrimebrandCopyLimitConflict[];
+  isCopyLimitBlocked?: boolean;
+  availableRank?: number | null;
 }
 
 export interface CrimebrandFinderBaseline {
@@ -117,6 +126,7 @@ export interface CrimebrandUtilityReference {
   slotCompatibilityNote: string;
   isCurrentlyEquipped: boolean;
   suggestedLoadoutIds: string[];
+  copyLimitHolders?: string[];
 }
 
 export interface CrimebrandFinderMeta {
@@ -129,6 +139,7 @@ export interface CrimebrandFinderMeta {
   fastPathCount?: number;
   excludedUnownedCount?: number;
   excludedCopyLimitCount?: number;
+  copyLimitBlockedCandidateCount?: number;
 }
 
 export interface CrimebrandFinderResult {
@@ -144,7 +155,9 @@ export interface CrimebrandFinderResult {
 
 export const DEFAULT_MAX_LOADOUTS = 400;
 export const DEFAULT_TOP_N = 12;
+const MAX_BLOCKED_RANKING_CANDIDATES = 6;
 const MAX_UTILITY_REFERENCES = 8;
+const MAX_BLOCKED_UTILITY_REFERENCES = 4;
 
 const DAMAGE_BUCKETS = new Set<string>([
   'dmg_up',
@@ -1199,6 +1212,7 @@ function buildUtilityReferences(
   currentCrimebrandIds: readonly string[],
   otherAlliesExcludeIds: ReadonlySet<string>,
   strictExcludeIds: ReadonlySet<string>,
+  copyLimitConflictMap: ReadonlyMap<string, readonly string[]>,
   allowedRaritySet: ReadonlySet<Rarity> | null,
   locale: Locale
 ): CrimebrandUtilityReference[] {
@@ -1206,7 +1220,7 @@ function buildUtilityReferences(
   const refs: Array<{ ref: CrimebrandUtilityReference; conflictCount: number; rarityRank: number }> = [];
 
   for (const cb of Object.values(dataset.crimebrands)) {
-    // 未所持除外・所持上限到達（max_copies）に該当する刻印は装着中であっても参考候補から隠す
+    // 未所持除外に該当する刻印は装着中であっても参考候補から隠す
     if (strictExcludeIds.has(cb.id)) {
       continue;
     }
@@ -1258,6 +1272,7 @@ function buildUtilityReferences(
     const suggestedLoadoutIds = isCurrentlyEquipped
       ? [...currentCrimebrandIds]
       : [...keptIds, cb.id];
+    const holders = copyLimitConflictMap.get(cb.id);
 
     const rarityRank = cb.rarity === 'S' ? 0 : cb.rarity === 'A' ? 1 : 2;
     refs.push({
@@ -1268,19 +1283,34 @@ function buildUtilityReferences(
         slotCompatibilityNote,
         isCurrentlyEquipped,
         suggestedLoadoutIds,
+        ...(holders && holders.length > 0 ? { copyLimitHolders: [...holders] } : {}),
       },
       conflictCount: conflictingIds.length,
       rarityRank,
     });
   }
 
-  refs.sort((a, b) => {
+  const compareUtilRefs = (
+    a: { ref: CrimebrandUtilityReference; conflictCount: number; rarityRank: number },
+    b: { ref: CrimebrandUtilityReference; conflictCount: number; rarityRank: number }
+  ): number => {
     if (a.conflictCount !== b.conflictCount) return a.conflictCount - b.conflictCount;
     if (a.rarityRank !== b.rarityRank) return a.rarityRank - b.rarityRank;
     return a.ref.crimebrandId.localeCompare(b.ref.crimebrandId);
-  });
+  };
 
-  return refs.slice(0, MAX_UTILITY_REFERENCES).map((x) => x.ref);
+  refs.sort(compareUtilRefs);
+
+  // 装備可能な通常参考刻印の枠（MAX_UTILITY_REFERENCES）を圧迫せずに、
+  // 上限競合（copyLimitHolders 付き）の参考刻印もグレーアウト＋入替試着候補として併載する
+  const availableRefs = refs
+    .filter((x) => !x.ref.copyLimitHolders || x.ref.copyLimitHolders.length === 0)
+    .slice(0, MAX_UTILITY_REFERENCES);
+  const blockedRefs = refs
+    .filter((x) => Boolean(x.ref.copyLimitHolders && x.ref.copyLimitHolders.length > 0))
+    .slice(0, MAX_BLOCKED_UTILITY_REFERENCES);
+
+  return [...availableRefs, ...blockedRefs].sort(compareUtilRefs).map((x) => x.ref);
 }
 
 // 最適刻印ファインダー本体：決定論的な多軸評価とランキング結果を返す純粋関数
@@ -1304,26 +1334,36 @@ export function findOptimalCrimebrands(
       : null;
 
   const enforceCopyLimit = options.enforceCopyLimit !== false;
+  const targetOwnerId = resolveRosterUnitOwnerId(targetEntry);
   const otherAlliesCrimebrands = new Set<string>();
-  const otherAlliesCrimebrandCounts = new Map<string, number>();
+  const sameOwnerOtherHolders = new Map<string, string[]>();
   for (const entry of roster.entries) {
     if (entry.convict_id === unitId) continue;
+    const isSameOwnerPool = resolveRosterUnitOwnerId(entry) === targetOwnerId;
     const seenOnUnit = new Set<string>();
     for (const cbId of entry.crimebrands) {
       if (seenOnUnit.has(cbId)) continue;
       seenOnUnit.add(cbId);
       otherAlliesCrimebrands.add(cbId);
-      otherAlliesCrimebrandCounts.set(cbId, (otherAlliesCrimebrandCounts.get(cbId) ?? 0) + 1);
+      if (isSameOwnerPool) {
+        const list = sameOwnerOtherHolders.get(cbId);
+        if (list) {
+          list.push(entry.convict_id);
+        } else {
+          sameOwnerOtherHolders.set(cbId, [entry.convict_id]);
+        }
+      }
     }
   }
 
-  // enforceCopyLimit 有効時、対象キャラ以外の他味方がすでに max_copies 以上装着している刻印を自動除外する
-  const copyLimitExcludeIds = new Set<string>();
+  // enforceCopyLimit 有効時、対象キャラと同一 owner_id プール内で max_copies 上限まで装着中の刻印マップを構築する
+  // 探索集合から消去せず評価対象へ残し、ランキング上でグレーアウト行（要入替試着）として可視化する
+  const copyLimitConflictMap = new Map<string, string[]>();
   if (enforceCopyLimit) {
-    for (const [cbId, otherCount] of otherAlliesCrimebrandCounts.entries()) {
+    for (const [cbId, holders] of sameOwnerOtherHolders.entries()) {
       const cb = dataset.crimebrands[cbId];
-      if (cb?.max_copies !== undefined && otherCount >= cb.max_copies) {
-        copyLimitExcludeIds.add(cbId);
+      if (cb?.max_copies !== undefined && holders.length >= cb.max_copies) {
+        copyLimitConflictMap.set(cbId, holders);
       }
     }
   }
@@ -1333,9 +1373,6 @@ export function findOptimalCrimebrands(
     : new Set<string>();
   const explicitExcludeIds = options.excludeCrimebrandIds ?? new Set<string>();
   const strictExcludeIds = new Set<string>(explicitExcludeIds);
-  for (const cbId of copyLimitExcludeIds) {
-    strictExcludeIds.add(cbId);
-  }
   const combinedExcludeIds = new Set<string>(otherAlliesExcludeIds);
   for (const cbId of strictExcludeIds) {
     combinedExcludeIds.add(cbId);
@@ -1346,7 +1383,7 @@ export function findOptimalCrimebrands(
       excludedUnownedCount += 1;
     }
   }
-  const excludedCopyLimitCount = copyLimitExcludeIds.size;
+  const excludedCopyLimitCount = copyLimitConflictMap.size;
   const allowedRaritySet =
     options.allowedRarities && options.allowedRarities.length > 0
       ? new Set<Rarity>(options.allowedRarities)
@@ -1624,19 +1661,46 @@ export function findOptimalCrimebrands(
 
   const baselineScore = baselineEval.score;
 
-  // 現行装備（baseline）が未所持刻印や上限到達済みの限定刻印を含む場合でも baseline 比較基準は維持しつつ、
-  // ランキング候補からはそれらを含むセットを除外して代替最適セットを提案する
-  const rankingPool =
+  // 現行装備（baseline）が未所持刻印を含む場合でも baseline 比較基準は維持しつつ、
+  // ランキング候補からは未所持刻印を含むセットを厳格除外する。
+  // 一方、同プール他味方が装備中の 1 セット限定刻印は探索集合から消さず、
+  // isCopyLimitBlocked フラグ付きのグレーアウト候補（要入替試着）として上位帯へ混ぜて可視化する。
+  interface AnnotatedEvaluated extends RawEvaluated {
+    copyLimitConflicts: CrimebrandCopyLimitConflict[];
+    isCopyLimitBlocked: boolean;
+  }
+
+  const filteredPool =
     strictExcludeIds.size > 0
       ? evaluatedList.filter(
           (item) => !item.loadout.crimebrandIds.some((id) => strictExcludeIds.has(id))
         )
       : evaluatedList;
 
-  // 決定論的ソート：スコア降順 → 現行装備優先 → スロット充足数降順 → ID 辞書順
-  rankingPool.sort((a, b) => {
+  const rankingPool: AnnotatedEvaluated[] = filteredPool.map((item) => {
+    const conflicts: CrimebrandCopyLimitConflict[] = [];
+    if (enforceCopyLimit && copyLimitConflictMap.size > 0) {
+      for (const cbId of item.loadout.crimebrandIds) {
+        const holders = copyLimitConflictMap.get(cbId);
+        if (holders && holders.length > 0) {
+          conflicts.push({ crimebrandId: cbId, holderUnitIds: [...holders] });
+        }
+      }
+    }
+    return {
+      ...item,
+      copyLimitConflicts: conflicts,
+      isCopyLimitBlocked: conflicts.length > 0,
+    };
+  });
+
+  // 決定論的ソート：スコア降順 → 装備可能優先 → 現行装備優先 → スロット充足数降順 → ID 辞書順
+  const compareEvaluated = (a: AnnotatedEvaluated, b: AnnotatedEvaluated): number => {
     if (Math.abs(b.score - a.score) > 1e-9) {
       return b.score - a.score;
+    }
+    if (a.isCopyLimitBlocked !== b.isCopyLimitBlocked) {
+      return a.isCopyLimitBlocked ? 1 : -1;
     }
     if (a.loadout.isBaseline !== b.loadout.isBaseline) {
       return a.loadout.isBaseline ? -1 : 1;
@@ -1645,12 +1709,29 @@ export function findOptimalCrimebrands(
       return b.loadout.occupiedSlots.length - a.loadout.occupiedSlots.length;
     }
     return a.loadout.crimebrandIds.join(',').localeCompare(b.loadout.crimebrandIds.join(','));
-  });
+  };
 
-  const rankings: CrimebrandFinderCandidate[] = rankingPool.slice(0, topN).map((item, idx) => {
+  rankingPool.sort(compareEvaluated);
+
+  // 装備可能な通常候補を確実に最大 topN 件確保し、その最下位スコア以上に入る上限競合候補を
+  // 上限 MAX_BLOCKED_RANKING_CANDIDATES 件までスコア順の該当位置へ混ぜる（topN 枠を絶対に削らない）
+  const availableTop = rankingPool.filter((item) => !item.isCopyLimitBlocked).slice(0, topN);
+  const minAvailableScore =
+    availableTop.length >= topN && availableTop.length > 0
+      ? availableTop[availableTop.length - 1]!.score
+      : -Infinity;
+  const blockedSelected = rankingPool
+    .filter((item) => item.isCopyLimitBlocked && item.score >= minAvailableScore - 1e-9)
+    .slice(0, MAX_BLOCKED_RANKING_CANDIDATES);
+
+  const mergedRankingItems = [...availableTop, ...blockedSelected].sort(compareEvaluated);
+
+  let availableRankCounter = 0;
+  const rankings: CrimebrandFinderCandidate[] = mergedRankingItems.map((item, idx) => {
     const deltaScore = roundTo(item.score - baselineScore, 6);
     const deltaPct =
       baselineScore > 0 ? roundTo(((item.score - baselineScore) / baselineScore) * 100, 2) : null;
+    const availableRank = item.isCopyLimitBlocked ? null : ++availableRankCounter;
     return {
       rank: idx + 1,
       crimebrandIds: [...item.loadout.crimebrandIds],
@@ -1662,6 +1743,11 @@ export function findOptimalCrimebrands(
       activeHighlights: item.activeHighlights,
       inactiveReasons: item.inactiveReasons,
       roleTags: item.roleTags,
+      ...(item.copyLimitConflicts.length > 0
+        ? { copyLimitConflicts: item.copyLimitConflicts }
+        : {}),
+      isCopyLimitBlocked: item.isCopyLimitBlocked,
+      availableRank,
     };
   });
 
@@ -1670,6 +1756,7 @@ export function findOptimalCrimebrands(
     currentCrimebrandIds,
     otherAlliesExcludeIds,
     strictExcludeIds,
+    copyLimitConflictMap,
     allowedRaritySet,
     locale
   );
@@ -1701,6 +1788,7 @@ export function findOptimalCrimebrands(
       fastPathCount,
       excludedUnownedCount,
       excludedCopyLimitCount,
+      copyLimitBlockedCandidateCount: blockedSelected.length,
     },
   };
 }

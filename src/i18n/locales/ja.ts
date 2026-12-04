@@ -1106,6 +1106,51 @@ export const jaMessages = {
   'timeline.condCbEffect': '効果: {effect}',
   'timeline.laneDebuffTip': 'デバフ「{label}」',
   'timeline.laneBuffSourceTarget': '付与元: {source} → 対象: {target}',
+
+  // Roster Member Management (Add / Replace / Remove up to 6) & Frame Accuracy Badges
+  'roster.deployedCountBadge': '出撃 {count} / {max}',
+  'roster.addConvictBtn': '+ コンビクトを追加',
+  'roster.addConvictCloseBtn': '追加パネルを閉じる',
+  'roster.addConvictMaxTipTitle': '出撃上限 (6名) に到達しています',
+  'roster.addConvictMaxTipLine':
+    '最大 6 名まで編成可能です。別キャラを入れる場合は各カードの [入替] または [外す] を使用してください',
+  'roster.addConvictTipTitle': '編成へコンビクトを追加',
+  'roster.addConvictTipLine':
+    '空きマスへ自動配置しつつ編成へ追加します（1 回の Undo で編成と初期配置の両方を戻せます）',
+  'roster.memberPickerAddTitle': 'コンビクトを追加（残り {remaining} 枠）',
+  'roster.memberPickerReplaceTitle': '「{name}」を別コンビクトへ入替',
+  'roster.memberPickerCloseBtn': '閉じる',
+  'roster.memberSearchPlaceholder': 'キャラ名（日英）・ID・型番で検索...',
+  'roster.memberSearchAria': 'コンビクトを検索',
+  'roster.memberCount': '{shown} / {total} 体',
+  'roster.professionFilterAria': '特化で絞り込み',
+  'roster.professionFilterAll': '全特化',
+  'roster.hideUnownedConvictsLabel': '未所持を隠す',
+  'roster.hideUnownedConvictsTipTitle': '未所持マーク中のコンビクトを一覧から隠す',
+  'roster.hideUnownedConvictsTipLine':
+    '各行またはカード右上の所持／未所持トグルで切り替えた未所持コンビクトを除外します',
+  'roster.memberPickerEmpty': '条件に一致するコンビクトがありません。',
+  'roster.inRosterBadge': '編成中',
+  'roster.memberAddActionBtn': '追加',
+  'roster.memberReplaceActionBtn': '入替',
+  'roster.cardReplaceBtn': '入替',
+  'roster.cardReplaceTipTitle': 'この枠を別コンビクトへ入替',
+  'roster.cardReplaceTipLine':
+    '初期配置座標と助戦設定を引き継いで「{name}」を入れ替えます（Undo 1回で元通り）',
+  'roster.cardRemoveBtn': '外す',
+  'roster.cardRemoveTipTitle': '編成から外す',
+  'roster.cardRemoveTipLine':
+    '「{name}」を編成・初期配置から除外します（Undo 1回で関連コマンドも含め完全復帰）',
+  'roster.cardRemoveMinTipTitle': '最低 1 名の編成が必要です',
+  'roster.cardRemoveMinTipLine':
+    '0 名編成にはできません。別キャラへ変更したい場合は [入替] を使用してください',
+  'roster.frameAcc.measured_gl': '実測F',
+  'roster.frameAcc.measured_cn': 'CN検証F',
+  'roster.frameAcc.provisional': '暫定F',
+  'roster.frameAccTipTitle': 'フレーム精度区分: {label}',
+  'roster.frameAccDefaultNote.measured_gl': 'グローバル版実機 15fps 計測済みのフレーム定義です',
+  'roster.frameAccDefaultNote.measured_cn': '大陸検証データに基づくフレーム定義です',
+  'roster.frameAccDefaultNote.provisional': '一部モーション着弾 F が暫定値のフレーム定義です',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

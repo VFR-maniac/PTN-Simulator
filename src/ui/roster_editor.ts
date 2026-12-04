@@ -1,27 +1,44 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import yaml from 'js-yaml';
-import type { Locale } from '../i18n/index.ts';
+import { resolveLocalizedText, type Locale } from '../i18n/index.ts';
+import { getFootprintTiles } from '../safety/safety_guard.ts';
 import {
+  formatConvictCode,
   getStructuredCrimebrandTriggers,
   isAssistRosterUnit,
   resolveRosterUnitOwnerId,
+  type ChartCommand,
+  type ChartFile,
+  type Convict,
   type Crimebrand,
+  type GridPos,
   type LocalizedText,
   type Rarity,
   type RosterEntry,
   type RosterFile,
+  type Stage,
+  type Tendency,
 } from '../schema/index.ts';
+import {
+  areChartsEqual,
+  canMoveUnitToTile,
+  cloneChart,
+  previewChartEdit,
+  type ChartEditorState,
+} from './chart_editor.ts';
 
 // React / DOM に一切依存しない純粋 TypeScript の編成（Roster）編集コントローラ。
 // Draft Roster・Undo/Redo スタック・枷/Lv/専属/スキルLv更新・刻印 I/II/III スロット競合管理・
 // 刻印絞り込み検索・局長権能同期・ラウンドトリップ保証 Roster YAML シリアライザを一元提供する。
 
 export const DEFAULT_MAX_ROSTER_HISTORY = 60;
+export const MAX_ROSTER_UNITS = 6;
 
 export type CrimebrandSlotNumber = 1 | 2 | 3;
 export type CrimebrandSlotFilter = 'all' | CrimebrandSlotNumber;
 export type CrimebrandRarityFilter = 'all' | Rarity;
+export type ConvictProfessionFilter = 'all' | Tendency;
 export type CrimebrandCategoryTag =
   | 'all'
   | 'damage'
@@ -30,13 +47,60 @@ export type CrimebrandCategoryTag =
   | 'conditional'
   | 'opening';
 
+export interface CoupledChartDelta {
+  beforeChart: ChartFile;
+  afterChart: ChartFile;
+}
+
 export interface RosterEditorState {
   baseRoster: RosterFile;
   draftRoster: RosterFile;
   past: RosterFile[];
   future: RosterFile[];
+  coupledChartPast?: Array<CoupledChartDelta | null>;
+  coupledChartFuture?: Array<CoupledChartDelta | null>;
   isDirty: boolean;
   maxHistory: number;
+}
+
+export interface ConvictFilterOptions {
+  query?: string;
+  rarityFilter?: CrimebrandRarityFilter;
+  professionFilter?: ConvictProfessionFilter;
+  hideUnowned?: boolean;
+  unownedIds?: ReadonlySet<string>;
+  excludeUnitIds?: ReadonlySet<string>;
+}
+
+export interface AddConvictToRosterResult {
+  roster: RosterFile;
+  chart: ChartFile;
+  changed: boolean;
+  assignedPos: GridPos | null;
+  reason: 'added' | 'max_reached' | 'duplicate' | 'unknown_convict';
+}
+
+export interface RemoveConvictFromRosterResult {
+  roster: RosterFile;
+  chart: ChartFile;
+  changed: boolean;
+  removedCommandIds: string[];
+  reason: 'removed' | 'min_units_required' | 'unknown_unit';
+}
+
+export interface ReplaceConvictInRosterResult {
+  roster: RosterFile;
+  chart: ChartFile;
+  changed: boolean;
+  inheritedPos: GridPos | null;
+  inheritedAssist: boolean;
+  removedCommandIds: string[];
+  reason: 'replaced' | 'duplicate' | 'unknown_unit' | 'unknown_convict';
+}
+
+export interface CoupledRosterChartResult {
+  rosterState: RosterEditorState;
+  chartState: ChartEditorState;
 }
 
 export interface SkillLevelsPatch {
@@ -260,28 +324,58 @@ export function createRosterEditorState(
     draftRoster: cloneRoster(normalizedBase),
     past: [],
     future: [],
+    coupledChartPast: [],
+    coupledChartFuture: [],
     isDirty: false,
     maxHistory: Math.max(1, Math.floor(maxHistory)),
   };
 }
 
+function getCoupledPast(state: RosterEditorState): Array<CoupledChartDelta | null> {
+  if (state.coupledChartPast && state.coupledChartPast.length === state.past.length) {
+    return state.coupledChartPast;
+  }
+  return Array.from({ length: state.past.length }, () => null);
+}
+
+function getCoupledFuture(state: RosterEditorState): Array<CoupledChartDelta | null> {
+  if (state.coupledChartFuture && state.coupledChartFuture.length === state.future.length) {
+    return state.coupledChartFuture;
+  }
+  return Array.from({ length: state.future.length }, () => null);
+}
+
 export function commitRosterEdit(
   state: RosterEditorState,
-  nextRoster: RosterFile
+  nextRoster: RosterFile,
+  coupledChartDelta: CoupledChartDelta | null = null
 ): RosterEditorState {
   const normalizedNext = cleanRoster(nextRoster);
-  if (areRostersEqual(state.draftRoster, normalizedNext)) {
+  if (areRostersEqual(state.draftRoster, normalizedNext) && coupledChartDelta === null) {
     return state;
   }
   const nextPast = [...state.past, cloneRoster(state.draftRoster)];
+  const nextCoupledPast = [
+    ...getCoupledPast(state),
+    coupledChartDelta
+      ? {
+          beforeChart: cloneChart(coupledChartDelta.beforeChart),
+          afterChart: cloneChart(coupledChartDelta.afterChart),
+        }
+      : null,
+  ];
   if (nextPast.length > state.maxHistory) {
-    nextPast.splice(0, nextPast.length - state.maxHistory);
+    const excess = nextPast.length - state.maxHistory;
+    nextPast.splice(0, excess);
+    nextCoupledPast.splice(0, excess);
   }
   return {
     ...state,
     draftRoster: normalizedNext,
     past: nextPast,
     future: [],
+    coupledChartPast: nextCoupledPast,
+    coupledChartFuture: [],
     isDirty: !areRostersEqual(normalizedNext, state.baseRoster),
   };
 }
@@ -294,10 +388,15 @@ export function undoRosterEdit(state: RosterEditorState): RosterEditorState {
   if (!previous) {
     return state;
   }
+  const coupledPast = getCoupledPast(state);
+  const poppedDelta = coupledPast[coupledPast.length - 1] ?? null;
   const nextPast = state.past.slice(0, -1);
+  const nextCoupledPast = coupledPast.slice(0, -1);
   const nextFuture = [cloneRoster(state.draftRoster), ...state.future];
+  const nextCoupledFuture = [poppedDelta, ...getCoupledFuture(state)];
   if (nextFuture.length > state.maxHistory) {
     nextFuture.length = state.maxHistory;
+    nextCoupledFuture.length = state.maxHistory;
   }
   const restored = cloneRoster(previous);
   return {
@@ -305,6 +404,8 @@ export function undoRosterEdit(state: RosterEditorState): RosterEditorState {
     draftRoster: restored,
     past: nextPast,
     future: nextFuture,
+    coupledChartPast: nextCoupledPast,
+    coupledChartFuture: nextCoupledFuture,
     isDirty: !areRostersEqual(restored, state.baseRoster),
   };
 }
@@ -317,23 +418,98 @@ export function redoRosterEdit(state: RosterEditorState): RosterEditorState {
   if (!next) {
     return state;
   }
+  const coupledFuture = getCoupledFuture(state);
+  const shiftedDelta = coupledFuture[0] ?? null;
   const nextPast = [...state.past, cloneRoster(state.draftRoster)];
+  const nextCoupledPast = [...getCoupledPast(state), shiftedDelta];
   if (nextPast.length > state.maxHistory) {
-    nextPast.splice(0, nextPast.length - state.maxHistory);
+    const excess = nextPast.length - state.maxHistory;
+    nextPast.splice(0, excess);
+    nextCoupledPast.splice(0, excess);
   }
   const nextFuture = state.future.slice(1);
+  const nextCoupledFuture = coupledFuture.slice(1);
   const restored = cloneRoster(next);
   return {
     ...state,
     draftRoster: restored,
     past: nextPast,
     future: nextFuture,
+    coupledChartPast: nextCoupledPast,
+    coupledChartFuture: nextCoupledFuture,
     isDirty: !areRostersEqual(restored, state.baseRoster),
   };
 }
 
 export function resetRosterEdits(state: RosterEditorState): RosterEditorState {
   return createRosterEditorState(state.baseRoster, state.maxHistory);
+}
+
+// 編成メンバー追加・入替・削除など Roster と Chart（initial_positions / commands）を
+// 1 回の Undo / Redo ステップで不可分にコミット・巻き戻し・やり直しする純粋コントローラ
+export function commitRosterAndChartEdit(
+  rosterState: RosterEditorState,
+  chartState: ChartEditorState,
+  nextRoster: RosterFile,
+  nextChart: ChartFile
+): CoupledRosterChartResult {
+  const rosterChanged = !areRostersEqual(rosterState.draftRoster, cleanRoster(nextRoster));
+  const chartChanged = !areChartsEqual(chartState.draftChart, nextChart);
+  if (!rosterChanged && !chartChanged) {
+    return { rosterState, chartState };
+  }
+  const delta: CoupledChartDelta | null = chartChanged
+    ? { beforeChart: cloneChart(chartState.draftChart), afterChart: cloneChart(nextChart) }
+    : null;
+  return {
+    rosterState: commitRosterEdit(rosterState, nextRoster, delta),
+    chartState: chartChanged ? previewChartEdit(chartState, nextChart) : chartState,
+  };
+}
+
+export function undoRosterAndChartEdit(
+  rosterState: RosterEditorState,
+  chartState: ChartEditorState
+): CoupledRosterChartResult {
+  if (rosterState.past.length === 0) {
+    return { rosterState, chartState };
+  }
+  const coupledPast = getCoupledPast(rosterState);
+  const lastDelta = coupledPast[coupledPast.length - 1] ?? null;
+  const nextRosterState = undoRosterEdit(rosterState);
+  const nextChartState = lastDelta
+    ? previewChartEdit(chartState, lastDelta.beforeChart)
+    : chartState;
+  return { rosterState: nextRosterState, chartState: nextChartState };
+}
+
+export function redoRosterAndChartEdit(
+  rosterState: RosterEditorState,
+  chartState: ChartEditorState
+): CoupledRosterChartResult {
+  if (rosterState.future.length === 0) {
+    return { rosterState, chartState };
+  }
+  const coupledFuture = getCoupledFuture(rosterState);
+  const nextDelta = coupledFuture[0] ?? null;
+  const nextRosterState = redoRosterEdit(rosterState);
+  const nextChartState = nextDelta
+    ? previewChartEdit(chartState, nextDelta.afterChart)
+    : chartState;
+  return { rosterState: nextRosterState, chartState: nextChartState };
+}
+
+export function resetRosterAndChartEdits(
+  rosterState: RosterEditorState,
+  chartState: ChartEditorState
+): CoupledRosterChartResult {
+  const coupledPast = getCoupledPast(rosterState);
+  const firstCoupled = coupledPast.find((d): d is CoupledChartDelta => d !== null);
+  const nextRosterState = resetRosterEdits(rosterState);
+  const nextChartState = firstCoupled
+    ? previewChartEdit(chartState, firstCoupled.beforeChart)
+    : chartState;
+  return { rosterState: nextRosterState, chartState: nextChartState };
 }
 
 // ---- 2. 編成パラメータ更新ヘルパ ----
@@ -981,6 +1157,352 @@ export function filterCrimebrands(
   });
 
   return filtered;
+}
+
+// ---- 4.5. 編成メンバー検索・追加・入替・削除ヘルパ（最大 6 名） ----
+
+export function filterConvicts(
+  convicts: readonly Convict[],
+  options: ConvictFilterOptions = {},
+  locale: Locale = 'ja'
+): Convict[] {
+  const normalizedQuery = (options.query ?? '').trim().toLowerCase();
+  const rarityFilter = options.rarityFilter ?? 'all';
+  const professionFilter = options.professionFilter ?? 'all';
+  const hideUnowned = options.hideUnowned ?? false;
+  const unownedIds = options.unownedIds;
+  const excludeUnitIds = options.excludeUnitIds;
+
+  const filtered = convicts.filter((convict) => {
+    if (excludeUnitIds && excludeUnitIds.has(convict.id)) {
+      return false;
+    }
+    if (hideUnowned && unownedIds && unownedIds.has(convict.id)) {
+      return false;
+    }
+    if (rarityFilter !== 'all' && convict.rarity !== rarityFilter) {
+      return false;
+    }
+    if (professionFilter !== 'all' && convict.tendency !== professionFilter) {
+      return false;
+    }
+    if (normalizedQuery.length > 0) {
+      const codeStr = formatConvictCode(convict.code);
+      const haystack = [
+        convict.id,
+        codeStr,
+        ...collectAllLocalizedStrings(convict.name),
+      ]
+        .join('\n')
+        .toLowerCase();
+      if (!haystack.includes(normalizedQuery)) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  // レアリティ降順 (S -> A -> B) → 表示名昇順 → ID 昇順へ決定論的整列
+  filtered.sort((a, b) => {
+    const rDiff = (RARITY_SORT_ORDER[a.rarity] ?? 9) - (RARITY_SORT_ORDER[b.rarity] ?? 9);
+    if (rDiff !== 0) return rDiff;
+    const nameA = resolveLocalizedText(a.name, locale, undefined, a.id);
+    const nameB = resolveLocalizedText(b.name, locale, undefined, b.id);
+    const nameDiff = nameA.localeCompare(nameB, locale);
+    if (nameDiff !== 0) return nameDiff;
+    return a.id.localeCompare(b.id);
+  });
+
+  return filtered;
+}
+
+// 盤面内の空きマスを自動割当する（局長・出怪口・進入不可・既存味方・非 allow_ally_overlap 敵マスを回避）
+// 実戦的な中央〜前衛帯 x = 1..5, y = 0..4 を優先探索し、満員時は残り列へフォールバックする
+export function findAutoPlacementTile(
+  stage: Stage,
+  existingPositions: Readonly<Record<string, GridPos>>
+): GridPos {
+  const { cols, rows } = stage.grid;
+  const occupiedAllyKeys = new Set<string>(
+    Object.values(existingPositions).map((p) => `${p.x},${p.y}`)
+  );
+
+  // allow_ally_overlap !== true の初期出現敵（appear_f === 0）占有マスは回避対象に含める
+  const solidEnemyKeys = new Set<string>();
+  for (const enemy of stage.enemies) {
+    if (enemy.allow_ally_overlap) continue;
+    if (enemy.spawn.appear_f > 0) continue;
+    for (const tile of getFootprintTiles(enemy.spawn.pos, enemy.size, enemy.footprint)) {
+      solidEnemyKeys.add(`${tile.x},${tile.y}`);
+    }
+  }
+
+  const preferredCols: number[] = [];
+  for (let x = 1; x <= Math.min(5, cols - 1); x += 1) {
+    preferredCols.push(x);
+  }
+  for (let x = 0; x < cols; x += 1) {
+    if (!preferredCols.includes(x)) {
+      preferredCols.push(x);
+    }
+  }
+
+  const candidateTiles: GridPos[] = [];
+  for (let y = 0; y < rows; y += 1) {
+    for (const x of preferredCols) {
+      candidateTiles.push({ x, y });
+    }
+  }
+
+  // 第 1 優先: 移動可能・未占有・非重なり敵マス回避
+  for (const tile of candidateTiles) {
+    const key = `${tile.x},${tile.y}`;
+    if (
+      canMoveUnitToTile(stage, tile) &&
+      !occupiedAllyKeys.has(key) &&
+      !solidEnemyKeys.has(key)
+    ) {
+      return tile;
+    }
+  }
+
+  // 第 2 優先: 移動可能・未占有（敵マス制約緩和）
+  for (const tile of candidateTiles) {
+    const key = `${tile.x},${tile.y}`;
+    if (canMoveUnitToTile(stage, tile) && !occupiedAllyKeys.has(key)) {
+      return tile;
+    }
+  }
+
+  // 第 3 優先: 盤面内で移動可能な任意のマス
+  for (const tile of candidateTiles) {
+    if (canMoveUnitToTile(stage, tile)) {
+      return tile;
+    }
+  }
+
+  return { x: 0, y: 0 };
+}
+
+function buildDefaultRosterEntry(convictId: string, convict: Convict): RosterEntry {
+  return {
+    convict_id: convictId,
+    level: 90,
+    shackle: 0,
+    compliance: 100,
+    ecb_level: convict.ecb ? 1 : 0,
+    skills: [7, 7, 7, 7],
+    reconstructions: [],
+    crimebrands: [],
+  };
+}
+
+function cleanupCommandsForRemovedActor(
+  commands: readonly ChartCommand[],
+  removedUnitId: string,
+  remapTargetUnitTo?: string
+): { commands: ChartCommand[]; removedCommandIds: string[] } {
+  const removedIds = new Set<string>();
+  for (const cmd of commands) {
+    if (cmd.actor === removedUnitId) {
+      removedIds.add(cmd.id);
+    }
+  }
+
+  const nextCommands: ChartCommand[] = [];
+  for (const cmd of commands) {
+    if (removedIds.has(cmd.id)) {
+      continue;
+    }
+    const nextCmd: ChartCommand = {
+      ...cmd,
+      depends_on: cmd.depends_on.filter((depId) => !removedIds.has(depId)),
+    };
+    if (nextCmd.target_unit === removedUnitId) {
+      if (remapTargetUnitTo) {
+        nextCmd.target_unit = remapTargetUnitTo;
+      } else {
+        delete nextCmd.target_unit;
+      }
+    }
+    nextCommands.push(nextCmd);
+  }
+
+  return {
+    commands: nextCommands,
+    removedCommandIds: Array.from(removedIds),
+  };
+}
+
+export function addConvictToRoster(
+  roster: RosterFile,
+  chart: ChartFile,
+  convictId: string,
+  convictMaster: Readonly<Record<string, Convict>>,
+  stage: Stage
+): AddConvictToRosterResult {
+  const convict = convictMaster[convictId];
+  if (!convict) {
+    return {
+      roster: cloneRoster(roster),
+      chart: cloneChart(chart),
+      changed: false,
+      assignedPos: null,
+      reason: 'unknown_convict',
+    };
+  }
+  if (roster.entries.some((e) => e.convict_id === convictId)) {
+    return {
+      roster: cloneRoster(roster),
+      chart: cloneChart(chart),
+      changed: false,
+      assignedPos: null,
+      reason: 'duplicate',
+    };
+  }
+  if (roster.entries.length >= MAX_ROSTER_UNITS) {
+    return {
+      roster: cloneRoster(roster),
+      chart: cloneChart(chart),
+      changed: false,
+      assignedPos: null,
+      reason: 'max_reached',
+    };
+  }
+
+  const nextRoster = cloneRoster(roster);
+  const nextChart = cloneChart(chart);
+  nextRoster.entries.push(buildDefaultRosterEntry(convictId, convict));
+
+  const assignedPos = findAutoPlacementTile(stage, nextChart.initial_positions);
+  nextChart.initial_positions[convictId] = { x: assignedPos.x, y: assignedPos.y };
+
+  return {
+    roster: nextRoster,
+    chart: nextChart,
+    changed: true,
+    assignedPos,
+    reason: 'added',
+  };
+}
+
+export function removeConvictFromRoster(
+  roster: RosterFile,
+  chart: ChartFile,
+  unitId: string
+): RemoveConvictFromRosterResult {
+  if (!roster.entries.some((e) => e.convict_id === unitId)) {
+    return {
+      roster: cloneRoster(roster),
+      chart: cloneChart(chart),
+      changed: false,
+      removedCommandIds: [],
+      reason: 'unknown_unit',
+    };
+  }
+  // RosterFileSchema は entries.min(1) 必須のため最低 1 名を保護し 0 名クラッシュを防止する
+  if (roster.entries.length <= 1) {
+    return {
+      roster: cloneRoster(roster),
+      chart: cloneChart(chart),
+      changed: false,
+      removedCommandIds: [],
+      reason: 'min_units_required',
+    };
+  }
+
+  const nextRoster = cloneRoster(roster);
+  const nextChart = cloneChart(chart);
+  nextRoster.entries = nextRoster.entries.filter((e) => e.convict_id !== unitId);
+  delete nextChart.initial_positions[unitId];
+
+  const cleaned = cleanupCommandsForRemovedActor(nextChart.commands, unitId);
+  nextChart.commands = cleaned.commands;
+
+  return {
+    roster: nextRoster,
+    chart: nextChart,
+    changed: true,
+    removedCommandIds: cleaned.removedCommandIds,
+    reason: 'removed',
+  };
+}
+
+export function replaceConvictInRoster(
+  roster: RosterFile,
+  chart: ChartFile,
+  oldUnitId: string,
+  newConvictId: string,
+  convictMaster: Readonly<Record<string, Convict>>
+): ReplaceConvictInRosterResult {
+  const oldIdx = roster.entries.findIndex((e) => e.convict_id === oldUnitId);
+  if (oldIdx < 0) {
+    return {
+      roster: cloneRoster(roster),
+      chart: cloneChart(chart),
+      changed: false,
+      inheritedPos: null,
+      inheritedAssist: false,
+      removedCommandIds: [],
+      reason: 'unknown_unit',
+    };
+  }
+  const newConvict = convictMaster[newConvictId];
+  if (!newConvict) {
+    return {
+      roster: cloneRoster(roster),
+      chart: cloneChart(chart),
+      changed: false,
+      inheritedPos: null,
+      inheritedAssist: false,
+      removedCommandIds: [],
+      reason: 'unknown_convict',
+    };
+  }
+  if (
+    oldUnitId === newConvictId ||
+    roster.entries.some((e) => e.convict_id === newConvictId)
+  ) {
+    return {
+      roster: cloneRoster(roster),
+      chart: cloneChart(chart),
+      changed: false,
+      inheritedPos: null,
+      inheritedAssist: false,
+      removedCommandIds: [],
+      reason: 'duplicate',
+    };
+  }
+
+  const nextRoster = cloneRoster(roster);
+  const nextChart = cloneChart(chart);
+  const oldEntry = nextRoster.entries[oldIdx]!;
+  const inheritedAssist = isAssistRosterUnit(oldEntry);
+  const nextEntry = buildDefaultRosterEntry(newConvictId, newConvict);
+  if (inheritedAssist) {
+    nextEntry.owner_id = `assist:${newConvictId}`;
+  }
+  nextRoster.entries[oldIdx] = nextEntry;
+
+  const oldPos = nextChart.initial_positions[oldUnitId];
+  const inheritedPos = oldPos ? { x: oldPos.x, y: oldPos.y } : null;
+  delete nextChart.initial_positions[oldUnitId];
+  if (inheritedPos) {
+    nextChart.initial_positions[newConvictId] = { x: inheritedPos.x, y: inheritedPos.y };
+  }
+
+  const cleaned = cleanupCommandsForRemovedActor(nextChart.commands, oldUnitId, newConvictId);
+  nextChart.commands = cleaned.commands;
+
+  return {
+    roster: nextRoster,
+    chart: nextChart,
+    changed: true,
+    inheritedPos,
+    inheritedAssist,
+    removedCommandIds: cleaned.removedCommandIds,
+    reason: 'replaced',
+  };
 }
 
 // ---- 5. ラウンドトリップ保証 Roster YAML シリアライザ ----

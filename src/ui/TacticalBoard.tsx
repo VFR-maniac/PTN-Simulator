@@ -164,8 +164,13 @@ function tileCenter(x: number, y: number): { cx: number; cy: number } {
   };
 }
 
-function enemyCenter(x: number, y: number, size: GridSize): { cx: number; cy: number } {
-  const { w, h } = parseSize(size);
+function enemyCenter(
+  x: number,
+  y: number,
+  size: GridSize,
+  footprintDims?: { w: number; h: number }
+): { cx: number; cy: number } {
+  const { w, h } = footprintDims ?? parseSize(size);
   return {
     cx: PAD_X + (x + w * 0.5) * CELL_SIZE,
     cy: PAD_TOP + (y + h * 0.5) * CELL_SIZE,
@@ -753,7 +758,7 @@ export function TacticalBoard({
       for (const eId of hit.targetEnemyIds) {
         const enemy = snapshot.enemies[eId];
         if (!enemy || !enemy.appeared || enemy.defeated) continue;
-        const toPt = enemyCenter(enemy.pos.x, enemy.pos.y, enemy.size);
+        const toPt = enemyCenter(enemy.pos.x, enemy.pos.y, enemy.size, enemy.footprintDims);
         const key = `${hit.commandId}:${hit.actor}->${eId}:s${hit.seq}`;
         const existing = arrowMap.get(key);
         if (!existing || pri > existing.priority) {
@@ -836,7 +841,12 @@ export function TacticalBoard({
   if (selectedEnemyId) {
     const targetEnemy = snapshot.enemies[selectedEnemyId];
     if (targetEnemy && targetEnemy.appeared && !targetEnemy.defeated) {
-      const toPt = enemyCenter(targetEnemy.pos.x, targetEnemy.pos.y, targetEnemy.size);
+      const toPt = enemyCenter(
+        targetEnemy.pos.x,
+        targetEnemy.pos.y,
+        targetEnemy.size,
+        targetEnemy.footprintDims
+      );
       const sourceIds = new Set<string>();
 
       // 有効な計算式エントリ・対象敵のマーク・デバフから発生源ユニットを収集
@@ -921,7 +931,7 @@ export function TacticalBoard({
             key: `ally-link-${selectedAllyId}->${enemy.instanceId}`,
             sourceUnitId: selectedAllyId,
             from: fromPt,
-            to: enemyCenter(enemy.pos.x, enemy.pos.y, enemy.size),
+            to: enemyCenter(enemy.pos.x, enemy.pos.y, enemy.size, enemy.footprintDims),
             color: accent,
             emphasized: true,
           });
@@ -934,39 +944,61 @@ export function TacticalBoard({
   const appearedEnemies = Object.values(snapshot.enemies)
     .filter((enemy) => enemy.appeared && !enemy.defeated)
     .sort((a, b) => {
-      const sa = parseSize(a.size);
-      const sb = parseSize(b.size);
+      const sa = a.footprintDims ?? parseSize(a.size);
+      const sb = b.footprintDims ?? parseSize(b.size);
       const areaDiff = sb.w * sb.h - sa.w * sa.h;
       if (areaDiff !== 0) return areaDiff;
       return a.instanceId.localeCompare(b.instanceId);
     });
 
   const enemyLayouts = appearedEnemies.map((enemy) => {
-    const { w, h } = parseSize(enemy.size);
-    const ex = PAD_X + enemy.pos.x * CELL_SIZE + 5;
-    const ey = PAD_TOP + enemy.pos.y * CELL_SIZE + 5;
-    const ew = w * CELL_SIZE - 10;
-    const eh = h * CELL_SIZE - 10;
-    const isLargeBox = eh > 80;
-    const isSelected = selectedEnemyId === enemy.instanceId;
-    const isHovered = hoveredSourceUnitId === enemy.instanceId;
+    const { w, h } = enemy.footprintDims ?? parseSize(enemy.size);
+    const isOverlapBoss = Boolean(enemy.allowAllyOverlap);
+    const floorX = PAD_X + enemy.pos.x * CELL_SIZE + 3;
+    const floorY = PAD_TOP + enemy.pos.y * CELL_SIZE + 3;
+    const floorW = w * CELL_SIZE - 6;
+    const floorH = h * CELL_SIZE - 6;
+
     const markList = Object.values(enemy.marks);
     const enemyDmg = damageSummary.byEnemy[enemy.instanceId];
     const cumMult = enemyDmg?.totalEffectiveMultiplier ?? 0;
     const cumHits = enemyDmg?.hitCount ?? 0;
     const hitsNow = enemyDmg?.hitsAtCurrentFrame ?? [];
     const hasHitNow = hitsNow.length > 0;
+    const isSelected = selectedEnemyId === enemy.instanceId;
+    const isHovered = hoveredSourceUnitId === enemy.instanceId;
+
+    // 巨大ボス (allow_ally_overlap: true) は味方操作の多い左側 (x=4..5) を塞がないよう
+    // 右端上部 (x=6..7 側) へコンパクトなクリック可能情報カードを配置する
+    let ex: number;
+    let ey: number;
+    let ew: number;
+    let eh: number;
+    if (isOverlapBoss) {
+      ew = Math.min(floorW - 8, Math.max(134, Math.min(2, w) * CELL_SIZE - 10));
+      const baseH = 26 + (enemy.hasCore ? 23 : 0) + 24 + (markList.length > 0 ? 22 : 0) + (!enemy.targetable ? 19 : 0) + 8;
+      eh = Math.min(floorH - 8, Math.max(76, baseH));
+      ex = floorX + floorW - ew - 4;
+      ey = floorY + 4;
+    } else {
+      ex = PAD_X + enemy.pos.x * CELL_SIZE + 5;
+      ey = PAD_TOP + enemy.pos.y * CELL_SIZE + 5;
+      ew = w * CELL_SIZE - 10;
+      eh = h * CELL_SIZE - 10;
+    }
+
+    const isLargeBox = isOverlapBoss || eh > 80;
 
     const isAsciiName = /^[\x20-\x7e]+$/.test(enemy.name);
     const nameFactor = isAsciiName ? 1.55 : 1.05;
     const nameFontSize = Math.max(
       isLargeBox ? 9.5 : 8.4,
       Math.min(
-        isLargeBox ? 13.5 : 10.6,
+        isOverlapBoss ? 12.2 : isLargeBox ? 13.5 : 10.6,
         ((ew - (isLargeBox ? 10 : 6)) / Math.max(1, enemy.name.length)) * nameFactor
       )
     );
-    const nameBaselineY = ey + (isLargeBox ? 20 : enemy.hasCore ? 12 : 13.5);
+    const nameBaselineY = ey + (isOverlapBoss ? 17.5 : isLargeBox ? 20 : enemy.hasCore ? 12 : 13.5);
 
     // 1x1 コマ内でも全バッジがコマ境界 [ey, ey + eh] 内に収まるよう密度制御する
     let coreRect: BoardRect | null = null;
@@ -974,7 +1006,22 @@ export function TacticalBoard({
     let cumRect: BoardRect;
     let markStripRect: BoardRect | null = null;
 
-    if (isLargeBox) {
+    if (isOverlapBoss) {
+      let curY = ey + 23;
+      if (enemy.hasCore) {
+        coreRect = { x: ex + 6, y: curY, width: ew - 12, height: 19 };
+        curY += 23;
+      }
+      cumRect = { x: ex + 6, y: curY, width: ew - 12, height: 20 };
+      curY += 24;
+      if (!enemy.targetable) {
+        untargetableRect = { x: ex + ew / 2 - 28, y: curY, width: 56, height: 16 };
+        curY += 19;
+      }
+      if (markList.length > 0) {
+        markStripRect = { x: ex + 6, y: Math.min(curY, ey + eh - 22), width: ew - 12, height: 18 };
+      }
+    } else if (isLargeBox) {
       if (enemy.hasCore) {
         coreRect = { x: ex + 6, y: ey + 27, width: ew - 12, height: 21 };
       }
@@ -1030,6 +1077,10 @@ export function TacticalBoard({
 
     return {
       enemy,
+      w,
+      h,
+      isOverlapBoss,
+      floorRect: { x: floorX, y: floorY, width: floorW, height: floorH },
       ex,
       ey,
       ew,
@@ -1055,6 +1106,9 @@ export function TacticalBoard({
       cumBadgeText,
     };
   });
+
+  const overlapBossLayouts = enemyLayouts.filter((l) => l.isOverlapBoss);
+  const regularEnemyLayouts = enemyLayouts.filter((l) => !l.isOverlapBoss);
 
   // ポップアップ衝突回避用の障害物矩形（全出現敵の名前・コア・累積DMG・未索敵・マーク領域）
   const popupObstacles: BoardRect[] = [];
@@ -1291,6 +1345,22 @@ export function TacticalBoard({
             >
               <line x1="0" y1="0" x2="0" y2="10" stroke="#334155" strokeWidth="3" />
             </pattern>
+            <pattern
+              id="giantBossFloorHatch"
+              width="16"
+              height="16"
+              patternTransform="rotate(45 0 0)"
+              patternUnits="userSpaceOnUse"
+            >
+              <line
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="16"
+                stroke="rgba(225, 29, 72, 0.16)"
+                strokeWidth="2"
+              />
+            </pattern>
             <marker
               id="arrow-dmg"
               viewBox="0 0 10 10"
@@ -1480,6 +1550,84 @@ export function TacticalBoard({
             })
           )}
 
+          {/* 1.5. 巨大ボス下層（allow_ally_overlap: true のダメージ判定床レイヤー・pointer-events: none で味方操作非干渉） */}
+          {overlapBossLayouts.map((layout) => {
+            const { enemy, floorRect, isSelected, isHovered, hasHitNow, w, h } = layout;
+            const floorBorder = hasHitNow
+              ? '#fb7185'
+              : isSelected
+                ? '#38bdf8'
+                : isHovered
+                  ? '#fde047'
+                  : enemy.coreState === 'broken'
+                    ? '#38bdf8'
+                    : enemy.coreState === 'exposed'
+                      ? '#fb923c'
+                      : '#e11d48';
+            const floorFill = hasHitNow
+              ? 'rgba(251, 113, 133, 0.24)'
+              : enemy.coreState === 'broken'
+                ? 'rgba(56, 189, 248, 0.14)'
+                : 'rgba(225, 29, 72, 0.15)';
+            return (
+              <g
+                key={`giant-boss-floor-${enemy.instanceId}`}
+                opacity={enemy.targetable ? 1 : 0.45}
+                style={{ pointerEvents: 'none' }}
+              >
+                <rect
+                  x={floorRect.x}
+                  y={floorRect.y}
+                  width={floorRect.width}
+                  height={floorRect.height}
+                  rx={10}
+                  fill={floorFill}
+                />
+                <rect
+                  x={floorRect.x}
+                  y={floorRect.y}
+                  width={floorRect.width}
+                  height={floorRect.height}
+                  rx={10}
+                  fill="url(#giantBossFloorHatch)"
+                  stroke={floorBorder}
+                  strokeWidth={hasHitNow || isSelected ? 2.6 : 1.8}
+                  strokeOpacity={0.92}
+                />
+                {/* 巨大ボス占有フットプリント内の各マス境界補助枠（範囲攻撃の判定域を一目で視認） */}
+                {enemy.footprint.map((ft) => (
+                  <rect
+                    key={`gb-tile-${enemy.instanceId}-${ft.x}-${ft.y}`}
+                    x={PAD_X + ft.x * CELL_SIZE + 4}
+                    y={PAD_TOP + ft.y * CELL_SIZE + 4}
+                    width={CELL_SIZE - 8}
+                    height={CELL_SIZE - 8}
+                    rx={5}
+                    fill="none"
+                    stroke={
+                      enemy.coreState === 'broken'
+                        ? 'rgba(56, 189, 248, 0.24)'
+                        : 'rgba(244, 63, 94, 0.24)'
+                    }
+                    strokeWidth={1}
+                    strokeDasharray="3 3"
+                  />
+                ))}
+                {/* 下端左寄りに控えめなフットプリント表記（味方コマと非干渉） */}
+                <text
+                  x={floorRect.x + 8}
+                  y={floorRect.y + floorRect.height - 6}
+                  fontSize="9.2"
+                  fontWeight="700"
+                  fill={enemy.coreState === 'broken' ? 'rgba(186, 230, 253, 0.72)' : 'rgba(254, 205, 211, 0.72)'}
+                  fontFamily="Consolas, monospace"
+                >
+                  BOSS {w}×{h}
+                </text>
+              </g>
+            );
+          })}
+
           {/* 2. 設置中の力場（fields）範囲オーバーレイ */}
           {snapshot.fields.map((field) => {
             const isHighlighted =
@@ -1592,8 +1740,8 @@ export function TacticalBoard({
             );
           })}
 
-          {/* 4. 敵インスタンス（フットプリント全体・未出現非表示・未索敵半透明・コア＆累積DMG＆マークバッジ） */}
-          {enemyLayouts.map((layout) => {
+          {/* 4. 敵インスタンス（巨大ボス情報カード → 通常敵コマ。味方コマより下層に配置して味方D&D/スワップを最優先確保） */}
+          {[...overlapBossLayouts, ...regularEnemyLayouts].map((layout) => {
             const {
               enemy,
               ex,
@@ -2001,7 +2149,7 @@ export function TacticalBoard({
           })}
 
           {/* 4.5. 選択・ホバー中の敵輪郭（敵重複時でも背面の選択対象を明確に判別できる非遮蔽リング） */}
-          {enemyLayouts.map((layout) => {
+          {regularEnemyLayouts.map((layout) => {
             if (!layout.isSelected && !layout.isHovered) {
               return null;
             }

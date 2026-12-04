@@ -1108,4 +1108,49 @@ export const enMessages: Record<MessageKey, string> = {
   'timeline.condCbEffect': 'Effect: {effect}',
   'timeline.laneDebuffTip': 'Debuff "{label}"',
   'timeline.laneBuffSourceTarget': 'Source: {source} → Target: {target}',
+
+  // Roster Member Management (Add / Replace / Remove up to 6) & Frame Accuracy Badges
+  'roster.deployedCountBadge': 'Deployed {count} / {max}',
+  'roster.addConvictBtn': '+ Add Convict',
+  'roster.addConvictCloseBtn': 'Close Picker',
+  'roster.addConvictMaxTipTitle': 'Roster limit (6 units) reached',
+  'roster.addConvictMaxTipLine':
+    'Up to 6 convicts can be deployed. Use [Replace] or [Remove] on a unit card to swap members',
+  'roster.addConvictTipTitle': 'Add a Convict to Roster',
+  'roster.addConvictTipLine':
+    'Adds a convict and auto-places them on an open tile (1 Undo reverts both roster and placement)',
+  'roster.memberPickerAddTitle': 'Add Convict ({remaining} slot(s) left)',
+  'roster.memberPickerReplaceTitle': 'Replace "{name}" with Another Convict',
+  'roster.memberPickerCloseBtn': 'Close',
+  'roster.memberSearchPlaceholder': 'Search name (JA/EN), ID, or code...',
+  'roster.memberSearchAria': 'Search convicts',
+  'roster.memberCount': '{shown} / {total} units',
+  'roster.professionFilterAria': 'Filter by tendency',
+  'roster.professionFilterAll': 'All Roles',
+  'roster.hideUnownedConvictsLabel': 'Hide unowned',
+  'roster.hideUnownedConvictsTipTitle': 'Hide unowned convicts from list',
+  'roster.hideUnownedConvictsTipLine':
+    'Hides convicts marked as unowned via the Owned/Unowned toggle',
+  'roster.memberPickerEmpty': 'No convicts match the current filter.',
+  'roster.inRosterBadge': 'In Roster',
+  'roster.memberAddActionBtn': 'Add',
+  'roster.memberReplaceActionBtn': 'Replace',
+  'roster.cardReplaceBtn': 'Replace',
+  'roster.cardReplaceTipTitle': 'Replace This Slot',
+  'roster.cardReplaceTipLine':
+    'Replaces "{name}" while keeping tile position and Assist pool (1 Undo restores)',
+  'roster.cardRemoveBtn': 'Remove',
+  'roster.cardRemoveTipTitle': 'Remove from Roster',
+  'roster.cardRemoveTipLine':
+    'Removes "{name}" from roster & placement (1 Undo restores unit and commands)',
+  'roster.cardRemoveMinTipTitle': 'At least 1 unit is required',
+  'roster.cardRemoveMinTipLine':
+    'Cannot leave roster empty. Use [Replace] to switch to another convict',
+  'roster.frameAcc.measured_gl': 'GL Measured F',
+  'roster.frameAcc.measured_cn': 'CN Verified F',
+  'roster.frameAcc.provisional': 'Provisional F',
+  'roster.frameAccTipTitle': 'Frame Accuracy: {label}',
+  'roster.frameAccDefaultNote.measured_gl': 'Verified via 15fps Global client measurement',
+  'roster.frameAccDefaultNote.measured_cn': 'Based on CN community frame verification',
+  'roster.frameAccDefaultNote.provisional': 'Some hit/motion frames are provisional estimates',
 };

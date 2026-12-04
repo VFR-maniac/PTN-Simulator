@@ -375,10 +375,24 @@ export function App() {
     return resolveAutoFormulaTarget(boardSnapshot, formulaTargetEnemyId, availableDamageActions);
   }, [boardSnapshot, formulaTargetEnemyId, availableDamageActions]);
 
-  const activeFormulaCasterId =
-    manualFormulaAction?.casterId ?? autoFormulaTarget?.casterId ?? '';
-  const activeFormulaActionId =
-    manualFormulaAction?.actionId ?? autoFormulaTarget?.actionId ?? '';
+  const activeFormulaCasterId = useMemo(() => {
+    if (
+      manualFormulaAction &&
+      boardSnapshot?.allies[manualFormulaAction.casterId]
+    ) {
+      return manualFormulaAction.casterId;
+    }
+    return autoFormulaTarget?.casterId ?? '';
+  }, [manualFormulaAction, boardSnapshot, autoFormulaTarget]);
+  const activeFormulaActionId = useMemo(() => {
+    if (
+      manualFormulaAction &&
+      boardSnapshot?.allies[manualFormulaAction.casterId]
+    ) {
+      return manualFormulaAction.actionId;
+    }
+    return autoFormulaTarget?.actionId ?? '';
+  }, [manualFormulaAction, boardSnapshot, autoFormulaTarget]);
 
   const hasActiveDmgHit = Boolean(autoFormulaTarget?.isAutoHit);
   const evalMoment = useMemo(
@@ -1188,6 +1202,9 @@ export function App() {
             onTransferCrimebrand={editor.handleTransferCrimebrand}
             onReplaceUnitCrimebrands={editor.handleReplaceUnitCrimebrands}
             onReplaceUnitCrimebrandsWithTransfer={editor.handleReplaceUnitCrimebrandsWithTransfer}
+            onAddConvictToRoster={editor.handleAddConvictToRoster}
+            onRemoveConvictFromRoster={editor.handleRemoveConvictFromRoster}
+            onReplaceConvictInRoster={editor.handleReplaceConvictInRoster}
             ownershipState={ownershipState}
             onToggleCrimebrandOwned={handleToggleCrimebrandOwned}
             onToggleConvictOwned={handleToggleConvictOwned}

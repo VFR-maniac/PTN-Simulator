@@ -5044,3 +5044,129 @@ input {
   box-shadow: 0 0 5px rgba(248, 113, 113, 0.85);
   flex-shrink: 0;
 }
+
+/* 編成メンバー管理（最大 6 名追加／入替／削除）＆ フレーム精度バッジ */
+.roster-deployed-badge {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.roster-member-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-color: rgba(56, 189, 248, 0.42);
+  background: rgba(12, 20, 36, 0.92);
+}
+
+.roster-member-candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 290px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.roster-member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(51, 65, 85, 0.72);
+  background: rgba(15, 23, 42, 0.78);
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.roster-member-row:hover {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(20, 32, 54, 0.86);
+}
+
+.roster-member-row.is-deployed {
+  border-color: rgba(52, 211, 153, 0.42);
+  background: rgba(12, 34, 32, 0.42);
+}
+
+.roster-member-row.is-unowned {
+  opacity: 0.74;
+}
+
+.roster-member-row-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.roster-member-code {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: #94a3b8;
+  white-space: nowrap;
+}
+
+.roster-member-action-btn {
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(71, 85, 105, 0.78);
+  background: rgba(30, 41, 59, 0.78);
+  color: #cbd5e1;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+
+.roster-member-action-btn:hover:not(:disabled) {
+  border-color: rgba(56, 189, 248, 0.72);
+  background: rgba(14, 116, 144, 0.28);
+  color: #e0f2fe;
+}
+
+.roster-member-action-btn.is-active {
+  border-color: #38bdf8;
+  background: rgba(14, 165, 233, 0.28);
+  color: #f0f9ff;
+}
+
+.roster-member-action-btn.is-remove:hover:not(:disabled) {
+  border-color: rgba(248, 113, 113, 0.82);
+  background: rgba(185, 28, 28, 0.3);
+  color: #fee2e2;
+}
+
+.roster-member-action-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.badge-frame-acc {
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.badge-frame-acc.is-measured_gl {
+  background: rgba(16, 185, 129, 0.2);
+  border: 1px solid rgba(52, 211, 153, 0.65);
+  color: #a7f3d0;
+}
+
+.badge-frame-acc.is-measured_cn {
+  background: rgba(14, 165, 233, 0.2);
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  color: #bae6fd;
+}
+
+.badge-frame-acc.is-provisional {
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.58);
+  color: #fde68a;
+}

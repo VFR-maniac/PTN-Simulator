@@ -131,6 +131,9 @@ export interface InspectorPaneProps {
   onTransferCrimebrand: (toUnitId: string, crimebrandId: string) => void;
   onReplaceUnitCrimebrands: (unitId: string, crimebrandIds: readonly string[]) => void;
   onReplaceUnitCrimebrandsWithTransfer: (unitId: string, crimebrandIds: readonly string[]) => void;
+  onAddConvictToRoster: (convictId: string) => void;
+  onRemoveConvictFromRoster: (unitId: string) => void;
+  onReplaceConvictInRoster: (oldUnitId: string, newConvictId: string) => void;
   ownershipState: OwnershipState;
   onToggleCrimebrandOwned: (crimebrandId: string) => void;
   onToggleConvictOwned: (convictId: string) => void;
@@ -229,6 +232,9 @@ export function InspectorPane({
   onTransferCrimebrand,
   onReplaceUnitCrimebrands,
   onReplaceUnitCrimebrandsWithTransfer,
+  onAddConvictToRoster,
+  onRemoveConvictFromRoster,
+  onReplaceConvictInRoster,
   ownershipState,
   onToggleCrimebrandOwned,
   onToggleConvictOwned,
@@ -1256,6 +1262,9 @@ export function InspectorPane({
             onTransferCrimebrand={onTransferCrimebrand}
             onReplaceUnitCrimebrands={onReplaceUnitCrimebrands}
             onReplaceUnitCrimebrandsWithTransfer={onReplaceUnitCrimebrandsWithTransfer}
+            onAddConvictToRoster={onAddConvictToRoster}
+            onRemoveConvictFromRoster={onRemoveConvictFromRoster}
+            onReplaceConvictInRoster={onReplaceConvictInRoster}
             ownershipState={ownershipState}
             onToggleCrimebrandOwned={onToggleCrimebrandOwned}
             onToggleConvictOwned={onToggleConvictOwned}

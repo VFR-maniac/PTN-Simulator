@@ -31,18 +31,25 @@ import {
   type LiveAutoHoldState,
 } from './chart_editor.ts';
 import {
+  addConvictToRoster,
+  commitRosterAndChartEdit,
   commitRosterEdit,
   createRosterEditorState,
   equipCrimebrand,
+  redoRosterAndChartEdit,
   redoRosterEdit,
+  removeConvictFromRoster,
+  replaceConvictInRoster,
   replaceUnitCrimebrands,
   replaceUnitCrimebrandsWithTransfer,
+  resetRosterAndChartEdits,
   resetRosterEdits,
   serializeRosterToYaml,
   setAllSkillLevels,
   setRosterChiefPotestas,
   setRosterUnitAssist,
   transferCrimebrand,
+  undoRosterAndChartEdit,
   undoRosterEdit,
   unequipCrimebrand,
   updateRosterUnitParams,
@@ -793,25 +800,116 @@ export function useChartEditor({
     [dataset]
   );
 
+  const handleAddConvictToRoster = useCallback(
+    (convictId: string) => {
+      const curRoster = activeRosterStateRef.current;
+      const curChart = activeEditorStateRef.current;
+      const sim = runtimeRef.current.sim;
+      if (!dataset || !curRoster || !curChart || !sim) return;
+      const outcome = addConvictToRoster(
+        curRoster.draftRoster,
+        curChart.draftChart,
+        convictId,
+        dataset.convicts,
+        sim.stage
+      );
+      if (!outcome.changed) return;
+      const coupled = commitRosterAndChartEdit(curRoster, curChart, outcome.roster, outcome.chart);
+      setRosterEditorState(coupled.rosterState);
+      setEditorState(coupled.chartState);
+    },
+    [dataset, runtimeRef]
+  );
+
+  const handleRemoveConvictFromRoster = useCallback(
+    (unitId: string) => {
+      const curRoster = activeRosterStateRef.current;
+      const curChart = activeEditorStateRef.current;
+      if (!curRoster || !curChart) return;
+      const outcome = removeConvictFromRoster(curRoster.draftRoster, curChart.draftChart, unitId);
+      if (!outcome.changed) return;
+      const coupled = commitRosterAndChartEdit(curRoster, curChart, outcome.roster, outcome.chart);
+      setRosterEditorState(coupled.rosterState);
+      setEditorState(coupled.chartState);
+      if (autoHoldRef.current.activeActorId === unitId) {
+        dispatchAutoHold({ type: 'deactivate_actor' });
+      }
+      if (selectedCommandId && outcome.removedCommandIds.includes(selectedCommandId)) {
+        setSelectedCommandId(outcome.chart.commands[0]?.id ?? null);
+      }
+    },
+    [dispatchAutoHold, selectedCommandId]
+  );
+
+  const handleReplaceConvictInRoster = useCallback(
+    (oldUnitId: string, newConvictId: string) => {
+      const curRoster = activeRosterStateRef.current;
+      const curChart = activeEditorStateRef.current;
+      if (!dataset || !curRoster || !curChart) return;
+      const outcome = replaceConvictInRoster(
+        curRoster.draftRoster,
+        curChart.draftChart,
+        oldUnitId,
+        newConvictId,
+        dataset.convicts
+      );
+      if (!outcome.changed) return;
+      const coupled = commitRosterAndChartEdit(curRoster, curChart, outcome.roster, outcome.chart);
+      setRosterEditorState(coupled.rosterState);
+      setEditorState(coupled.chartState);
+      if (autoHoldRef.current.activeActorId === oldUnitId) {
+        dispatchAutoHold({ type: 'deactivate_actor' });
+      }
+      if (selectedCommandId && outcome.removedCommandIds.includes(selectedCommandId)) {
+        setSelectedCommandId(outcome.chart.commands[0]?.id ?? null);
+      }
+    },
+    [dataset, dispatchAutoHold, selectedCommandId]
+  );
+
   const handleUndoRosterEdit = useCallback(() => {
-    setRosterEditorState((prev) => {
-      const cur = prev ?? activeRosterStateRef.current;
-      return cur ? undoRosterEdit(cur) : cur;
-    });
+    const curRoster = activeRosterStateRef.current;
+    const curChart = activeEditorStateRef.current;
+    if (!curRoster) return;
+    if (!curChart) {
+      setRosterEditorState(undoRosterEdit(curRoster));
+      return;
+    }
+    const coupled = undoRosterAndChartEdit(curRoster, curChart);
+    setRosterEditorState(coupled.rosterState);
+    if (coupled.chartState !== curChart) {
+      setEditorState(coupled.chartState);
+    }
   }, []);
 
   const handleRedoRosterEdit = useCallback(() => {
-    setRosterEditorState((prev) => {
-      const cur = prev ?? activeRosterStateRef.current;
-      return cur ? redoRosterEdit(cur) : cur;
-    });
+    const curRoster = activeRosterStateRef.current;
+    const curChart = activeEditorStateRef.current;
+    if (!curRoster) return;
+    if (!curChart) {
+      setRosterEditorState(redoRosterEdit(curRoster));
+      return;
+    }
+    const coupled = redoRosterAndChartEdit(curRoster, curChart);
+    setRosterEditorState(coupled.rosterState);
+    if (coupled.chartState !== curChart) {
+      setEditorState(coupled.chartState);
+    }
   }, []);
 
   const handleResetRosterEdits = useCallback(() => {
-    setRosterEditorState((prev) => {
-      const cur = prev ?? activeRosterStateRef.current;
-      return cur ? resetRosterEdits(cur) : cur;
-    });
+    const curRoster = activeRosterStateRef.current;
+    const curChart = activeEditorStateRef.current;
+    if (!curRoster) return;
+    if (!curChart) {
+      setRosterEditorState(resetRosterEdits(curRoster));
+      return;
+    }
+    const coupled = resetRosterAndChartEdits(curRoster, curChart);
+    setRosterEditorState(coupled.rosterState);
+    if (coupled.chartState !== curChart) {
+      setEditorState(coupled.chartState);
+    }
   }, []);
 
   const handleCopyRosterYaml = useCallback(() => {
@@ -928,6 +1026,9 @@ export function useChartEditor({
     handleTransferCrimebrand,
     handleReplaceUnitCrimebrands,
     handleReplaceUnitCrimebrandsWithTransfer,
+    handleAddConvictToRoster,
+    handleRemoveConvictFromRoster,
+    handleReplaceConvictInRoster,
     handleUndoRosterEdit,
     handleRedoRosterEdit,
     handleResetRosterEdits,

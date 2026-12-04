@@ -4,9 +4,12 @@ import { useEffect, useMemo, useState } from 'react';
 import type { SimulationTimeline } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
 import {
+  formatConvictCode,
   isAssistRosterUnit,
   type ChartFile,
+  type Convict,
   type Crimebrand,
+  type FrameAccuracy,
   type RosterEntry,
   type RosterFile,
 } from '../schema/index.ts';
@@ -14,11 +17,14 @@ import { CrimebrandFinderPane } from './CrimebrandFinderPane.tsx';
 import type { OwnershipState } from './ownership_store.ts';
 import {
   extractCrimebrandTags,
+  filterConvicts,
   filterCrimebrands,
   formatCrimebrandSlotStats,
   getConflictingCrimebrandIds,
   getOtherAlliesEquippingCrimebrand,
   getUnitCrimebrandSlots,
+  MAX_ROSTER_UNITS,
+  type ConvictProfessionFilter,
   type CrimebrandCategoryTag,
   type CrimebrandRarityFilter,
   type CrimebrandSlotFilter,
@@ -32,6 +38,7 @@ import type {
 } from './types.ts';
 import {
   getTendencyColor,
+  getTendencyDisplayName,
   getTendencyShort,
   resolveActorName,
 } from './view_helpers.ts';
@@ -72,6 +79,9 @@ export interface RosterEditorPaneProps {
   onTransferCrimebrand: (toUnitId: string, crimebrandId: string) => void;
   onReplaceUnitCrimebrands: (unitId: string, crimebrandIds: readonly string[]) => void;
   onReplaceUnitCrimebrandsWithTransfer: (unitId: string, crimebrandIds: readonly string[]) => void;
+  onAddConvictToRoster: (convictId: string) => void;
+  onRemoveConvictFromRoster: (unitId: string) => void;
+  onReplaceConvictInRoster: (oldUnitId: string, newConvictId: string) => void;
   ownershipState: OwnershipState;
   onToggleCrimebrandOwned: (crimebrandId: string) => void;
   onToggleConvictOwned: (convictId: string) => void;
@@ -85,6 +95,15 @@ const ECB_LEVELS = [0, 1, 2, 3] as const;
 const SKILL_PRESETS = [7, 9, 10] as const;
 const SLOT_FILTERS: readonly CrimebrandSlotFilter[] = ['all', 1, 2, 3];
 const RARITY_FILTERS: readonly CrimebrandRarityFilter[] = ['all', 'S', 'A', 'B'];
+const PROFESSION_FILTERS: readonly ConvictProfessionFilter[] = [
+  'all',
+  'endura',
+  'fury',
+  'umbra',
+  'reticle',
+  'arcane',
+  'catalyst',
+];
 const TAG_FILTERS: readonly CrimebrandCategoryTag[] = [
   'all',
   'damage',
@@ -141,6 +160,9 @@ export function RosterEditorPane({
   onTransferCrimebrand,
   onReplaceUnitCrimebrands,
   onReplaceUnitCrimebrandsWithTransfer,
+  onAddConvictToRoster,
+  onRemoveConvictFromRoster,
+  onReplaceConvictInRoster,
   ownershipState,
   onToggleCrimebrandOwned,
   onToggleConvictOwned,
@@ -154,10 +176,19 @@ export function RosterEditorPane({
     () => draftRoster.entries[0]?.convict_id ?? null
   );
   const [pickerOpenUnitId, setPickerOpenUnitId] = useState<string | null>(null);
+  const [memberPickerMode, setMemberPickerMode] = useState<
+    { kind: 'add' } | { kind: 'replace'; targetUnitId: string } | null
+  >(null);
+  const [memberSearchQuery, setMemberSearchQuery] = useState<string>('');
+  const [memberRarityFilter, setMemberRarityFilter] = useState<CrimebrandRarityFilter>('all');
+  const [memberProfessionFilter, setMemberProfessionFilter] =
+    useState<ConvictProfessionFilter>('all');
+  const [hideUnownedConvicts, setHideUnownedConvicts] = useState<boolean>(false);
 
   useEffect(() => {
     setExpandedUnitId(draftRoster.entries[0]?.convict_id ?? null);
     setPickerOpenUnitId(null);
+    setMemberPickerMode(null);
   }, [draftRoster.id]);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [rarityFilter, setRarityFilter] = useState<CrimebrandRarityFilter>('all');
@@ -174,6 +205,88 @@ export function RosterEditorPane({
     [ownershipState.unownedConvictIds]
   );
   const unownedCbCount = ownershipState.unownedCrimebrandIds.length;
+  const unownedConvictCount = ownershipState.unownedConvictIds.length;
+
+  const deployedUnitIds = useMemo(
+    () => new Set<string>(draftRoster.entries.map((e) => e.convict_id)),
+    [draftRoster.entries]
+  );
+  const isAtMaxUnits = draftRoster.entries.length >= MAX_ROSTER_UNITS;
+  const canRemoveUnits = draftRoster.entries.length > 1;
+  const remainingSlots = Math.max(0, MAX_ROSTER_UNITS - draftRoster.entries.length);
+
+  const allConvicts = useMemo(
+    () => Object.values(sim.dataset.convicts),
+    [sim.dataset.convicts]
+  );
+  const filteredConvicts = useMemo(
+    () =>
+      filterConvicts(
+        allConvicts,
+        {
+          query: memberSearchQuery,
+          rarityFilter: memberRarityFilter,
+          professionFilter: memberProfessionFilter,
+          hideUnowned: hideUnownedConvicts,
+          unownedIds: unownedConvictSet,
+        },
+        locale
+      ),
+    [
+      allConvicts,
+      memberSearchQuery,
+      memberRarityFilter,
+      memberProfessionFilter,
+      hideUnownedConvicts,
+      unownedConvictSet,
+      locale,
+    ]
+  );
+
+  const getFrameAccuracyLabel = (acc: FrameAccuracy): string => {
+    switch (acc) {
+      case 'measured_gl':
+        return t('roster.frameAcc.measured_gl');
+      case 'measured_cn':
+        return t('roster.frameAcc.measured_cn');
+      case 'provisional':
+        return t('roster.frameAcc.provisional');
+    }
+  };
+
+  const getFrameAccuracyDefaultNote = (acc: FrameAccuracy): string => {
+    switch (acc) {
+      case 'measured_gl':
+        return t('roster.frameAccDefaultNote.measured_gl');
+      case 'measured_cn':
+        return t('roster.frameAccDefaultNote.measured_cn');
+      case 'provisional':
+        return t('roster.frameAccDefaultNote.provisional');
+    }
+  };
+
+  const renderFrameAccuracyBadge = (convict: Convict | undefined) => {
+    const acc = convict?.frame_accuracy;
+    if (!acc) return null;
+    const label = getFrameAccuracyLabel(acc);
+    const notesText = resolveText(convict.frame_notes);
+    const accent = acc === 'measured_gl' ? 'emerald' : acc === 'measured_cn' ? 'cyan' : 'amber';
+    return (
+      <span
+        className={`badge badge-frame-acc is-${acc}`}
+        {...tooltip.bind(
+          {
+            title: t('roster.frameAccTipTitle', { label }),
+            lines: [notesText || getFrameAccuracyDefaultNote(acc)],
+            accent,
+          },
+          { stopPropagation: true, includeFocus: false }
+        )}
+      >
+        {label}
+      </span>
+    );
+  };
 
   const potestasList = useMemo(
     () => Object.values(sim.dataset.chiefPotestas),
@@ -312,6 +425,7 @@ export function RosterEditorPane({
                 {tendencyShort}
               </span>
               <strong>{unitName}</strong>
+              {renderFrameAccuracyBadge(convict)}
               {isAssist && (
                 <span
                   className="badge badge-assist"
@@ -377,6 +491,65 @@ export function RosterEditorPane({
               })}
             >
               {isConvictUnowned ? t('roster.unownedBtn') : t('roster.ownedBtn')}
+            </button>
+            <button
+              type="button"
+              className={`roster-member-action-btn${
+                memberPickerMode?.kind === 'replace' &&
+                memberPickerMode.targetUnitId === entry.convict_id
+                  ? ' is-active'
+                  : ''
+              }`}
+              aria-label={`${t('roster.cardReplaceBtn')}: ${unitName}`}
+              onClick={() =>
+                setMemberPickerMode((prev) =>
+                  prev?.kind === 'replace' && prev.targetUnitId === entry.convict_id
+                    ? null
+                    : { kind: 'replace', targetUnitId: entry.convict_id }
+                )
+              }
+              {...tooltip.bind({
+                title: t('roster.cardReplaceTipTitle'),
+                lines: [t('roster.cardReplaceTipLine', { name: unitName })],
+                accent: 'cyan',
+              })}
+            >
+              {t('roster.cardReplaceBtn')}
+            </button>
+            <button
+              type="button"
+              className="roster-member-action-btn is-remove"
+              disabled={!canRemoveUnits}
+              aria-label={`${t('roster.cardRemoveBtn')}: ${unitName}`}
+              onClick={() => {
+                if (!canRemoveUnits) return;
+                if (
+                  memberPickerMode?.kind === 'replace' &&
+                  memberPickerMode.targetUnitId === entry.convict_id
+                ) {
+                  setMemberPickerMode(null);
+                }
+                if (expandedUnitId === entry.convict_id) {
+                  const fallback = draftRoster.entries.find(
+                    (e) => e.convict_id !== entry.convict_id
+                  );
+                  setExpandedUnitId(fallback?.convict_id ?? null);
+                }
+                onRemoveConvictFromRoster(entry.convict_id);
+              }}
+              {...tooltip.bind({
+                title: canRemoveUnits
+                  ? t('roster.cardRemoveTipTitle')
+                  : t('roster.cardRemoveMinTipTitle'),
+                lines: [
+                  canRemoveUnits
+                    ? t('roster.cardRemoveTipLine', { name: unitName })
+                    : t('roster.cardRemoveMinTipLine'),
+                ],
+                accent: canRemoveUnits ? 'dmg' : 'amber',
+              })}
+            >
+              {t('roster.cardRemoveBtn')}
             </button>
           </div>
         </div>
@@ -1124,10 +1297,44 @@ export function RosterEditorPane({
           <div className="header-group">
             <strong>{resolveText(draftRoster.name, draftRoster.id)}</strong>
             <span className="badge badge-muted">{draftRoster.id}</span>
+            <span
+              className={`badge ${isAtMaxUnits ? 'badge-wave-optimal' : 'badge-info'} roster-deployed-badge`}
+            >
+              {t('roster.deployedCountBadge', {
+                count: draftRoster.entries.length,
+                max: MAX_ROSTER_UNITS,
+              })}
+            </span>
             {isRosterDirty && (
               <span className="badge badge-dirty">{t('roster.dirtyBadge')}</span>
             )}
           </div>
+          {subView === 'params' && (
+            <button
+              type="button"
+              className={`btn btn-sm${memberPickerMode?.kind === 'add' ? ' btn-active' : ' btn-primary'}`}
+              disabled={isAtMaxUnits && memberPickerMode?.kind !== 'add'}
+              aria-expanded={memberPickerMode?.kind === 'add'}
+              onClick={() =>
+                setMemberPickerMode((prev) => (prev?.kind === 'add' ? null : { kind: 'add' }))
+              }
+              {...tooltip.bind({
+                title: isAtMaxUnits
+                  ? t('roster.addConvictMaxTipTitle')
+                  : t('roster.addConvictTipTitle'),
+                lines: [
+                  isAtMaxUnits
+                    ? t('roster.addConvictMaxTipLine')
+                    : t('roster.addConvictTipLine'),
+                ],
+                accent: isAtMaxUnits ? 'amber' : 'cyan',
+              })}
+            >
+              {memberPickerMode?.kind === 'add'
+                ? t('roster.addConvictCloseBtn')
+                : t('roster.addConvictBtn')}
+            </button>
+          )}
         </div>
         {subView === 'params' && (
           <div className="pane-subtitle roster-live-hint">{t('roster.liveHint')}</div>
@@ -1255,6 +1462,258 @@ export function RosterEditorPane({
                   </option>
                 ))}
               </select>
+            </section>
+          )}
+
+          {/* 2.5. 展開式コンビクト追加／入替ピッカー（最大 6 名・レアリティ／特化／未所持フィルタ＆フレーム精度表示） */}
+          {memberPickerMode !== null && (
+            <section className="editor-card roster-member-picker">
+              <div className="editor-card-head">
+                <strong>
+                  {memberPickerMode.kind === 'add'
+                    ? t('roster.memberPickerAddTitle', { remaining: remainingSlots })
+                    : t('roster.memberPickerReplaceTitle', {
+                        name: resolveActorName(sim.dataset, memberPickerMode.targetUnitId, locale),
+                      })}
+                </strong>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setMemberPickerMode(null)}
+                >
+                  {t('roster.memberPickerCloseBtn')}
+                </button>
+              </div>
+
+              <div className="roster-cb-picker-top">
+                <input
+                  type="text"
+                  className="ui-input roster-cb-search"
+                  aria-label={t('roster.memberSearchAria')}
+                  placeholder={t('roster.memberSearchPlaceholder')}
+                  value={memberSearchQuery}
+                  onChange={(e) => setMemberSearchQuery(e.target.value)}
+                />
+                <span className="pane-subtitle roster-cb-count">
+                  {t('roster.memberCount', {
+                    shown: filteredConvicts.length,
+                    total: allConvicts.length,
+                  })}
+                </span>
+              </div>
+
+              <div className="roster-cb-filter-row">
+                <div
+                  className="roster-seg-group roster-rarity-group"
+                  role="group"
+                  aria-label={t('roster.rarityFilterAria')}
+                >
+                  {RARITY_FILTERS.map((rf) => (
+                    <button
+                      key={rf}
+                      type="button"
+                      className={`roster-seg-btn roster-rarity-btn${
+                        rf !== 'all' ? ` is-rarity-${rf}` : ''
+                      }${memberRarityFilter === rf ? ' active' : ''}`}
+                      aria-pressed={memberRarityFilter === rf}
+                      onClick={() => setMemberRarityFilter(rf)}
+                    >
+                      {rf === 'all' ? t('roster.rarityFilterAll') : rf}
+                    </button>
+                  ))}
+                </div>
+
+                <div
+                  className="roster-tag-chips"
+                  role="group"
+                  aria-label={t('roster.professionFilterAria')}
+                >
+                  {PROFESSION_FILTERS.map((pf) => (
+                    <button
+                      key={pf}
+                      type="button"
+                      className={`roster-tag-chip${memberProfessionFilter === pf ? ' active' : ''}`}
+                      aria-pressed={memberProfessionFilter === pf}
+                      style={
+                        pf !== 'all' && memberProfessionFilter !== pf
+                          ? { borderColor: getTendencyColor(pf), color: getTendencyColor(pf) }
+                          : undefined
+                      }
+                      onClick={() => setMemberProfessionFilter(pf)}
+                    >
+                      {pf === 'all'
+                        ? t('roster.professionFilterAll')
+                        : getTendencyDisplayName(pf, locale)}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="roster-cb-ownership-bar">
+                  <label
+                    className="roster-ownership-toggle"
+                    {...tooltip.bind(
+                      {
+                        title: t('roster.hideUnownedConvictsTipTitle'),
+                        lines: [t('roster.hideUnownedConvictsTipLine')],
+                        accent: 'amber',
+                      },
+                      { includeFocus: false }
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={hideUnownedConvicts}
+                      onChange={(e) => setHideUnownedConvicts(e.target.checked)}
+                    />
+                    <span>{t('roster.hideUnownedConvictsLabel')}</span>
+                    <span
+                      className={`badge ${unownedConvictCount > 0 ? 'badge-unowned' : 'badge-muted'}`}
+                    >
+                      {t('roster.unownedCountBadge', { count: unownedConvictCount })}
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              {filteredConvicts.length === 0 ? (
+                <div className="roster-cb-empty">
+                  <span>{t('roster.memberPickerEmpty')}</span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setMemberSearchQuery('');
+                      setMemberRarityFilter('all');
+                      setMemberProfessionFilter('all');
+                      setHideUnownedConvicts(false);
+                    }}
+                  >
+                    {t('roster.pickerResetFilter')}
+                  </button>
+                </div>
+              ) : (
+                <div className="roster-member-candidates">
+                  {filteredConvicts.map((convict) => {
+                    const cName = resolveText(convict.name, convict.id);
+                    const codeStr = formatConvictCode(convict.code);
+                    const isDeployed = deployedUnitIds.has(convict.id);
+                    const isUnowned = unownedConvictSet.has(convict.id);
+                    const tColor = getTendencyColor(convict.tendency);
+                    const tShort = getTendencyShort(convict.tendency, locale);
+                    const desc = resolveText(convict.description);
+                    const canApply =
+                      memberPickerMode.kind === 'add'
+                        ? !isDeployed && !isAtMaxUnits
+                        : !isDeployed;
+
+                    return (
+                      <div
+                        key={convict.id}
+                        className={`roster-member-row${isDeployed ? ' is-deployed' : ''}${
+                          isUnowned ? ' is-unowned' : ''
+                        }`}
+                      >
+                        <div
+                          className="roster-member-row-info"
+                          {...tooltip.bind(
+                            {
+                              title: `${cName}${codeStr ? ` (${codeStr})` : ''}`,
+                              badge: `${convict.rarity} · ${getTendencyDisplayName(convict.tendency, locale)}`,
+                              lines: [
+                                ...(desc ? [desc] : []),
+                                ...(convict.frame_notes
+                                  ? [resolveText(convict.frame_notes)]
+                                  : []),
+                              ],
+                              accent:
+                                convict.rarity === 'S'
+                                  ? 'amber'
+                                  : convict.rarity === 'A'
+                                    ? 'violet'
+                                    : 'cyan',
+                            },
+                            { includeFocus: false }
+                          )}
+                        >
+                          <div className="roster-cb-row-head">
+                            <span className={`badge badge-rarity-${convict.rarity}`}>
+                              {convict.rarity}
+                            </span>
+                            <span
+                              className="roster-tendency-badge"
+                              style={{ borderColor: tColor, color: tColor }}
+                            >
+                              {tShort}
+                            </span>
+                            <strong>{cName}</strong>
+                            {codeStr && <span className="roster-member-code">{codeStr}</span>}
+                            {renderFrameAccuracyBadge(convict)}
+                            {isDeployed && (
+                              <span className="badge badge-wave-optimal">
+                                {t('roster.inRosterBadge')}
+                              </span>
+                            )}
+                            {isUnowned && (
+                              <span className="badge badge-unowned">
+                                {t('roster.unownedBadge')}
+                              </span>
+                            )}
+                          </div>
+                          {desc && <div className="roster-cb-row-desc">{desc}</div>}
+                        </div>
+
+                        <div className="roster-cb-row-actions">
+                          <button
+                            type="button"
+                            className={`roster-own-toggle-btn${isUnowned ? ' is-unowned' : ''}`}
+                            aria-pressed={isUnowned}
+                            aria-label={`${t('roster.toggleConvictOwnedTipTitle')}: ${cName}`}
+                            onClick={() => onToggleConvictOwned(convict.id)}
+                            {...tooltip.bind({
+                              title: t('roster.toggleConvictOwnedTipTitle'),
+                              lines: [
+                                isUnowned
+                                  ? t('roster.toggleConvictOwnedToOwned', { name: cName })
+                                  : t('roster.toggleConvictOwnedToUnowned', { name: cName }),
+                              ],
+                              accent: isUnowned ? 'amber' : 'cyan',
+                            })}
+                          >
+                            {isUnowned ? t('roster.unownedBtn') : t('roster.ownedBtn')}
+                          </button>
+
+                          <button
+                            type="button"
+                            className={`btn btn-sm${canApply ? ' btn-primary' : ''}`}
+                            disabled={!canApply}
+                            onClick={() => {
+                              if (!canApply) return;
+                              if (memberPickerMode.kind === 'add') {
+                                onAddConvictToRoster(convict.id);
+                                setExpandedUnitId(convict.id);
+                                if (draftRoster.entries.length + 1 >= MAX_ROSTER_UNITS) {
+                                  setMemberPickerMode(null);
+                                }
+                              } else {
+                                onReplaceConvictInRoster(
+                                  memberPickerMode.targetUnitId,
+                                  convict.id
+                                );
+                                setExpandedUnitId(convict.id);
+                                setMemberPickerMode(null);
+                              }
+                            }}
+                          >
+                            {memberPickerMode.kind === 'add'
+                              ? t('roster.memberAddActionBtn')
+                              : t('roster.memberReplaceActionBtn')}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
           )}
 

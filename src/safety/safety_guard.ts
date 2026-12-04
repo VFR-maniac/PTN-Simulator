@@ -653,6 +653,19 @@ export function validateDatasetIntegrity(
     const source = sources.rosters?.[rosterId] ?? `roster:${rosterId}`;
     const seenConvicts = new Set<string>();
 
+    // 編成が装備する 1 戦闘 1 種類の局長権能 ID の実在性を検証する
+    if (roster.chief_potestas !== undefined && !dataset.chiefPotestas[roster.chief_potestas]) {
+      issues.push({
+        code: 'MISSING_REFERENCE',
+        source,
+        path: 'chief_potestas',
+        message: translate(locale, 'safety.undefinedRosterPotestas', {
+          potestasId: roster.chief_potestas,
+          rosterId: roster.id,
+        }),
+      });
+    }
+
     roster.entries.forEach((entry, idx) => {
       if (seenConvicts.has(entry.convict_id)) {
         issues.push({

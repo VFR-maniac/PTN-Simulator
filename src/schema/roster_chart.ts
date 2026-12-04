@@ -31,6 +31,8 @@ export const RosterFileSchema = z.object({
   id: z.string().min(1),
   name: LocalizedTextSchema,
   description: LocalizedTextSchema.optional(),
+  // 編成が装備している局長権能 ID（1 戦闘につき 1 種類・未指定時はマスタ先頭を既定選択）
+  chief_potestas: z.string().min(1).optional(),
   entries: z.array(RosterEntrySchema).min(1),
 });
 

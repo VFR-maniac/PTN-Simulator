@@ -1,0 +1,635 @@
+// Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
+
+import yaml from 'js-yaml';
+import type {
+  Crimebrand,
+  LocalizedText,
+  RosterEntry,
+  RosterFile,
+} from '../schema/index.ts';
+
+// React / DOM に一切依存しない純粋 TypeScript の編成（Roster）編集コントローラ。
+// Draft Roster・Undo/Redo スタック・枷/Lv/専属/スキルLv更新・刻印 I/II/III スロット競合管理・
+// 刻印絞り込み検索・局長権能同期・ラウンドトリップ保証 Roster YAML シリアライザを一元提供する。
+
+export const DEFAULT_MAX_ROSTER_HISTORY = 60;
+
+export type CrimebrandSlotNumber = 1 | 2 | 3;
+export type CrimebrandSlotFilter = 'all' | CrimebrandSlotNumber;
+export type CrimebrandCategoryTag =
+  | 'all'
+  | 'damage'
+  | 'energy'
+  | 'core'
+  | 'conditional'
+  | 'opening';
+
+export interface RosterEditorState {
+  baseRoster: RosterFile;
+  draftRoster: RosterFile;
+  past: RosterFile[];
+  future: RosterFile[];
+  isDirty: boolean;
+  maxHistory: number;
+}
+
+export interface SkillLevelsPatch {
+  normal?: number;
+  ult?: number;
+  passive1?: number;
+  passive2?: number;
+}
+
+export interface RosterUnitParamsPatch {
+  level?: number;
+  shackle?: number;
+  ecb_level?: number;
+  compliance?: number;
+  skills?: readonly [number, number, number, number];
+  skill_levels?: SkillLevelsPatch;
+}
+
+export interface CrimebrandSlotAllocation {
+  slot1: string | null;
+  slot2: string | null;
+  slot3: string | null;
+}
+
+export interface EquipCrimebrandResult {
+  roster: RosterFile;
+  changed: boolean;
+  replacedIds: string[];
+  reason: 'equipped' | 'replaced' | 'duplicate' | 'unknown_unit' | 'unknown_crimebrand';
+}
+
+export interface CrimebrandFilterOptions {
+  query?: string;
+  slotFilter?: CrimebrandSlotFilter;
+  tagFilter?: CrimebrandCategoryTag;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function clampInt(value: number, min: number, max: number, fallback: number): number {
+  if (!Number.isFinite(value)) {
+    return fallback;
+  }
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+export function cloneRoster(roster: RosterFile): RosterFile {
+  if (typeof structuredClone === 'function') {
+    return structuredClone(roster);
+  }
+  return JSON.parse(JSON.stringify(roster)) as RosterFile;
+}
+
+export function areRostersEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) {
+    return true;
+  }
+  if (typeof a !== typeof b || a === null || b === null) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    for (let i = 0; i < a.length; i += 1) {
+      if (!areRostersEqual(a[i], b[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const keysA = Object.keys(a).filter((k) => a[k] !== undefined);
+    const keysB = Object.keys(b).filter((k) => b[k] !== undefined);
+    if (keysA.length !== keysB.length) {
+      return false;
+    }
+    for (const key of keysA) {
+      if (!Object.prototype.hasOwnProperty.call(b, key) || b[key] === undefined) {
+        return false;
+      }
+      if (!areRostersEqual(a[key], b[key])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+function normalizeCrimebrandSlots(slots: readonly number[] | undefined): CrimebrandSlotNumber[] {
+  if (!slots || slots.length === 0) {
+    return [1, 2, 3];
+  }
+  const unique = new Set<CrimebrandSlotNumber>();
+  for (const s of slots) {
+    if (s === 1 || s === 2 || s === 3) {
+      unique.add(s);
+    }
+  }
+  return unique.size > 0 ? Array.from(unique).sort((a, b) => a - b) : [1, 2, 3];
+}
+
+function cleanEntry(entry: RosterEntry): RosterEntry {
+  const rawSkills = Array.isArray(entry.skills) ? entry.skills : [10, 10, 10, 10];
+  const skills: [number, number, number, number] = [
+    clampInt(rawSkills[0] ?? 10, 1, 10, 10),
+    clampInt(rawSkills[1] ?? 10, 1, 10, 10),
+    clampInt(rawSkills[2] ?? 10, 1, 10, 10),
+    clampInt(rawSkills[3] ?? 10, 1, 10, 10),
+  ];
+  const cleaned: RosterEntry = {
+    convict_id: entry.convict_id,
+    level: clampInt(entry.level ?? 90, 1, 90, 90),
+    shackle: clampInt(entry.shackle ?? 0, 0, 5, 0),
+    compliance: clampInt(entry.compliance ?? 100, 0, 100, 100),
+    ecb_level: clampInt(entry.ecb_level ?? 1, 0, 3, 1),
+    skills,
+    reconstructions: Array.isArray(entry.reconstructions)
+      ? entry.reconstructions.filter((id) => typeof id === 'string' && id.trim().length > 0)
+      : [],
+    crimebrands: Array.isArray(entry.crimebrands)
+      ? entry.crimebrands.filter((id) => typeof id === 'string' && id.trim().length > 0)
+      : [],
+  };
+  if (entry.stat_override) {
+    const ov: { atk?: number; hp?: number } = {};
+    if (typeof entry.stat_override.atk === 'number' && Number.isFinite(entry.stat_override.atk)) {
+      ov.atk = entry.stat_override.atk;
+    }
+    if (typeof entry.stat_override.hp === 'number' && Number.isFinite(entry.stat_override.hp)) {
+      ov.hp = entry.stat_override.hp;
+    }
+    if (ov.atk !== undefined || ov.hp !== undefined) {
+      cleaned.stat_override = ov;
+    }
+  }
+  return cleaned;
+}
+
+function cleanRoster(roster: RosterFile): RosterFile {
+  const cleaned: RosterFile = {
+    id: roster.id,
+    name: cloneLocalizedText(roster.name),
+    entries: roster.entries.map((entry) => cleanEntry(entry)),
+  };
+  if (roster.description !== undefined) {
+    cleaned.description = cloneLocalizedText(roster.description);
+  }
+  if (typeof roster.chief_potestas === 'string' && roster.chief_potestas.trim().length > 0) {
+    cleaned.chief_potestas = roster.chief_potestas.trim();
+  }
+  return cleaned;
+}
+
+function cloneLocalizedText(value: LocalizedText): LocalizedText {
+  return typeof value === 'string' ? value : { ...value };
+}
+
+// ---- 1. Draft Roster 状態管理（Undo / Redo / Reset） ----
+
+export function createRosterEditorState(
+  baseRoster: RosterFile,
+  maxHistory = DEFAULT_MAX_ROSTER_HISTORY
+): RosterEditorState {
+  const normalizedBase = cleanRoster(baseRoster);
+  return {
+    baseRoster: normalizedBase,
+    draftRoster: cloneRoster(normalizedBase),
+    past: [],
+    future: [],
+    isDirty: false,
+    maxHistory: Math.max(1, Math.floor(maxHistory)),
+  };
+}
+
+export function commitRosterEdit(
+  state: RosterEditorState,
+  nextRoster: RosterFile
+): RosterEditorState {
+  const normalizedNext = cleanRoster(nextRoster);
+  if (areRostersEqual(state.draftRoster, normalizedNext)) {
+    return state;
+  }
+  const nextPast = [...state.past, cloneRoster(state.draftRoster)];
+  if (nextPast.length > state.maxHistory) {
+    nextPast.splice(0, nextPast.length - state.maxHistory);
+  }
+  return {
+    ...state,
+    draftRoster: normalizedNext,
+    past: nextPast,
+    future: [],
+    isDirty: !areRostersEqual(normalizedNext, state.baseRoster),
+  };
+}
+
+export function undoRosterEdit(state: RosterEditorState): RosterEditorState {
+  if (state.past.length === 0) {
+    return state;
+  }
+  const previous = state.past[state.past.length - 1];
+  if (!previous) {
+    return state;
+  }
+  const nextPast = state.past.slice(0, -1);
+  const nextFuture = [cloneRoster(state.draftRoster), ...state.future];
+  if (nextFuture.length > state.maxHistory) {
+    nextFuture.length = state.maxHistory;
+  }
+  const restored = cloneRoster(previous);
+  return {
+    ...state,
+    draftRoster: restored,
+    past: nextPast,
+    future: nextFuture,
+    isDirty: !areRostersEqual(restored, state.baseRoster),
+  };
+}
+
+export function redoRosterEdit(state: RosterEditorState): RosterEditorState {
+  if (state.future.length === 0) {
+    return state;
+  }
+  const next = state.future[0];
+  if (!next) {
+    return state;
+  }
+  const nextPast = [...state.past, cloneRoster(state.draftRoster)];
+  if (nextPast.length > state.maxHistory) {
+    nextPast.splice(0, nextPast.length - state.maxHistory);
+  }
+  const nextFuture = state.future.slice(1);
+  const restored = cloneRoster(next);
+  return {
+    ...state,
+    draftRoster: restored,
+    past: nextPast,
+    future: nextFuture,
+    isDirty: !areRostersEqual(restored, state.baseRoster),
+  };
+}
+
+export function resetRosterEdits(state: RosterEditorState): RosterEditorState {
+  return createRosterEditorState(state.baseRoster, state.maxHistory);
+}
+
+// ---- 2. 編成パラメータ更新ヘルパ ----
+
+export function updateRosterUnitParams(
+  roster: RosterFile,
+  unitId: string,
+  patch: RosterUnitParamsPatch
+): RosterFile {
+  const next = cloneRoster(roster);
+  const entry = next.entries.find((e) => e.convict_id === unitId);
+  if (!entry) {
+    return next;
+  }
+
+  if (patch.level !== undefined) {
+    entry.level = clampInt(patch.level, 1, 90, entry.level);
+  }
+  if (patch.shackle !== undefined) {
+    entry.shackle = clampInt(patch.shackle, 0, 5, entry.shackle);
+  }
+  if (patch.ecb_level !== undefined) {
+    entry.ecb_level = clampInt(patch.ecb_level, 0, 3, entry.ecb_level);
+  }
+  if (patch.compliance !== undefined) {
+    entry.compliance = clampInt(patch.compliance, 0, 100, entry.compliance);
+  }
+
+  const nextSkills: [number, number, number, number] = [
+    entry.skills[0],
+    entry.skills[1],
+    entry.skills[2],
+    entry.skills[3],
+  ];
+  if (patch.skills !== undefined) {
+    nextSkills[0] = clampInt(patch.skills[0], 1, 10, nextSkills[0]);
+    nextSkills[1] = clampInt(patch.skills[1], 1, 10, nextSkills[1]);
+    nextSkills[2] = clampInt(patch.skills[2], 1, 10, nextSkills[2]);
+    nextSkills[3] = clampInt(patch.skills[3], 1, 10, nextSkills[3]);
+  }
+  if (patch.skill_levels !== undefined) {
+    if (patch.skill_levels.normal !== undefined) {
+      nextSkills[0] = clampInt(patch.skill_levels.normal, 1, 10, nextSkills[0]);
+    }
+    if (patch.skill_levels.ult !== undefined) {
+      nextSkills[1] = clampInt(patch.skill_levels.ult, 1, 10, nextSkills[1]);
+    }
+    if (patch.skill_levels.passive1 !== undefined) {
+      nextSkills[2] = clampInt(patch.skill_levels.passive1, 1, 10, nextSkills[2]);
+    }
+    if (patch.skill_levels.passive2 !== undefined) {
+      nextSkills[3] = clampInt(patch.skill_levels.passive2, 1, 10, nextSkills[3]);
+    }
+  }
+  entry.skills = nextSkills;
+
+  return next;
+}
+
+export function setAllSkillLevels(
+  roster: RosterFile,
+  unitId: string,
+  level: number
+): RosterFile {
+  const clamped = clampInt(level, 1, 10, 10);
+  return updateRosterUnitParams(roster, unitId, {
+    skills: [clamped, clamped, clamped, clamped],
+  });
+}
+
+export function setRosterChiefPotestas(
+  roster: RosterFile,
+  potestasId: string | null | undefined
+): RosterFile {
+  const next = cloneRoster(roster);
+  if (typeof potestasId === 'string' && potestasId.trim().length > 0) {
+    next.chief_potestas = potestasId.trim();
+  } else {
+    delete next.chief_potestas;
+  }
+  return next;
+}
+
+// ---- 3. 刻印 I / II / III スロット制約 ＆ 着脱ヘルパ ----
+
+export function getUnitCrimebrandSlots(
+  entry: RosterEntry,
+  crimebrandMaster: Readonly<Record<string, Crimebrand>>
+): CrimebrandSlotAllocation {
+  const allocation: CrimebrandSlotAllocation = {
+    slot1: null,
+    slot2: null,
+    slot3: null,
+  };
+  for (const cbId of entry.crimebrands) {
+    const spec = crimebrandMaster[cbId];
+    const slots = normalizeCrimebrandSlots(spec?.slots);
+    for (const s of slots) {
+      if (s === 1 && allocation.slot1 === null) allocation.slot1 = cbId;
+      if (s === 2 && allocation.slot2 === null) allocation.slot2 = cbId;
+      if (s === 3 && allocation.slot3 === null) allocation.slot3 = cbId;
+    }
+  }
+  return allocation;
+}
+
+export function getConflictingCrimebrandIds(
+  entry: RosterEntry,
+  crimebrandId: string,
+  crimebrandMaster: Readonly<Record<string, Crimebrand>>
+): string[] {
+  const targetSpec = crimebrandMaster[crimebrandId];
+  if (!targetSpec) {
+    return [];
+  }
+  const targetSlots = new Set(normalizeCrimebrandSlots(targetSpec.slots));
+  const conflicting: string[] = [];
+  for (const existingId of entry.crimebrands) {
+    if (existingId === crimebrandId) continue;
+    const existingSpec = crimebrandMaster[existingId];
+    const existingSlots = normalizeCrimebrandSlots(existingSpec?.slots);
+    if (existingSlots.some((s) => targetSlots.has(s))) {
+      conflicting.push(existingId);
+    }
+  }
+  return conflicting;
+}
+
+export function equipCrimebrand(
+  roster: RosterFile,
+  unitId: string,
+  crimebrandId: string,
+  crimebrandMaster: Readonly<Record<string, Crimebrand>>
+): EquipCrimebrandResult {
+  const next = cloneRoster(roster);
+  const entry = next.entries.find((e) => e.convict_id === unitId);
+  if (!entry) {
+    return { roster: next, changed: false, replacedIds: [], reason: 'unknown_unit' };
+  }
+  const targetSpec = crimebrandMaster[crimebrandId];
+  if (!targetSpec) {
+    return { roster: next, changed: false, replacedIds: [], reason: 'unknown_crimebrand' };
+  }
+  if (entry.crimebrands.includes(crimebrandId)) {
+    return { roster: next, changed: false, replacedIds: [], reason: 'duplicate' };
+  }
+
+  const targetSlots = new Set(normalizeCrimebrandSlots(targetSpec.slots));
+  const kept: string[] = [];
+  const replacedIds: string[] = [];
+  const usedSlots = new Set<CrimebrandSlotNumber>(targetSlots);
+
+  for (const existingId of entry.crimebrands) {
+    const existingSpec = crimebrandMaster[existingId];
+    const existingSlots = normalizeCrimebrandSlots(existingSpec?.slots);
+    const hasConflict = existingSlots.some((s) => usedSlots.has(s));
+    if (hasConflict || usedSlots.size + existingSlots.length > 3) {
+      replacedIds.push(existingId);
+    } else {
+      for (const s of existingSlots) {
+        usedSlots.add(s);
+      }
+      kept.push(existingId);
+    }
+  }
+
+  entry.crimebrands = [...kept, crimebrandId];
+  return {
+    roster: next,
+    changed: true,
+    replacedIds,
+    reason: replacedIds.length > 0 ? 'replaced' : 'equipped',
+  };
+}
+
+export function unequipCrimebrand(
+  roster: RosterFile,
+  unitId: string,
+  crimebrandId: string
+): RosterFile {
+  const next = cloneRoster(roster);
+  const entry = next.entries.find((e) => e.convict_id === unitId);
+  if (!entry) {
+    return next;
+  }
+  entry.crimebrands = entry.crimebrands.filter((id) => id !== crimebrandId);
+  return next;
+}
+
+// ---- 4. 刻印絞り込み検索ヘルパ ----
+
+const DAMAGE_BUCKETS = new Set<string>([
+  'dmg_up',
+  'atk_pct',
+  'dmg_taken_up',
+  'elemental_vuln',
+  'skill_scale',
+  'independent_mul',
+  'crit_dmg',
+  'normal_dmg',
+  'ult_dmg',
+]);
+
+function collectAllLocalizedStrings(text: LocalizedText | undefined): string[] {
+  if (!text) return [];
+  if (typeof text === 'string') return [text];
+  return Object.values(text).filter((v): v is string => typeof v === 'string');
+}
+
+export function extractCrimebrandTags(cb: Crimebrand): Exclude<CrimebrandCategoryTag, 'all'>[] {
+  const tags = new Set<Exclude<CrimebrandCategoryTag, 'all'>>();
+
+  if (cb.triggers.includes('on_enter') || cb.triggers.includes('battle_init')) {
+    tags.add('opening');
+  }
+  if (cb.triggers.includes('on_core_break')) {
+    tags.add('core');
+  }
+
+  for (const mod of cb.modifiers) {
+    if (DAMAGE_BUCKETS.has(mod.bucket)) {
+      tags.add('damage');
+    }
+    if (mod.bucket.includes('energy')) {
+      tags.add('energy');
+    }
+    if (mod.condition || mod.formula) {
+      tags.add('conditional');
+    }
+    if (
+      mod.condition &&
+      (mod.condition.includes('core_state') || mod.condition.includes('current_cores'))
+    ) {
+      tags.add('core');
+    }
+  }
+
+  for (const listener of cb.listeners) {
+    if (listener.on === 'CORE_BROKEN' || listener.on === 'CORE_DAMAGE_DEALT') {
+      tags.add('core');
+    }
+    if (listener.filter) {
+      tags.add('conditional');
+    }
+  }
+
+  // テキスト説明からエネルギー系刻印も安全に拾う
+  const searchableMeta = [
+    cb.id,
+    ...collectAllLocalizedStrings(cb.name),
+    ...collectAllLocalizedStrings(cb.description),
+    ...collectAllLocalizedStrings(cb.notes),
+  ]
+    .join(' ')
+    .toLowerCase();
+  if (
+    searchableMeta.includes('energy') ||
+    searchableMeta.includes('エネ') ||
+    searchableMeta.includes('empower')
+  ) {
+    tags.add('energy');
+  }
+
+  return Array.from(tags);
+}
+
+export function filterCrimebrands(
+  crimebrands: readonly Crimebrand[],
+  options: CrimebrandFilterOptions = {}
+): Crimebrand[] {
+  const normalizedQuery = (options.query ?? '').trim().toLowerCase();
+  const slotFilter = options.slotFilter ?? 'all';
+  const tagFilter = options.tagFilter ?? 'all';
+
+  return crimebrands.filter((cb) => {
+    if (slotFilter !== 'all') {
+      const slots = normalizeCrimebrandSlots(cb.slots);
+      if (!slots.includes(slotFilter)) {
+        return false;
+      }
+    }
+
+    if (tagFilter !== 'all') {
+      const tags = extractCrimebrandTags(cb);
+      if (!tags.includes(tagFilter)) {
+        return false;
+      }
+    }
+
+    if (normalizedQuery.length > 0) {
+      const haystackParts: string[] = [
+        cb.id,
+        ...collectAllLocalizedStrings(cb.name),
+        ...collectAllLocalizedStrings(cb.description),
+        ...collectAllLocalizedStrings(cb.notes),
+      ];
+      for (const mod of cb.modifiers) {
+        haystackParts.push(mod.id, mod.bucket);
+        haystackParts.push(...collectAllLocalizedStrings(mod.label));
+        haystackParts.push(...collectAllLocalizedStrings(mod.description));
+      }
+      const haystack = haystackParts.join('\n').toLowerCase();
+      if (!haystack.includes(normalizedQuery)) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+}
+
+// ---- 5. ラウンドトリップ保証 Roster YAML シリアライザ ----
+
+export function serializeRosterToYaml(roster: RosterFile): string {
+  const cleaned = cleanRoster(roster);
+  const payload: Record<string, unknown> = {
+    id: cleaned.id,
+    name: cleaned.name,
+  };
+
+  if (cleaned.description !== undefined) {
+    payload.description = cleaned.description;
+  }
+  if (cleaned.chief_potestas !== undefined) {
+    payload.chief_potestas = cleaned.chief_potestas;
+  }
+
+  payload.entries = cleaned.entries.map((entry) => {
+    const row: Record<string, unknown> = {
+      convict_id: entry.convict_id,
+      level: entry.level,
+      shackle: entry.shackle,
+      compliance: entry.compliance,
+      ecb_level: entry.ecb_level,
+      skills: [...entry.skills],
+    };
+    if (entry.reconstructions.length > 0) {
+      row.reconstructions = [...entry.reconstructions];
+    }
+    if (entry.crimebrands.length > 0) {
+      row.crimebrands = [...entry.crimebrands];
+    }
+    if (entry.stat_override) {
+      row.stat_override = { ...entry.stat_override };
+    }
+    return row;
+  });
+
+  return yaml.dump(payload, {
+    schema: yaml.CORE_SCHEMA,
+    lineWidth: 120,
+    noRefs: true,
+    sortKeys: false,
+  });
+}

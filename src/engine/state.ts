@@ -255,6 +255,43 @@ function upsertBuff(
   });
 }
 
+type UnitMoveEvent = Extract<TimelineEvent, { kind: 'unit_move' }>;
+
+function sameGridPos(a: GridPos, b: GridPos): boolean {
+  return a.x === b.x && a.y === b.y;
+}
+
+// 2人同時スワップ移動（操作主体 sub_f -> 押し出された交換相手 sub_f + 1）の相方 unit_move を検出する。
+// 実機上スワップは同一フレーム内で不可分に成立するため、操作主体の (abs_f, sub_f) 時点で
+// 相方の押し出し移動が未適用となって同マス重複が発生するのを防止する。
+function findAtomicSwapPartnerMove(
+  events: readonly TimelineEvent[],
+  startIndex: number,
+  primaryMove: UnitMoveEvent
+): UnitMoveEvent | null {
+  const primaryStationary = sameGridPos(primaryMove.fromPos, primaryMove.toPos);
+  for (let j = startIndex + 1; j < events.length; j += 1) {
+    const cand = events[j];
+    if (!cand || cand.abs_f !== primaryMove.abs_f || cand.sub_f > primaryMove.sub_f + 1) {
+      break;
+    }
+    if (
+      cand.kind === 'unit_move' &&
+      cand.sub_f === primaryMove.sub_f + 1 &&
+      cand.actor !== primaryMove.actor
+    ) {
+      // 通常スワップ（相方が操作主体の移動元へ入る）および同フレーム再スワップ戻し（双方元座標へ戻る）を不可分ペア扱い
+      if (
+        (!primaryStationary && sameGridPos(cand.toPos, primaryMove.fromPos)) ||
+        (primaryStationary && sameGridPos(cand.fromPos, cand.toPos))
+      ) {
+        return cand;
+      }
+    }
+  }
+  return null;
+}
+
 // 任意の (abs_f, sub_f) に対する盤面・戦闘状態スナップショットを O(イベント数) で決定的に算出する
 export function getStateAt(
   sim: SimulationTimeline,
@@ -363,7 +400,80 @@ export function getStateAt(
   }
   const teamProfessionCount = uniqueProfessions.size;
 
-  for (const ev of sim.events) {
+  const applyUnitMove = (mv: UnitMoveEvent): void => {
+    const ally = allyStates.get(mv.actor);
+    if (!ally) return;
+    ally.pos = { x: mv.toPos.x, y: mv.toPos.y };
+    // スワップ移動時は操作主体 (sub_f) -> 押し出された側 (sub_f + 1) の順に解決されるため、
+    // 最後に解決された移動コマンドのアクターが直近移動味方となる
+    lastMovedAllyId = mv.actor;
+    lastMovedAllyProvenance = {
+      commandId: mv.commandId,
+      sourceUnitId: mv.actor,
+      actionId: 'move',
+      castAbsF: mv.abs_f,
+      castSubF: mv.sub_f,
+      effectAbsF: mv.abs_f,
+      effectSubF: mv.sub_f,
+      effectPriority: mv.priority,
+    };
+  };
+
+  const applyBuffEvent = (ev: Extract<TimelineEvent, { kind: 'buff_apply' }>): void => {
+    const isEnemyDebuff =
+      ev.targetScope === 'enemy' ||
+      ev.targetScope === 'all_enemies' ||
+      ev.targetScope === 'target';
+    const buffProv: StateProvenance = {
+      commandId: ev.commandId,
+      sourceUnitId: ev.sourceUnitId,
+      actionId: ev.actionId,
+      castAbsF: ev.castAbsF,
+      castSubF: ev.castSubF,
+      effectAbsF: ev.abs_f,
+      effectSubF: ev.sub_f,
+      effectPriority: ev.priority,
+    };
+    const buffMeta = {
+      uniqueGroupKey: ev.uniqueGroupKey,
+      crimebrandId: ev.crimebrandId,
+      triggerEvent: ev.triggerEvent,
+    };
+    for (const targetId of ev.targetUnitIds) {
+      if (isEnemyDebuff) {
+        const enemy = enemyStates.get(targetId);
+        if (enemy && isEnemyAliveAndTargetable(enemy, ev.abs_f)) {
+          upsertBuff(
+            enemy.debuffs,
+            ev.sourceUnitId,
+            ev.sourceType,
+            ev.modifier,
+            ev.abs_f,
+            ev.expiresAtF,
+            buffProv,
+            buffMeta
+          );
+        }
+      } else {
+        const ally = allyStates.get(targetId);
+        if (ally) {
+          upsertBuff(
+            ally.buffs,
+            ev.sourceUnitId,
+            ev.sourceType,
+            ev.modifier,
+            ev.abs_f,
+            ev.expiresAtF,
+            buffProv,
+            buffMeta
+          );
+        }
+      }
+    }
+  };
+
+  for (let evIdx = 0; evIdx < sim.events.length; evIdx += 1) {
+    const ev = sim.events[evIdx]!;
     const cmp = compareTimePoint(ev, targetTime);
     if (cmp > 0) {
       break;
@@ -493,77 +603,40 @@ export function getStateAt(
       }
 
       case 'unit_move': {
-        const ally = allyStates.get(ev.actor);
-        if (ally) {
-          ally.pos = { x: ev.toPos.x, y: ev.toPos.y };
-          // スワップ移動時は操作主体 (sub_f) -> 押し出された側 (sub_f + 1) の順に解決されるため、
-          // 最後に解決された移動コマンドのアクターが直近移動味方となる
-          lastMovedAllyId = ev.actor;
-          lastMovedAllyProvenance = {
-            commandId: ev.commandId,
-            sourceUnitId: ev.actor,
-            actionId: 'move',
-            castAbsF: ev.abs_f,
-            castSubF: ev.sub_f,
-            effectAbsF: ev.abs_f,
-            effectSubF: ev.sub_f,
-            effectPriority: ev.priority,
-          };
+        applyUnitMove(ev);
+        // 現在時刻 (absF, subF) と一致する操作主体の移動に、直後 sub_f + 1 のスワップ押し出し移動が
+        // ペア存在する場合は不可分に解決し、同フレームでの同マス重複および lastMovedAllyId 不整合を防止する
+        if (cmp === 0) {
+          const swapPartner = findAtomicSwapPartnerMove(sim.events, evIdx, ev);
+          if (swapPartner && swapPartner.priority <= maxPriority) {
+            applyUnitMove(swapPartner);
+            activeEvents.push(swapPartner);
+            for (let j = evIdx + 1; j < sim.events.length; j += 1) {
+              const follow = sim.events[j];
+              if (
+                !follow ||
+                follow.abs_f !== swapPartner.abs_f ||
+                follow.sub_f > swapPartner.sub_f
+              ) {
+                break;
+              }
+              if (
+                follow.kind === 'buff_apply' &&
+                follow.sub_f === swapPartner.sub_f &&
+                follow.commandId === swapPartner.commandId &&
+                follow.priority <= maxPriority
+              ) {
+                applyBuffEvent(follow);
+                activeEvents.push(follow);
+              }
+            }
+          }
         }
         break;
       }
 
       case 'buff_apply': {
-        const isEnemyDebuff =
-          ev.targetScope === 'enemy' ||
-          ev.targetScope === 'all_enemies' ||
-          ev.targetScope === 'target';
-        const buffProv: StateProvenance = {
-          commandId: ev.commandId,
-          sourceUnitId: ev.sourceUnitId,
-          actionId: ev.actionId,
-          castAbsF: ev.castAbsF,
-          castSubF: ev.castSubF,
-          effectAbsF: ev.abs_f,
-          effectSubF: ev.sub_f,
-          effectPriority: ev.priority,
-        };
-        const buffMeta = {
-          uniqueGroupKey: ev.uniqueGroupKey,
-          crimebrandId: ev.crimebrandId,
-          triggerEvent: ev.triggerEvent,
-        };
-        for (const targetId of ev.targetUnitIds) {
-          if (isEnemyDebuff) {
-            const enemy = enemyStates.get(targetId);
-            if (enemy && isEnemyAliveAndTargetable(enemy, ev.abs_f)) {
-              upsertBuff(
-                enemy.debuffs,
-                ev.sourceUnitId,
-                ev.sourceType,
-                ev.modifier,
-                ev.abs_f,
-                ev.expiresAtF,
-                buffProv,
-                buffMeta
-              );
-            }
-          } else {
-            const ally = allyStates.get(targetId);
-            if (ally) {
-              upsertBuff(
-                ally.buffs,
-                ev.sourceUnitId,
-                ev.sourceType,
-                ev.modifier,
-                ev.abs_f,
-                ev.expiresAtF,
-                buffProv,
-                buffMeta
-              );
-            }
-          }
-        }
+        applyBuffEvent(ev);
         break;
       }
 

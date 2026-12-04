@@ -23,7 +23,11 @@ import { resolveMarkLabel } from '../i18n/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
 import type { DamageBreakdown, GridPos, GridSize } from '../schema/index.ts';
 import { BoardActionDock, getSkillCategoryTagKey } from './BoardActionDock.tsx';
-import { canMoveUnitToTile, inspectActionTargeting } from './chart_editor.ts';
+import {
+  canMoveUnitToTile,
+  inspectActionTargeting,
+  resolveBoardOccupantAtTile,
+} from './chart_editor.ts';
 import { useTooltip } from './TooltipLayer.tsx';
 import type {
   BoardPopupInput,
@@ -1179,20 +1183,22 @@ export function TacticalBoard({
     }
   }
 
-  // ユニット直接 D&D プレビュー用の相手味方・有効性チェック
+  // ユニット直接 D&D プレビュー用の相手味方・有効性チェック（moveUnitOnBoard と同一の占有解決ヘルパを共有）
   const unitDragHoveredTile = unitDrag?.hoveredTile ?? null;
   const unitDragIsValid = unitDragHoveredTile
     ? canMoveUnitToTile(sim.stage, unitDragHoveredTile)
     : false;
-  const unitDragSwapAlly =
-    unitDrag && unitDragHoveredTile && unitDragIsValid
-      ? (Object.values(snapshot.allies).find(
-          (a) =>
-            a.convictId !== unitDrag.unitId &&
-            a.pos.x === unitDragHoveredTile.x &&
-            a.pos.y === unitDragHoveredTile.y
-        ) ?? null)
-      : null;
+  const unitDragSwapAlly = (() => {
+    if (!unitDrag || !unitDragHoveredTile || !unitDragIsValid) {
+      return null;
+    }
+    const allyPosMap: Record<string, GridPos> = {};
+    for (const a of Object.values(snapshot.allies)) {
+      allyPosMap[a.convictId] = a.pos;
+    }
+    const occupantId = resolveBoardOccupantAtTile(allyPosMap, unitDragHoveredTile, unitDrag.unitId);
+    return occupantId ? (snapshot.allies[occupantId] ?? null) : null;
+  })();
 
   return (
     <section className="pane pane-board" aria-label={t('board.aria')}>
@@ -2562,8 +2568,8 @@ export function TacticalBoard({
                       width={CELL_SIZE - 6}
                       height={CELL_SIZE - 6}
                       rx={6}
-                      fill="rgba(56, 189, 248, 0.14)"
-                      stroke="#38bdf8"
+                      fill={unitDragSwapAlly ? 'rgba(251, 191, 36, 0.18)' : 'rgba(56, 189, 248, 0.14)'}
+                      stroke={unitDragSwapAlly ? '#fbbf24' : '#38bdf8'}
                       strokeWidth={2}
                       strokeDasharray="4 3"
                     />
@@ -2587,7 +2593,8 @@ export function TacticalBoard({
                             y2={toPt.cy}
                             stroke={accentStroke}
                             strokeWidth={2.6}
-                            strokeDasharray="5 3"
+                            strokeDasharray={unitDragSwapAlly ? undefined : '5 3'}
+                            markerStart={unitDragSwapAlly ? 'url(#arrow-core)' : undefined}
                             markerEnd={
                               !unitDragIsValid
                                 ? 'url(#arrow-dmg)'
@@ -2596,6 +2603,30 @@ export function TacticalBoard({
                                   : 'url(#arrow-cyan)'
                             }
                           />
+                        )}
+                        {unitDragSwapAlly && !isSameTile && (
+                          <g>
+                            <rect
+                              x={(fromPt.cx + toPt.cx) / 2 - 13}
+                              y={(fromPt.cy + toPt.cy) / 2 - 9}
+                              width={26}
+                              height={18}
+                              rx={9}
+                              fill="rgba(11, 14, 21, 0.94)"
+                              stroke="#fbbf24"
+                              strokeWidth={1.4}
+                            />
+                            <text
+                              x={(fromPt.cx + toPt.cx) / 2}
+                              y={(fromPt.cy + toPt.cy) / 2 + 3.8}
+                              textAnchor="middle"
+                              fontSize="11.5"
+                              fontWeight="700"
+                              fill="#fde68a"
+                            >
+                              ⇄
+                            </text>
+                          </g>
                         )}
                         <circle
                           cx={toPt.cx}
@@ -2606,30 +2637,49 @@ export function TacticalBoard({
                           strokeWidth={2.2}
                           strokeDasharray="4 2"
                         />
-                        <rect
-                          x={toPt.cx - 26}
-                          y={toPt.cy + 11}
-                          width={52}
-                          height={16}
-                          rx={4}
-                          fill="rgba(11, 14, 21, 0.94)"
-                          stroke={accentStroke}
-                          strokeWidth={1.2}
-                        />
-                        <text
-                          x={toPt.cx}
-                          y={toPt.cy + 22.5}
-                          textAnchor="middle"
-                          fontSize="9.2"
-                          fontWeight="700"
-                          fill="#f8fafc"
-                        >
-                          {!unitDragIsValid
+                        {(() => {
+                          const badgeText = !unitDragIsValid
                             ? t('board.dragBlockedBadge')
                             : unitDragSwapAlly
-                              ? t('board.dragSwapBadge')
-                              : `${toTile.x},${toTile.y}`}
-                        </text>
+                              ? `${t('board.dragSwapBadge')} ${unitDragSwapAlly.name}`
+                              : `${toTile.x},${toTile.y}`;
+                          const isAsciiBadge = /^[\x20-\x7e]+$/.test(badgeText);
+                          const badgeW = Math.max(
+                            52,
+                            Math.min(
+                              CELL_SIZE + 28,
+                              Math.ceil(badgeText.length * (isAsciiBadge ? 6.0 : 8.8) + 12)
+                            )
+                          );
+                          const badgeX = Math.max(
+                            4,
+                            Math.min(svgW - badgeW - 4, toPt.cx - badgeW / 2)
+                          );
+                          return (
+                            <>
+                              <rect
+                                x={badgeX}
+                                y={toPt.cy + 11}
+                                width={badgeW}
+                                height={16}
+                                rx={4}
+                                fill="rgba(11, 14, 21, 0.94)"
+                                stroke={accentStroke}
+                                strokeWidth={1.2}
+                              />
+                              <text
+                                x={badgeX + badgeW / 2}
+                                y={toPt.cy + 22.5}
+                                textAnchor="middle"
+                                fontSize="9.2"
+                                fontWeight="700"
+                                fill="#f8fafc"
+                              >
+                                {badgeText}
+                              </text>
+                            </>
+                          );
+                        })()}
                       </>
                     )}
                   </>

@@ -4,6 +4,25 @@
 
 ---
 
+## v0.19.0 — Lv1〜90 基礎ステータス成長補間・コンビクト充溢（眼目の鍵・緑値乗区）・攻防減算＆最低保証 5% 保底による推定実ダメージ計算 ＆ 刻印部位ステータス合算
+
+- **スキーマ ＆ ステージ敵基礎防御参考値（`src/schema/{roster_chart,stage,breakdown}.ts`, `data/stages/{black_abyss_yakuzo,black_abyss_waves_sample}.yaml`）**：
+  - `RosterEntrySchema` へ後方互換オプショナル項目 `overflow_level?: 0..3`（眼目の鍵・Lv90 到達時のみ有効な緑値 `0/+3%/+6%/+10%`）、`compliance_atk_bonus?: 0..200`（服従度による純粋白値 ATK 加算）、`reforge_atk_bonus?: 0..300`（再構築深化による純粋白値 ATK 加算）を追加（`serializeRosterToYaml` では 0 省略・非ゼロ時のみ出力）。
+  - `EnemyInstanceSchema` へ任意 `notes?: LocalizedText` を追加し、`black_abyss_yakuzo.yaml` および `black_abyss_waves_sample.yaml` のボス・エリート・雑魚へ実戦参考防御値（`600 / 450 / 300`, `hp: null` 維持）を設定。
+  - `DamageBreakdown` へ `estimatedDamage?: number | null` および `statContext?: DamageStatContext | null`（`baseAtk` 白値、`atkPctUp` 緑値合計、`finalAtk`、`enemyBaseDef`、`freezeMdfDownPct`、`finalDef`、`effectiveAttackTerm`、`isMinimumGuaranteed`、`slotStatsApplied` / `slotStatsBreakdown`）を追加。
+- **純粋ステータス＆推定実ダメージ計算エンジン（`src/engine/stats.ts` 新設, `src/engine/{breakdown,damage_ledger,crimebrand_finder,index}.ts`）**：
+  - React/DOM 非依存の `src/engine/stats.ts` を新設し、ランク 0→1→2→3 昇格ジャンプ込みの単調成長曲線 `interpolateBaseStat`（Lv1/Lv90 境界厳密一致）、白値と眼目の鍵（緑値）を厳密分離する `resolveConvictEffectiveBaseStats`、および装着刻印 `slot_stats` 集計・乗区マッピング `collectEquippedCrimebrandSlotStats` / `resolveSlotStatTargetBucket` を実装。
+  - `evaluateDamageBreakdown` へ後方互換オプション `DamageEvalOptions`（`enemyDefOverride`, `enemyMdfOverride`, `includeCrimebrandSlotStats`）を統合。眼目の鍵（緑値）と刻印部位 `ATK%` を他バフ・枷・刻印セット効果と同一の `atk_pct` 乗区へ加算希釈しつつ、`atk_pct` 除外乗区積 `multiplierWithoutAtk` を用いることで二重計上ゼロ（防御 0・固定 ATK 0 条件で `estimatedDamage === baseAtk * totalEffectiveMultiplier`）を構造保証。さらに魔法ダメージ時の凍結マーク MDF `-2%×層`（最大 `-10%`）自動反映および最低保証 5% 保底を実装。
+  - `buildDamageLedger` / `summarizeEnemyDamageAt` へ推定実ダメージのヒット別・敵別・味方別・全体合算を統合し、`findOptimalCrimebrands` へ `scoreMetric: 'multiplier' | 'estimated_damage'`・`includeCrimebrandSlotStats`・仮想敵 DEF/MDF 上書きを統合（高速経路と手動フル再シム 100% 一致）。
+- **Web UI 統合 ＆ 日英 1:1 i18n（`src/ui/{roster_editor,RosterEditorPane,HeaderBar,FormulaInspector,CrimebrandFinderPane,InspectorPane,TacticalBoard,view_helpers,easy_replay_feed,types,styles.css}`, `src/App.tsx`, `src/i18n/locales/{ja,en}.ts`）**：
+  - `[編成]` パラメータへ眼目の鍵（充溢・緑値）ピルセレクタ（`Lv < 90` 無効＋`useTooltip` 案内）、服従度 `MAX(+38)` ＆再構築白値 ATK 入力、リアルタイム白値ステータスバー＋充溢緑値バッジを追加。
+  - ヘッダへ `DamageDisplayMode`（`倍率 ⇔ 推定ダメ`、`localStorage` キー `ptn_simulator:damage_display` 永続化）トグルを追加し、タイムラインヒットチップ・盤面敵カード累積値＆ヒットポップアップ（`.board-canvas-wrap` 0px レイアウト不変維持）・かんたんリプレイ・ログ DMG バッジを連動切替。
+  - `[計算式]` タブへ推定実ダメージ＆実効倍率の並記サマリカード・攻防ステータス内訳カード（白値／緑値／凍結 MDF 減算／`保底 5%` 警告バッジ）・仮想敵 DEF/MDF 試算バー（`ステージ既定 / 400 / 600 / 800 / 1000`＋任意入力＋`slot_stats` 合算トグル）を追加し、`最適刻印検索` へ評価指標切替・部位ステ合算・仮想敵防御バー・推定実ダメ＆倍率併記を統合。
+- **単体テスト追加・同期（`tests/engine/stats_and_damage.test.ts` 新設, `tests/engine/crimebrand_finder.test.ts`, `tests/ui/roster_editor.test.ts`, `tests/schema/sample_data.test.ts`, `tests/ui/playback_and_filters.test.ts`, `tests/i18n/i18n.test.ts`）**：
+  - 全 6 コンビクトの Lv1〜90 単調成長＆境界厳密一致、白値／充溢緑値分離、`atk_pct` 二重計上ゼロ証明、+100% バフ下での充溢 +10% 加算希釈（`+5.0%`）、無バフ高防御レバレッジ（約 `+20%`）、最低保証 5% 保底、凍結マーク MDF 減算（魔法限定）、`slot_stats` 合算＆既定倍率互換、全 104 刻印ファインダー `estimated_damage` 高速経路一致、`overflow_level` / 白値 ATK の YAML ラウンドトリップ＆Undo、日英辞書 1:1 一致、および `APP_VERSION` (`0.19.0`) を Vitest でロック（全 25 ファイル・159 テスト合格）。
+
+---
+
 ## v0.18.1 — レクイエム必殺2・必殺3追加＆完全化・ファルル公式仕様＆15fps実測反映・局長権能全8種完備＆「能力付与」正式名称統一
 
 - **スキーマ・ルール・計算エンジン基盤拡張（`src/schema/common.ts`, `data/rules/rules.yaml`, `src/engine/{timeline,state,breakdown,lint}.ts`）**：

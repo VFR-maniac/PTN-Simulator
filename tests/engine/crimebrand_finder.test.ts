@@ -30,6 +30,17 @@ function makeCrimebrand(overrides: Partial<Crimebrand> & { id: string }): Crimeb
   };
 }
 
+function pickLegacyFourCrimebrands(
+  crimebrands: Readonly<Record<string, Crimebrand>>
+): Record<string, Crimebrand> {
+  const out: Record<string, Crimebrand> = {};
+  for (const id of ['advent', 'mob_syndicate', 'belltower', 'embrace_of_the_dead']) {
+    const cb = crimebrands[id];
+    if (cb) out[id] = cb;
+  }
+  return out;
+}
+
 describe('Crimebrand Finder — legal 3-slot puzzle generation & pruning (src/engine/crimebrand_finder.ts)', () => {
   it('enumerates all legal I/II/III slot combinations without slot overlap or duplicates and respects exclusions & baseline', () => {
     const master: Record<string, Crimebrand> = {
@@ -175,6 +186,8 @@ describe('Crimebrand Finder — legal 3-slot puzzle generation & pruning (src/en
 describe('Crimebrand Finder — single_hit, chart_total, dilution, supporter scope & unique_in_team', () => {
   it('ranks crimebrands accurately with bucket dilution in single_hit and chart_total modes', () => {
     const dataset = loadClonedSampleDataset();
+    // 合成刻印との純粋比較のため既存4種ベースに閉じたフィクスチャを使用（全104刻印実戦テストは別ケースで検証）
+    dataset.crimebrands = pickLegacyFourCrimebrands(dataset.crimebrands);
     // Add a separate-bucket 1-slot + 2-slot combo and a strong atk_pct crimebrand to verify dilution
     dataset.crimebrands.atk_crest_1 = makeCrimebrand({
       id: 'atk_crest_1',
@@ -353,6 +366,7 @@ describe('Crimebrand Finder — single_hit, chart_total, dilution, supporter sco
 
   it('evaluates supporter crimebrands (scope: team / other_allies) and enforces unique_in_team without double-counting', () => {
     const dataset = loadClonedSampleDataset();
+    dataset.crimebrands = pickLegacyFourCrimebrands(dataset.crimebrands);
 
     // Add supporter crimebrands mimicking Nightmare Revelation (team, unique_in_team) and Other-Allies aura
     dataset.crimebrands.nightmare_rev = makeCrimebrand({
@@ -444,6 +458,7 @@ describe('Crimebrand Finder — single_hit, chart_total, dilution, supporter sco
 
     // 3. unique_in_team: If Requiem ALREADY equips nightmare_rev, Falulu equipping nightmare_rev MUST NOT double-count!
     const dupDataset = loadClonedSampleDataset();
+    dupDataset.crimebrands = pickLegacyFourCrimebrands(dupDataset.crimebrands);
     dupDataset.crimebrands.nightmare_rev = dataset.crimebrands.nightmare_rev;
     dupDataset.crimebrands.shepherd_aura = dataset.crimebrands.shepherd_aura;
     const dupRoster = dupDataset.rosters.sample_roster!;
@@ -501,6 +516,7 @@ describe('Crimebrand Finder — single_hit, chart_total, dilution, supporter sco
 
   it('extracts utilityReferences (energy / core_break / summon) and switches highlights/reasons cleanly between JA and EN', () => {
     const dataset = loadClonedSampleDataset();
+    dataset.crimebrands = pickLegacyFourCrimebrands(dataset.crimebrands);
     dataset.crimebrands.tuning_zero = makeCrimebrand({
       id: 'tuning_zero',
       name: { ja: '調律・ゼロ', en: 'Tuning: Zero' },
@@ -598,5 +614,232 @@ describe('Crimebrand Finder — single_hit, chart_total, dilution, supporter sco
     // Highlights localize cleanly
     expect(resJa.rankings[0]?.activeHighlights[0]).toMatch(/[\u3040-\u30ff\u4e00-\u9faf]/);
     expect(resEn.rankings[0]?.activeHighlights[0]).toMatch(/[A-Za-z]/);
+  });
+});
+
+describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, fast-skip optimization & benchmark', () => {
+  it('filters loadouts and utility references strictly by allowedRarities (S / A / B / multi)', () => {
+    const dataset = loadClonedSampleDataset();
+    const roster = dataset.rosters.sample_roster!;
+    const chart = dataset.charts.yakuzo_sample!;
+
+    // generateValidCrimebrandLoadouts レアリティ絞り込み
+    const bGen = generateValidCrimebrandLoadouts(dataset.crimebrands, {
+      allowedRarities: ['B'],
+    });
+    expect(bGen.loadouts.length).toBeGreaterThan(1);
+    for (const lo of bGen.loadouts) {
+      for (const id of lo.crimebrandIds) {
+        expect(dataset.crimebrands[id]?.rarity).toBe('B');
+      }
+    }
+
+    // findOptimalCrimebrands: B 級限定探索（レクイエム魔法攻撃に対しシンジケート・栄誉 [1,2,3] が最上位）
+    const bRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      allowedRarities: ['B'],
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    expect(bRes.rankings[0]?.crimebrandIds).toEqual(['syndicate_glory']);
+    expect(bRes.rankings[0]?.deltaPct).toBeCloseTo(15.0, 1);
+    for (const cand of bRes.rankings) {
+      if (cand.isCurrent) continue;
+      for (const id of cand.crimebrandIds) {
+        expect(dataset.crimebrands[id]?.rarity).toBe('B');
+      }
+    }
+
+    // A 級限定探索（粉砕戦線 [2,3] ATK+15% 等が上位に入り、S/B が混入しないこと）
+    const aRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      allowedRarities: ['A'],
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    expect(aRes.rankings[0]?.score).toBeGreaterThan(aRes.baseline.score);
+    for (const cand of aRes.rankings) {
+      if (cand.isCurrent) continue;
+      for (const id of cand.crimebrandIds) {
+        expect(dataset.crimebrands[id]?.rarity).toBe('A');
+      }
+    }
+    for (const uRef of aRes.utilityReferences) {
+      expect(dataset.crimebrands[uRef.crimebrandId]?.rarity).toBe('A');
+    }
+  });
+
+  it('safely skips full rebuilds for unfired event triggers with 100% numerical parity and fast response across all 104 crimebrands', () => {
+    const dataset = loadClonedSampleDataset();
+    const roster = dataset.rosters.sample_roster!;
+    const chart = dataset.charts.yakuzo_sample!;
+
+    // 1. yakuzo_sample は局長権能 0 回・敵撃破 0 回・移動 0 回のため、
+    //    on_potestas / on_enemy_defeat / on_move 刻印はフル再シムを安全スキップする
+    const t0 = performance.now();
+    const singleRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    const singleElapsed = performance.now() - t0;
+
+    const t1 = performance.now();
+    const chartRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'chart_total',
+      evaluationScope: 'self',
+    });
+    const chartElapsed = performance.now() - t1;
+
+    // 応答速度ベンチマーク（全104刻印に対して単発・チャート全体ともに < 500ms）
+    expect(singleElapsed).toBeLessThan(500);
+    expect(chartElapsed).toBeLessThan(500);
+    expect(singleRes.meta.totalLegalEstimate).toBeGreaterThan(1500);
+    expect(singleRes.meta.wasPruned).toBe(true);
+    expect(singleRes.meta.fastPathCount ?? 0).toBeGreaterThan(singleRes.meta.fullSimCount ?? 0);
+    expect(chartRes.meta.fastPathCount ?? 0).toBeGreaterThan(chartRes.meta.fullSimCount ?? 0);
+
+    // 上位ランキングが手動フル再シミュレーション結果と小数6桁まで完全一致すること
+    for (const cand of singleRes.rankings.slice(0, 5)) {
+      const checkDs = loadClonedSampleDataset();
+      checkDs.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
+        ...cand.crimebrandIds,
+      ];
+      const checkSim = buildTimeline(checkDs, 'yakuzo_sample', 'ja');
+      const checkBd = evaluateDamageBreakdown(
+        getStateAt(checkSim, 96, 0, { maxPriority: 20, locale: 'ja' }),
+        checkDs.rules,
+        checkDs,
+        'requiem',
+        'req_ult4',
+        'boss_yakuzo',
+        { locale: 'ja' }
+      );
+      expect(cand.score).toBeCloseTo(checkBd.totalEffectiveMultiplier, 5);
+    }
+
+    for (const cand of chartRes.rankings.slice(0, 3)) {
+      const checkDs = loadClonedSampleDataset();
+      checkDs.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
+        ...cand.crimebrandIds,
+      ];
+      const checkSim = buildTimeline(checkDs, 'yakuzo_sample', 'ja');
+      const checkLedger = buildDamageLedger(checkSim, checkDs.rules, checkDs, 'ja');
+      const reqTotal = checkLedger.hits
+        .filter((h) => h.casterId === 'requiem')
+        .reduce((acc, h) => acc + h.effectiveMultiplier, 0);
+      expect(cand.score).toBeCloseTo(reqTotal, 5);
+    }
+
+    // 主要上位刻印（亡者の抱擁 / 奏鳴鐘塔 / 幻月+粉砕戦線 等）が枝刈りで脱落せず上位選出されること
+    const topSingleIds = new Set(singleRes.rankings.flatMap((r) => r.crimebrandIds));
+    expect(
+      topSingleIds.has('embrace_of_the_dead') ||
+        topSingleIds.has('belltower') ||
+        topSingleIds.has('illusive_moon')
+    ).toBe(true);
+
+    // 2. 局長権能（empower @ 70F）を追加すると、深度汚染・牧者が発火して上位へ浮上し
+    //    サポーター評価（ファルル → レクイエム）で牧者・心の早世・裂界深淵等が上位選出されること
+    const potDataset = loadClonedSampleDataset();
+    potDataset.charts.yakuzo_sample!.commands.unshift({
+      id: 'cmd_emp_70',
+      input_f: 70,
+      sub_f: 0,
+      actor: 'chief',
+      action_id: 'empower',
+      purpose: 'action',
+      target_unit: 'requiem',
+      depends_on: [],
+      tier: 'core',
+    });
+
+    const supRes = findOptimalCrimebrands({
+      dataset: potDataset,
+      roster: potDataset.rosters.sample_roster!,
+      chart: potDataset.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'falulu',
+      mode: 'single_hit',
+      evaluationScope: 'target_ally',
+      targetAllyId: 'requiem',
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    expect(supRes.meta.elapsedMs).toBeLessThan(500);
+    const supTopAll = new Set(supRes.rankings.flatMap((r) => r.crimebrandIds));
+    // ファルルは 94F にコア破壊するため「心の早世」(+20% 被ダメ)＋70F権能で「牧者」(+12% 被ダメ) や「裂界深淵」等が上位選出される
+    expect(supTopAll.has('early_demise')).toBe(true);
+    expect(supTopAll.has('rift_abyss') || supTopAll.has('shepherd')).toBe(true);
+    expect(supRes.rankings[0]!.score).toBeGreaterThan(supRes.baseline.score);
+
+    // レクイエム本人側でも 70F 権能連動の深度汚染 [3] が [1,2] 系と組んで上位に現れること
+    const reqPotRes = findOptimalCrimebrands({
+      dataset: potDataset,
+      roster: potDataset.rosters.sample_roster!,
+      chart: potDataset.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    expect(reqPotRes.meta.elapsedMs).toBeLessThan(500);
+    const reqPotIds = new Set(reqPotRes.rankings.flatMap((r) => r.crimebrandIds));
+    expect(reqPotIds.has('deep_pollution')).toBe(true);
   });
 });

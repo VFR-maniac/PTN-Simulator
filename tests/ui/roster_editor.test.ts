@@ -19,6 +19,7 @@ import {
   equipCrimebrand,
   extractCrimebrandTags,
   filterCrimebrands,
+  formatCrimebrandSlotStats,
   getConflictingCrimebrandIds,
   getUnitCrimebrandSlots,
   redoRosterEdit,
@@ -220,7 +221,7 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
       slot3: null,
     });
 
-    // Bilingual search & slot/tag filters
+    // Bilingual search & slot/tag/rarity filters
     const allCbs = Object.values(master);
     expect(filterCrimebrands(allCbs, { query: '抱擁' }).map((c) => c.id)).toEqual([
       'embrace_of_the_dead',
@@ -228,9 +229,8 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
     expect(filterCrimebrands(allCbs, { query: 'embrace' }).map((c) => c.id)).toEqual([
       'embrace_of_the_dead',
     ]);
-    expect(filterCrimebrands(allCbs, { query: 'syndicate' }).map((c) => c.id)).toEqual([
-      'mob_syndicate',
-    ]);
+    const syndicateHits = filterCrimebrands(allCbs, { query: 'syndicate' }).map((c) => c.id);
+    expect(syndicateHits).toContain('mob_syndicate');
     expect(filterCrimebrands(allCbs, { slotFilter: 1 }).map((c) => c.id)).toContain('tuning_zero');
     expect(filterCrimebrands(allCbs, { slotFilter: 1 }).map((c) => c.id)).not.toContain('hope_pair');
     expect(filterCrimebrands(allCbs, { slotFilter: 2 }).map((c) => c.id)).toContain('hope_pair');
@@ -238,12 +238,60 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
       'tuning_zero'
     );
     expect(extractCrimebrandTags(master.embrace_of_the_dead!)).toContain('core');
-    expect(filterCrimebrands(allCbs, { tagFilter: 'core' }).map((c) => c.id)).toEqual([
-      'embrace_of_the_dead',
-    ]);
+    expect(filterCrimebrands(allCbs, { tagFilter: 'core' }).map((c) => c.id)).toContain(
+      'embrace_of_the_dead'
+    );
     expect(filterCrimebrands(allCbs, { tagFilter: 'energy' }).map((c) => c.id)).toContain(
       'tuning_zero'
     );
+  });
+
+  it('filters full bundled crimebrand catalog by rarity (ALL / S / A / B), sorts S -> A -> B, and formats slot stats', () => {
+    const dataset = loadClonedSampleDataset();
+    const allCbs = Object.values(dataset.crimebrands);
+    expect(allCbs.length).toBe(104);
+
+    // ALL: レアリティ降順 (S -> A -> B) に整列されること
+    const allFiltered = filterCrimebrands(allCbs, { rarityFilter: 'all' });
+    expect(allFiltered).toHaveLength(104);
+    const rarityRank = (r: 'S' | 'A' | 'B') => (r === 'S' ? 0 : r === 'A' ? 1 : 2);
+    for (let i = 1; i < allFiltered.length; i += 1) {
+      expect(rarityRank(allFiltered[i]!.rarity)).toBeGreaterThanOrEqual(
+        rarityRank(allFiltered[i - 1]!.rarity)
+      );
+    }
+
+    // 単一レアリティ絞り込み
+    const sOnly = filterCrimebrands(allCbs, { rarityFilter: 'S' });
+    const aOnly = filterCrimebrands(allCbs, { rarityFilter: 'A' });
+    const bOnly = filterCrimebrands(allCbs, { rarityFilter: 'B' });
+    expect(sOnly).toHaveLength(80);
+    expect(aOnly).toHaveLength(20);
+    expect(bOnly).toHaveLength(4);
+    expect(sOnly.every((c) => c.rarity === 'S')).toBe(true);
+    expect(aOnly.every((c) => c.rarity === 'A')).toBe(true);
+    expect(bOnly.every((c) => c.rarity === 'B')).toBe(true);
+
+    // 複合絞り込み: rarityFilter + slotFilter + tagFilter + query
+    const aEnergySlot1 = filterCrimebrands(allCbs, {
+      rarityFilter: 'A',
+      slotFilter: 1,
+      tagFilter: 'energy',
+    });
+    expect(aEnergySlot1.map((c) => c.id)).toContain('tuning_zero');
+    expect(aEnergySlot1.every((c) => c.rarity === 'A' && c.slots.includes(1))).toBe(true);
+
+    const bQuery = filterCrimebrands(allCbs, { rarityFilter: 'B', query: '正義' });
+    expect(bQuery.map((c) => c.id)).toEqual(['justice']);
+
+    // 部位ステータス日英フォーマット
+    const embraceStatsJa = formatCrimebrandSlotStats(dataset.crimebrands.embrace_of_the_dead, 'ja');
+    const embraceStatsEn = formatCrimebrandSlotStats(dataset.crimebrands.embrace_of_the_dead, 'en');
+    expect(embraceStatsJa).toContain('I: ATK +6%');
+    expect(embraceStatsJa).toContain('II: HP +10%');
+    expect(embraceStatsEn).toContain('I: ATK +6%');
+    expect(formatCrimebrandSlotStats(dataset.crimebrands.end_of_the_road, 'ja')).toBe('III: 与ダメ +10%');
+    expect(formatCrimebrandSlotStats(dataset.crimebrands.end_of_the_road, 'en')).toBe('III: DMG +10%');
   });
 
   it('batch-replaces unit crimebrands with slot integrity guards and reverts in 1 Undo step', () => {

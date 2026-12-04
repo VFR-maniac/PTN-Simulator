@@ -4,6 +4,18 @@
 
 ---
 
+## v0.21.1 — レクイエム必殺 1 実測 8F 移行・ファルル公式 Lv10 数値キャリブレーション
+
+- **レクイエム ＆ ファルル マスタ定義のグローバル版実測・公式 Lv10 移行（`data/master/convicts/{requiem,falulu}.yaml`, `data/charts/waves_sample.yaml`）**：
+  - レクイエム（`requiem.yaml`）の必殺 1『挽歌-永遠の安息』（`req_ult1`）を互換暫定値 `offset_f: 4`（`assumed`）からグローバル版実機計測値 **`offset_f: 8`（`measured`）** へ移行し、`frame_accuracy: measured_gl` および日英 `frame_notes` / `notes` を整合更新。あわせて `waves_sample.yaml` の `req_ult1` 3 コマンド（`wcmd_1` / `wcmd_2` / `wcmd_4`）の発動フレームを `-4F` 調整し、実機 8F 遅延下で全敵への着弾時刻（`22F` / `34F` / `82F`）と警告ゼロを両立。
+  - ファルル（`falulu.yaml`）をグローバル版公式 Lv10 数値へ一括移行：第二必殺 `fal_ecb`（【狂熱フォーカス】）を `mult: 24.0`（Lv1 `1200%` → Lv10 `2400%`）、P1『笑顔依存』（`fal_p1_sanctuary`）を 0 枷解放のスキルダメージ専用・凍結スタック連動式 `min(target.mark_stacks.freeze_mark, 5) * (0.036 + (bearer.skill_levels.passive1 - 1) * 0.004)`（Lv10 `+7.2%/層`・最大 5 層 `+36%`）、P2『光輪の中心』（`fal_p2_freeze_vuln`）を凍結ダメージ限定・Lv1 `25%` → Lv10 **`+50%`**、さらに 2 枷（`fal_s2_atk`）および 5 枷（`fal_s5_atk`）の ATK **`+5%`** を追加し、日英注記の旧互換記述を撤去。
+- **条件付き数式評価の順序是正（`src/engine/breakdown.ts`）**：
+  - `evaluateDamageBreakdown` において `condition` チェックを `formulaError` 棄却より先行させるよう是正し、`target.mark_stacks.<tag>` を参照する条件付きパッシブがマーク未付与時に誤って数式エラー扱いにならず正規の条件未達（`condFailed`）および同 F ニアミス検出へ接続されることを保証。
+- **単体テスト検算更新・再退行防止ロック ＆ 仕様書同期（`tests/`, `package.json`, `docs/specs/*.md`）**：
+  - 全 12 テストファイルの期待値を新数値の厳密検算結果へ更新し、`tests/schema/convicts_catalog.test.ts` へレクイエム `8F`（`measured_gl`）およびファルル公式 Lv10 数値（`fal_ecb 2400%`・P1 1〜5 層上限 `+36%`・P2 凍結限定 `+50%`・S2/S5 ATK `+5%`・Lv1 スケール・マーク未付与時の非数式エラー）をロックする専用テストを追加。バージョンを `v0.21.1` へ更新。
+
+---
+
 ## v0.21.0 — スターター 9 コンビクト投入（計 15 体体制）・初心者 6 名入門プリセット追加・旧 2 名譜面の公開整理・GitHub Pages 公開前最終整備
 
 - **スターター 9 コンビクトのマスタ投入（`data/master/convicts/*.yaml`, `data/rules/rules.yaml`）**：

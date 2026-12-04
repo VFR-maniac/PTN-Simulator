@@ -49,7 +49,28 @@
 - `tag_implications`：ダメージタグの暗黙継承規則。例として `burn -> [magic]`（`default_defense_kind: 'magic'`）、`freeze -> [magic]`、`wind_erosion -> [physical]` を定義する。
 
 ### 3.2. Master — Convicts（`src/schema/convict.ts`）
-- **収録コンビクト（6 体）**：`requiem`（レクイエム：通常『終わりなき演奏』・必殺1〜4『挽歌-永遠の安息 / 残り火の慈悲 / 落日の涙 / 憤怒の炎』・楽章空切替・専属『永世の約束 / 絶響のカデンツァ』）、`falulu`（ファルル：通常『愛の放送』・必殺『幸福降臨式』・第二必殺『注目の的』・大陸15fps実測フレーム記録）、`jichuan`（霽川 / `MBCC-S-124`）、`lichen`（離塵 / `MBCC-S-396`）、`celine`（シーリン / `MBCC-S-726`）、`yao`（曜 / `MBCC-S-192`）。加えて 6 名フル編成サンプル `data/rosters/yakuzo_requiem6_roster.yaml` および対応チャート `data/charts/yakuzo_requiem6_sample.yaml` を同梱する。
+- **収録コンビクト（計 15 体・グローバル版実装済み仕様準拠）**：
+  - **S 級 6 体**：
+    - `requiem`（レクイエム / `MBCC-S-xxx`・アーケイン・通常EG 20・楽章空切替・専属『永世の約束』1回）
+    - `falulu`（ファルル・カタリシス・通常EG 24・聖域＆狂熱フォーカス・第二必殺『注目の的』・大陸 15fps 実測記録）
+    - `jichuan`（霽川 / `MBCC-S-124`・カタリシス・通常EG 36＋限界突破値 `6/s`・三才法陣）
+    - `lichen`（離塵 / `MBCC-S-396`・エンデュア・霊感値 60・【破禁】白値入替）
+    - `celine`（シーリン / `MBCC-S-726`・カタリシス・【書籍】マーク消費・専属3回/450F CT）
+    - `yao`（曜 / `MBCC-S-192`・フューリー・通常EG 18・『災祭』味方白値基礎ATK加算＋『堕日』脱手5段）
+  - **初期配布スターター 6 体**：
+    - `hella`（ヘラ / `MBCC-S-098`・B・フューリー・通常EG 21・自己治癒＋必殺ATK強化＆連打）
+    - `hecate`（ヘカテー / `MBCC-S-019`・A・アーケイン・通常EG 30・P2全味方魔法貫通`10%→18%`＋2コア破壊＋専属【悪夢】2ブロック召喚）
+    - `emp`（EMP / `MBCC-S-107`・B・レチクル・通常EG 28・深化物理貫通`15%`＋単体高倍率1コア破壊＋撃退ATKスタック）
+    - `che`（澈 / `MBCC-S-270`・B・フューリー・通常EG 28・広範囲2コア破壊＋【追跡】＆P1被ダメUP最大5層）
+    - `demolia`（デモーリー / `MBCC-S-117`・B・エンデュア・通常EG 35・2ブロック＋自己回復＋専属3ブロック）
+    - `kk`（K.K. / `MBCC-S-217`・B・エンデュア・通常EG 25・2ブロック＋必殺DEF強化＆1枷挑発）
+  - **任意選択スターター 3 体**：
+    - `ariel`（アリエル / `MBCC-S-193`・A・カタリシス・通常EG 35・3×3【微光の域】瞬間範囲回復）
+    - `ninety_nine`（ナインティナイン / `MBCC-S-099`・A・フューリー・通常EG 25・必殺ATK強化＋P2連続攻撃与ダメUP＋専属致死回避無敵）
+    - `countess_chelsea`（チェルシー伯爵 / `MBCC-S-148`・A・エンデュア・通常EG 40・【シディー】2ブロック召喚＆石化）
+- **公開プリセット構成（`data/rosters/`, `data/charts/`）**：
+  - 編成 2 種：`yakuzo_requiem6_roster`（短期決戦レクイエム 6 名）、`starter6_roster`（初期配布 6 名・Lv70〜80・B/A 刻印中心）。
+  - チャート 3 種：`yakuzo_requiem6_sample`（既定起動・厄像 4×5 6 名バースト）、`starter6_sample`（初期配布 6 名 4 コア破壊入門）、`waves_sample`（3 ウェーブ湧き早め＆ロス検証、`yakuzo_requiem6_roster` 参照）。旧 2 名検証用フィクスチャは本番バンドルから除外し `tests/fixtures/` へ退避管理する。
 - **識別・分類ヘッダ**：
   - `id`, `name`, `code?`（構造化 `{ raw, prefix, number }` または短縮文字列 `"MBCC-S-124"` の後方互換ユニオン、`formatConvictCode` で統一整形）, `rarity`（`S | A | B`、既定 `'S'`）, `tendency`（`endura | fury | umbra | reticle | arcane | catalyst`）, `combat_tags`（公式タグ文字列配列）, 任意 `description?: LocalizedText`, `notes?: LocalizedText`。
 - **2 軸リソース＆戦闘適性メタ（すべて後方互換オプショナル）**：

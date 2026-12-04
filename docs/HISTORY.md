@@ -4,6 +4,22 @@
 
 ---
 
+## v0.21.0 — スターター 9 コンビクト投入（計 15 体体制）・初心者 6 名入門プリセット追加・旧 2 名譜面の公開整理・GitHub Pages 公開前最終整備
+
+- **スターター 9 コンビクトのマスタ投入（`data/master/convicts/*.yaml`, `data/rules/rules.yaml`）**：
+  - グローバル版実装済み一次情報に基づき、初期配布 6 体（`hella` ヘラ / `hecate` ヘカテー / `emp` EMP / `che` 澈 / `demolia` デモーリー / `kk` K.K.）＋ 任意選択 3 体（`ariel` アリエル / `ninety_nine` ナインティナイン / `countess_chelsea` チェルシー伯爵）を追加し、計 15 コンビクト体制を構築。
+  - ヘカテー P2『怪しき影』の全体魔法貫通（`magic_pen_pct`: `10%→18%`）および 2 コア破壊必殺・専属【悪夢】召喚、EMP の深化物理貫通（`phys_pen_pct`: `15%`）＋ 1 コア高倍率必殺＋敵撃退 ATK スタック、澈（公式特化：フューリー）の広範囲 2 コア破壊＋【追跡】＆ P1 被ダメ UP 最大 5 層（`dmg_taken_up`）を現行計算バケットへ構造化接続し、`rules.yaml` へ `track_mark` / `dream_path_mark` 表示名を追加。
+- **初心者 6 名入門プリセット追加 ＆ 旧 2 名プリセットの公開データ削除整理（`data/rosters/`, `data/charts/`, `tests/fixtures/`, `src/App.tsx`）**：
+  - 初期配布 6 名・現実的序〜中盤育成（Lv70〜80・B/A 刻印中心）の `starter6_roster.yaml` および 4 コア破壊＆デバフ連携を 1 クリック再生で学べる警告ゼロの `starter6_sample.yaml` を追加。
+  - 冗長な旧 2 名プリセット（`data/charts/yakuzo_sample.yaml` / `data/rosters/sample_roster.yaml`）を公開バンドルから削除し、`waves_sample.yaml` の参照先を `yakuzo_requiem6_roster` へ統一、`src/App.tsx` の初期起動チャートを `yakuzo_requiem6_sample` へ更新。既存単体テストの 2 名基準検証資産は `tests/fixtures/` へ本番非混入退避して 100% 保全。
+- **GitHub Pages 一般公開前整備 ＆ 保安点検（`index.html`, `src/ui/HeaderBar.tsx`, `src/App.tsx`, `src/i18n/locales/{ja,en}.ts`, `README.md`, `package.json`, `package-lock.json`）**：
+  - `index.html` へメタ説明・安全な OGP 基本タグを追加し、`HeaderBar` ブランド領域（共通 `useTooltip`、ネイティブ `title` ゼロ）とショートカットヘルプモーダル内へ `.board-canvas-wrap` 0px 不変で日英 1:1 非公式ファンツール免責・グローバル版対象範囲ポリシーを配置。
+  - `README.md`・`SPEC.md`・`docs/specs/{data_schema,engine_and_ui}.md`・`docs/HISTORY.md` を同期し、リポジトリ追跡対象全体の公開前保安監査（ローカル絶対パス・個人環境情報・管理用語・未削除一時ファイルゼロ）を実施。
+- **単体テスト拡張（`tests/schema/{convicts_catalog,sample_data}.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - 全 15 コンビクトの Zod・`safety_guard`・レアリティ別 Lv90/Lv1 成長率・2 軸リソース整合、ヘカテー全体魔法貫通による高 MDF 実ダメージ上昇、澈 2 コア破核＋被ダメ UP スタック反映、`starter6_sample` 警告ゼロ完走、公開バンドルからの旧 2 名プリセット除外＆公開 3 チャート完走、日英 1:1 辞書一致、および `APP_VERSION` (`0.21.0`) を Vitest でロック。
+
+---
+
 ## v0.20.0 — 専属必殺の使用回数・CT 管理 ＋ 局長 EG・限界突破共有プール＆キャラ別リソース収支基盤（`src/engine/resources.ts`）
 
 - **スキーマ ＆ 収録 6 コンビクトマスタ拡張（`src/schema/{common,convict,stage,roster_chart}.ts`, `data/master/convicts/*.yaml`）**：

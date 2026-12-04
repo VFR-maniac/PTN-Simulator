@@ -4,6 +4,19 @@
 
 ---
 
+## v0.19.3 — 最適刻印ファインダー効果単位コアブレイク除外（0 コア速攻向け）＆ 4 属性ダメージフィルタ追加
+
+- **効果単位コアブレイク依存分類 ＆ 4 属性ダメージ親和性フィルタ（`src/engine/breakdown.ts`, `src/engine/crimebrand_finder.ts`）**：
+  - `DamageEvalOptions` へ後方互換オプショナル項目 `ignoreCoreBreakEffects?: boolean`（既定 `false`）と純粋ヘルパ `isCoreBreakCondition` / `getCrimebrandCoreBreakTriggerModifierIds` を追加。刻印の `target.core_state == 'broken'` / `target.is_broken` 条件および `on_core_break` トリガー由来効果のみを効果単位で無効化し、複合刻印の非ブレイク効果（魔法貫通等）を正当評価可能にした。
+  - `CrimebrandFinderOptions` へ後方互換オプショナル項目 `excludeCoreBreakEffects?: boolean`（既定 `false`）および `damageTypeFilter?: 'all' | 'physical' | 'magic' | 'true'`（既定 `'all'`）を追加し、純粋分類関数 `classifyCrimebrandCoreBreakDependency`（全 104 刻印：`core_break_only` 9 件・`hybrid` 1 件・`none` 94 件）・`classifyCrimebrandDamageAffinity`（全 104 刻印：`physical_only` 10 件・`magic_only` 14 件・`true_only` 4 件・`universal` 76 件）・`matchesCrimebrandDamageTypeFilter` をエクスポート。
+  - 事前枝刈りの前段階で `core_break_only` および反対属性専用刻印を探索候補・`conditionalPotentials`・`utilityReferences` から完全除外しつつ、`'hybrid'`（`city_of_nonexistence` 存在しない都市）は候補へ残して非ブレイク効果のみで正当評価し、発動仮定 ON 時も `core_break` 仮定を完全抑止。
+- **Web UI 統合 ＆ 日英 1:1 i18n（`src/ui/CrimebrandFinderPane.tsx`, `src/ui/styles.css`, `src/i18n/locales/{ja,en}.ts`）**：
+  - 探索条件カードへ `コアブレイク前提効果を除外（0コア速攻向け）` チェックボックスと `属性フィルタ：すべて / 物理 / 魔法 / 防御無視` セグメント切替、およびメタバー除外件数バッジを共通 `useTooltip`・日英 1:1 辞書で追加（ネイティブ `title` ゼロ、`.board-canvas-wrap` 0px レイアウト不変維持）。
+- **単体テスト追加・同期（`tests/engine/crimebrand_finder.test.ts`, `tests/ui/playback_and_filters.test.ts`, `tests/i18n/i18n.test.ts`）**：
+  - 全 104 刻印のコアブレイク依存・4 属性親和性分類、`excludeCoreBreakEffects: true` での `early_demise` / `embrace_of_the_dead` 完全除外＆`city_of_nonexistence` 複合保持・非ブレイク魔法貫通のみ評価＆`core_break` 仮定非発火、`damageTypeFilter: 'physical' | 'magic' | 'true'` の反対属性除外＆応答速度 `< 500ms`、日英 1:1 辞書一致、および `APP_VERSION` (`0.19.3`) を Vitest でロック。
+
+---
+
 ## v0.19.2 — 最適刻印ファインダー精度・視認性刷新（2 軸リソース＆適性フィルタ・余り枠最小コア集約＆標準競技順位・発動仮定モード［UI 既定 ON］＆要操作バッジ）
 
 - **コンビクト 2 軸リソース＆戦闘適性メタ追加（`src/schema/convict.ts`, `data/master/convicts/*.yaml`）**：

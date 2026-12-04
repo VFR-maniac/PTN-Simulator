@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { describe, expect, it } from 'vitest';
-import { loadBundledDataset } from '../../src/data/loader.ts';
+import { loadDatasetWithLegacyFixtures } from '../fixtures/legacy_dataset.ts';
 import {
   formatSafetyIssues,
   parseAndValidateYaml,
@@ -15,7 +15,7 @@ import {
 } from '../../src/schema/index.ts';
 
 function cloneValidDataset(): GameDataset {
-  const loaded = loadBundledDataset();
+  const loaded = loadDatasetWithLegacyFixtures();
   if (!loaded.ok) {
     throw new Error(`Bundled fixture dataset must be valid: ${formatSafetyIssues(loaded.issues)}`);
   }

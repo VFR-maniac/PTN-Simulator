@@ -97,17 +97,26 @@ describe('Sample YAML dataset validation', () => {
       expect.arrayContaining([expect.objectContaining({ f: 105, pos: { x: 6, y: 2 } })])
     );
 
-    // 5. Rosters & Charts
-    const roster = data.rosters.sample_roster;
-    expect(roster?.entries).toHaveLength(2);
-    expect(roster?.entries.find((e) => e.convict_id === 'requiem')?.shackle).toBe(5);
-    expect(roster?.entries.find((e) => e.convict_id === 'falulu')?.shackle).toBe(3);
+    // 5. Rosters & Charts（旧 2 名プリセットは公開バンドルから除去済み、公開 3 チャート・2 編成を検証）
+    expect(data.rosters.sample_roster).toBeUndefined();
+    expect(data.charts.yakuzo_sample).toBeUndefined();
 
-    const chart = data.charts.yakuzo_sample;
-    expect(chart).toBeDefined();
-    expect(chart.commands).toHaveLength(5);
-    expect(chart.commands.find((c) => c.id === 'cmd_2')?.max_seq).toBe(2);
-    expect(chart.commands.find((c) => c.id === 'cmd_4')?.purpose).toBe('cancel');
+    const req6Roster = data.rosters.yakuzo_requiem6_roster;
+    expect(req6Roster?.entries).toHaveLength(6);
+    expect(req6Roster?.entries.find((e) => e.convict_id === 'requiem')?.shackle).toBe(5);
+    expect(req6Roster?.entries.find((e) => e.convict_id === 'falulu')?.shackle).toBe(3);
+
+    const req6Chart = data.charts.yakuzo_requiem6_sample;
+    expect(req6Chart).toBeDefined();
+    expect(req6Chart.commands.length).toBeGreaterThanOrEqual(10);
+    expect(req6Chart.commands.find((c) => c.id === 'cmd_7')?.max_seq).toBe(2);
+    expect(req6Chart.commands.find((c) => c.id === 'cmd_5')?.purpose).toBe('cancel');
+
+    const starterRoster = data.rosters.starter6_roster;
+    expect(starterRoster?.entries).toHaveLength(6);
+    expect(data.charts.starter6_sample).toBeDefined();
+    expect(data.charts.waves_sample).toBeDefined();
+    expect(data.charts.waves_sample.roster_id).toBe('yakuzo_requiem6_roster');
   });
 
   it('supports future-extension schema primitives without stripping fields', () => {

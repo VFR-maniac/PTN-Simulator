@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { describe, expect, it } from 'vitest';
-import { getBundledRawFiles, loadDatasetFromRawFiles } from '../../src/data/loader.ts';
+import { loadDatasetFromRawFiles } from '../../src/data/loader.ts';
+import { getRawFilesWithLegacyFixtures } from '../fixtures/legacy_dataset.ts';
 import {
   buildBreakdownCausalTimeline,
   buildDamageLedger,
@@ -496,7 +497,7 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
   });
 
   it('round-trips edited Roster YAML through parseAndValidateYaml and loadDatasetFromRawFiles with zero errors', () => {
-    const rawFiles = getBundledRawFiles();
+    const rawFiles = getRawFilesWithLegacyFixtures();
     const dataset = loadClonedSampleDataset();
     let roster = dataset.rosters.sample_roster!;
 
@@ -734,7 +735,7 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
   });
 
   it('handles Assist owner_id pool toggle, YAML round-trip, same-pool ally detection, and replaceUnitCrimebrandsWithTransfer in 1 Undo step', () => {
-    const rawFiles = getBundledRawFiles();
+    const rawFiles = getRawFilesWithLegacyFixtures();
     const dataset = loadClonedSampleDataset();
     const master = dataset.crimebrands;
 
@@ -864,10 +865,13 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
     ]);
     expect(
       filterConvicts(allConvicts, { professionFilter: 'catalyst' }, 'en').map((c) => c.id)
-    ).toEqual(['celine', 'jichuan']);
+    ).toEqual(['celine', 'jichuan', 'ariel']);
     expect(
-      filterConvicts(allConvicts, { rarityFilter: 'A' }, 'ja')
-    ).toEqual([]);
+      filterConvicts(allConvicts, { rarityFilter: 'A' }, 'en').map((c) => c.id)
+    ).toEqual(['ariel', 'countess_chelsea', 'hecate', 'ninety_nine']);
+    expect(
+      filterConvicts(allConvicts, { rarityFilter: 'B' }, 'en').map((c) => c.id)
+    ).toEqual(['che', 'demolia', 'emp', 'hella', 'kk']);
     const unowned = new Set<string>(['yao', 'celine']);
     const ownedOnly = filterConvicts(
       allConvicts,
@@ -875,13 +879,13 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
       'ja'
     );
     expect(ownedOnly.some((c) => c.id === 'yao' || c.id === 'celine')).toBe(false);
-    expect(ownedOnly).toHaveLength(4);
+    expect(ownedOnly).toHaveLength(allConvicts.length - 2);
     const excluded = filterConvicts(
       allConvicts,
       { excludeUnitIds: new Set(['requiem', 'falulu']) },
       'ja'
     );
-    expect(excluded).toHaveLength(4);
+    expect(excluded).toHaveLength(allConvicts.length - 2);
 
     // 2. addConvictToRoster: 空きマス自動配置・重複防止・最大 6 名上限ガード・1 Undo 復帰
     let rosterState = createRosterEditorState(dataset.rosters.sample_roster!);

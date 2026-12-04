@@ -1,0 +1,60 @@
+id: yakuzo_sample
+name:
+  ja: 厄像・ファルル連鎖＆レクイエム空切替テスト
+  en: Idol — Falulu Chain & Requiem Cancel Test
+stage_id: black_abyss_yakuzo
+roster_id: sample_roster
+initial_positions:
+  requiem: { x: 3, y: 2 }
+  falulu: { x: 4, y: 1 }
+commands:
+  - id: cmd_1
+    input_f: 30
+    actor: falulu
+    action_id: fal_ult
+    target_pos: { x: 6, y: 1 }
+    phase: { ja: 開幕仕込み, en: Opening Setup }
+    memo:
+      ja: 専属起爆用の事前地雷
+      en: Pre-placed mine for ECB detonation
+  - id: cmd_2
+    input_f: 87
+    actor: falulu
+    action_id: fal_ecb
+    target_pos: { x: 6, y: 1 }
+    max_seq: 2
+    phase: { ja: コアブレイク, en: Core Break }
+    depends_on: [cmd_1]
+    memo:
+      ja: 92F(残02:23.87)に1爆目、94F(残02:23.73)に2爆目で4コア破壊
+      en: 1st blast at 92F (Rem 02:23.87), 2nd blast at 94F (Rem 02:23.73) breaks all 4 cores
+  - id: cmd_3
+    input_f: 72
+    actor: requiem
+    action_id: req_ult4
+    target_pos: { x: 6, y: 1 }
+    phase: { ja: バースト, en: Burst }
+    depends_on: [cmd_2]
+    memo:
+      ja: 24F後の96F着弾（94Fブレイク直後に直撃）
+      en: Lands 24F later at 96F (right after the 94F core break)
+  - id: cmd_4
+    input_f: 76
+    actor: requiem
+    action_id: req_switch
+    purpose: cancel
+    phase: { ja: バースト, en: Burst }
+    tier: frame_perfect
+    memo:
+      ja: 楽章空切替で必殺4硬直キャンセル
+      en: Animation-cancel Ult 4 recovery via Movement Switch
+  - id: cmd_5
+    input_f: 77
+    actor: requiem
+    action_id: req_ult4
+    target_pos: { x: 6, y: 1 }
+    phase: { ja: バースト, en: Burst }
+    depends_on: [cmd_4]
+    memo:
+      ja: 空切替後の2発目（101F着弾）
+      en: Second cast after cancel (lands at 101F)

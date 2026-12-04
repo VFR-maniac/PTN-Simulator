@@ -1,0 +1,7 @@
+id: sample_roster
+name:
+  ja: 検証用サンプル育成
+  en: Sample Verification Roster
+entries:
+  - { convict_id: requiem, level: 90, shackle: 5, compliance: 100, ecb_level: 3 }
+  - { convict_id: falulu, level: 90, shackle: 3, compliance: 100, ecb_level: 3 }

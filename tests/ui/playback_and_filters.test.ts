@@ -265,7 +265,7 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
           'id: custom_bad_ref',
           'name: 未定義参照テスト',
           'stage_id: nonexistent_stage',
-          'roster_id: sample_roster',
+          'roster_id: yakuzo_requiem6_roster',
           'initial_positions:',
           '  requiem: { x: 3, y: 2 }',
           'commands: []',
@@ -278,15 +278,15 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
       expect(badRef.result.issues.some((i) => i.source === 'missing_stage.yaml')).toBe(true);
     }
 
-    // 3. 既存チャートと同ID (yakuzo_sample) の上書き投入は DUPLICATE_ID にせず正常反映
+    // 3. 既存チャートと同ID (yakuzo_requiem6_sample) の上書き投入は DUPLICATE_ID にせず正常反映
     const validOverride = applyUploadedYamlFiles(baseRaw, [
       {
-        name: 'edited_yakuzo.yaml',
+        name: 'edited_yakuzo6.yaml',
         content: [
-          'id: yakuzo_sample',
+          'id: yakuzo_requiem6_sample',
           'name: 上書き検証チャート',
           'stage_id: black_abyss_yakuzo',
-          'roster_id: sample_roster',
+          'roster_id: yakuzo_requiem6_roster',
           'initial_positions:',
           '  requiem: { x: 3, y: 2 }',
           '  falulu: { x: 4, y: 1 }',
@@ -295,9 +295,9 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
       },
     ]);
     expect(validOverride.result.ok).toBe(true);
-    expect(validOverride.preferredChartId).toBe('yakuzo_sample');
+    expect(validOverride.preferredChartId).toBe('yakuzo_requiem6_sample');
     if (validOverride.result.ok) {
-      expect(validOverride.result.data.charts.yakuzo_sample?.name).toBe('上書き検証チャート');
+      expect(validOverride.result.data.charts.yakuzo_requiem6_sample?.name).toBe('上書き検証チャート');
     }
   });
 
@@ -572,6 +572,6 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
   });
 
   it('syncs APP_VERSION automatically from package.json', () => {
-    expect(APP_VERSION).toBe('0.20.0');
+    expect(APP_VERSION).toBe('0.21.0');
   });
 });

@@ -869,7 +869,8 @@ describe('Event-triggered crimebrands (timeline, state, causal graph, safety, an
         },
       ],
     });
-    dataset.rosters.sample_roster.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
+    const wavesRoster = dataset.rosters[dataset.charts.waves_sample.roster_id]!;
+    wavesRoster.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
       'path_to_death',
       'swift_step',
     ];

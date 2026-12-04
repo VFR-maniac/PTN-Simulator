@@ -17,11 +17,24 @@ import {
   usesStandardEnergy,
 } from '../../src/schema/index.ts';
 import { canMoveUnitToTile, moveUnitOnBoard } from '../../src/ui/chart_editor.ts';
+import { loadDatasetWithLegacyFixtures } from '../fixtures/legacy_dataset.ts';
 
-const EXPECTED_CONVICT_IDS = ['requiem', 'falulu', 'jichuan', 'lichen', 'celine', 'yao'] as const;
+const EXISTING_S_CONVICT_IDS = ['requiem', 'falulu', 'jichuan', 'lichen', 'celine', 'yao'] as const;
+const STARTER_9_CONVICT_IDS = [
+  'hella',
+  'hecate',
+  'emp',
+  'che',
+  'demolia',
+  'kk',
+  'ariel',
+  'ninety_nine',
+  'countess_chelsea',
+] as const;
+const EXPECTED_CONVICT_IDS = [...EXISTING_S_CONVICT_IDS, ...STARTER_9_CONVICT_IDS] as const;
 
-describe('Convicts catalog, base_stats, 4x5 Yakuzo overlap, and 6-unit Requiem burst chart', () => {
-  it('validates all 6 bundled convicts through ConvictSchema and safety_guard with consistent base_stats and frame_accuracy', () => {
+describe('Convicts catalog (15 units), starter6 sample, 4x5 Yakuzo overlap, and public presets', () => {
+  it('validates all 15 bundled convicts through ConvictSchema and safety_guard with consistent base_stats, rarity growth, and 2-axis resources', () => {
     const loaded = loadBundledDataset();
     expect(loaded.ok).toBe(true);
     if (!loaded.ok) {
@@ -30,8 +43,8 @@ describe('Convicts catalog, base_stats, 4x5 Yakuzo overlap, and 6-unit Requiem b
 
     const { data } = loaded;
     const convictIds = Object.keys(data.convicts);
-    expect(convictIds).toHaveLength(6);
-    expect(new Set(convictIds).size).toBe(6);
+    expect(convictIds).toHaveLength(15);
+    expect(new Set(convictIds).size).toBe(15);
 
     for (const id of EXPECTED_CONVICT_IDS) {
       const convict = data.convicts[id];
@@ -39,25 +52,75 @@ describe('Convicts catalog, base_stats, 4x5 Yakuzo overlap, and 6-unit Requiem b
       const reParsed = ConvictSchema.safeParse(convict);
       expect(reParsed.success).toBe(true);
 
-      // base_stats の Lv1/Lv90 整合（PtN S級標準の約 4.25〜4.35 倍成長率）および攻速・ブロック検証
+      // base_stats の Lv1/Lv90 成長率整合（S級 ~4.30x / A級 ~4.14x / B級 ~3.83〜4.00x）および攻速・ブロック検証
       expect(convict.base_stats).toBeDefined();
       const bs = convict.base_stats!;
       expect(bs.attack_speed).toBeGreaterThan(0);
       expect(bs.block).toBeGreaterThanOrEqual(1);
+      const [minRatio, maxRatio] =
+        convict.rarity === 'S'
+          ? [4.2, 4.4]
+          : convict.rarity === 'A'
+            ? [4.05, 4.25]
+            : [3.8, 4.1];
       for (const statKey of ['hp', 'atk', 'def', 'mdf'] as const) {
         const v1 = bs.lv1[statKey];
         const v90 = bs.lv90[statKey];
         expect(v1).toBeGreaterThan(0);
         expect(v90).toBeGreaterThan(v1);
         const ratio = v90 / v1;
-        expect(ratio).toBeGreaterThan(4.2);
-        expect(ratio).toBeLessThan(4.4);
+        expect(ratio).toBeGreaterThan(minRatio);
+        expect(ratio).toBeLessThan(maxRatio);
       }
 
       // frame_accuracy メタ区分と識別コード
       expect(['measured_gl', 'measured_cn', 'provisional']).toContain(convict.frame_accuracy);
       expect(formatConvictCode(convict.code).length).toBeGreaterThan(0);
       expect(convict.actions.length).toBeGreaterThanOrEqual(2);
+    }
+
+    // 新規スターター 9 体の公式コード・レアリティ・特化・通常エネルギー系整合検証
+    expect(formatConvictCode(data.convicts.hella.code)).toBe('MBCC-S-098');
+    expect(data.convicts.hella.rarity).toBe('B');
+    expect(data.convicts.hella.tendency).toBe('fury');
+
+    expect(formatConvictCode(data.convicts.hecate.code)).toBe('MBCC-S-019');
+    expect(data.convicts.hecate.rarity).toBe('A');
+    expect(data.convicts.hecate.tendency).toBe('arcane');
+
+    expect(formatConvictCode(data.convicts.emp.code)).toBe('MBCC-S-107');
+    expect(data.convicts.emp.rarity).toBe('B');
+    expect(data.convicts.emp.tendency).toBe('reticle');
+
+    expect(formatConvictCode(data.convicts.che.code)).toBe('MBCC-S-270');
+    expect(data.convicts.che.rarity).toBe('B');
+    expect(data.convicts.che.tendency).toBe('fury');
+
+    expect(formatConvictCode(data.convicts.demolia.code)).toBe('MBCC-S-117');
+    expect(data.convicts.demolia.rarity).toBe('B');
+    expect(data.convicts.demolia.tendency).toBe('endura');
+    expect(data.convicts.demolia.base_stats?.block).toBe(2);
+
+    expect(formatConvictCode(data.convicts.kk.code)).toBe('MBCC-S-217');
+    expect(data.convicts.kk.rarity).toBe('B');
+    expect(data.convicts.kk.tendency).toBe('endura');
+    expect(data.convicts.kk.base_stats?.block).toBe(2);
+
+    expect(formatConvictCode(data.convicts.ariel.code)).toBe('MBCC-S-193');
+    expect(data.convicts.ariel.rarity).toBe('A');
+    expect(data.convicts.ariel.tendency).toBe('catalyst');
+
+    expect(formatConvictCode(data.convicts.ninety_nine.code)).toBe('MBCC-S-099');
+    expect(data.convicts.ninety_nine.rarity).toBe('A');
+    expect(data.convicts.ninety_nine.tendency).toBe('fury');
+
+    expect(formatConvictCode(data.convicts.countess_chelsea.code)).toBe('MBCC-S-148');
+    expect(data.convicts.countess_chelsea.rarity).toBe('A');
+    expect(data.convicts.countess_chelsea.tendency).toBe('endura');
+
+    for (const starterId of STARTER_9_CONVICT_IDS) {
+      expect(data.convicts[starterId].ult_resource).toBe('energy');
+      expect(usesStandardEnergy(data.convicts[starterId])).toBe(true);
     }
 
     // 新規 4 コンビクト固有のコード・特化・スキル Lv1..10 / 専属 Lv1..3 スケール単調増加検証
@@ -171,7 +234,7 @@ describe('Convicts catalog, base_stats, 4x5 Yakuzo overlap, and 6-unit Requiem b
   });
 
   it('verifies boss_yakuzo 4x5 (x=4..7, y=0..4) allow_ally_overlap and ally placement/move/swap over boss tiles', () => {
-    const loaded = loadBundledDataset();
+    const loaded = loadDatasetWithLegacyFixtures();
     expect(loaded.ok).toBe(true);
     if (!loaded.ok) throw new Error('Expected valid dataset');
 
@@ -290,7 +353,7 @@ describe('Convicts catalog, base_stats, 4x5 Yakuzo overlap, and 6-unit Requiem b
   });
 
   it('verifies Requiem Ult 1-4 + ECB (Frozen Embers +20% field & S3 Tearfire +30% 225F + 1 core dmg) and Falulu official specs / CN 15fps notes', () => {
-    const loaded = loadBundledDataset();
+    const loaded = loadDatasetWithLegacyFixtures();
     expect(loaded.ok).toBe(true);
     if (!loaded.ok) throw new Error('Expected valid dataset');
 
@@ -433,5 +496,128 @@ describe('Convicts catalog, base_stats, 4x5 Yakuzo overlap, and 6-unit Requiem b
     expect(
       st95S2.enemies.boss_yakuzo?.debuffs.some((d) => d.modifier.id === 'req_s3_tearfire_vuln')
     ).toBe(false);
+  });
+
+  it('verifies Hecate team Magic Penetration boosts ally estimatedDamage vs high MDF and Che 2-core break + stacked DMG Taken Up debuff', () => {
+    const loaded = loadBundledDataset();
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) throw new Error('Expected valid dataset');
+
+    // 1. ヘカテー P2『怪しき影』全体魔法貫通（magic_pen_pct）が高 MDF 敵に対する味方（レクイエム）の estimatedDamage を押し上げること
+    const withHecate = structuredClone(loaded.data);
+    withHecate.rosters.yakuzo_requiem6_roster.entries[5] = {
+      convict_id: 'hecate',
+      level: 90,
+      shackle: 5,
+      compliance: 100,
+      ecb_level: 3,
+      skills: [10, 10, 10, 10],
+      reconstructions: [],
+      crimebrands: [],
+    };
+    withHecate.charts.yakuzo_requiem6_sample.initial_positions.hecate = { x: 2, y: 2 };
+    delete withHecate.charts.yakuzo_requiem6_sample.initial_positions.yao;
+    withHecate.charts.yakuzo_requiem6_sample.commands =
+      withHecate.charts.yakuzo_requiem6_sample.commands.filter((c) => c.actor !== 'yao');
+
+    const withoutHecate = structuredClone(withHecate);
+    withoutHecate.rosters.yakuzo_requiem6_roster.entries =
+      withoutHecate.rosters.yakuzo_requiem6_roster.entries.filter((e) => e.convict_id !== 'hecate');
+    delete withoutHecate.charts.yakuzo_requiem6_sample.initial_positions.hecate;
+
+    const simWith = buildTimeline(withHecate, 'yakuzo_requiem6_sample');
+    const simWithout = buildTimeline(withoutHecate, 'yakuzo_requiem6_sample');
+    const stWith = getStateAt(simWith, 96, 0, { maxPriority: 20 });
+    const stWithout = getStateAt(simWithout, 96, 0, { maxPriority: 20 });
+
+    const bdWith = evaluateDamageBreakdown(
+      stWith,
+      withHecate.rules,
+      withHecate,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo',
+      { enemyMdfOverride: 600 }
+    );
+    const bdWithout = evaluateDamageBreakdown(
+      stWithout,
+      withoutHecate.rules,
+      withoutHecate,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo',
+      { enemyMdfOverride: 600 }
+    );
+
+    const penBucket = bdWith.buckets.find((b) => b.bucketId === 'magic_pen_pct');
+    const hecatePenEntry = penBucket?.entries.find((e) => e.modifierId === 'hecate_p2_magic_pen');
+    expect(hecatePenEntry?.status).toBe('active');
+    expect(hecatePenEntry?.rawValue).toBeCloseTo(0.18, 6);
+    expect(bdWith.statContext?.penetrationPct ?? 0).toBeCloseTo(0.18, 6);
+    // 凍結マーク MDF-4% とヘカテー魔法貫通 18% が乗算適用され、ヘカテー無し比で finalDef が 18% 低下すること
+    const defWithout = bdWithout.statContext?.finalDef ?? 600;
+    expect(bdWith.statContext?.finalDef ?? 600).toBeCloseTo(defWithout * (1 - 0.18), 4);
+    expect(bdWith.estimatedDamage!).toBeGreaterThan(bdWithout.estimatedDamage!);
+
+    // 2. 澈の 2 コア破核 + 【追跡】マーク + P1 被ダメ UP スタックデバフがタイムライン＆evaluateDamageBreakdown へ反映されること
+    const starterSim = buildTimeline(loaded.data, 'starter6_sample');
+
+    // 92F: 澈必殺着弾で boss_yakuzo (90F 4コア露出) が 4 -> 2 コア＆track_mark 付与
+    const st92 = getStateAt(starterSim, 92, 0);
+    expect(st92.enemies.boss_yakuzo?.currentCores).toBe(2);
+    expect(st92.enemies.boss_yakuzo?.marks.track_mark?.stacks).toBe(1);
+
+    // 99F: EMP (1コア) + ヘカテー (2コア) で 4 コアブレイク成立
+    const st99 = getStateAt(starterSim, 99, 0);
+    expect(st99.enemies.boss_yakuzo?.coreState).toBe('broken');
+
+    // 117F: 澈の通常2回 (103F, 111F) により P1 被ダメ UP が 2 層スタックしてヘラ追撃へ乗る
+    const st117 = getStateAt(starterSim, 117, 0, { maxPriority: 20 });
+    const cheDebuff = st117.enemies.boss_yakuzo?.debuffs.find(
+      (d) => d.modifier.id === 'che_p1_dmg_taken'
+    );
+    expect(cheDebuff?.stacks).toBe(2);
+
+    const bdHella = evaluateDamageBreakdown(
+      st117,
+      loaded.data.rules,
+      loaded.data,
+      'hella',
+      'hella_ult_bang',
+      'boss_yakuzo'
+    );
+    const cheVulnEntry = bdHella.buckets
+      .find((b) => b.bucketId === 'dmg_taken_up')
+      ?.entries.find((e) => e.modifierId === 'che_p1_dmg_taken');
+    expect(cheVulnEntry?.status).toBe('active');
+    // starter6_roster の澈スキル Lv7 -> P1 = 3.7%/層 × 2層 = 7.4%
+    expect(cheVulnEntry?.rawValue).toBeCloseTo(0.074, 6);
+  });
+
+  it('excludes legacy 2-unit presets from loadBundledDataset and runs all 3 public charts with zero errors and warnings', () => {
+    const loaded = loadBundledDataset();
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) {
+      throw new Error(`Bundled dataset failed: ${JSON.stringify(loaded.issues)}`);
+    }
+
+    const { data } = loaded;
+    // 旧2名プリセットは公開バンドルから完全除外されていること
+    expect(data.charts.yakuzo_sample).toBeUndefined();
+    expect(data.rosters.sample_roster).toBeUndefined();
+
+    // 公開チャート 3 種すべてが存在し、無エラー・警告ゼロでシミュレーション完走すること
+    const publicChartIds = Object.keys(data.charts).sort();
+    expect(publicChartIds).toEqual(['starter6_sample', 'waves_sample', 'yakuzo_requiem6_sample']);
+
+    for (const chartId of publicChartIds) {
+      const sim = buildTimeline(data, chartId);
+      const diagnostics = lintTimeline(sim);
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      expect(diagnostics.filter((d) => d.severity === 'warning')).toEqual([]);
+
+      const ledger = buildDamageLedger(sim, data.rules, data);
+      expect(ledger.hits.length).toBeGreaterThan(0);
+    }
   });
 });

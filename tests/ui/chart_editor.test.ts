@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { describe, expect, it } from 'vitest';
-import { getBundledRawFiles, loadDatasetFromRawFiles } from '../../src/data/loader.ts';
+import { loadDatasetFromRawFiles } from '../../src/data/loader.ts';
+import { getRawFilesWithLegacyFixtures } from '../fixtures/legacy_dataset.ts';
 import { buildTimeline, getStateAt } from '../../src/engine/index.ts';
 import { parseAndValidateYaml, validateDatasetIntegrity } from '../../src/safety/safety_guard.ts';
 import { ChartFileSchema } from '../../src/schema/index.ts';
@@ -210,7 +211,7 @@ describe('Chart editor state & Undo/Redo invariants (src/ui/chart_editor.ts)', (
   });
 
   it('round-trips edited yakuzo_sample and waves_sample cleanly through serializeChartToYaml and loadDatasetFromRawFiles', () => {
-    const baseRaw = getBundledRawFiles();
+    const baseRaw = getRawFilesWithLegacyFixtures();
     const loaded = loadDatasetFromRawFiles(baseRaw);
     expect(loaded.ok).toBe(true);
     if (!loaded.ok) return;
@@ -424,7 +425,7 @@ describe('Chart editor state & Undo/Redo invariants (src/ui/chart_editor.ts)', (
   });
 
   it('auto-resolves enemy/ally targets in castSkillOnBoard and round-trips through YAML & safety_guard', () => {
-    const baseRaw = getBundledRawFiles();
+    const baseRaw = getRawFilesWithLegacyFixtures();
     const loaded = loadDatasetFromRawFiles(baseRaw);
     expect(loaded.ok).toBe(true);
     if (!loaded.ok) return;

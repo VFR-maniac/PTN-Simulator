@@ -149,6 +149,8 @@ export const enMessages: Record<MessageKey, string> = {
   // Built-in fallback marks
   'mark.freeze_mark': 'Freeze',
   'mark.burn_mark': 'Burn',
+  'mark.tearfire_mark': 'Tearfire',
+  'mark.stun_mark': 'Stun',
   'mark.fear_mark': 'Fear',
   'mark.bleed_mark': 'Bleed',
   'mark.electro_mark': 'Electro',

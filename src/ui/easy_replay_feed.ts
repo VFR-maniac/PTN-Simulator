@@ -281,8 +281,12 @@ export function buildEasyReplayFeed(
     // 指定マス解決
     let targetPos: GridPos | null = null;
     if (baseKind === 'potestas') {
-      const pos = lockedHit?.lockedPos ?? cmd.target_pos ?? firstHit?.targetPos;
-      targetPos = pos ? { x: pos.x, y: pos.y } : null;
+      if (firstHit?.area === 'global' && !cmd.target_pos && !cmd.target_unit && !lockedHit) {
+        targetPos = null;
+      } else {
+        const pos = lockedHit?.lockedPos ?? cmd.target_pos ?? firstHit?.targetPos;
+        targetPos = pos ? { x: pos.x, y: pos.y } : null;
+      }
     } else if (cmd.target_pos) {
       targetPos = { x: cmd.target_pos.x, y: cmd.target_pos.y };
     } else if (firstHit) {
@@ -305,6 +309,18 @@ export function buildEasyReplayFeed(
     // 対象ラベル解決（敵名・味方名・権能誤爆先・全盤面・自身）
     let targetLabel: string | undefined;
     if (baseKind === 'potestas') {
+      const potEnemyIds: string[] = [];
+      const seenPotEnemyIds = new Set<string>();
+      for (const h of hits) {
+        if (h.effect.type === 'dmg' || h.effect.type === 'core' || h.effect.type === 'mark') {
+          for (const eid of h.targetEnemyIds) {
+            if (!seenPotEnemyIds.has(eid)) {
+              seenPotEnemyIds.add(eid);
+              potEnemyIds.push(eid);
+            }
+          }
+        }
+      }
       if (potestasOutcome === 'retargeted' && lockedHit?.resolvedAllyId) {
         targetLabel = resolveActorName(sim.dataset, lockedHit.resolvedAllyId, locale);
       } else if (potestasOutcome === 'hit') {
@@ -317,8 +333,14 @@ export function buildEasyReplayFeed(
         if (intendedId) {
           targetLabel = resolveActorName(sim.dataset, intendedId, locale);
         }
+      } else if (potEnemyIds.length > 0) {
+        const firstEnemyName = resolveEnemyOrActorName(sim, potEnemyIds[0]!, locale);
+        targetLabel =
+          potEnemyIds.length > 1 ? `${firstEnemyName} +${potEnemyIds.length - 1}` : firstEnemyName;
       } else if (cmd.target_unit) {
-        targetLabel = resolveActorName(sim.dataset, cmd.target_unit, locale);
+        targetLabel = resolveEnemyOrActorName(sim, cmd.target_unit, locale);
+      } else if (firstHit?.area === 'global') {
+        targetLabel = translate(locale, 'easyReplay.targetGlobal');
       }
     } else {
       const uniqueEnemyIds: string[] = [];

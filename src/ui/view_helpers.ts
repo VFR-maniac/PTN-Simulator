@@ -434,11 +434,16 @@ export function formatCompactCausalTime(
   }
 }
 
-// タイムライン短ラベル用に括弧付き詳細名を簡潔化する（例: "必殺4（憤怒の炎）" -> "必殺4", "Ult 4 (Flames)" -> "Ult 4"）
+// タイムライン短ラベル用に括弧・『』・コロン・接頭辞付き詳細名を簡潔化する
+// （例: "必殺4 挽歌-憤怒の炎" -> "必殺4", "必殺『幸福降臨式』" -> "必殺", "Ult 4: Elegy - Wrath Flame" -> "Ult 4"）
 export function makeCompactActionName(actionLabel: string): string {
-  const parenIdx = actionLabel.search(/[（(]/);
-  if (parenIdx >= 2) {
-    return actionLabel.slice(0, parenIdx).trim();
+  const sepIdx = actionLabel.search(/[（(『「:：]/);
+  if (sepIdx >= 2) {
+    return actionLabel.slice(0, sepIdx).trim();
+  }
+  const jpPrefixMatch = actionLabel.match(/^(必殺\d*|第二必殺|専属|通常)\s+/);
+  if (jpPrefixMatch?.[1]) {
+    return jpPrefixMatch[1];
   }
   const isAscii = /^[\x20-\x7e]+$/.test(actionLabel);
   const limit = isAscii ? 10 : 6;
@@ -2175,7 +2180,7 @@ export function buildTimelineLanes(
       };
     });
 
-    // 局長権能の遅延着弾ピン（例: 賦与 +3F 座標ロック着弾・空振り・誤爆）
+    // 局長権能の遅延着弾ピン（例: 能力付与 +3F 座標ロック着弾・空振り・誤爆、起爆2段目）
     const chiefDelayedHits = sim.events.filter(
       (ev): ev is Extract<TimelineEvent, { kind: 'effect_hit' }> =>
         ev.kind === 'effect_hit' && ev.actor === 'chief' && ev.abs_f > ev.castAbsF
@@ -2244,7 +2249,14 @@ export function buildTimelineLanes(
         id: ev.id,
         abs_f: ev.abs_f,
         sub_f: ev.sub_f,
-        kind: ev.effect.type === 'energy' ? 'hit_energy' : 'hit_buff',
+        kind:
+          ev.effect.type === 'dmg'
+            ? 'hit_dmg'
+            : ev.effect.type === 'core'
+              ? 'hit_core'
+              : ev.effect.type === 'energy'
+                ? 'hit_energy'
+                : 'hit_buff',
         label: pinLabel,
         shortLabel,
         tooltip: tipLines.join('\n'),
@@ -2258,6 +2270,63 @@ export function buildTimelineLanes(
       });
     }
 
+    // 局長権能の持続バフ帯・範囲フィールド帯（限界突破 90F / 背水の陣 / リンク 150F / 庇護 150F 等）
+    const chiefBands: TimelineBand[] = [];
+    for (const ev of sim.events) {
+      if (ev.kind !== 'effect_hit' || ev.actor !== 'chief') continue;
+      const eff = ev.effect;
+      if (eff.type === 'buff') {
+        const effScope = eff.modifier.scope;
+        const isEnemyDebuff =
+          effScope === 'enemy' || effScope === 'all_enemies' || effScope === 'target';
+        const dur = eff.modifier.duration_f;
+        if (!isEnemyDebuff && (dur === undefined || dur > 0)) {
+          const endF = dur !== undefined && dur < 9999 ? Math.min(maxFrame, ev.abs_f + dur) : maxFrame;
+          if (endF > ev.abs_f) {
+            const modLbl = resolveLocalizedText(eff.modifier.label, locale, undefined, eff.modifier.id);
+            chiefBands.push({
+              id: `chief_buff_${ev.id}`,
+              kind: 'buff',
+              startF: ev.abs_f,
+              endF,
+              label: modLbl,
+              tooltip: [
+                translate(locale, 'timeline.laneBuffTip', { label: modLbl }),
+                translate(locale, 'timeline.lanePeriod', {
+                  start: fmtTipTime(ev.abs_f),
+                  end: fmtTipTime(endF),
+                }),
+                translate(locale, 'timeline.laneDuration', { frames: endF - ev.abs_f }),
+              ].join('\n'),
+              sourceUnitId: 'chief',
+              targetUnitId: ev.targetUnit,
+            });
+          }
+        }
+      } else if (eff.type === 'field' && eff.duration_f > 0) {
+        const endF = eff.duration_f < 9999 ? Math.min(maxFrame, ev.abs_f + eff.duration_f) : maxFrame;
+        if (endF > ev.abs_f) {
+          const fieldLbl = resolveLocalizedText(eff.label, locale, undefined, eff.field_id);
+          chiefBands.push({
+            id: `chief_field_${ev.id}`,
+            kind: 'field',
+            startF: ev.abs_f,
+            endF,
+            label: fieldLbl,
+            tooltip: [
+              translate(locale, 'timeline.laneFieldTip', { label: fieldLbl }),
+              translate(locale, 'timeline.lanePeriod', {
+                start: fmtTipTime(ev.abs_f),
+                end: fmtTipTime(endF),
+              }),
+              translate(locale, 'timeline.laneDuration', { frames: endF - ev.abs_f }),
+            ].join('\n'),
+            sourceUnitId: 'chief',
+          });
+        }
+      }
+    }
+
     lanes.push({
       id: 'lane_chief',
       unitId: 'chief',
@@ -2265,7 +2334,7 @@ export function buildTimelineLanes(
       label: translate(locale, 'actor.chief'),
       sublabel: translate(locale, 'timeline.laneChiefSub'),
       accentColor: '#eab308',
-      bands: [],
+      bands: chiefBands,
       pins: chiefPins,
     });
   }

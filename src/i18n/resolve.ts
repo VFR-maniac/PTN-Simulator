@@ -24,6 +24,8 @@ export const DEFAULT_FALLBACK_ORDER: readonly string[] = ['ja', 'en'];
 const BUILTIN_MARK_KEYS: Readonly<Record<string, MessageKey>> = {
   freeze_mark: 'mark.freeze_mark',
   burn_mark: 'mark.burn_mark',
+  tearfire_mark: 'mark.tearfire_mark',
+  stun_mark: 'mark.stun_mark',
   fear_mark: 'mark.fear_mark',
   bleed_mark: 'mark.bleed_mark',
   electro_mark: 'mark.electro_mark',

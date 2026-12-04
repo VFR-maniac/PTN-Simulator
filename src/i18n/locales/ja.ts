@@ -147,6 +147,8 @@ export const jaMessages = {
   // Built-in fallback marks
   'mark.freeze_mark': '凍結',
   'mark.burn_mark': '燃焼',
+  'mark.tearfire_mark': '涙火',
+  'mark.stun_mark': 'スタン',
   'mark.fear_mark': '恐怖',
   'mark.bleed_mark': '流血',
   'mark.electro_mark': '感電',

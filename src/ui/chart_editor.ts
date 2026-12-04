@@ -653,6 +653,7 @@ export interface ActionTargetingInfo {
     | 'self'
     | 'target_unit'
     | 'tile'
+    | 'cross'
     | 'diamond_5'
     | 'grid_3x3'
     | 'row_col'
@@ -1027,7 +1028,12 @@ export function inspectActionTargeting(
     };
   }
 
-  if (previewArea === 'diamond_5' || previewArea === 'grid_3x3' || previewArea === 'row_col') {
+  if (
+    previewArea === 'cross' ||
+    previewArea === 'diamond_5' ||
+    previewArea === 'grid_3x3' ||
+    previewArea === 'row_col'
+  ) {
     return {
       action,
       targetMode: 'area_tile',
@@ -1122,22 +1128,30 @@ export function castSkillOnBoard(
         }
       }
     } else if (targeting?.previewArea !== 'self' && targeting?.previewArea !== 'global') {
-      const enemies: EnemyOccupancyLike[] =
-        params.enemies !== undefined
-          ? [...params.enemies]
-          : params.snapshot
-            ? Object.values(params.snapshot.enemies).map((e) => ({
-                instanceId: e.instanceId,
-                appeared: e.appeared,
-                defeated: e.defeated,
-                footprint: e.footprint,
-              }))
-            : [];
-      resolvedTargetUnit = resolveEnemyAtTile(resolvedPos, enemies);
+      const hasHostileEffect =
+        targeting?.action?.events.some((step) =>
+          step.effects.some(
+            (eff) => eff.type === 'dmg' || eff.type === 'core' || eff.type === 'mark'
+          )
+        ) ?? true;
+      if (hasHostileEffect) {
+        const enemies: EnemyOccupancyLike[] =
+          params.enemies !== undefined
+            ? [...params.enemies]
+            : params.snapshot
+              ? Object.values(params.snapshot.enemies).map((e) => ({
+                  instanceId: e.instanceId,
+                  appeared: e.appeared,
+                  defeated: e.defeated,
+                  footprint: e.footprint,
+                }))
+              : [];
+        resolvedTargetUnit = resolveEnemyAtTile(resolvedPos, enemies);
+      }
     }
   }
 
-  // 味方対象スキル（例: 賦与）で対象味方が自動解決できた場合は味方追従性を保つため target_unit を主とし、
+  // 味方対象スキル（例: 能力付与）で対象味方が自動解決できた場合は味方追従性を保つため target_unit を主とし、
   // 味方がいない空マスへのドロップ時は target_pos のみを付与する。
   // 座標／範囲指定スキルには target_pos を常に付与し、生存敵がいれば target_unit も併記する。
   let finalTargetPos: GridPos | undefined = resolvedPos;

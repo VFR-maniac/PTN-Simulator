@@ -128,16 +128,30 @@ function getPotestasOrbLabel(potId: string, potName: string): { symbol: string; 
     ? '⚡'
     : potId.includes('last_stand')
       ? '⚔'
-      : '★';
+      : potId.includes('overlimit')
+        ? '✦'
+        : potId.includes('dark_sound')
+          ? '◉'
+          : potId.includes('heal')
+            ? '✚'
+            : potId.includes('ignite')
+              ? '✹'
+              : potId.includes('link')
+                ? '∞'
+                : potId.includes('shield')
+                  ? '◆'
+                  : '★';
   const isAscii = /^[\x20-\x7e]+$/.test(potName);
   const short = isAscii
     ? potName.length <= 7
       ? potName
-      : potName
-          .split(/\s+/)
-          .map((part) => part.slice(0, 3))
-          .join(' ')
-          .slice(0, 7)
+      : potName.includes(' ')
+        ? potName
+            .split(/\s+/)
+            .map((part) => part.slice(0, 3))
+            .join(' ')
+            .slice(0, 7)
+        : potName.slice(0, 7)
     : potName.length <= 4
       ? potName
       : potName.slice(0, 3);

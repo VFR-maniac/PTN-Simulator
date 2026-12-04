@@ -1257,4 +1257,99 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
     expect(assistRes.rankings[0]?.availableRank).toBe(1);
     expect(assistRes.rankings[0]?.copyLimitConflicts).toBeUndefined();
   });
+
+  it('evaluates scoreMetric=estimated_damage + includeCrimebrandSlotStats=true across all 104 crimebrands with 100% fast-path parity and high-DEF slot ATK% sensitivity', () => {
+    const dataset = loadClonedSampleDataset();
+    const reqEntry = dataset.rosters.sample_roster!.entries.find(
+      (e) => e.convict_id === 'requiem'
+    )!;
+    reqEntry.level = 90;
+    reqEntry.overflow_level = 3; // 眼目の鍵 3 (+10% 緑値)
+
+    // 高防御環境（MDF=700）＋部位ステ合算で全 104 刻印を推定実ダメージ基準で探索
+    const finderRes = findOptimalCrimebrands({
+      dataset,
+      roster: dataset.rosters.sample_roster!,
+      chart: dataset.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      scoreMetric: 'estimated_damage',
+      includeCrimebrandSlotStats: true,
+      enemyMdfOverride: 700,
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+      topN: 8,
+    });
+
+    expect(finderRes.scoreMetric).toBe('estimated_damage');
+    expect(finderRes.includeCrimebrandSlotStats).toBe(true);
+    expect(finderRes.baseline.estimatedDamage).not.toBeNull();
+    expect(finderRes.baseline.score).toBeCloseTo(finderRes.baseline.estimatedDamage!, 2);
+    expect(finderRes.rankings.length).toBeGreaterThan(0);
+    expect(finderRes.meta.fastPathCount).toBeGreaterThan(0);
+
+    // 上位 5 件すべてについて、手動フル再シミュレーション結果と推定実ダメージ・倍率が 100% 完全一致することをロック
+    for (const cand of finderRes.rankings.slice(0, 5)) {
+      const manualDs = loadClonedSampleDataset();
+      const manualReq = manualDs.rosters.sample_roster!.entries.find(
+        (e) => e.convict_id === 'requiem'
+      )!;
+      manualReq.level = 90;
+      manualReq.overflow_level = 3;
+      manualReq.crimebrands = [...cand.crimebrandIds];
+
+      const manualSim = buildTimeline(manualDs, 'yakuzo_sample');
+      const manualSnap = getStateAt(manualSim, 96, 0, { maxPriority: 20 });
+      const manualBd = evaluateDamageBreakdown(
+        manualSnap,
+        manualDs.rules,
+        manualDs,
+        'requiem',
+        'req_ult4',
+        'boss_yakuzo',
+        {
+          includeCrimebrandSlotStats: true,
+          enemyMdfOverride: 700,
+        }
+      );
+
+      expect(cand.estimatedDamage).toBeCloseTo(manualBd.estimatedDamage!, 2);
+      expect(cand.score).toBeCloseTo(manualBd.estimatedDamage!, 2);
+      expect(cand.multiplierScore).toBeCloseTo(manualBd.totalEffectiveMultiplier, 5);
+    }
+
+    // 高防御下で部位 I ATK+6% を持つ刻印を slot_stats 込みで評価した場合、slot_stats 無しより明確に高スコアとなること
+    const finderNoSlots = findOptimalCrimebrands({
+      dataset,
+      roster: dataset.rosters.sample_roster!,
+      chart: dataset.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      scoreMetric: 'estimated_damage',
+      includeCrimebrandSlotStats: false,
+      enemyMdfOverride: 700,
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+      topN: 8,
+    });
+    expect(finderRes.rankings[0]!.estimatedDamage!).toBeGreaterThan(
+      finderNoSlots.rankings[0]!.estimatedDamage!
+    );
+  });
 });

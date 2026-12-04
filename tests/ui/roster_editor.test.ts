@@ -1059,4 +1059,64 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
     expect(resetCoupled.rosterState.draftRoster.entries).toHaveLength(2);
     expect(resetCoupled.chartState.draftChart.initial_positions.jichuan).toBeUndefined();
   });
+
+  it('updates overflow_level and white ATK bonuses, omits zero values in YAML round-trip, and restores via Undo', () => {
+    const dataset = loadClonedSampleDataset();
+    const baseRoster = dataset.rosters.sample_roster!;
+    let state = createRosterEditorState(baseRoster);
+
+    // 既定値 0 のとき YAML へ出力されないこと（既存 YAML 互換）
+    const yamlDefault = serializeRosterToYaml(state.draftRoster);
+    expect(yamlDefault).not.toContain('overflow_level');
+    expect(yamlDefault).not.toContain('compliance_atk_bonus');
+    expect(yamlDefault).not.toContain('reforge_atk_bonus');
+
+    // overflow_level = 3, compliance_atk_bonus = 38, reforge_atk_bonus = 40 を更新
+    const updatedRoster = updateRosterUnitParams(state.draftRoster, 'requiem', {
+      overflow_level: 3,
+      compliance_atk_bonus: 38,
+      reforge_atk_bonus: 40,
+    });
+    state = commitRosterEdit(state, updatedRoster);
+
+    const reqEntry = state.draftRoster.entries.find((e) => e.convict_id === 'requiem')!;
+    expect(reqEntry.overflow_level).toBe(3);
+    expect(reqEntry.compliance_atk_bonus).toBe(38);
+    expect(reqEntry.reforge_atk_bonus).toBe(40);
+
+    // 非ゼロ時は YAML 出力へ含まれ、Zod 再パースで完全ラウンドトリップすること
+    const yamlNonZero = serializeRosterToYaml(state.draftRoster);
+    expect(yamlNonZero).toContain('overflow_level: 3');
+    expect(yamlNonZero).toContain('compliance_atk_bonus: 38');
+    expect(yamlNonZero).toContain('reforge_atk_bonus: 40');
+
+    const parsed = parseAndValidateYaml(yamlNonZero, RosterFileSchema, {
+      source: 'roundtrip_overflow.yaml',
+    });
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      const rtReq = parsed.data.entries.find((e) => e.convict_id === 'requiem')!;
+      expect(rtReq.overflow_level).toBe(3);
+      expect(rtReq.compliance_atk_bonus).toBe(38);
+      expect(rtReq.reforge_atk_bonus).toBe(40);
+    }
+
+    // 0 に戻すとフィールドが削除され YAML からも再び省略されること
+    const zeroedRoster = updateRosterUnitParams(state.draftRoster, 'requiem', {
+      overflow_level: 0,
+      compliance_atk_bonus: 0,
+      reforge_atk_bonus: 0,
+    });
+    const yamlZeroed = serializeRosterToYaml(zeroedRoster);
+    expect(yamlZeroed).not.toContain('overflow_level');
+    expect(yamlZeroed).not.toContain('compliance_atk_bonus');
+    expect(yamlZeroed).not.toContain('reforge_atk_bonus');
+
+    // Undo 1 回で初期状態へ完全復帰
+    const undone = undoRosterEdit(state);
+    const undoneReq = undone.draftRoster.entries.find((e) => e.convict_id === 'requiem')!;
+    expect(undoneReq.overflow_level).toBeUndefined();
+    expect(undoneReq.compliance_atk_bonus).toBeUndefined();
+    expect(undoneReq.reforge_atk_bonus).toBeUndefined();
+  });
 });

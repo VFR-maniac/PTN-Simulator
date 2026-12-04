@@ -81,7 +81,7 @@ describe('Sample YAML dataset validation', () => {
     expect(boss?.allow_ally_overlap).toBe(true);
     expect(boss?.spawn.pos).toEqual({ x: 4, y: 0 });
     expect(boss?.stat_grades?.hp).toBe('S');
-    expect(boss?.stats).toEqual({ hp: null, def: null, mdf: null });
+    expect(boss?.stats).toEqual({ hp: null, def: 600, mdf: 600 });
     expect(boss?.core_spec.has_core).toBe(true);
     expect(boss?.core_spec.initial_state).toBe('hidden');
     expect(boss?.core_spec.expose_events[0]).toMatchObject({

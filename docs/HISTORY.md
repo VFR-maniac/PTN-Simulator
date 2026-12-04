@@ -4,6 +4,25 @@
 
 ---
 
+## v0.11.0 — 2D 盤面ダイレクト操作（直接 D&D 移動・アクションドック・右下常設局長権能＆`F` 高速付与・再生中オートホールド）・`useChartEditor` 抽出 ＆ `[編集]` タブスリム化
+
+- **盤面ダイレクト操作用の純粋編集関数群（`src/ui/chart_editor.ts`）**：
+  - `canMoveUnitToTile`（盤面外・`blocked_tiles`・`spawn_tiles`・`chief_pos` 拒否ガード）、`moveUnitOnBoard`（`0F` 初期配置更新＆スワップ、`absF > 0` 移動コマンド追加／同 F 上書き＆2 ユニット同時スワップ移動を 1 Undo ステップで生成）、`inspectActionTargeting`（アクション種別・味方／敵対象・プレビュー範囲解決）、および `castSkillOnBoard`（味方対象スキルでの味方自動解決／空マス `target_pos` フォールバック、敵／範囲スキルでの生存敵 `target_unit` 自動解決＋`target_pos` 付与、YAML ラウンドトリップ整合）を React/DOM 非依存の純粋関数として追加。
+- **編集コントローラフック抽出（`src/ui/useChartEditor.ts`, `src/App.tsx`）**：
+  - 肥大化していた `src/App.tsx` から Draft Chart・Undo/Redo・コマンド／撃破編集・盤面移動＆スキル発動・アクティブ編集アクター同期・局長権能選択・再生中オートホールド＆再開・YAML 出力の状態とコールバックを `useChartEditor` カスタムフックへ抽出し、`src/App.tsx` の見通しと保守性を大幅に改善。
+- **2D 盤面ダイレクト操作・アクションドック・右下常設局長権能・`F` 高速付与・再生中オートホールド（`src/ui/BoardActionDock.tsx`, `src/ui/TacticalBoard.tsx`, `src/ui/shortcuts.ts`, `src/ui/types.ts`, `src/ui/styles.css`）**：
+  - 編集モード ON 時のみ左ペイン盤面直下へ `BoardActionDock`（コンビクト切替チップ・アクティブコンビクトのスキルバー・右端固定の局長権能スロット）を展開。盤面味方コマまたはチップのタップでアクティブ化（発光リング）・再タップ／空マスクリック／`Escape` で非アクティブ解除。
+  - 盤面味方コマの直接 D&D 移動（`3px` 閾値でタップと分離・SVG `getScreenCTM` / `getBoundingClientRect` 逆変換・有効／スワップ／不可マスの色分けプレビュー＆矢印・`Escape`／盤面外キャンセル）を実装。
+  - コンビクトスキルおよび右下常設の局長権能ボタンで、①盤面への直接 D&D（フローティングゴースト＋`area` 範囲＆対象ハイライト）、②ワンクリック即時発動（再生中断なし）／クリック指定待機（1 クリック発動で自動解除）、③編集モード中の `F` キー押しっぱなし＋マスタップ高速発動（1 回実行またはキー離しで即解除・再押下まで再待機しない安全挙動）の 3 通り操作に対応。
+  - 再生中のドラッグ／ターゲティング開始時に自動で一時停止（盤面ヘッダへ `操作中ポーズ` バッジ表示）し、確定またはキャンセル時に元の再生状態を自動復元するオートホールド機構と、全 `window` リスナーの確実なアンマウント解放を実装。
+- **右ペイン `[編集]` タブの混乱解消・全面スリム化（`src/ui/CommandEditorPane.tsx`, `src/ui/InspectorPane.tsx`, `src/i18n/locales/{ja,en}.ts`）**：
+  - 上段の独立した新規コマンド追加フォーム（別アクター選択）を撤去して新規追加を 2D 盤面ダイレクト操作へ一本化し、コマンド選択時に盤面側アクティブアクターを自動同期。
+  - 「選択コマンド調整」「詳細オプション（折りたたみ・既定閉じ）」「敵撃破 ＆ Wave 全滅設定（折りたたみ）」の 3 階層へ整理し、すべての新規・変更 UI 文言を日英 1:1 i18n 辞書と共通 `useTooltip` へ統一（ネイティブ `title` / `<title>` ゼロ維持）。
+- **単体テスト追加・同期（`tests/ui/chart_editor.test.ts`, `tests/ui/shortcuts.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - `canMoveUnitToTile` ガード、`moveUnitOnBoard` の `0F` / `absF > 0` 移動・同 F 上書き・2 人スワップ 1 Undo ステップ、`castSkillOnBoard` の生存敵／味方自動解決＆撃破敵除外＆YAML ラウンドトリップ、`F` ホットキーの編集モード限定＆入力欄無効化＆既存キー非衝突、日英辞書 1:1 一致、および `APP_VERSION` (`0.11.0`) を Vitest でロック（全 16 ファイル・86 テスト合格）。
+
+---
+
 ## v0.10.0 — GUI タイムライン編集機能（Draft Chart・1F ドラッグライブ再シミュレーション・コマンド／撃破エディタ・盤面マス指定・Undo/Redo・YAML 出力）＆ 対象敵 Wave ラベル対応
 
 - **純粋イミュータブル編集コントローラ＆ラウンドトリップ YAML シリアライザ（`src/ui/chart_editor.ts`）**：

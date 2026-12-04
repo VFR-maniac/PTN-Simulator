@@ -29,6 +29,8 @@ export type ShortcutAction =
 
 export interface ResolveShortcutOptions {
   isEditMode?: boolean;
+  /** モーダル表示中は背面の再生・編集ショートカットをすべて抑止する */
+  isModalOpen?: boolean;
 }
 
 export interface ShortcutTargetLike {
@@ -74,8 +76,8 @@ export function resolveShortcutAction(
   event: ShortcutKeyEventLike,
   options: ResolveShortcutOptions = {}
 ): ShortcutMatch | null {
-  // 編集フィールド入力中はブラウザ標準のテキスト入力・Undo/Redo を妨害しないため全ショートカットを無効化
-  if (isEditableTarget(event.target)) {
+  // モーダル表示中および編集フィールド入力中は背面ショートカットの誤爆を完全に抑止する
+  if (options.isModalOpen || isEditableTarget(event.target)) {
     return null;
   }
 

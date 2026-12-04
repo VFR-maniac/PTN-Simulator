@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { useRef } from 'react';
+import type { ChartVerificationAnalysis } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
 import type { ChartFile } from '../schema/index.ts';
 import {
@@ -9,6 +10,10 @@ import {
   PLAYBACK_SPEEDS,
 } from './playback.ts';
 import { useTooltip } from './TooltipLayer.tsx';
+import {
+  formatHeaderVerificationBadgeText,
+  type VerificationModalOpenOptions,
+} from './verification_ui.ts';
 import type {
   DamageDisplayMode,
   PaneLayoutOrder,
@@ -74,6 +79,9 @@ export interface HeaderBarProps {
   onCopyYaml: () => void;
   yamlCopied: boolean;
   onDownloadYaml: () => void;
+  // データ信頼度バッジ ＆ 情報募集中モーダル
+  chartVerification?: ChartVerificationAnalysis | null;
+  onOpenVerificationModal?: (options?: VerificationModalOpenOptions) => void;
 }
 
 export function HeaderBar({
@@ -128,6 +136,8 @@ export function HeaderBar({
   onCopyYaml,
   yamlCopied,
   onDownloadYaml,
+  chartVerification = null,
+  onOpenVerificationModal,
 }: HeaderBarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const tooltip = useTooltip();
@@ -236,6 +246,37 @@ export function HeaderBar({
 
         {/* ローカルYAML読込 & 言語切替 & 文字倍率 & ヘルプ */}
         <div className="header-group">
+          {chartVerification && onOpenVerificationModal && (
+            <button
+              type="button"
+              className={`btn btn-sm btn-verification ${
+                chartVerification.activeTotalCount > 0 ? 'is-pending' : 'is-verified'
+              }`}
+              aria-label={t('verification.headerBadgeAria')}
+              onClick={() => onOpenVerificationModal()}
+              {...tooltip.bind({
+                title: t('verification.headerBadgeTipTitle'),
+                lines: [
+                  chartVerification.activeTotalCount > 0
+                    ? t('verification.headerBadgeTipPending', {
+                        assumed: chartVerification.activeAssumedCount,
+                        estimated: chartVerification.activeEstimatedCount,
+                      })
+                    : t('verification.headerBadgeTipVerified', {
+                        global: chartVerification.globalTotalCount,
+                      }),
+                  t('verification.headerBadgeTipHits', {
+                    affected: chartVerification.affectedHitCount,
+                    total: chartVerification.totalHitCount,
+                    global: chartVerification.globalTotalCount,
+                  }),
+                ],
+                accent: chartVerification.activeTotalCount > 0 ? 'amber' : 'emerald',
+              })}
+            >
+              {formatHeaderVerificationBadgeText(chartVerification.activeTotalCount, locale)}
+            </button>
+          )}
           <input
             ref={fileInputRef}
             type="file"

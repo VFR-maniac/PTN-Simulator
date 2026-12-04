@@ -15,6 +15,7 @@ import {
   getTimelineMaxFrame,
 } from './playback.ts';
 import { useTooltip } from './TooltipLayer.tsx';
+import { formatVerificationCompactMark } from './verification_ui.ts';
 import type {
   CommandCausalIndex,
   ResolutionMode,
@@ -1092,6 +1093,10 @@ export function TimelinePane({
                                 ? t('timeline.pinBadgeChief')
                                 : undefined;
 
+                    const pinVerifMark = isDmgPin
+                      ? formatVerificationCompactMark(pin.pendingVerificationCount, locale)
+                      : null;
+
                     return (
                       <button
                         key={pin.id}
@@ -1104,7 +1109,7 @@ export function TimelinePane({
                           isDraggablePin ? ' is-draggable' : ''
                         }${isSelectedForEdit ? ' is-edit-selected' : ''}${
                           isBeingDragged ? ' is-dragging' : ''
-                        }`}
+                        }${pinVerifMark ? ' has-pending-verif' : ''}`}
                         style={{ left: `${leftPx}px` }}
                         aria-label={pinTip.title}
                         onPointerDown={(e) => {
@@ -1156,6 +1161,9 @@ export function TimelinePane({
                         <span className="tl-pin-symbol">{symbol}</span>
                         {showLabel && displayText && (
                           <span className="tl-pin-label">{displayText}</span>
+                        )}
+                        {pinVerifMark && (
+                          <span className="tl-pin-verif">{pinVerifMark}</span>
                         )}
                       </button>
                     );

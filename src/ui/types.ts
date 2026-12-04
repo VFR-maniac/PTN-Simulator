@@ -404,6 +404,10 @@ export interface TimelinePin {
   effectiveMultiplier?: number;
   estimatedDamage?: number | null;
   hitCount?: number;
+  pendingVerificationCount?: number;
+  pendingVerificationAssumedCount?: number;
+  pendingVerificationEstimatedCount?: number;
+  pendingVerificationLabels?: string[];
 }
 
 export interface PositionedTimelinePin {

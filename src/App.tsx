@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getBundledRawFiles, loadDatasetFromRawFiles } from './data/loader.ts';
 import {
   analyzeBattleResources,
+  analyzeChartVerifications,
   buildDamageLedger,
   buildTimeline,
   evaluateDamageBreakdown,
@@ -45,6 +46,12 @@ import { getShortcutHelpItems, resolveShortcutAction } from './ui/shortcuts.ts';
 import { TacticalBoard } from './ui/TacticalBoard.tsx';
 import { TimelinePane } from './ui/TimelinePane.tsx';
 import { TooltipProvider } from './ui/TooltipLayer.tsx';
+import { VerificationModal } from './ui/VerificationModal.tsx';
+import {
+  chooseInitialVerificationTab,
+  type VerificationModalOpenOptions,
+  type VerificationModalTab,
+} from './ui/verification_ui.ts';
 import type {
   BoardTargetingState,
   CrimebrandFinderPresetRequest,
@@ -218,6 +225,17 @@ export function App() {
   const [evalMomentMode, setEvalMomentMode] = useState<EvalMomentMode>('auto');
   const [isDraggingOver, setIsDraggingOver] = useState<boolean>(false);
   const [showShortcutHelp, setShowShortcutHelp] = useState<boolean>(false);
+  const [verificationModal, setVerificationModal] = useState<{
+    open: boolean;
+    initialTab: VerificationModalTab;
+    focusItemKey: string | null;
+    openSeq: number;
+  }>({
+    open: false,
+    initialTab: 'active',
+    focusItemKey: null,
+    openSeq: 0,
+  });
   const dragDepthRef = useRef<number>(0);
 
   const effectiveChartId = useMemo(() => {
@@ -323,6 +341,28 @@ export function App() {
         : null,
     [sim, locale, damageEvalOptions]
   );
+  const chartVerification = useMemo(
+    () =>
+      sim && damageLedger
+        ? analyzeChartVerifications(sim.dataset, sim.roster, sim.stage, sim, damageLedger)
+        : null,
+    [sim, damageLedger]
+  );
+  const handleOpenVerificationModal = useCallback(
+    (options?: VerificationModalOpenOptions) => {
+      const initialTab = chooseInitialVerificationTab(chartVerification, options);
+      setVerificationModal((prev) => ({
+        open: true,
+        initialTab,
+        focusItemKey: options?.focusItemKey ?? null,
+        openSeq: prev.openSeq + 1,
+      }));
+    },
+    [chartVerification]
+  );
+  const handleCloseVerificationModal = useCallback(() => {
+    setVerificationModal((prev) => (prev.open ? { ...prev, open: false } : prev));
+  }, []);
   const causalIndex = useMemo(
     () =>
       sim
@@ -719,6 +759,11 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (verificationModal.open) {
+          event.preventDefault();
+          handleCloseVerificationModal();
+          return;
+        }
         if (editor.isPickingTile) {
           event.preventDefault();
           editor.setIsPickingTile(false);
@@ -734,6 +779,7 @@ export function App() {
           return;
         }
         if (showShortcutHelp) {
+          event.preventDefault();
           setShowShortcutHelp(false);
           return;
         }
@@ -757,7 +803,10 @@ export function App() {
               }
             : null,
         },
-        { isEditMode: editor.isEditMode }
+        {
+          isEditMode: editor.isEditMode,
+          isModalOpen: verificationModal.open || showShortcutHelp,
+        }
       );
 
       if (!match) {
@@ -891,6 +940,8 @@ export function App() {
       window.removeEventListener('blur', onWindowBlur);
     };
   }, [
+    verificationModal.open,
+    handleCloseVerificationModal,
     showShortcutHelp,
     activeTab,
     editor.isPickingTile,
@@ -1157,6 +1208,8 @@ export function App() {
             onCopyYaml={editor.handleCopyYaml}
             yamlCopied={editor.yamlCopied}
             onDownloadYaml={editor.handleDownloadYaml}
+            chartVerification={chartVerification}
+            onOpenVerificationModal={handleOpenVerificationModal}
           />
           {uploadErrors.length > 0 && (
             <ErrorPanel
@@ -1274,6 +1327,7 @@ export function App() {
             onChangeRosterSubView={setRosterSubView}
             finderPresetRequest={finderPresetRequest}
             onOpenCrimebrandFinderForHit={handleOpenCrimebrandFinderForHit}
+            onOpenVerificationModal={handleOpenVerificationModal}
           />
 
           <TacticalBoard
@@ -1349,6 +1403,19 @@ export function App() {
           onDragCancelEdit={editor.handleDragCancelEdit}
           datasetRevision={datasetRevision}
         />
+
+        {/* データ検証状況 ＆ 情報募集中モーダル */}
+        {chartVerification && (
+          <VerificationModal
+            isOpen={verificationModal.open}
+            initialTab={verificationModal.initialTab}
+            focusItemKey={verificationModal.focusItemKey}
+            openSeq={verificationModal.openSeq}
+            analysis={chartVerification}
+            dataset={sim.dataset}
+            onClose={handleCloseVerificationModal}
+          />
+        )}
 
         {/* ショートカット一覧モーダル */}
         {showShortcutHelp && (

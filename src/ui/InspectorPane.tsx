@@ -28,6 +28,7 @@ import type { RosterUnitParamsPatch } from './roster_editor.ts';
 import { RosterEditorPane } from './RosterEditorPane.tsx';
 import { ResourceHudStrip } from './ResourceHudStrip.tsx';
 import { useTooltip } from './TooltipLayer.tsx';
+import type { VerificationModalOpenOptions } from './verification_ui.ts';
 import type {
   CommandCausalIndex,
   CrimebrandFinderPresetRequest,
@@ -164,6 +165,7 @@ export interface InspectorPaneProps {
     stepIndex?: number;
     maxPriority?: number;
   }) => void;
+  onOpenVerificationModal?: (options?: VerificationModalOpenOptions) => void;
 }
 
 export function InspectorPane({
@@ -263,6 +265,7 @@ export function InspectorPane({
   onChangeRosterSubView,
   finderPresetRequest,
   onOpenCrimebrandFinderForHit,
+  onOpenVerificationModal,
 }: InspectorPaneProps) {
   const tooltip = useTooltip();
   const { locale, t } = useLocale();
@@ -1259,6 +1262,7 @@ export function InspectorPane({
             includeSlotStats={includeSlotStats}
             onChangeIncludeSlotStats={onChangeIncludeSlotStats}
             onOpenCrimebrandFinderForHit={onOpenCrimebrandFinderForHit}
+            onOpenVerificationModal={onOpenVerificationModal}
           />
         )}
 

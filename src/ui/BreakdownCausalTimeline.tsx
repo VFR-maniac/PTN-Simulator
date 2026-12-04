@@ -12,7 +12,13 @@ import type {
 import type { Locale, MessageKey } from '../i18n/index.ts';
 import { translate } from '../i18n/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
+import type { DamageVerificationSummary } from '../schema/index.ts';
 import { useTooltip } from './TooltipLayer.tsx';
+import {
+  formatVerificationCompactMark,
+  formatVerificationTooltipLines,
+  type VerificationModalOpenOptions,
+} from './verification_ui.ts';
 import type {
   CausalNodeHoverFocus,
   CommandCausalIndex,
@@ -43,6 +49,8 @@ export interface BreakdownCausalTimelineProps {
   hoveredSourceUnitId: string | null;
   hoveredCommandId: string | null;
   hoveredFormulaFocus: FormulaHoverFocus | null;
+  verificationSummary?: DamageVerificationSummary;
+  onOpenVerificationModal?: (options?: VerificationModalOpenOptions) => void;
   onSeek: (absF: number, subF: number) => void;
   onHoverSource: (unitId: string | null) => void;
   onHoverCommand: (commandId: string | null) => void;
@@ -157,6 +165,8 @@ export function BreakdownCausalTimeline({
   hoveredSourceUnitId,
   hoveredCommandId,
   hoveredFormulaFocus,
+  verificationSummary,
+  onOpenVerificationModal,
   onSeek,
   onHoverSource,
   onHoverCommand,
@@ -353,6 +363,12 @@ export function BreakdownCausalTimeline({
     (hoveredCommandId !== null && hoveredCommandId === primaryAttack.commandId) ||
     localHoverNodeId === '__primary__';
 
+  const primaryVerifCompactMark = formatVerificationCompactMark(
+    verificationSummary?.totalPendingCount,
+    locale
+  );
+  const primaryVerifTooltipLines = formatVerificationTooltipLines(verificationSummary, locale);
+
   const primaryTooltip: TooltipContent = {
     title: `${t('format.actorAction', {
       actor: primaryCasterName,
@@ -382,6 +398,7 @@ export function BreakdownCausalTimeline({
             ? `pri ≤ ${primaryAttack.evalMaxPriority}`
             : t('causal.primaryTipPriorityEnd'),
       }),
+      ...primaryVerifTooltipLines,
       t('causal.primaryTipClick'),
     ],
     badge: primaryAttack.isSimulated
@@ -429,6 +446,23 @@ export function BreakdownCausalTimeline({
             <span className="badge badge-warning">
               {t('causal.nearMissCountBadge', { count: nearMissDependencies.length })}
             </span>
+          )}
+          {primaryVerifCompactMark && (
+            <button
+              type="button"
+              className="badge badge-verif-compact is-clickable"
+              onClick={() => onOpenVerificationModal?.({ tab: 'active' })}
+              {...tooltip.bind({
+                title: t('verification.causalHitTipTitle'),
+                lines: [
+                  ...primaryVerifTooltipLines,
+                  ...(onOpenVerificationModal ? [t('verification.causalHitTipClick')] : []),
+                ],
+                accent: 'amber',
+              })}
+            >
+              ⚠ {primaryVerifCompactMark}
+            </button>
           )}
         </div>
       </div>

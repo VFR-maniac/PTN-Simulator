@@ -60,12 +60,15 @@ describe('Vite server/preview ports, relative base, and manualChunks (vite.confi
     expect(resolveManualChunk('/repo/src/ui/roster_editor.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('/repo/src/ui/ownership_store.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('src\\ui\\ownership_store.ts')).toBe('app-ui-logic');
+    expect(resolveManualChunk('/repo/src/ui/verification_ui.ts')).toBe('app-ui-logic');
+    expect(resolveManualChunk('src\\ui\\verification_ui.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('/repo/src/ui/yaml_upload.ts')).toBe('app-ui-logic');
 
     // React UI components remain in index chunk (undefined)
     expect(resolveManualChunk('/repo/src/App.tsx')).toBeUndefined();
     expect(resolveManualChunk('/repo/src/ui/TacticalBoard.tsx')).toBeUndefined();
     expect(resolveManualChunk('/repo/src/ui/TimelinePane.tsx')).toBeUndefined();
+    expect(resolveManualChunk('/repo/src/ui/VerificationModal.tsx')).toBeUndefined();
 
     // Parent directory containing /data/ must not misclassify non-data files
     expect(resolveManualChunk('/mnt/data/ptn_simulator/src/App.tsx')).toBeUndefined();

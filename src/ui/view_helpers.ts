@@ -76,6 +76,10 @@ import type {
   TooltipPositionResult,
   UiScale,
 } from './types.ts';
+import {
+  aggregateHitRecordsVerification,
+  formatVerificationTooltipLines,
+} from './verification_ui.ts';
 
 export const UI_SCALE_PRESETS: readonly UiScale[] = [1.0, 1.15, 1.3];
 export const DEFAULT_UI_SCALE: UiScale = 1.0;
@@ -1854,6 +1858,9 @@ export function buildTimelineLanes(
         } ${delayInfo}`;
       });
 
+      const frameVerif = aggregateHitRecordsVerification(frameHits);
+      const frameVerifLines = formatVerificationTooltipLines(frameVerif, locale);
+
       dmgSummaryPins.push({
         id: `dmg_sum_${pt.abs_f}_${pt.sub_f}`,
         abs_f: pt.abs_f,
@@ -1864,6 +1871,7 @@ export function buildTimelineLanes(
         tooltip: [
           translate(locale, 'timeline.laneDmgSummaryTip', { time: fmtTipTime(pt.abs_f) }),
           ...detailLines,
+          ...frameVerifLines,
           translate(locale, 'timeline.laneClickFormula'),
         ].join('\n'),
         commandId: primary?.commandId,
@@ -1878,6 +1886,16 @@ export function buildTimelineLanes(
         effectiveMultiplier: primaryEnemyMult,
         estimatedDamage: primaryEnemyEstDmg,
         hitCount: frameHits.length,
+        ...(frameVerif.totalPendingCount > 0
+          ? {
+              pendingVerificationCount: frameVerif.totalPendingCount,
+              pendingVerificationAssumedCount: frameVerif.assumedCount,
+              pendingVerificationEstimatedCount: frameVerif.estimatedCount,
+              pendingVerificationLabels: frameVerif.items.map((it) =>
+                resolveLocalizedText(it.sourceLabel, locale, undefined, it.sourceId)
+              ),
+            }
+          : {}),
       });
     }
 
@@ -2602,6 +2620,10 @@ export function buildTimelineLanes(
               })
             );
           }
+          const eventVerif = aggregateHitRecordsVerification(eventHits);
+          if (eventVerif.totalPendingCount > 0) {
+            dmgTipLines.push(...formatVerificationTooltipLines(eventVerif, locale));
+          }
           dmgTipLines.push(translate(locale, 'timeline.laneClickFormula'));
 
           pins.push({
@@ -2622,6 +2644,16 @@ export function buildTimelineLanes(
             delayF,
             effectiveMultiplier: effMult,
             estimatedDamage: estDmg,
+            ...(eventVerif.totalPendingCount > 0
+              ? {
+                  pendingVerificationCount: eventVerif.totalPendingCount,
+                  pendingVerificationAssumedCount: eventVerif.assumedCount,
+                  pendingVerificationEstimatedCount: eventVerif.estimatedCount,
+                  pendingVerificationLabels: eventVerif.items.map((it) =>
+                    resolveLocalizedText(it.sourceLabel, locale, undefined, it.sourceId)
+                  ),
+                }
+              : {}),
           });
         } else if (eff.type === 'core') {
           const coreTipLines: string[] = [
@@ -2868,11 +2900,16 @@ export function layoutTimelinePins(
       candidateText = pin.label;
     }
 
-    const estWidth = wantLabel
-      ? estimatePinTextWidthPx(candidateText, safeScale)
-      : Math.ceil(24 * safeScale);
+    const verifExtraW =
+      (pin.kind === 'damage_summary' || pin.kind === 'hit_dmg') &&
+      (pin.pendingVerificationCount ?? 0) > 0
+        ? Math.ceil(26 * safeScale)
+        : 0;
+    const estWidth =
+      (wantLabel ? estimatePinTextWidthPx(candidateText, safeScale) : Math.ceil(24 * safeScale)) +
+      verifExtraW;
     const gap = Math.ceil(6 * safeScale);
-    const compactWidth = Math.ceil(22 * safeScale);
+    const compactWidth = Math.ceil(22 * safeScale) + verifExtraW;
 
     // 味方・局長レーンではコマンド入力を上段(0)、着弾ピンを下段(1)優先にして視認性を分離する
     const preferredOrder: ReadonlyArray<0 | 1> =

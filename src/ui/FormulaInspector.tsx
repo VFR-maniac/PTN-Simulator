@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildBreakdownCausalTimeline,
   compareTimePoint,
@@ -10,10 +10,19 @@ import {
 } from '../engine/index.ts';
 import { getCombineLabel, resolveMarkLabel } from '../i18n/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
-import type { DamageBreakdown } from '../schema/index.ts';
+import type { DamageBreakdown, VerificationItem } from '../schema/index.ts';
 import { BreakdownCausalTimeline } from './BreakdownCausalTimeline.tsx';
 import { formatShortTime } from './playback.ts';
 import { useTooltip } from './TooltipLayer.tsx';
+import {
+  copyVerificationReportTemplate,
+  formatBreakdownVerificationBadgeText,
+  formatVerificationCompactMark,
+  formatVerificationTooltipLines,
+  getVerificationCategoryLabel,
+  getVerificationStatusLabel,
+  type VerificationModalOpenOptions,
+} from './verification_ui.ts';
 import type {
   CausalNodeHoverFocus,
   CommandCausalIndex,
@@ -85,6 +94,7 @@ export interface FormulaInspectorProps {
     stepIndex?: number;
     maxPriority?: number;
   }) => void;
+  onOpenVerificationModal?: (options?: VerificationModalOpenOptions) => void;
 }
 
 export function FormulaInspector({
@@ -125,13 +135,39 @@ export function FormulaInspector({
   includeSlotStats = true,
   onChangeIncludeSlotStats,
   onOpenCrimebrandFinderForHit,
+  onOpenVerificationModal,
 }: FormulaInspectorProps) {
-  const { locale, t } = useLocale();
+  const { locale, t, resolveText } = useLocale();
   // 空バケットは初期折りたたみ、エントリ有りバケットは初期展開（ユーザー手動切替を保持）
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
   const [hoveredFormulaFocus, setHoveredFormulaFocus] = useState<FormulaHoverFocus | null>(null);
   const [hoveredCausalFocus, setHoveredCausalFocus] = useState<CausalNodeHoverFocus | null>(null);
+  const [verificationOpen, setVerificationOpen] = useState<boolean>(true);
+  const [copiedVerifKey, setCopiedVerifKey] = useState<string | null>(null);
+  const copyVerifTimerRef = useRef<number | null>(null);
   const tooltip = useTooltip();
+
+  useEffect(() => {
+    return () => {
+      if (copyVerifTimerRef.current !== null) {
+        window.clearTimeout(copyVerifTimerRef.current);
+        copyVerifTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleCopyVerificationReport = async (item: VerificationItem) => {
+    const res = await copyVerificationReportTemplate(item, locale);
+    if (!res.ok) return;
+    setCopiedVerifKey(item.itemKey);
+    if (copyVerifTimerRef.current !== null) {
+      window.clearTimeout(copyVerifTimerRef.current);
+    }
+    copyVerifTimerRef.current = window.setTimeout(() => {
+      setCopiedVerifKey((prev) => (prev === item.itemKey ? null : prev));
+      copyVerifTimerRef.current = null;
+    }, 1800);
+  };
 
   const causalTimeline = useMemo(() => {
     if (!breakdown) return null;
@@ -599,6 +635,16 @@ export function FormulaInspector({
                       })
                     );
                   }
+                  const hitVerifSummary = hit.verification ?? hit.breakdown.verification;
+                  const hitVerifCompactMark = formatVerificationCompactMark(
+                    hitVerifSummary?.totalPendingCount,
+                    locale
+                  );
+                  if (hitVerifSummary && hitVerifSummary.totalPendingCount > 0) {
+                    hitRowTooltipLines.push(
+                      ...formatVerificationTooltipLines(hitVerifSummary, locale)
+                    );
+                  }
                   hitRowTooltipLines.push(t('formula.historyTipClick'));
 
                   return (
@@ -711,6 +757,9 @@ export function FormulaInspector({
                         {hit.isCoreBrokenAtHit && (
                           <span className="badge badge-info">BREAK</span>
                         )}
+                        {hitVerifCompactMark && (
+                          <span className="badge badge-verif-compact">{hitVerifCompactMark}</span>
+                        )}
                         {isFuture && (
                           <span className="badge badge-muted">
                             {t('formula.historyFutureBadge')}
@@ -779,15 +828,49 @@ export function FormulaInspector({
               </div>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
-              <span
-                className={`badge ${
-                  breakdown.mode === 'estimated_damage' ? 'badge-success' : 'badge-warning'
-                }`}
-              >
-                {breakdown.mode === 'estimated_damage'
-                  ? t('formula.summaryModeEstimated')
-                  : t('formula.summaryModeMultiplierOnly')}
-              </span>
+              <div className="formula-summary-badges">
+                <span
+                  className={`badge ${
+                    breakdown.mode === 'estimated_damage' ? 'badge-success' : 'badge-warning'
+                  }`}
+                >
+                  {breakdown.mode === 'estimated_damage'
+                    ? t('formula.summaryModeEstimated')
+                    : t('formula.summaryModeMultiplierOnly')}
+                </span>
+                {(breakdown.verification?.totalPendingCount ?? 0) > 0 ? (
+                  <button
+                    type="button"
+                    className="badge badge-verif-pending-btn"
+                    onClick={() => setVerificationOpen((prev) => !prev)}
+                    aria-expanded={verificationOpen}
+                    {...tooltip.bind({
+                      title: t('verification.breakdownTipTitle'),
+                      lines: [
+                        ...formatVerificationTooltipLines(breakdown.verification, locale),
+                        t('verification.breakdownTipToggle'),
+                      ],
+                      accent: 'amber',
+                    })}
+                  >
+                    {formatBreakdownVerificationBadgeText(breakdown.verification, locale)}
+                  </button>
+                ) : (
+                  <span
+                    className="badge badge-success"
+                    {...tooltip.bind(
+                      {
+                        title: t('verification.breakdownTipTitle'),
+                        lines: [t('verification.breakdownTipVerified')],
+                        accent: 'emerald',
+                      },
+                      { includeFocus: false }
+                    )}
+                  >
+                    {formatBreakdownVerificationBadgeText(breakdown.verification, locale)}
+                  </span>
+                )}
+              </div>
               <span className="pane-subtitle">
                 {resolveActorName(sim.dataset, breakdown.casterId, locale)} / {breakdown.actionId}
               </span>
@@ -827,6 +910,145 @@ export function FormulaInspector({
             </div>
           </div>
 
+          {/* このダメージの仮置き内訳（どこが埋まれば確定するか） */}
+          {breakdown.verification && breakdown.verification.totalPendingCount > 0 && (
+            <section
+              className="formula-verif-panel"
+              aria-label={t('verification.formulaPanelAria')}
+            >
+              <div className="formula-verif-header">
+                <button
+                  type="button"
+                  className="formula-verif-toggle"
+                  aria-expanded={verificationOpen}
+                  onClick={() => setVerificationOpen((prev) => !prev)}
+                >
+                  <span>{verificationOpen ? '▾' : '▸'}</span>
+                  <strong>{t('verification.formulaPanelTitle')}</strong>
+                </button>
+                <div className="header-group">
+                  <span className="badge badge-verif-assumed">
+                    {t('verification.formulaPanelCounts', {
+                      total: breakdown.verification.totalPendingCount,
+                      assumed: breakdown.verification.assumedCount,
+                      estimated: breakdown.verification.estimatedCount,
+                    })}
+                  </span>
+                  {onOpenVerificationModal && (
+                    <button
+                      type="button"
+                      className="btn btn-sm formula-verif-all-btn"
+                      onClick={() => onOpenVerificationModal({ tab: 'active' })}
+                      {...tooltip.bind({
+                        title: t('verification.viewInModalTipTitle'),
+                        lines: [t('verification.viewInModalTipLine')],
+                        accent: 'cyan',
+                      })}
+                    >
+                      {t('verification.viewInModalBtn')}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {verificationOpen && (
+                <div className="formula-verif-list">
+                  {breakdown.verification.items.map((item) => {
+                    const isAssumed = item.status === 'assumed';
+                    const isCopied = copiedVerifKey === item.itemKey;
+                    const sourceName = resolveText(item.sourceLabel, item.sourceId);
+                    const summaryText = resolveText(item.summary, '');
+                    const resolutionText = resolveText(item.resolutionHint, '');
+                    const howToVerifyText = resolveText(item.howToVerify, '');
+
+                    return (
+                      <div
+                        key={item.itemKey}
+                        className={`formula-verif-card${isAssumed ? ' is-assumed' : ' is-estimated'}`}
+                      >
+                        <div className="formula-verif-card-head">
+                          <div className="formula-verif-card-meta">
+                            <span
+                              className={`badge ${
+                                isAssumed ? 'badge-verif-assumed' : 'badge-verif-estimated'
+                              }`}
+                            >
+                              {getVerificationStatusLabel(item.status, locale)}
+                            </span>
+                            <span className="badge badge-muted">
+                              {getVerificationCategoryLabel(item.category, locale)}
+                            </span>
+                            <strong className="formula-verif-source">{sourceName}</strong>
+                            <code className="formula-verif-field">{item.fieldPath}</code>
+                          </div>
+                          <div className="formula-verif-card-actions">
+                            <button
+                              type="button"
+                              className={`btn btn-sm${isCopied ? ' btn-active' : ' btn-primary'}`}
+                              onClick={() => void handleCopyVerificationReport(item)}
+                              {...tooltip.bind({
+                                title: t('verification.copyReportTipTitle'),
+                                lines: [t('verification.copyReportTipLine')],
+                                accent: isCopied ? 'emerald' : 'cyan',
+                              })}
+                            >
+                              {isCopied
+                                ? t('verification.copiedReportBtn')
+                                : t('verification.copyReportShortBtn')}
+                            </button>
+                            {onOpenVerificationModal && (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() =>
+                                  onOpenVerificationModal({ focusItemKey: item.itemKey })
+                                }
+                                {...tooltip.bind({
+                                  title: t('verification.viewItemInModalTipTitle'),
+                                  lines: [t('verification.viewItemInModalTipLine')],
+                                  accent: 'cyan',
+                                })}
+                              >
+                                {t('verification.viewInModalBtn')}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="formula-verif-current">
+                          <span className="verification-kv-label">
+                            {t('verification.currentValueLabel')}
+                          </span>
+                          <code className="verification-kv-code">{item.currentValue}</code>
+                        </div>
+
+                        {summaryText && <p className="formula-verif-summary">{summaryText}</p>}
+
+                        {resolutionText && (
+                          <div className="verification-resolution-box is-compact">
+                            <div className="verification-resolution-head">
+                              {t('verification.resolutionHintLabel')}
+                            </div>
+                            <div className="verification-resolution-body">{resolutionText}</div>
+                          </div>
+                        )}
+
+                        {howToVerifyText && (
+                          <div className="formula-verif-howto">
+                            <span className="formula-verif-howto-label">
+                              {t('verification.howToVerifyLabel')}:
+                            </span>{' '}
+                            <span>{howToVerifyText}</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
           {/* 選択ヒット専用・依存因果ミニタイムライン（折りたたみトグル付き・既定展開） */}
           {causalTimeline && (
             <BreakdownCausalTimeline
@@ -838,6 +1060,8 @@ export function FormulaInspector({
               hoveredSourceUnitId={hoveredSourceUnitId}
               hoveredCommandId={hoveredCommandId}
               hoveredFormulaFocus={hoveredFormulaFocus}
+              verificationSummary={breakdown.verification}
+              onOpenVerificationModal={onOpenVerificationModal}
               onSeek={onSeek}
               onHoverSource={onHoverSource}
               onHoverCommand={onHoverCommand}

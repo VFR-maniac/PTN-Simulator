@@ -51,6 +51,7 @@ import type {
   EvalMomentMode,
   FormulaTargetSelection,
   LogRow,
+  PaneLayoutOrder,
   PhaseFlowCard,
   PhaseFlowGroup,
   PhaseFlowMilestone,
@@ -75,6 +76,9 @@ export const UI_SCALE_STORAGE_KEY = 'ptn_simulator:ui_scale';
 
 export const DEFAULT_SKILL_PALETTE_MODE: SkillPaletteMode = 'popup';
 export const SKILL_PALETTE_STORAGE_KEY = 'ptn_simulator:skill_palette_mode';
+
+export const DEFAULT_PANE_LAYOUT_ORDER: PaneLayoutOrder = 'inspector-left';
+export const PANE_LAYOUT_STORAGE_KEY = 'ptn_simulator:pane_layout';
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -184,6 +188,46 @@ export function saveSkillPaletteMode(
   }
   try {
     target.setItem(SKILL_PALETTE_STORAGE_KEY, normalizeSkillPaletteMode(mode));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// 左右ペイン配置（既定: 'inspector-left' ⇔ 従来配置: 'board-left'）の正規化・トグル・安全永続化
+export function normalizePaneLayoutOrder(raw: unknown): PaneLayoutOrder {
+  if (typeof raw === 'string' && raw.trim() === 'board-left') {
+    return 'board-left';
+  }
+  return DEFAULT_PANE_LAYOUT_ORDER;
+}
+
+export function togglePaneLayoutOrder(current: PaneLayoutOrder): PaneLayoutOrder {
+  return current === 'inspector-left' ? 'board-left' : 'inspector-left';
+}
+
+export function loadPaneLayoutOrder(storage?: StorageLike | null): PaneLayoutOrder {
+  const target = storage === undefined ? getDefaultStorage() : storage;
+  if (!target) {
+    return DEFAULT_PANE_LAYOUT_ORDER;
+  }
+  try {
+    return normalizePaneLayoutOrder(target.getItem(PANE_LAYOUT_STORAGE_KEY));
+  } catch {
+    return DEFAULT_PANE_LAYOUT_ORDER;
+  }
+}
+
+export function savePaneLayoutOrder(
+  order: PaneLayoutOrder,
+  storage?: StorageLike | null
+): boolean {
+  const target = storage === undefined ? getDefaultStorage() : storage;
+  if (!target) {
+    return false;
+  }
+  try {
+    target.setItem(PANE_LAYOUT_STORAGE_KEY, normalizePaneLayoutOrder(order));
     return true;
   } catch {
     return false;

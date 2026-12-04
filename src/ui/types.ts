@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import type { WaveAdvanceReason } from '../engine/index.ts';
-import type { ActionSpec, ChartCommand, Tendency } from '../schema/index.ts';
+import type { PotestasImpactOutcome, WaveAdvanceReason } from '../engine/index.ts';
+import type { ActionSpec, ChartCommand, GridPos, Tendency } from '../schema/index.ts';
 
 export type TimeDisplayMode = 'remaining' | 'elapsed' | 'frame';
 export type ResolutionMode = 1 | 2 | 3;
@@ -28,6 +28,44 @@ export type PlaybackSpeed = 0.25 | 0.5 | 1.0;
 export type EvalMomentMode = 'auto' | 'hit_pri20' | 'frame_end';
 export type UiScale = 1.0 | 1.15 | 1.3;
 export type SkillPaletteMode = 'popup' | 'dock';
+export type PaneLayoutOrder = 'inspector-left' | 'board-left';
+
+export type EasyReplayActionKind = 'ult' | 'ecb' | 'potestas' | 'move' | 'swap' | 'other';
+
+export interface EasyReplayActionItem {
+  id: string;
+  index: number;
+  commandId: string;
+  secondaryCommandId?: string;
+  absF: number;
+  subF: number;
+  kind: EasyReplayActionKind;
+  actorId: string;
+  actorLabel: string;
+  actorColor: string;
+  actionId: string;
+  actionLabel: string;
+  phaseTag?: string;
+  targetPos: GridPos | null;
+  fromPos?: GridPos | null;
+  targetLabel?: string;
+  swapPartnerId?: string;
+  swapPartnerLabel?: string;
+  areaCells: GridPos[];
+  impactDelayF?: number;
+  totalDamageMultiplier?: number | null;
+  coreBreakCount?: number;
+  potestasOutcome?: PotestasImpactOutcome | null;
+  cancelBadge?: boolean;
+  tier?: ChartCommand['tier'];
+  instanceLabel?: string;
+  note?: string;
+}
+
+export interface HighlightedActionPreview {
+  source: 'hover' | 'pin';
+  item: EasyReplayActionItem;
+}
 
 export interface BoardUnitPopupPositionInput {
   unitX: number;

@@ -4,6 +4,26 @@
 
 ---
 
+## v0.19.1 — 防御低下・貫通・固定ATKモディファイア計算エンジン開通・減防／貫通系刻印の構造化接続・離塵【破禁】白値入替＆曜『災祭』基礎ATK加算対応
+
+- **攻防ステータス専用バケット開通 ＆ 物理／魔法／防御無視の種別隔離（`data/rules/rules.yaml`, `src/schema/{rules,common,master,breakdown}.ts`, `src/engine/{expr,stats,timeline,state,breakdown}.ts`）**：
+  - `BucketRuleSchema` へ後方互換オプショナル項目 `applies_to_multiplier` および `value_unit`（`'pct' | 'flat'`）を追加し、`data/rules/rules.yaml` へ 12 種の攻防ステータス専用バケット（`def_down_pct`, `mdf_down_pct`, `phys_pen_pct`, `magic_pen_pct`, `def_pen_flat`, `mdf_pen_flat`, `atk_flat`, `atk_down_pct`, `def_pct`, `mdf_pct`, `def_flat`, `mdf_flat`）を `applies_to_multiplier: false` で定義。既存の `effectiveMultiplier` および全 3 サンプルチャートの倍率計算互換を 100% 維持したまま、`DamageStatContext` の攻防減算項のみへ接続。
+  - 物理ダメージには `def_down_pct` / `phys_pen_pct` / `def_pen_flat` のみ、魔法ダメージには `mdf_down_pct`（凍結マーク `-2%×層` 最大 `-10%` と加算合算） / `magic_pen_pct` / `mdf_pen_flat` のみを厳格適用し、防御無視ダメージでは `finalDef = 0` を厳守。
+  - `expr.ts` へホワイトリスト関数 `buff_stacks(unit, modifierId)` と有界 AST メモ化キャッシュを追加し、`breakdown.ts` へ循環参照なしの純粋計算 `resolveUnitCombatStats` と `bearer.base_*` / `bearer.effective_*` / `enemy_in_bearer_diamond`（周囲菱形 13 マス・マンハッタン距離 `<= 2`）を公開。
+- **減防・貫通・固定 ATK・装備者ステ系 9 刻印の構造化接続（`data/master/crimebrands.yaml`, `src/engine/timeline.ts`）**：
+  - `CrimebrandTriggerEventSchema` および `timeline.ts` へダメージ命中起点トリガー `on_damage_dealt` / `on_normal_attack` を追加。
+  - 日本語 Wiki 一次仕様に基づき、`暗濁の洞窟`（`murky_cavern`：開幕 `DEF -150 / MDF +150` ＋必殺後 20s `MDF +150` CT 20s）、`オアシス`（`oasis`：唯一・周囲菱形 13 マス敵 MDF `-装備者実効MDF×12%`）、`魂の亀裂`（`soul_rift`：通常攻撃命中時敵 DEF `-4%` × 5s 最大 3 層 = `-12%`）、`虚顔の下`（`beneath_the_false_face`：常駐物理貫通 `+100` ＋必殺後 10s `+125`）、`至暗の光`（`darkest_light`：3s 毎 `+1` 層＆必殺後 `+5` 層 CT 3s・魔法貫通 `+14/層`・上限 `210`）、`存在しない都市`（`city_of_nonexistence`：権能連動全体魔法貫通 `+1.5%/層` 最大 8 層追加）、`灰寂に咲く`（`bloom_in_ashes`：固定 ATK `+100` 追加）、`無光の海`（`lightless_sea`：同一陣営全体 DEF/MDF `+10%` 追加）、`不落の街`（`impregnable_city`：DEF `+6% + 敵数×2%` 最大 `+16%`）を構造化接続。
+- **離塵【破禁】白値入替 ＆ 曜『災祭』純粋白値基礎 ATK 加算連動（`src/engine/{stats,state,breakdown}.ts`, `data/master/convicts/{lichen,yao}.yaml`）**：
+  - `ModifierSpecSchema` へ `swap_white_stats?: 'atk_mdf' | 'atk_def'` を追加し、`lichen.yaml` へ 180F【破禁】白値入替（基礎 ATK `467` ⇔ 基礎 MDF `769`、緑値バフは入替後白値へ適用）および深化【禁錮】MDF `+10%`・2/5 枷 MDF `+10%/+10%` を接続。
+  - `yao.yaml` の『災祭』（`yao_ult_calamity`）へ `stat_transfer`（`stat_basis: base_atk`, `eval_mode: snapshot_on_cast`, Lv1〜10 `40%→60%`＋1枷 `+20%`＝最大 `80%`, `225F`）を接続し、眼目の鍵（充溢）緑値を一切混入させない純粋白値基礎 ATK 参照（破禁中離塵 `769 × 80% = +615.2`、対象未指定時は `0` へ安全フォールバック）を実現。
+- **最適刻印ファインダー高速化＆減防評価対応・計算式＆ファインダー UI 可視化（`src/engine/crimebrand_finder.ts`, `src/ui/{FormulaInspector.tsx,CrimebrandFinderPane.tsx,styles.css}`, `src/i18n/locales/{ja,en}.ts`）**：
+  - `scoreCrimebrandPotential` を `scoreMetric: 'estimated_damage'` 時の減防・貫通・固定 ATK・装備者 MDF シナジー刻印対応へ拡張し、`DEFAULT_MAX_LOADOUTS = 400` 枝刈りで `暗濁の洞窟`・`オアシス` 等が脱落しないよう保証。さらにトリガー刻印サブセット（`simKey`）単位のタイムライン／スナップショットキャッシュと `skipDependencies: true` を導入し、高防御 6 人編成（`yakuzo_requiem6_sample`・MDF `800`）での離塵探索において `暗濁の洞窟 + オアシス` が上位浮上・手動フル再シムと完全一致・`< 500ms` 応答を達成。
+  - `FormulaInspector.tsx` の攻防ステータス内訳カードへ白値入替バッジ・固定 ATK／ATK ダウン／減防／貫通／固定貫通チップ・適用由来チップ明細（`useTooltip` 対応）およびステータス専用バケット表示を追加し、`CrimebrandFinderPane.tsx` の効果理由リストへ減防・貫通・装備者ステ連動の分かりやすい表示を統合（日英 1:1 辞書完備、ネイティブ `title` ゼロ、`.board-canvas-wrap` 0px レイアウト不変維持）。
+- **単体テスト追加・同期（`tests/engine/{stats_and_damage,crimebrand_finder}.test.ts`, `tests/schema/crimebrands_catalog.test.ts`, `tests/ui/playback_and_filters.test.ts`, `tests/i18n/i18n.test.ts`）**：
+  - ステータス専用バケットの倍率非干渉・物理／魔法／防御無視隔離・凍結合算、離塵【破禁】白値入替＆曜『災祭』白値参照（充溢非混入・未指定フォールバック）、`暗濁の洞窟`・`オアシス`・`魂の亀裂`・`虚顔の下`・`至暗の光` の実ダメージ上昇、高防御 6 人編成ファインダーでの `暗濁の洞窟 + オアシス` 上位浮上＆手動フル再シム一致＆`< 500ms` ベンチマーク、および `APP_VERSION` (`0.19.1`) を Vitest でロック（全 25 ファイル・164 テスト合格）。
+
+---
+
 ## v0.19.0 — Lv1〜90 基礎ステータス成長補間・コンビクト充溢（眼目の鍵・緑値乗区）・攻防減算＆最低保証 5% 保底による推定実ダメージ計算 ＆ 刻印部位ステータス合算
 
 - **スキーマ ＆ ステージ敵基礎防御参考値（`src/schema/{roster_chart,stage,breakdown}.ts`, `data/stages/{black_abyss_yakuzo,black_abyss_waves_sample}.yaml`）**：

@@ -2,18 +2,22 @@
 
 import { describe, expect, it } from 'vitest';
 import { getBundledRawFiles, loadDatasetFromRawFiles } from '../../src/data/loader.ts';
-import { buildTimeline } from '../../src/engine/index.ts';
+import { buildTimeline, getStateAt } from '../../src/engine/index.ts';
 import { parseAndValidateYaml, validateDatasetIntegrity } from '../../src/safety/safety_guard.ts';
 import { ChartFileSchema } from '../../src/schema/index.ts';
 import {
   addCommand,
   areChartsEqual,
+  canMoveUnitToTile,
+  castSkillOnBoard,
   commitChartEdit,
   createChartEditorState,
   deleteCommand,
   duplicateCommand,
   finalizeChartDragEdit,
+  inspectActionTargeting,
   moveCommandFrame,
+  moveUnitOnBoard,
   previewChartEdit,
   redoChartEdit,
   resetChartEdits,
@@ -272,5 +276,234 @@ describe('Chart editor state & Undo/Redo invariants (src/ui/chart_editor.ts)', (
     expect(formatEnemySelectOptionLabel(wavesSim, w3Boss, 'ja')).toContain('（未到達）');
     expect(formatEnemySelectOptionLabel(wavesSim, w3Boss, 'en')).toContain('[W3]');
     expect(formatEnemySelectOptionLabel(wavesSim, w3Boss, 'en')).toContain('(Unreached)');
+  });
+
+  it('guards blocked, spawn, chief, and out-of-bounds tiles with canMoveUnitToTile', () => {
+    const dataset = loadClonedSampleDataset();
+    const stage = dataset.stages.black_abyss_yakuzo!;
+    // blocked_tiles を明示追加して全ガード条件を網羅検証
+    const stageWithBlocked = {
+      ...stage,
+      grid: {
+        ...stage.grid,
+        blocked_tiles: [{ x: 2, y: 0 }],
+      },
+    };
+
+    // 盤面範囲外・非整数は拒否
+    expect(canMoveUnitToTile(stageWithBlocked, { x: -1, y: 2 })).toBe(false);
+    expect(canMoveUnitToTile(stageWithBlocked, { x: stage.grid.cols, y: 2 })).toBe(false);
+    expect(canMoveUnitToTile(stageWithBlocked, { x: 2, y: stage.grid.rows })).toBe(false);
+    expect(canMoveUnitToTile(stageWithBlocked, { x: 1.5, y: 2 })).toBe(false);
+
+    // 通行不可マス・出怪口・局長マスは拒否
+    expect(canMoveUnitToTile(stageWithBlocked, { x: 2, y: 0 })).toBe(false);
+    const spawnTile = stage.grid.spawn_tiles[0]!;
+    expect(canMoveUnitToTile(stageWithBlocked, spawnTile)).toBe(false);
+    expect(stage.grid.chief_pos).toBeDefined();
+    expect(canMoveUnitToTile(stageWithBlocked, stage.grid.chief_pos!)).toBe(false);
+
+    // 通常の配置可能マスは許可
+    expect(canMoveUnitToTile(stageWithBlocked, { x: 3, y: 2 })).toBe(true);
+    expect(canMoveUnitToTile(stageWithBlocked, { x: 4, y: 2 })).toBe(true);
+  });
+
+  it('supports 0F initial position move/swap and combat-frame move/overwrite/2-unit swap in 1 Undo step', () => {
+    const dataset = loadClonedSampleDataset();
+    const stage = dataset.stages.black_abyss_yakuzo!;
+    const baseChart = dataset.charts.yakuzo_sample!;
+
+    // 初期配置: requiem=(3,2), falulu=(4,1)
+    expect(baseChart.initial_positions.requiem).toEqual({ x: 3, y: 2 });
+    expect(baseChart.initial_positions.falulu).toEqual({ x: 4, y: 1 });
+
+    // 1. 0F での無効マス（局長マス）へのドロップは変更なし
+    const rejected = moveUnitOnBoard(baseChart, stage, 'requiem', stage.grid.chief_pos!, {
+      absF: 0,
+      maxFrame: 2250,
+      dataset,
+    });
+    expect(rejected.changed).toBe(false);
+    expect(rejected.chart).toBe(baseChart);
+
+    // 2. 0F での空きマス移動: initial_positions のみ直接更新（コマンド追加なし）
+    const moved0F = moveUnitOnBoard(baseChart, stage, 'requiem', { x: 3, y: 3 }, {
+      absF: 0,
+      maxFrame: 2250,
+      dataset,
+    });
+    expect(moved0F.changed).toBe(true);
+    expect(moved0F.swappedWithUnitId).toBeNull();
+    expect(moved0F.commandIds).toHaveLength(0);
+    expect(moved0F.chart.initial_positions.requiem).toEqual({ x: 3, y: 3 });
+    expect(moved0F.chart.commands).toHaveLength(baseChart.commands.length);
+
+    // 3. 0F での別味方マスへのドロップ: 2 ユニットの初期座標をスワップ
+    const swapped0F = moveUnitOnBoard(moved0F.chart, stage, 'requiem', { x: 4, y: 1 }, {
+      absF: 0,
+      maxFrame: 2250,
+      dataset,
+    });
+    expect(swapped0F.changed).toBe(true);
+    expect(swapped0F.swappedWithUnitId).toBe('falulu');
+    expect(swapped0F.chart.initial_positions.requiem).toEqual({ x: 4, y: 1 });
+    expect(swapped0F.chart.initial_positions.falulu).toEqual({ x: 3, y: 3 });
+
+    // 4. 戦闘中 (absF = 50) の移動コマンド追加＆同F再移動による上書き更新（コマンド増殖なし）
+    let editorState = createChartEditorState(baseChart);
+    const move50 = moveUnitOnBoard(editorState.draftChart, stage, 'requiem', { x: 2, y: 2 }, {
+      absF: 50,
+      subF: 0,
+      maxFrame: 2250,
+      dataset,
+    });
+    expect(move50.changed).toBe(true);
+    expect(move50.commandIds).toHaveLength(1);
+    const firstMoveId = move50.commandIds[0]!;
+    expect(move50.chart.commands.find((c) => c.id === firstMoveId)?.target_pos).toEqual({
+      x: 2,
+      y: 2,
+    });
+
+    // 同フレーム 50F でさらに (2, 3) へ移動すると、同じコマンドを上書き更新する
+    const overwrite50 = moveUnitOnBoard(move50.chart, stage, 'requiem', { x: 2, y: 3 }, {
+      absF: 50,
+      subF: 0,
+      maxFrame: 2250,
+      dataset,
+    });
+    expect(overwrite50.changed).toBe(true);
+    expect(overwrite50.commandIds).toEqual([firstMoveId]);
+    expect(
+      overwrite50.chart.commands.filter((c) => c.actor === 'requiem' && c.input_f === 50)
+    ).toHaveLength(1);
+    expect(overwrite50.chart.commands.find((c) => c.id === firstMoveId)?.target_pos).toEqual({
+      x: 2,
+      y: 3,
+    });
+
+    // 5. 戦闘中 (absF = 60) で別味方マス (falulu: 4,1) へドロップ → 2人同時スワップ移動が 1 Undo ステップに収まる
+    editorState = commitChartEdit(editorState, overwrite50.chart);
+    const swap60 = moveUnitOnBoard(editorState.draftChart, stage, 'requiem', { x: 4, y: 1 }, {
+      absF: 60,
+      subF: 0,
+      maxFrame: 2250,
+      dataset,
+    });
+    expect(swap60.changed).toBe(true);
+    expect(swap60.swappedWithUnitId).toBe('falulu');
+    expect(swap60.commandIds).toHaveLength(2);
+
+    const reqMove60 = swap60.chart.commands.find((c) => c.id === swap60.commandIds[0])!;
+    const falMove60 = swap60.chart.commands.find((c) => c.id === swap60.commandIds[1])!;
+    expect(reqMove60.actor).toBe('requiem');
+    expect(reqMove60.target_pos).toEqual({ x: 4, y: 1 });
+    expect(falMove60.actor).toBe('falulu');
+    expect(falMove60.target_pos).toEqual({ x: 2, y: 3 });
+
+    // 1 回の commit & undo で 2 人分のスワップ移動が丸ごと戻ることを保証
+    editorState = commitChartEdit(editorState, swap60.chart);
+    expect(editorState.past).toHaveLength(2);
+    const undone = undoChartEdit(editorState);
+    expect(undone.draftChart.commands.some((c) => c.input_f === 60)).toBe(false);
+  });
+
+  it('auto-resolves enemy/ally targets in castSkillOnBoard and round-trips through YAML & safety_guard', () => {
+    const baseRaw = getBundledRawFiles();
+    const loaded = loadDatasetFromRawFiles(baseRaw);
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+
+    const dataset = loaded.data;
+    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    // 60F 時点: boss_yakuzo は (6,1)〜(7,2) に出現・生存中、requiem=(3,2), falulu=(4,1)
+    const snap60 = getStateAt(sim, 60, 0);
+
+    expect(inspectActionTargeting(dataset, 'chief', 'empower').isAllyTargeted).toBe(true);
+    expect(inspectActionTargeting(dataset, 'chief', 'last_stand').requiresTile).toBe(false);
+    expect(inspectActionTargeting(dataset, 'falulu', 'fal_ult').previewArea).toBe('row_col');
+    expect(inspectActionTargeting(dataset, 'requiem', 'req_switch').defaultPurpose).toBe('cancel');
+
+    // 1. 敵対象スキル (fal_ecb) を生存敵マス (6,1) へドロップ → target_unit=boss_yakuzo & target_pos=(6,1)
+    const castEnemy = castSkillOnBoard(dataset.charts.yakuzo_sample!, {
+      actorId: 'falulu',
+      actionId: 'fal_ecb',
+      absF: 60,
+      maxFrame: sim.timeLimitF,
+      targetPos: { x: 6, y: 1 },
+      dataset,
+      snapshot: snap60,
+    });
+    expect(castEnemy.command.target_unit).toBe('boss_yakuzo');
+    expect(castEnemy.command.target_pos).toEqual({ x: 6, y: 1 });
+
+    // 2. 味方対象局長権能 (empower) を味方 requiem のマス (3,2) へドロップ → target_unit=requiem
+    const castAllyEmpower = castSkillOnBoard(castEnemy.chart, {
+      actorId: 'chief',
+      actionId: 'empower',
+      absF: 62,
+      maxFrame: sim.timeLimitF,
+      targetPos: { x: 3, y: 2 },
+      dataset,
+      snapshot: snap60,
+    });
+    expect(castAllyEmpower.command.actor).toBe('chief');
+    expect(castAllyEmpower.command.action_id).toBe('empower');
+    expect(castAllyEmpower.command.target_unit).toBe('requiem');
+
+    // 3. 味方対象局長権能 (empower) を味方がいない空きマス (1,1) へドロップ → target_pos のみ付与
+    const castEmptyEmpower = castSkillOnBoard(castAllyEmpower.chart, {
+      actorId: 'chief',
+      actionId: 'empower',
+      absF: 64,
+      maxFrame: sim.timeLimitF,
+      targetPos: { x: 1, y: 1 },
+      dataset,
+      snapshot: snap60,
+    });
+    expect(castEmptyEmpower.command.target_unit).toBeUndefined();
+    expect(castEmptyEmpower.command.target_pos).toEqual({ x: 1, y: 1 });
+
+    // 4. 撃破済み敵のマスへドロップしても target_unit に誤補完されないこと
+    const castOnDefeated = castSkillOnBoard(castEmptyEmpower.chart, {
+      actorId: 'falulu',
+      actionId: 'fal_ecb',
+      absF: 120,
+      maxFrame: sim.timeLimitF,
+      targetPos: { x: 6, y: 1 },
+      dataset,
+      enemies: [
+        {
+          instanceId: 'boss_yakuzo',
+          appeared: true,
+          defeated: true,
+          footprint: [
+            { x: 6, y: 1 },
+            { x: 7, y: 1 },
+          ],
+        },
+      ],
+    });
+    expect(castOnDefeated.command.target_unit).toBeUndefined();
+    expect(castOnDefeated.command.target_pos).toEqual({ x: 6, y: 1 });
+
+    // 5. 盤面操作で生成したチャートを YAML 化 → 再読込し、safety_guard ゼロエラー＆完全等価復元を検証
+    const yamlOut = serializeChartToYaml(castOnDefeated.chart);
+    const parsed = parseAndValidateYaml(yamlOut, ChartFileSchema, {
+      source: 'yakuzo_board_edited.yaml',
+    });
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(areChartsEqual(parsed.data, castOnDefeated.chart)).toBe(true);
+    }
+
+    const reloaded = loadDatasetFromRawFiles({
+      ...baseRaw,
+      '/data/charts/yakuzo_sample.yaml': yamlOut,
+    });
+    expect(reloaded.ok).toBe(true);
+    if (reloaded.ok) {
+      expect(areChartsEqual(reloaded.data.charts.yakuzo_sample, castOnDefeated.chart)).toBe(true);
+    }
   });
 });

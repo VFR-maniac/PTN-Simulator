@@ -150,5 +150,41 @@ describe('Keyboard shortcuts controller (src/ui/shortcuts.ts)', () => {
     expect(resolveShortcutAction({ key: 'z', ctrlKey: true, altKey: true })).toBeNull();
     expect(resolveShortcutAction({ key: 'a', altKey: true })).toBeNull();
     expect(resolveShortcutAction({ key: 'f' })).toBeNull();
+    expect(resolveShortcutAction({ key: 'g' }, { isEditMode: true })).toBeNull();
+  });
+
+  it('activates Chief Potestas hold targeting on F only in edit mode outside editable targets', () => {
+    // 観覧モード（既定）では無効
+    expect(resolveShortcutAction({ key: 'f' }, { isEditMode: false })).toBeNull();
+    expect(resolveShortcutAction({ key: 'F' })).toBeNull();
+
+    // 編集モード ON 時のみ有効（大文字・小文字両対応）
+    expect(resolveShortcutAction({ key: 'f' }, { isEditMode: true })).toEqual({
+      action: 'hold_chief_potestas',
+      preventDefault: false,
+    });
+    expect(resolveShortcutAction({ key: 'F' }, { isEditMode: true })).toEqual({
+      action: 'hold_chief_potestas',
+      preventDefault: false,
+    });
+
+    // 修飾キー（Ctrl+F 検索 / Meta+F / Alt+F）や入力欄フォーカス中は無効
+    expect(resolveShortcutAction({ key: 'f', ctrlKey: true }, { isEditMode: true })).toBeNull();
+    expect(resolveShortcutAction({ key: 'f', metaKey: true }, { isEditMode: true })).toBeNull();
+    expect(resolveShortcutAction({ key: 'f', altKey: true }, { isEditMode: true })).toBeNull();
+
+    for (const target of [
+      { tagName: 'INPUT' },
+      { tagName: 'TEXTAREA' },
+      { tagName: 'SELECT' },
+      { tagName: 'DIV', isContentEditable: true },
+    ]) {
+      expect(resolveShortcutAction({ key: 'f', target }, { isEditMode: true })).toBeNull();
+    }
+
+    // 既存ショートカットと非衝突であることを確認
+    expect(resolveShortcutAction({ key: 'a' }, { isEditMode: true })?.action).toBe('step_backward');
+    expect(resolveShortcutAction({ key: 'd' }, { isEditMode: true })?.action).toBe('step_forward');
+    expect(resolveShortcutAction({ key: 'r' }, { isEditMode: true })?.action).toBe('reset_start');
   });
 });

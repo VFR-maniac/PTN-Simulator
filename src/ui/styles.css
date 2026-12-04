@@ -5412,6 +5412,11 @@ input {
   color: #bae6fd;
 }
 
+.stat-ctx-source-chip {
+  font-size: 0.78rem;
+  cursor: default;
+}
+
 .stat-ctx-chip.is-true {
   background: rgba(168, 85, 247, 0.22);
   border-color: rgba(192, 132, 252, 0.65);

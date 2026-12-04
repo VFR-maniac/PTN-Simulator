@@ -388,7 +388,10 @@ export function CrimebrandFinderPane({
       }
       const sign = deltaScore > 0 ? '+' : '';
       return {
-        text: `${sign}${deltaScore.toFixed(2)}x`,
+        text:
+          scoreMetric === 'estimated_damage'
+            ? `${sign}${formatEstimatedDamage(Math.abs(deltaScore))}`
+            : `${sign}${deltaScore.toFixed(2)}x`,
         cls: deltaScore > 0 ? 'is-positive' : 'is-negative',
       };
     }

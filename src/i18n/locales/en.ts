@@ -1249,4 +1249,19 @@ export const enMessages: Record<MessageKey, string> = {
   'easyReplay.tipEstDamage': 'Total Est. DMG: {dmg} (×{mult})',
   'board.enemyCumEstDamage': 'Cumulative Est. DMG: {dmg} (×{mult} / {hits} hits)',
   'inspector.dmgEstTipTitle': 'Est. DMG {dmg} (Mult ×{mult})',
+
+  // Stat Modifiers (DEF/MDF Down, Penetration, Flat ATK, White Stat Swap)
+  'engine.bd.defKindMismatch': 'Defense kind mismatch (not applied to {kind} DMG)',
+  'engine.bd.statTransferNoTarget': 'Referenced ally target for stat transfer is missing',
+  'engine.bd.freezeMdfSourceLabel': 'Freeze Mark ({stacks} stacks)',
+  'engine.cbFinder.highlightBearerStat': '{label} (Bearer Stat Synergy {val})',
+  'formula.statWhiteSwapBadge': 'White Swap ATK⇔MDF',
+  'formula.statWhiteSwapTipTitle': 'White Base Stat Swap Active',
+  'formula.statWhiteSwapTipLine': 'Base white ATK and MDF are swapped (e.g. Unsealed); green % buffs such as Key of Eye and shackles scale off the swapped white values',
+  'formula.statAtkFlat': '+Flat ATK {val}',
+  'formula.statAtkDown': 'ATK Down -{pct}%',
+  'formula.statPenFlat': 'Flat Shred/Pen -{val}',
+  'formula.statSourcesRowLabel': 'Stat Mods',
+  'formula.statSourcesTipTitle': 'Applied Shred, Penetration & Flat ATK Sources',
+  'formula.statBucketBadge': 'Stat',
 };

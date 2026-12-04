@@ -851,6 +851,21 @@ export function FormulaInspector({
               <div className="stat-context-head">
                 <strong>{t('formula.statCardTitle')}</strong>
                 <div className="header-group">
+                  {statCtx.whiteStatSwapped && (
+                    <span
+                      className="badge badge-warning"
+                      {...tooltip.bind(
+                        {
+                          title: t('formula.statWhiteSwapTipTitle'),
+                          lines: [t('formula.statWhiteSwapTipLine')],
+                          accent: 'amber',
+                        },
+                        { includeFocus: false }
+                      )}
+                    >
+                      ⇄ {t('formula.statWhiteSwapBadge')}
+                    </span>
+                  )}
                   {statCtx.overflowBonusPct > 0 && (
                     <span className="badge badge-overflow-green">
                       {t('formula.statOverflowPill', {
@@ -898,6 +913,51 @@ export function FormulaInspector({
                         pct: (statCtx.atkPctUp * 100).toFixed(1),
                       })}
                     </span>
+                    {statCtx.atkPctDown > 0 && (
+                      <>
+                        <span className="stat-ctx-op">×</span>
+                        <span
+                          className="stat-ctx-chip is-shred"
+                          {...tooltip.bind(
+                            {
+                              title: t('formula.statSourcesTipTitle'),
+                              lines: (statCtx.statModifiersBreakdown ?? [])
+                                .filter((m) => m.kind === 'atk_down_pct')
+                                .map((m) => `${m.label}: -${(m.value * 100).toFixed(1)}%`),
+                              accent: 'amber',
+                            },
+                            { includeFocus: false }
+                          )}
+                        >
+                          {t('formula.statAtkDown', {
+                            pct: (statCtx.atkPctDown * 100).toFixed(1),
+                          })}
+                        </span>
+                      </>
+                    )}
+                    {statCtx.atkFlat !== 0 && (
+                      <>
+                        <span className="stat-ctx-op">+</span>
+                        <span
+                          className="stat-ctx-chip is-green"
+                          {...tooltip.bind(
+                            {
+                              title: t('formula.statSourcesTipTitle'),
+                              lines: (statCtx.statModifiersBreakdown ?? [])
+                                .filter((m) => m.kind === 'atk_flat')
+                                .map(
+                                  (m) =>
+                                    `${m.label} [${resolveActorName(sim.dataset, m.sourceUnitId, locale)}]: +${m.value.toFixed(1)}`
+                                ),
+                              accent: 'emerald',
+                            },
+                            { includeFocus: false }
+                          )}
+                        >
+                          {t('formula.statAtkFlat', { val: statCtx.atkFlat.toFixed(1) })}
+                        </span>
+                      </>
+                    )}
                     <span className="stat-ctx-op">=</span>
                     <strong className="stat-ctx-result">
                       {t('formula.statFinalAtk', { val: statCtx.finalAtk.toFixed(1) })}
@@ -905,7 +965,7 @@ export function FormulaInspector({
                   </div>
                 </div>
 
-                {/* 防御側: 敵DEF/MDF × (1 - 減防%) × (1 - 貫通%) = 最終DEF/MDF */}
+                {/* 防御側: 敵DEF/MDF × (1 - 減防%) × (1 - 貫通%) − 固定貫通 = 最終DEF/MDF */}
                 <div className="stat-context-row">
                   <span className="stat-ctx-key">{t('formula.statDefRowLabel')}</span>
                   <div className="stat-ctx-formula">
@@ -932,8 +992,24 @@ export function FormulaInspector({
                         {statCtx.defDownPct > 0 && (
                           <>
                             <span className="stat-ctx-op">×</span>
-                            <span className="stat-ctx-chip is-shred">
-                              {statCtx.freezeMdfDownPct > 0
+                            <span
+                              className="stat-ctx-chip is-shred"
+                              {...tooltip.bind(
+                                {
+                                  title: t('formula.statSourcesTipTitle'),
+                                  lines: (statCtx.statModifiersBreakdown ?? [])
+                                    .filter((m) => m.kind === 'def_down_pct')
+                                    .map(
+                                      (m) =>
+                                        `${m.label} [${resolveActorName(sim.dataset, m.sourceUnitId, locale)}]: -${(m.value * 100).toFixed(1)}%`
+                                    ),
+                                  accent: 'cyan',
+                                },
+                                { includeFocus: false }
+                              )}
+                            >
+                              {statCtx.freezeMdfDownPct > 0 &&
+                              Math.abs(statCtx.defDownPct - statCtx.freezeMdfDownPct) < 1e-6
                                 ? t('formula.statFreezeMdfDetail', {
                                     pct: (statCtx.freezeMdfDownPct * 100).toFixed(0),
                                   })
@@ -946,9 +1022,49 @@ export function FormulaInspector({
                         {statCtx.penetrationPct > 0 && (
                           <>
                             <span className="stat-ctx-op">×</span>
-                            <span className="stat-ctx-chip is-shred">
+                            <span
+                              className="stat-ctx-chip is-shred"
+                              {...tooltip.bind(
+                                {
+                                  title: t('formula.statSourcesTipTitle'),
+                                  lines: (statCtx.statModifiersBreakdown ?? [])
+                                    .filter((m) => m.kind === 'penetration_pct')
+                                    .map(
+                                      (m) =>
+                                        `${m.label} [${resolveActorName(sim.dataset, m.sourceUnitId, locale)}]: ${(m.value * 100).toFixed(1)}%`
+                                    ),
+                                  accent: 'cyan',
+                                },
+                                { includeFocus: false }
+                              )}
+                            >
                               {t('formula.statPenPct', {
                                 pct: (statCtx.penetrationPct * 100).toFixed(1),
+                              })}
+                            </span>
+                          </>
+                        )}
+                        {statCtx.penetrationFlat > 0 && (
+                          <>
+                            <span className="stat-ctx-op">−</span>
+                            <span
+                              className="stat-ctx-chip is-shred"
+                              {...tooltip.bind(
+                                {
+                                  title: t('formula.statSourcesTipTitle'),
+                                  lines: (statCtx.statModifiersBreakdown ?? [])
+                                    .filter((m) => m.kind === 'penetration_flat')
+                                    .map(
+                                      (m) =>
+                                        `${m.label} [${resolveActorName(sim.dataset, m.sourceUnitId, locale)}]: -${m.value.toFixed(1)}`
+                                    ),
+                                  accent: 'cyan',
+                                },
+                                { includeFocus: false }
+                              )}
+                            >
+                              {t('formula.statPenFlat', {
+                                val: statCtx.penetrationFlat.toFixed(1),
                               })}
                             </span>
                           </>
@@ -964,6 +1080,43 @@ export function FormulaInspector({
                     )}
                   </div>
                 </div>
+
+                {/* 適用中の減防・貫通・固定ATK 由来チップ明細 */}
+                {statCtx.statModifiersBreakdown && statCtx.statModifiersBreakdown.length > 0 && (
+                  <div className="stat-context-row">
+                    <span className="stat-ctx-key">{t('formula.statSourcesRowLabel')}</span>
+                    <div className="stat-ctx-formula">
+                      {statCtx.statModifiersBreakdown.map((sm, smIdx) => {
+                        const valFormatted =
+                          sm.unit === 'flat'
+                            ? `${sm.kind === 'atk_flat' ? '+' : '-'}${sm.value.toFixed(1)}`
+                            : `${sm.kind === 'penetration_pct' ? '' : '-'}${(sm.value * 100).toFixed(1)}%`;
+                        return (
+                          <span
+                            key={`${sm.kind}-${sm.modifierId ?? sm.label}-${smIdx}`}
+                            className={`stat-ctx-chip stat-ctx-source-chip ${
+                              sm.kind === 'atk_flat' ? 'is-green' : 'is-shred'
+                            }`}
+                            onMouseEnter={() => onHoverSource(sm.sourceUnitId)}
+                            onMouseLeave={() => onHoverSource(null)}
+                            {...tooltip.bind(
+                              {
+                                title: sm.label,
+                                lines: [
+                                  `${resolveActorName(sim.dataset, sm.sourceUnitId, locale)}: ${valFormatted}`,
+                                ],
+                                accent: sm.kind === 'atk_flat' ? 'emerald' : 'cyan',
+                              },
+                              { includeFocus: false }
+                            )}
+                          >
+                            {sm.label} ({valFormatted})
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* 攻防差 ＆ 保底 5% 警告 */}
                 <div className="stat-context-row">
@@ -1046,8 +1199,10 @@ export function FormulaInspector({
                     <div className="header-group">
                       <span style={{ color: '#94a3b8', width: '0.9rem' }}>{isOpen ? '▾' : '▸'}</span>
                       <strong className="bucket-title">{bucket.label}</strong>
-                      <span className="badge badge-muted">
-                        {getCombineLabel(bucket.combine, locale)}
+                      <span className={`badge ${bucket.appliesToMultiplier === false ? 'badge-info' : 'badge-muted'}`}>
+                        {bucket.appliesToMultiplier === false
+                          ? t('formula.statBucketBadge')
+                          : getCombineLabel(bucket.combine, locale)}
                       </span>
                       {bucket.entries.length > 0 && (
                         <span className="pane-subtitle">
@@ -1061,10 +1216,21 @@ export function FormulaInspector({
                     <strong
                       className="bucket-mult"
                       style={{
-                        color: bucket.effectiveValue > 1.0 ? '#34d399' : '#94a3b8',
+                        color:
+                          bucket.appliesToMultiplier === false
+                            ? bucket.effectiveValue !== 0
+                              ? '#38bdf8'
+                              : '#94a3b8'
+                            : bucket.effectiveValue > 1.0
+                              ? '#34d399'
+                              : '#94a3b8',
                       }}
                     >
-                      {formatMultiplier(bucket.effectiveValue)}
+                      {bucket.appliesToMultiplier === false
+                        ? bucket.valueUnit === 'flat'
+                          ? `${bucket.effectiveValue >= 0 ? '+' : ''}${bucket.effectiveValue.toFixed(1)}`
+                          : formatPctSigned(bucket.effectiveValue)
+                        : formatMultiplier(bucket.effectiveValue)}
                     </strong>
                   </button>
 
@@ -1127,7 +1293,11 @@ export function FormulaInspector({
                                               ? t('formula.entryTipTitleDiscarded')
                                               : t('formula.entryTipTitleInactive'),
                                         lines: [
-                                          `${entry.label} (${formatPctSigned(entry.rawValue)})`,
+                                          `${entry.label} (${
+                                            bucket.valueUnit === 'flat'
+                                              ? `${entry.rawValue >= 0 ? '+' : ''}${entry.rawValue.toFixed(1)}`
+                                              : formatPctSigned(entry.rawValue)
+                                          })`,
                                           ...(entry.reason
                                             ? [t('formula.entryTipReason', { reason: entry.reason })]
                                             : []),
@@ -1157,9 +1327,12 @@ export function FormulaInspector({
                                 </div>
                                 <div className="header-group">
                                   <span className="entry-value">
-                                    {formatPctSigned(entry.rawValue)}
+                                    {bucket.valueUnit === 'flat'
+                                      ? `${entry.rawValue >= 0 ? '+' : ''}${entry.rawValue.toFixed(1)}`
+                                      : formatPctSigned(entry.rawValue)}
                                   </span>
                                   {entry.status === 'active' &&
+                                    bucket.appliesToMultiplier !== false &&
                                     hasMultipleSumActive &&
                                     entry.effectiveGainPct !== undefined && (
                                       <span

@@ -1247,6 +1247,21 @@ export const jaMessages = {
   'easyReplay.tipEstDamage': '合計推定ダメージ: {dmg}（×{mult}）',
   'board.enemyCumEstDamage': '累積推定ダメージ: {dmg}（×{mult} / {hits} Hit）',
   'inspector.dmgEstTipTitle': '推定ダメージ {dmg}（実効倍率 ×{mult}）',
+
+  // Stat Modifiers (DEF/MDF Down, Penetration, Flat ATK, White Stat Swap)
+  'engine.bd.defKindMismatch': 'ダメージ種別不一致（{kind}ダメージには非適用）',
+  'engine.bd.statTransferNoTarget': 'ステータス参照対象の味方が未指定または不在',
+  'engine.bd.freezeMdfSourceLabel': '凍結マーク ({stacks}層)',
+  'engine.cbFinder.highlightBearerStat': '{label} (装備者ステ連動 {val})',
+  'formula.statWhiteSwapBadge': '白値入替 ATK⇔MDF',
+  'formula.statWhiteSwapTipTitle': '白値ステータス入替発動中',
+  'formula.statWhiteSwapTipLine': '【破禁】等により基礎ATKと基礎MDFの白値が入れ替わっています（眼目の鍵・枷等の緑値バフは入替後の白値へ適用）',
+  'formula.statAtkFlat': '+固定ATK {val}',
+  'formula.statAtkDown': 'ATK低下 -{pct}%',
+  'formula.statPenFlat': '固定貫通 -{val}',
+  'formula.statSourcesRowLabel': '攻防補正',
+  'formula.statSourcesTipTitle': '適用中の減防・貫通・固定ATK明細',
+  'formula.statBucketBadge': 'ステータス',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

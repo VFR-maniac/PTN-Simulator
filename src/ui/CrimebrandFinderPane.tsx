@@ -4,10 +4,12 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   findOptimalCrimebrands,
   normalizeCrimebrandSlots,
+  type AssumedActionRequirement,
   type CrimebrandFinderHitTarget,
   type CrimebrandFinderMode,
   type CrimebrandFinderScope,
   type CrimebrandFinderScoreMetric,
+  type CrimebrandSlot,
   type SimulationTimeline,
 } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
@@ -124,6 +126,8 @@ export function CrimebrandFinderPane({
   const [excludeUnowned, setExcludeUnowned] = useState<boolean>(true);
   const [scoreMetric, setScoreMetric] = useState<CrimebrandFinderScoreMetric>('estimated_damage');
   const [includeSlotStats, setIncludeSlotStats] = useState<boolean>(true);
+  // UI 既定は ON（エンジン API 既定 false と分離し、未配置の移動・配置・権能等の最大火力ポテンシャルを上位へ浮上させる）
+  const [assumeConditionalTriggers, setAssumeConditionalTriggers] = useState<boolean>(true);
   // 空配列 = ALL（全レアリティ対象）、1〜2件指定 = 該当レアリティのみ探索対象
   const [selectedRarities, setSelectedRarities] = useState<Rarity[]>([]);
 
@@ -227,6 +231,7 @@ export function CrimebrandFinderPane({
       includeCrimebrandSlotStats: includeSlotStats,
       enemyDefOverride,
       enemyMdfOverride,
+      assumeConditionalTriggers,
       topN: 12,
     });
   }, [
@@ -249,6 +254,7 @@ export function CrimebrandFinderPane({
     includeSlotStats,
     enemyDefOverride,
     enemyMdfOverride,
+    assumeConditionalTriggers,
   ]);
 
   const toggleFinderRarity = (rarity: Rarity) => {
@@ -334,51 +340,114 @@ export function CrimebrandFinderPane({
     });
   }, [enforceCopyLimit, finderResult, sim.dataset.crimebrands, draftRoster, effectiveUnitId]);
 
-  const renderCrimebrandChips = (ids: readonly string[]) => {
+  const equippedPotestasName = useMemo(() => {
+    const potId = draftRoster.chief_potestas ?? Object.keys(sim.dataset.chiefPotestas)[0];
+    const potSpec = potId ? sim.dataset.chiefPotestas[potId] : undefined;
+    if (potSpec) {
+      return resolveText(potSpec.name, potSpec.id);
+    }
+    return t('finder.needsActionPotestasFallback');
+  }, [draftRoster.chief_potestas, sim.dataset.chiefPotestas, resolveText, t]);
+
+  const getAssumedActionLabel = (req: AssumedActionRequirement): string => {
+    switch (req) {
+      case 'move':
+        return t('finder.needsActionMove');
+      case 'front_tile':
+        return t('finder.needsActionFrontTile');
+      case 'reposition':
+        return t('finder.needsActionReposition');
+      case 'potestas':
+        return equippedPotestasName;
+      case 'ult':
+        return t('finder.needsActionUlt');
+      case 'core_break':
+        return t('finder.needsActionCoreBreak');
+      case 'enemy_defeat':
+        return t('finder.needsActionEnemyDefeat');
+    }
+  };
+
+  const tiedRankSet = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const cand of finderResult?.rankings ?? []) {
+      if (cand.isCopyLimitBlocked || cand.availableRank == null) continue;
+      counts.set(cand.availableRank, (counts.get(cand.availableRank) ?? 0) + 1);
+    }
+    const tied = new Set<number>();
+    for (const [rank, count] of counts.entries()) {
+      if (count >= 2) tied.add(rank);
+    }
+    return tied;
+  }, [finderResult]);
+
+  const renderCrimebrandChips = (
+    ids: readonly string[],
+    freeSlots?: readonly CrimebrandSlot[]
+  ) => {
     if (ids.length === 0) {
       return <span className="finder-empty-chip">{t('finder.emptyLoadoutName')}</span>;
     }
-    return ids.map((cbId) => {
-      const cb = sim.dataset.crimebrands[cbId];
-      const name = cb ? resolveText(cb.name, cb.id) : cbId;
-      const slotsLabel = cb ? formatSlotsRoman(cb.slots) : 'I/II/III';
-      const rarity = cb?.rarity ?? 'S';
-      const isCbUnowned = !isTargetAssist && unownedCrimebrandSet.has(cbId);
-      const isOneSet = cb?.max_copies === 1;
-      return (
-        <span
-          key={cbId}
-          className={`finder-cb-chip is-rarity-${rarity}${isCbUnowned ? ' is-unowned-chip' : ''}`}
-          {...tooltip.bind(
-            {
-              title: `${name} [${slotsLabel}]`,
-              lines: [
-                ...(isCbUnowned ? [t('roster.unownedEquippedWarning')] : []),
-                ...buildCbTooltipLines(cb, cbId),
-              ],
-              badge: isCbUnowned
-                ? `${rarity} · ${t('roster.unownedBadge')}`
-                : isOneSet
-                  ? `${rarity} · ${t('roster.oneSetBadge')}`
-                  : rarity,
-              accent: isCbUnowned
-                ? 'amber'
-                : rarity === 'S'
-                  ? 'amber'
-                  : rarity === 'A'
-                    ? 'violet'
-                    : 'cyan',
-            },
-            { includeFocus: false }
-          )}
-        >
-          <span className={`badge badge-rarity-${rarity} finder-cb-rarity-tag`}>{rarity}</span>
-          <span className="finder-cb-slot-tag">{slotsLabel}</span>
-          <span className="finder-cb-name">{name}</span>
-          {isCbUnowned && <span className="roster-unowned-dot" aria-hidden="true" />}
-        </span>
-      );
-    });
+    return (
+      <>
+        {ids.map((cbId) => {
+          const cb = sim.dataset.crimebrands[cbId];
+          const name = cb ? resolveText(cb.name, cb.id) : cbId;
+          const slotsLabel = cb ? formatSlotsRoman(cb.slots) : 'I/II/III';
+          const rarity = cb?.rarity ?? 'S';
+          const isCbUnowned = !isTargetAssist && unownedCrimebrandSet.has(cbId);
+          const isOneSet = cb?.max_copies === 1;
+          return (
+            <span
+              key={cbId}
+              className={`finder-cb-chip is-rarity-${rarity}${isCbUnowned ? ' is-unowned-chip' : ''}`}
+              {...tooltip.bind(
+                {
+                  title: `${name} [${slotsLabel}]`,
+                  lines: [
+                    ...(isCbUnowned ? [t('roster.unownedEquippedWarning')] : []),
+                    ...buildCbTooltipLines(cb, cbId),
+                  ],
+                  badge: isCbUnowned
+                    ? `${rarity} · ${t('roster.unownedBadge')}`
+                    : isOneSet
+                      ? `${rarity} · ${t('roster.oneSetBadge')}`
+                      : rarity,
+                  accent: isCbUnowned
+                    ? 'amber'
+                    : rarity === 'S'
+                      ? 'amber'
+                      : rarity === 'A'
+                        ? 'violet'
+                        : 'cyan',
+                },
+                { includeFocus: false }
+              )}
+            >
+              <span className={`badge badge-rarity-${rarity} finder-cb-rarity-tag`}>{rarity}</span>
+              <span className="finder-cb-slot-tag">{slotsLabel}</span>
+              <span className="finder-cb-name">{name}</span>
+              {isCbUnowned && <span className="roster-unowned-dot" aria-hidden="true" />}
+            </span>
+          );
+        })}
+        {freeSlots && freeSlots.length > 0 && (
+          <span
+            className="finder-free-slot-chip"
+            {...tooltip.bind(
+              {
+                title: t('finder.freeSlotTipTitle'),
+                lines: [t('finder.freeSlotTipLine')],
+                accent: 'cyan',
+              },
+              { includeFocus: false }
+            )}
+          >
+            {t('finder.freeSlotChip', { slots: formatSlotsRoman(freeSlots) })}
+          </span>
+        )}
+      </>
+    );
   };
 
   const formatDeltaBadge = (deltaPct: number | null, deltaScore: number) => {
@@ -639,6 +708,26 @@ export function CrimebrandFinderPane({
               onChange={(e) => setIncludeSlotStats(e.target.checked)}
             />
             <span>{t('finder.includeSlotStatsLabel')}</span>
+          </label>
+
+          {/* 条件付き刻印の発動仮定モード（UI 既定 ON） */}
+          <label
+            className="finder-checkbox-row"
+            {...tooltip.bind(
+              {
+                title: t('finder.assumeTriggersTipTitle'),
+                lines: [t('finder.assumeTriggersTipLine')],
+                accent: 'amber',
+              },
+              { includeFocus: false }
+            )}
+          >
+            <input
+              type="checkbox"
+              checked={assumeConditionalTriggers}
+              onChange={(e) => setAssumeConditionalTriggers(e.target.checked)}
+            />
+            <span>{t('finder.assumeTriggersLabel')}</span>
           </label>
 
           {onChangeEnemyDefOverride && onChangeEnemyMdfOverride && (
@@ -1010,14 +1099,62 @@ export function CrimebrandFinderPane({
                                     : displayRank === 3
                                       ? ' is-bronze'
                                       : ''
-                              }`}
+                              }${tiedRankSet.has(displayRank) ? ' is-tied' : ''}`}
+                              {...(tiedRankSet.has(displayRank)
+                                ? tooltip.bind(
+                                    {
+                                      title: t('finder.tiedRankTipTitle', { rank: displayRank }),
+                                      lines: [t('finder.tiedRankTipLine')],
+                                      accent: 'cyan',
+                                    },
+                                    { includeFocus: false }
+                                  )
+                                : {})}
                             >
                               #{displayRank}
                             </span>
                           )}
                           <div className="finder-cb-chip-row">
-                            {renderCrimebrandChips(cand.crimebrandIds)}
+                            {renderCrimebrandChips(cand.crimebrandIds, cand.freeSlots)}
                           </div>
+                          {cand.assumedRequirements &&
+                            cand.assumedRequirements.length > 0 &&
+                            cand.assumedRequirements.map((req) => {
+                              const actionLabel = getAssumedActionLabel(req);
+                              const relatedCbs = (cand.assumedDetails ?? [])
+                                .filter((d) => d.requirements.includes(req))
+                                .map((d) => {
+                                  const cbSpec = sim.dataset.crimebrands[d.crimebrandId];
+                                  return cbSpec
+                                    ? resolveText(cbSpec.name, cbSpec.id)
+                                    : d.crimebrandId;
+                                });
+                              return (
+                                <span
+                                  key={`req-${req}`}
+                                  className="finder-needs-action-badge"
+                                  {...tooltip.bind(
+                                    {
+                                      title: t('finder.needsActionTipTitle'),
+                                      lines: [
+                                        relatedCbs.length > 0
+                                          ? t('finder.needsActionTipDetail', {
+                                              crimebrands: relatedCbs.join(' / '),
+                                              action: actionLabel,
+                                            })
+                                          : t('finder.needsActionTipGeneric', {
+                                              action: actionLabel,
+                                            }),
+                                      ],
+                                      accent: 'amber',
+                                    },
+                                    { includeFocus: false }
+                                  )}
+                                >
+                                  {t('finder.needsActionBadge', { action: actionLabel })}
+                                </span>
+                              );
+                            })}
                           {isBlocked && hasOneSetConflict && (
                             <span className="badge badge-copy-limit">
                               {t('roster.oneSetBadge')}
@@ -1213,6 +1350,140 @@ export function CrimebrandFinderPane({
               })}
             </div>
           </section>
+
+          {/* 3.5. 発動仮定 OFF 時：アクション追加で伸びる有力刻印セクション（案A） */}
+          {!assumeConditionalTriggers &&
+            finderResult.conditionalPotentials &&
+            finderResult.conditionalPotentials.length > 0 && (
+              <section className="editor-card finder-potentials-card">
+                <div className="editor-card-head">
+                  <strong>
+                    {t('finder.conditionalPotentialsTitle', {
+                      count: finderResult.conditionalPotentials.length,
+                    })}
+                  </strong>
+                </div>
+                <div className="pane-subtitle">{t('finder.conditionalPotentialsDesc')}</div>
+                <div className="finder-utility-list">
+                  {finderResult.conditionalPotentials.map((pot) => {
+                    const cb = sim.dataset.crimebrands[pot.crimebrandId];
+                    const cbName = cb ? resolveText(cb.name, cb.id) : pot.crimebrandId;
+                    const rarity = cb?.rarity ?? 'S';
+                    const slots = normalizeCrimebrandSlots(cb?.slots);
+                    const slotsLabel = formatSlotsRoman(slots);
+                    const holders = pot.copyLimitHolders ?? [];
+                    const isPotBlocked = holders.length > 0;
+                    const holderNames = holders
+                      .map((uid) => resolveActorName(sim.dataset, uid, locale))
+                      .join(', ');
+                    const targetMask = slots.reduce((m, s) => m | (1 << (s - 1)), 0);
+                    const keptIds = finderResult.baseline.crimebrandIds.filter((id) => {
+                      if (id === pot.crimebrandId) return false;
+                      const curSpec = sim.dataset.crimebrands[id];
+                      const curSlots = normalizeCrimebrandSlots(curSpec?.slots);
+                      const curMask = curSlots.reduce((m, s) => m | (1 << (s - 1)), 0);
+                      return (curMask & targetMask) === 0;
+                    });
+                    const suggestedIds = [...keptIds, pot.crimebrandId];
+                    const isAlreadyEquipped = finderResult.baseline.crimebrandIds.includes(
+                      pot.crimebrandId
+                    );
+
+                    return (
+                      <div
+                        key={pot.crimebrandId}
+                        className={`finder-utility-row${
+                          isPotBlocked ? ' is-copy-limit-blocked' : ''
+                        }`}
+                      >
+                        <div
+                          className="finder-utility-info"
+                          {...tooltip.bind(
+                            {
+                              title: `${cbName} [${slotsLabel}]`,
+                              lines: [
+                                resolveText(pot.reason),
+                                ...buildCbTooltipLines(cb, pot.crimebrandId),
+                              ],
+                              badge:
+                                cb?.max_copies === 1
+                                  ? `${rarity} · ${t('roster.oneSetBadge')}`
+                                  : rarity,
+                              accent: 'amber',
+                            },
+                            { includeFocus: false }
+                          )}
+                        >
+                          <div className="finder-rank-top-row">
+                            <span className={`badge badge-rarity-${rarity}`}>{rarity}</span>
+                            <span className="finder-cb-slot-tag">{slotsLabel}</span>
+                            <strong>{cbName}</strong>
+                            {pot.requiredActions.map((req) => (
+                              <span key={`pot-${req}`} className="finder-needs-action-badge">
+                                {t('finder.needsActionBadge', {
+                                  action: getAssumedActionLabel(req),
+                                })}
+                              </span>
+                            ))}
+                            <span className="finder-delta-badge is-positive">
+                              {t('finder.conditionalPotentialDelta', {
+                                pct: pot.potentialDeltaPct.toFixed(1),
+                              })}
+                            </span>
+                            {isPotBlocked && holderNames && (
+                              <span className="badge badge-ally-equipped">
+                                {t('roster.equippedByAllyBadge', { allies: holderNames })}
+                              </span>
+                            )}
+                          </div>
+                          <div className="pane-subtitle">{resolveText(pot.reason)}</div>
+                        </div>
+                        <div className="finder-rank-action">
+                          {isPotBlocked ? (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-transfer"
+                              onClick={() =>
+                                onReplaceUnitCrimebrandsWithTransfer(
+                                  effectiveUnitId,
+                                  suggestedIds
+                                )
+                              }
+                              {...tooltip.bind({
+                                title: t('finder.swapTryOnTipTitle'),
+                                lines: [t('finder.swapTryOnTipLine', { from: holderNames })],
+                                accent: 'amber',
+                              })}
+                            >
+                              {t('finder.swapTryOnBtn')}
+                            </button>
+                          ) : isAlreadyEquipped ? (
+                            <span className="badge badge-wave-optimal">
+                              {t('finder.equippedBadge')}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              onClick={() =>
+                                onReplaceUnitCrimebrands(effectiveUnitId, suggestedIds)
+                              }
+                              {...tooltip.bind({
+                                title: t('finder.tryOnTipTitle'),
+                                lines: [t('finder.tryOnTipLine')],
+                                accent: 'emerald',
+                              })}
+                            >
+                              {t('finder.tryOnBtn')}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
           {/* 4. 参考候補セクション（エネルギー回復・破核・召喚系など・折りたたみ可能） */}
           {finderResult.utilityReferences.length > 0 && (

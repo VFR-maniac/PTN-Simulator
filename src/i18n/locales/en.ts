@@ -1264,4 +1264,34 @@ export const enMessages: Record<MessageKey, string> = {
   'formula.statSourcesRowLabel': 'Stat Mods',
   'formula.statSourcesTipTitle': 'Applied Shred, Penetration & Flat ATK Sources',
   'formula.statBucketBadge': 'Stat',
+
+  // Crimebrand Finder: Conditional Assumption Mode, Free Slots, Tied Rank & Potentials
+  'finder.assumeTriggersLabel': 'Assume conditional triggers (move / positioning / potestas)',
+  'finder.assumeTriggersTipTitle': 'Assume Conditional Triggers',
+  'finder.assumeTriggersTipLine':
+    'Searches maximum-damage candidates assuming one unplaced move, positioning adjustment, or potestas cast. Turn OFF for strict current-chart measurement only.',
+  'finder.tiedRankTipTitle': 'Tied for #{rank}',
+  'finder.tiedRankTipLine':
+    'Multiple distinct loadouts achieve the same score (Standard Competition Ranking)',
+  'finder.freeSlotChip': 'Slot {slots} Free',
+  'finder.freeSlotTipTitle': 'Free Slot (Zero Score Delta)',
+  'finder.freeSlotTipLine':
+    'Aggregated as a free slot because adding a crimebrand here yields +0 score; equip any option you prefer',
+  'finder.needsActionBadge': 'Needs: {action}',
+  'finder.needsActionMove': 'Move',
+  'finder.needsActionFrontTile': 'Front Tile',
+  'finder.needsActionReposition': 'Reposition',
+  'finder.needsActionPotestasFallback': 'Potestas',
+  'finder.needsActionUlt': 'Ult',
+  'finder.needsActionCoreBreak': 'Core Break',
+  'finder.needsActionEnemyDefeat': 'Defeat',
+  'finder.needsActionTipTitle': 'Action Required to Trigger',
+  'finder.needsActionTipDetail':
+    'To activate "{crimebrands}", add {action} in your chart',
+  'finder.needsActionTipGeneric':
+    'Add {action} in your chart to activate this conditional effect',
+  'finder.conditionalPotentialsTitle': 'High-Potential Conditional Crimebrands ({count})',
+  'finder.conditionalPotentialsDesc':
+    'Currently unfired in strict chart mode, but adding one move, positioning tweak, or potestas cast unlocks significant damage.',
+  'finder.conditionalPotentialDelta': '+{pct}% if active',
 };

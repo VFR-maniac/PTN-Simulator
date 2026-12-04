@@ -1262,6 +1262,36 @@ export const jaMessages = {
   'formula.statSourcesRowLabel': '攻防補正',
   'formula.statSourcesTipTitle': '適用中の減防・貫通・固定ATK明細',
   'formula.statBucketBadge': 'ステータス',
+
+  // Crimebrand Finder: Conditional Assumption Mode, Free Slots, Tied Rank & Potentials
+  'finder.assumeTriggersLabel': '条件付き刻印の発動を仮定（移動・配置・権能等）',
+  'finder.assumeTriggersTipTitle': '条件付き刻印の発動仮定モード',
+  'finder.assumeTriggersTipLine':
+    'チャートに未配置の移動・配置・権能等を 1 回挟む前提で最大火力候補を探索します。OFF にすると現在のチャート通りの厳密実測のみを表示します',
+  'finder.tiedRankTipTitle': '同率 #{rank} 位',
+  'finder.tiedRankTipLine':
+    '同じスコアを達成する別構成が複数あるため標準競技順位（同率タイ）で表示しています',
+  'finder.freeSlotChip': '枠{slots} 自由',
+  'finder.freeSlotTipTitle': '自由枠（スコア変動なし）',
+  'finder.freeSlotTipLine':
+    'この枠はスコア変動なしのため自由枠として集約。目的に合わせて選択可能',
+  'finder.needsActionBadge': '要操作: {action}',
+  'finder.needsActionMove': '移動',
+  'finder.needsActionFrontTile': '前方配置',
+  'finder.needsActionReposition': '近接配置',
+  'finder.needsActionPotestasFallback': '局長権能',
+  'finder.needsActionUlt': '必殺',
+  'finder.needsActionCoreBreak': '破核',
+  'finder.needsActionEnemyDefeat': '敵撃破',
+  'finder.needsActionTipTitle': '発動仮定に基づく要追加操作',
+  'finder.needsActionTipDetail':
+    '「{crimebrands}」の効果を発動させるには、チャート上で {action} を挟む必要があります',
+  'finder.needsActionTipGeneric':
+    'この構成の最大スコアを引き出すには、チャート上で {action} を挟む必要があります',
+  'finder.conditionalPotentialsTitle': 'アクション追加で発動する有力刻印 ({count})',
+  'finder.conditionalPotentialsDesc':
+    '現在のチャート（厳密実測モード）では未発火ですが、移動・配置・権能等を 1 回挟むと火力が伸びる有力刻印です。',
+  'finder.conditionalPotentialDelta': '発動時 +{pct}%',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

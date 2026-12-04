@@ -9,6 +9,7 @@ crimebrands:
       ja: HP評価S以上の敵へ与ダメ+24%（実機仕様：単枠III・クリ率+12%/3秒）。
       en: '+24% DMG vs HP Grade S+ enemies (live spec: Slot III Crit Rate +12% / 3s).'
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -45,6 +46,7 @@ crimebrands:
       ja: 戦闘開始時、シンジケート出身人数依存でATK%上昇。
       en: ATK% scaling by Syndicate allies at battle start.
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -86,6 +88,7 @@ crimebrands:
       ja: 開幕30秒間、与ダメ+40%（実機仕様：エリート・ボス+50%）。
       en: '+40% DMG for 30s on enter (live spec: +50% vs Elite/Boss).'
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -1009,6 +1012,7 @@ crimebrands:
       ja: 身長155cm超でATK+3%、155cm以下でATK+6%。
       en: ATK +3% if height > 155cm, or +6% if <= 155cm.
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 3
@@ -1047,6 +1051,7 @@ crimebrands:
       ja: 敵撃破時、10秒間与ダメ+12%。
       en: On enemy defeat, DMG +12% for 10s.
     rarity: A
+    max_copies: 1
     set_size: 2
     slots:
       - 1
@@ -1087,6 +1092,7 @@ crimebrands:
       ja: 有効化した刻印セット1種ごとにHP+5%・ATK+3%（最大3）。
       en: HP +5% and ATK +3% per active crimebrand set (max 3).
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 2
@@ -1107,6 +1113,7 @@ crimebrands:
       ja: 召喚物の与ダメ時、40%確率でエネルギー+2（CT 3秒）。
       en: 40% chance to gain 2 energy when summon deals DMG (3s CD).
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 1
@@ -1127,6 +1134,7 @@ crimebrands:
       ja: 3秒ごとにATK+1%（最大10%）、移動でリセット。
       en: ATK +1% every 3s (max 10%); resets on move.
     rarity: S
+    max_copies: 1
     set_size: 2
     slots:
       - 1
@@ -1152,6 +1160,7 @@ crimebrands:
       ja: クリティカル率+12%。
       en: Crit Rate +12%.
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 1
@@ -1173,6 +1182,7 @@ crimebrands:
       ja: 周囲3×3に敵ありでスキルダメ+25%、なしで通常ダメ+25%。
       en: Skill DMG +25% if enemies are in 3x3; Normal DMG +25% otherwise.
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -1222,6 +1232,7 @@ crimebrands:
       ja: スキルダメ+20%、通常攻撃ダメ-30%。
       en: Skill DMG +20%, Normal Attack DMG -30%.
     rarity: S
+    max_copies: 1
     set_size: 2
     slots:
       - 1
@@ -1265,6 +1276,7 @@ crimebrands:
       ja: 通常攻撃15回ごとに次の必殺時5秒間スキルダメ+25%。
       en: Every 15 normal attacks, next Ultimate grants Skill DMG +25% for 5s.
     rarity: S
+    max_copies: 1
     set_size: 2
     slots:
       - 2
@@ -1289,6 +1301,7 @@ crimebrands:
       ja: 味方戦闘不能ごとにATK+5%・被ダメ-5%（最大4）。
       en: ATK +5% and DMG taken -5% per fallen ally (max 4).
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 2
@@ -1309,6 +1322,7 @@ crimebrands:
       ja: 開始10秒後、周囲3×3全ユニットへ10000防御無視ダメ＋スタン4秒。
       en: At 10s, deal 10000 true DMG and 4s stun to all units in 3x3.
     rarity: A
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -1340,6 +1354,7 @@ crimebrands:
       ja: 通常攻撃後、次通常攻速大幅UP＋エネルギー+3（CT 5秒）。
       en: After normal attack, boost next normal SPD and gain 3 energy (5s CD).
     rarity: S
+    max_copies: 1
     set_size: 2
     slots:
       - 2
@@ -1364,6 +1379,7 @@ crimebrands:
       ja: 【消え去る命】ダメージ発生時にエネルギー+3（CT 4秒）。
       en: Gain 3 energy on Life Loss DMG (4s CD).
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -1393,6 +1409,7 @@ crimebrands:
       ja: 味方HP累計1200回復ごとに通常ダメ+2%（最大25スタック）。
       en: Normal DMG +2% per 1200 ally HP healed (max 25 stacks).
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -1423,6 +1440,7 @@ crimebrands:
       ja: 被弾時、攻撃者の与ダメ-12%（8秒）。
       en: When hit, attacker DMG -12% for 8s.
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 3
@@ -1444,6 +1462,7 @@ crimebrands:
       ja: 局長権能使用時、8秒間自身の与ダメ+15%。
       en: Gain +15% DMG for 8s when Chief Potestas is used.
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 3
@@ -1479,6 +1498,7 @@ crimebrands:
       ja: 攻速+30%・通常/スキルダメ+20%、ただし必殺発動不可。
       en: ATK SPD +30%, Normal/Skill DMG +20%, but cannot cast Ultimate.
     rarity: A
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -1519,6 +1539,7 @@ crimebrands:
       ja: コア破壊時、対象敵の被ダメ+20%（15秒）。
       en: Core-breaking an enemy increases their DMG taken by 20% for 15s.
     rarity: S
+    max_copies: 1
     set_size: 2
     slots:
       - 1
@@ -1561,6 +1582,7 @@ crimebrands:
       ja: 開幕＆20秒毎HP20%シールド（20秒）。シールド所持中、魔法ダメ+15%・スキルダメ+15%。
       en: 20% Max HP shield every 20s; while shielded, Magic DMG +15% and Skill DMG +15%.
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -1613,6 +1635,7 @@ crimebrands:
       ja: 通常攻撃で【風立つ】付与、所持敵数ごとに物理ダメ+4%（レチクル+8%、最大4）。
       en: Normal attacks mark enemies; +4% Physical DMG per marked enemy (+8% for Reticle, max 4).
     rarity: S
+    max_copies: 1
     set_size: 2
     slots:
       - 1
@@ -1638,6 +1661,7 @@ crimebrands:
       ja: 必殺発動時、周囲3×3の他味方ATK+10%（12秒・CT 20秒）。
       en: Casting Ultimate grants other allies in 3x3 ATK +10% for 12s (20s CD).
     rarity: S
+    max_copies: 1
     set_size: 2
     slots:
       - 1
@@ -1679,6 +1703,7 @@ crimebrands:
       ja: 残移動回数が奇数で与ダメ+27.1828%、偶数で2秒毎HP 3.1415%回復。
       en: 'Odd remaining moves: DMG +27.1828%; even: heal 3.1415% HP every 2s.'
     rarity: A
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -1710,6 +1735,7 @@ crimebrands:
       ja: 物理貫通+100、必殺発動後10秒間さらに物理貫通+125。
       en: Physical Pen +100; +125 more for 10s after Ultimate.
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -1739,6 +1765,7 @@ crimebrands:
       ja: 消費エネ30以上の必殺後6秒間、物理ダメ+12%・スキルダメ+12%（35以上で2倍）。
       en: 'After Ult costing >=30 energy: Physical & Skill DMG +12% for 6s (x2 if >=35).'
     rarity: S
+    max_copies: 1
     set_size: 2
     slots:
       - 2
@@ -1763,6 +1790,7 @@ crimebrands:
       ja: 唯一：全味方召喚物のATK/HP/DEF/MDF +6%。
       en: 'Unique: All ally summons gain +6% ATK/HP/DEF/MDF.'
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -1794,6 +1822,7 @@ crimebrands:
       ja: ユニット撃破ごとに10秒間スキルダメ+3%（最大10スタック）。
       en: Skill DMG +3% for 10s per defeated unit (max 10 stacks).
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 1
@@ -1830,6 +1859,7 @@ crimebrands:
       ja: 開幕に精霊2体生成、味方が回収するとエネルギー+5。
       en: Spawn 2 spirits at battle start; picking up grants 5 energy.
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 2
@@ -1851,6 +1881,7 @@ crimebrands:
       ja: コアダメでM値+15、M値1点ごとに物理ダメ+1%（最大60%）。
       en: Core DMG grants 15 M-Value; +1% Physical DMG per M-Value (max 60%).
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -1881,6 +1912,7 @@ crimebrands:
       ja: 未破壊の露出コア敵が撃破/消滅/コア隠蔽時、局長エネ+1（1戦闘2回）。
       en: Gain 1 Chief Energy when unbroken exposed-core enemy dies/hides core (max 2).
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 3
@@ -1901,6 +1933,7 @@ crimebrands:
       ja: 唯一：全員同一陣営なら味方全体のATK/DEF/MDF +10%。
       en: 'Unique: If all allies share the same faction, team ATK/DEF/MDF +10%.'
     rarity: A
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -1946,6 +1979,7 @@ crimebrands:
       ja: 敵3体以下でクリダメ+70%、1体以下で+140%。
       en: Crit DMG +70% when <=3 enemies remain (+140% when <=1).
     rarity: S
+    max_copies: 1
     set_size: 2
     slots:
       - 2
@@ -1971,6 +2005,7 @@ crimebrands:
       ja: コア破壊状態の敵へコアダメ時、ATK 400%の防御無視追加ダメ。
       en: Dealing core DMG to a core-broken enemy adds 400% ATK true DMG.
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 1
@@ -1991,6 +2026,7 @@ crimebrands:
       ja: 唯一：周囲菱形マスの敵MDFを装備者MDFの12%分低下。
       en: 'Unique: Enemies in diamond range lose MDF equal to 12% of wearer MDF.'
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 2
@@ -2012,6 +2048,7 @@ crimebrands:
       ja: クリティカル発生時、3秒間攻速+18%・魔法ダメ+18%。
       en: On crit, ATK SPD +18% and Magic DMG +18% for 3s.
     rarity: S
+    max_copies: 1
     set_size: 2
     slots:
       - 1
@@ -2245,6 +2282,7 @@ crimebrands:
       ja: 開幕時に同特化他味方不在ならHP+20%・0.5秒毎HP80回復。
       en: If sole unit of tendency at start, HP +20% and regen 80 HP/0.5s.
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 3
@@ -2265,6 +2303,7 @@ crimebrands:
       ja: 唯一：全ユニット被ダメ-10%・被回復-10%（HP50%未満で2倍）。
       en: 'Unique: All units take -10% DMG and -10% healing received (x2 under 50% HP).'
     rarity: A
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -2296,6 +2335,7 @@ crimebrands:
       ja: コアダメで物理ダメ+5%（最大6・アンブラは最大10）。
       en: Core DMG stacks +5% Physical DMG (max 6; max 10 for Umbra).
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -2326,6 +2366,7 @@ crimebrands:
       ja: 唯一：必殺発動時、全味方召喚物の攻速+45%（10秒・CT 20秒）。
       en: 'Unique: Casting Ultimate grants all ally summons ATK SPD +45% for 10s (20s CD).'
     rarity: S
+    max_copies: 1
     set_size: 2
     slots:
       - 1
@@ -2352,6 +2393,7 @@ crimebrands:
       ja: 通常攻撃で【砂蝕】マーク付与（CT 6秒・被物理ダメ/被回復影響）。
       en: Normal attacks apply Sand Erosion mark (6s CD).
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 3
@@ -2371,6 +2413,7 @@ crimebrands:
       ja: 局長権能使用時、毎秒エネ+1×8秒（CT 20秒）。
       en: On Chief Potestas, gain 1 energy/s for 8s (20s CD).
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 1
@@ -2402,6 +2445,7 @@ crimebrands:
       ja: 開幕DEF-150・MDF+150。必殺後20秒間MDF+150（CT 20秒）。
       en: DEF -150, MDF +150 at start; +150 MDF for 20s after Ult (20s CD).
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 1
@@ -2421,6 +2465,7 @@ crimebrands:
       ja: 3秒毎および必殺後（CT 3秒）に【暗光】スタック獲得（魔法貫通）。
       en: Gain Dark Light stacks (Magic Pen) every 3s and on Ultimate (3s CD).
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -2451,6 +2496,7 @@ crimebrands:
       ja: 唯一：直近で移動した味方1名の魔法ダメ+12%。
       en: 'Unique: The most recently moved ally gains Magic DMG +12%.'
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 3
@@ -2483,6 +2529,7 @@ crimebrands:
       ja: 10秒毎移動回数+1。必殺で非ボス敵移動速度-20%（3秒・CT 10秒）。
       en: +1 move every 10s; Ult slows non-boss enemies by 20% for 3s (10s CD).
     rarity: A
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -2512,6 +2559,7 @@ crimebrands:
       ja: コア破壊時12秒間、破核状態の敵への与ダメ+60%（CT 12秒・1戦闘3回）。
       en: On core break, +60% DMG vs broken enemies for 12s (12s CD, max 3/battle).
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -2559,6 +2607,7 @@ crimebrands:
       ja: ATK+100、防御無視ダメージ+20%。
       en: ATK +100 and True DMG +20%.
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -2598,6 +2647,7 @@ crimebrands:
       ja: 重複不可：エネ消費1以上の局長権能使用時、局長エネ+1（1戦闘2回）。
       en: 'Non-stacking: Using >=1 cost Chief Potestas refunds 1 Chief Energy (max 2).'
     rarity: S
+    max_copies: 1
     set_size: 2
     slots:
       - 1
@@ -2624,6 +2674,7 @@ crimebrands:
       ja: 5秒ごとに自身の召喚物の魔法ダメ+4%（最大10スタック）。
       en: Wearer summons gain +4% Magic DMG every 5s (max 10 stacks).
     rarity: S
+    max_copies: 1
     set_size: 2
     slots:
       - 1
@@ -2649,6 +2700,7 @@ crimebrands:
       ja: 攻速+5%。通常攻撃で【最終防衛線】装備味方へ【守護の誓い】付与（CT 8秒）。
       en: ATK SPD +5%; normal attacks buff Final Defense Line ally (8s CD).
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 1
@@ -2669,6 +2721,7 @@ crimebrands:
       ja: 被回復効果+20%。回復受領で【最初の利刃】装備味方へ【必勝の狂念】付与（CT 8秒）。
       en: Healing received +20%; being healed buffs First Blade ally (8s CD).
     rarity: A
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -2700,6 +2753,7 @@ crimebrands:
       ja: 唯一：【破綻】マーク消費味方の通常ダメ+1.5%・クリダメ+2%（最大20・3秒毎-1）。
       en: 'Unique: Consuming Weakspot grants Normal DMG +1.5% & Crit DMG +2% (max 20, -1/3s).'
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -2732,6 +2786,7 @@ crimebrands:
       ja: DEF+6%、戦場の敵1体ごとに追加DEF+2%（最大5）。
       en: DEF +6%, plus +2% DEF per enemy on field (max 5).
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 3
@@ -2752,6 +2807,7 @@ crimebrands:
       ja: 唯一：味方全体の魔法ダメ+12%、さらに編成特化種類数×2%（最大6種・計+24%）。
       en: 'Unique: Team Magic DMG +12%, plus +2% per unique ally tendency (max 6).'
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -2794,6 +2850,7 @@ crimebrands:
       ja: 必殺発動ごとに【寄生】獲得（最大4・灰の潮6）、1層ごとスキルダメ+6%。
       en: 'Each Ultimate grants 1 Parasite stack (max 4; 6 in ToA): +6% Skill DMG/stack.'
     rarity: S
+    max_copies: 1
     set_size: 2
     slots:
       - 2
@@ -2835,6 +2892,7 @@ crimebrands:
       ja: ボス敵与ダメ+10%。味方が【燃焼】付与時3秒間与ダメ+25%。
       en: +10% DMG vs Boss; +25% DMG for 3s when allies apply Burn.
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -2877,6 +2935,7 @@ crimebrands:
       ja: 局長エネ消費時、3×3敵へHP20%物理ダメ＋6秒間被物理ダメ+18%。
       en: On Chief Energy use, 3x3 enemies take 20% HP physical DMG and +18% physical DMG taken for 6s.
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -2925,6 +2984,7 @@ crimebrands:
       ja: 15秒毎移動回数+1。現在移動回数1点ごと与ダメ+2%（最大12%）。
       en: +1 move every 15s; +2% DMG per current remaining move (max 12%).
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 1
@@ -2945,6 +3005,7 @@ crimebrands:
       ja: 周囲3×3範囲内の敵に【梅跡】付与（被元素ダメ+8%）。
       en: Enemies within wearer 3x3 take +8% Elemental DMG.
     rarity: A
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -2986,6 +3047,7 @@ crimebrands:
       ja: クリ率+18%・クリダメ+90%。同特化が単独なら追加クリ率+12%・クリダメ+60%。
       en: Crit Rate +18%, Crit DMG +90%; +12% / +60% more if sole tendency on field.
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -3016,6 +3078,7 @@ crimebrands:
       ja: 権能【限界突破】選択時、限界突破値累計200毎にエネ+4（CT 5秒）。
       en: With Overdrive Potestas, restore 4 energy per 200 gauge gained (5s CD).
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -3045,6 +3108,7 @@ crimebrands:
       ja: 敵スタン付与時3秒間、物理ダメ+40%・エリート/ボス与ダメ+20%。
       en: Inflicting Stun grants Physical DMG +40% and +20% DMG vs Elite/Boss for 3s.
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -3075,6 +3139,7 @@ crimebrands:
       ja: 局長権能使用ごとに【記憶】獲得（最大8）。1層ごと全体魔法貫通+1.5%・破核敵与ダメ+2.5%。
       en: 'Chief Potestas stacks Memory (max 8): Team Magic Pen +1.5% & +2.5% DMG vs broken per stack.'
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -3123,6 +3188,7 @@ crimebrands:
       ja: エネ消費時2秒間【対局】獲得（最大4・灰の潮5）：全敵被魔法ダメ2/4/8/16/32%UP。
       en: 'Energy use stacks Match for 2s (max 4; 5 in ToA): enemies take +2/4/8/16/32% Magic DMG.'
     rarity: S
+    max_copies: 1
     set_size: 3
     slots:
       - 1
@@ -3154,6 +3220,7 @@ crimebrands:
       ja: 唯一：前方1マスにいる味方の与ダメ+15%・被ダメ+25%。
       en: 'Unique: Ally directly in front gains +15% DMG and takes +25% DMG.'
     rarity: S
+    max_copies: 1
     set_size: 1
     slots:
       - 2
@@ -3186,6 +3253,7 @@ crimebrands:
       ja: 唯一：移動回数枯渇時に15回補充（1戦闘1回）。オート戦闘ON時、全体与ダメ+20%。
       en: 'Unique: Refill 15 moves once when depleted; Auto-battle ON grants Team DMG +20%.'
     rarity: A
+    max_copies: 1
     set_size: 3
     slots:
       - 1

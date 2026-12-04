@@ -960,4 +960,17 @@ export const enMessages: Record<MessageKey, string> = {
   'timeline.laneChiefHitResultOk': 'Result: Hit → {target}',
   'timeline.laneChiefHitResultMissed': 'Result: Missed (locked tile empty on impact)',
   'timeline.laneChiefHitResultRetargeted': 'Result: Retargeted → {actual} (intended: {intended})',
+
+  // Crimebrand Rarity Filters & Slot Stats (v0.16.0)
+  'roster.rarityFilterAria': 'Filter crimebrands by rarity',
+  'roster.rarityFilterAll': 'ALL',
+  'roster.slotStatsLine': 'Slot Stats: {stats}',
+  'finder.rarityFilterLabel': 'Target Rarities',
+  'finder.rarityFilterAria': 'Toggle target crimebrand rarities',
+  'finder.rarityFilterAll': 'ALL',
+  'finder.rarityFilterTipTitle': 'Target Rarity Filter',
+  'finder.rarityFilterTipLine': 'Select ALL or toggle S / A / B individually to narrow the search pool',
+  'finder.roleTagDefense': 'Defense',
+  'finder.roleTagHeal': 'Heal',
+  'finder.roleTagUtility': 'Utility',
 };

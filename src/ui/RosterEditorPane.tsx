@@ -8,9 +8,11 @@ import { CrimebrandFinderPane } from './CrimebrandFinderPane.tsx';
 import {
   extractCrimebrandTags,
   filterCrimebrands,
+  formatCrimebrandSlotStats,
   getConflictingCrimebrandIds,
   getUnitCrimebrandSlots,
   type CrimebrandCategoryTag,
+  type CrimebrandRarityFilter,
   type CrimebrandSlotFilter,
   type RosterUnitParamsPatch,
 } from './roster_editor.ts';
@@ -67,6 +69,7 @@ const QUICK_CHAR_LEVELS = [70, 80, 90] as const;
 const ECB_LEVELS = [0, 1, 2, 3] as const;
 const SKILL_PRESETS = [7, 9, 10] as const;
 const SLOT_FILTERS: readonly CrimebrandSlotFilter[] = ['all', 1, 2, 3];
+const RARITY_FILTERS: readonly CrimebrandRarityFilter[] = ['all', 'S', 'A', 'B'];
 const TAG_FILTERS: readonly CrimebrandCategoryTag[] = [
   'all',
   'damage',
@@ -135,6 +138,7 @@ export function RosterEditorPane({
     setPickerOpenUnitId(null);
   }, [draftRoster.id]);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [rarityFilter, setRarityFilter] = useState<CrimebrandRarityFilter>('all');
   const [slotFilter, setSlotFilter] = useState<CrimebrandSlotFilter>('all');
   const [tagFilter, setTagFilter] = useState<CrimebrandCategoryTag>('all');
 
@@ -150,10 +154,11 @@ export function RosterEditorPane({
     () =>
       filterCrimebrands(allCrimebrands, {
         query: searchQuery,
+        rarityFilter,
         slotFilter,
         tagFilter,
       }),
-    [allCrimebrands, searchQuery, slotFilter, tagFilter]
+    [allCrimebrands, searchQuery, rarityFilter, slotFilter, tagFilter]
   );
 
   const activePotestas = activePotestasId
@@ -181,13 +186,34 @@ export function RosterEditorPane({
   };
 
   const renderCrimebrandSummary = (cb: Crimebrand): string => {
+    const desc = resolveText(cb.description);
+    if (desc.length > 0) {
+      return desc;
+    }
     const modLabels = cb.modifiers
       .map((m) => resolveText(m.label, m.id))
       .filter((s) => s.length > 0);
     if (modLabels.length > 0) {
       return modLabels.join(' / ');
     }
-    return resolveText(cb.description ?? cb.notes);
+    return resolveText(cb.notes);
+  };
+
+  const buildCrimebrandTooltipLines = (cb: Crimebrand): string[] => {
+    const lines: string[] = [];
+    const slotStatsStr = formatCrimebrandSlotStats(cb, locale);
+    if (slotStatsStr.length > 0) {
+      lines.push(t('roster.slotStatsLine', { stats: slotStatsStr }));
+    }
+    const summary = renderCrimebrandSummary(cb);
+    if (summary.length > 0) {
+      lines.push(summary);
+    }
+    const note = resolveText(cb.notes);
+    if (note.length > 0 && note !== summary) {
+      lines.push(note);
+    }
+    return lines;
   };
 
   const renderUnitCard = (entry: RosterEntry) => {
@@ -425,9 +451,14 @@ export function RosterEditorPane({
                         ? tooltip.bind(
                             {
                               title: `${t('roster.slotLabel', { roman: sl.roman })}: ${cbName}`,
-                              lines: [renderCrimebrandSummary(cbSpec)],
-                              badge: formatSlotsRoman(cbSpec.slots),
-                              accent: 'cyan',
+                              lines: buildCrimebrandTooltipLines(cbSpec),
+                              badge: `${cbSpec.rarity} · ${formatSlotsRoman(cbSpec.slots)}`,
+                              accent:
+                                cbSpec.rarity === 'S'
+                                  ? 'amber'
+                                  : cbSpec.rarity === 'A'
+                                    ? 'violet'
+                                    : 'cyan',
                             },
                             { includeFocus: false }
                           )
@@ -449,6 +480,11 @@ export function RosterEditorPane({
                     const cbName = cbSpec ? resolveText(cbSpec.name, cbSpec.id) : cbId;
                     return (
                       <div key={cbId} className="roster-equipped-chip">
+                        {cbSpec && (
+                          <span className={`badge badge-rarity-${cbSpec.rarity}`}>
+                            {cbSpec.rarity}
+                          </span>
+                        )}
                         <span className="badge badge-muted">
                           {cbSpec ? formatSlotsRoman(cbSpec.slots) : 'I/II/III'}
                         </span>
@@ -493,6 +529,26 @@ export function RosterEditorPane({
                   </div>
 
                   <div className="roster-cb-filter-row">
+                    <div
+                      className="roster-seg-group roster-rarity-group"
+                      role="group"
+                      aria-label={t('roster.rarityFilterAria')}
+                    >
+                      {RARITY_FILTERS.map((rf) => (
+                        <button
+                          key={rf}
+                          type="button"
+                          className={`roster-seg-btn roster-rarity-btn${
+                            rf !== 'all' ? ` is-rarity-${rf}` : ''
+                          }${rarityFilter === rf ? ' active' : ''}`}
+                          aria-pressed={rarityFilter === rf}
+                          onClick={() => setRarityFilter(rf)}
+                        >
+                          {rf === 'all' ? t('roster.rarityFilterAll') : rf}
+                        </button>
+                      ))}
+                    </div>
+
                     <div className="roster-seg-group">
                       {SLOT_FILTERS.map((sf) => (
                         <button
@@ -530,6 +586,7 @@ export function RosterEditorPane({
                         className="btn btn-sm"
                         onClick={() => {
                           setSearchQuery('');
+                          setRarityFilter('all');
                           setSlotFilter('all');
                           setTagFilter('all');
                         }}
@@ -546,6 +603,7 @@ export function RosterEditorPane({
                           : getConflictingCrimebrandIds(entry, cb.id, sim.dataset.crimebrands);
                         const cbName = resolveText(cb.name, cb.id);
                         const summary = renderCrimebrandSummary(cb);
+                        const slotStatsStr = formatCrimebrandSlotStats(cb, locale);
                         const tags = extractCrimebrandTags(cb);
                         const conflictNames = conflicts
                           .map((cid) =>
@@ -558,13 +616,31 @@ export function RosterEditorPane({
                             key={cb.id}
                             className={`roster-cb-row${isEquipped ? ' is-equipped' : ''}`}
                           >
-                            <div className="roster-cb-row-info">
+                            <div
+                              className="roster-cb-row-info"
+                              {...tooltip.bind(
+                                {
+                                  title: `${cbName} [${formatSlotsRoman(cb.slots)}]`,
+                                  lines: buildCrimebrandTooltipLines(cb),
+                                  badge: cb.rarity,
+                                  accent:
+                                    cb.rarity === 'S'
+                                      ? 'amber'
+                                      : cb.rarity === 'A'
+                                        ? 'violet'
+                                        : 'cyan',
+                                },
+                                { includeFocus: false }
+                              )}
+                            >
                               <div className="roster-cb-row-head">
+                                <span className={`badge badge-rarity-${cb.rarity}`}>
+                                  {cb.rarity}
+                                </span>
                                 <strong>{cbName}</strong>
                                 <span className="badge badge-info">
                                   {formatSlotsRoman(cb.slots)}
                                 </span>
-                                <span className="badge badge-muted">{cb.rarity}</span>
                                 {isEquipped && (
                                   <span className="badge badge-wave-optimal">
                                     {t('roster.equippedBadge')}
@@ -572,6 +648,9 @@ export function RosterEditorPane({
                                 )}
                               </div>
                               {summary && <div className="roster-cb-row-desc">{summary}</div>}
+                              {slotStatsStr && (
+                                <div className="roster-cb-slot-stats">{slotStatsStr}</div>
+                              )}
                               {tags.length > 0 && (
                                 <div className="roster-cb-row-tags">
                                   {tags.map((tg) => (

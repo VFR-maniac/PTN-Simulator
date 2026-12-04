@@ -958,6 +958,19 @@ export const jaMessages = {
   'timeline.laneChiefHitResultOk': '結果: 正常着弾 → {target}',
   'timeline.laneChiefHitResultMissed': '結果: 空振り（着弾時に対象マスが空のため不発）',
   'timeline.laneChiefHitResultRetargeted': '結果: 誤爆 → {actual}（意図した対象: {intended}）',
+
+  // Crimebrand Rarity Filters & Slot Stats (v0.16.0)
+  'roster.rarityFilterAria': '刻印レアリティで絞り込み',
+  'roster.rarityFilterAll': 'ALL',
+  'roster.slotStatsLine': '部位ステ: {stats}',
+  'finder.rarityFilterLabel': '探索レアリティ',
+  'finder.rarityFilterAria': '探索対象の刻印レアリティを切替',
+  'finder.rarityFilterAll': 'ALL',
+  'finder.rarityFilterTipTitle': '探索対象レアリティフィルタ',
+  'finder.rarityFilterTipLine': 'ALL で全レアリティ対象、S / A / B の複数トグルで所持・育成状況に合わせて探索対象を絞れます',
+  'finder.roleTagDefense': '防御',
+  'finder.roleTagHeal': '回復',
+  'finder.roleTagUtility': '補助',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

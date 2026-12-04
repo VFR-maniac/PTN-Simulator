@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import yaml from 'js-yaml';
+import type { Locale } from '../i18n/index.ts';
 import {
   getStructuredCrimebrandTriggers,
   type Crimebrand,
   type LocalizedText,
+  type Rarity,
   type RosterEntry,
   type RosterFile,
 } from '../schema/index.ts';
@@ -17,6 +19,7 @@ export const DEFAULT_MAX_ROSTER_HISTORY = 60;
 
 export type CrimebrandSlotNumber = 1 | 2 | 3;
 export type CrimebrandSlotFilter = 'all' | CrimebrandSlotNumber;
+export type CrimebrandRarityFilter = 'all' | Rarity;
 export type CrimebrandCategoryTag =
   | 'all'
   | 'damage'
@@ -79,6 +82,7 @@ export interface CrimebrandFilterOptions {
   query?: string;
   slotFilter?: CrimebrandSlotFilter;
   tagFilter?: CrimebrandCategoryTag;
+  rarityFilter?: CrimebrandRarityFilter;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -623,6 +627,58 @@ export function extractCrimebrandTags(cb: Crimebrand): Exclude<CrimebrandCategor
   return Array.from(tags);
 }
 
+const RARITY_SORT_ORDER: Record<Rarity, number> = {
+  S: 0,
+  A: 1,
+  B: 2,
+};
+
+const SLOT_STAT_LABELS: Readonly<Record<string, { ja: string; en: string }>> = {
+  atk_pct: { ja: 'ATK', en: 'ATK' },
+  hp_pct: { ja: 'HP', en: 'HP' },
+  def_pct: { ja: 'DEF', en: 'DEF' },
+  mdf_pct: { ja: 'MDF', en: 'MDF' },
+  crit_rate: { ja: 'クリ率', en: 'Crit Rate' },
+  crit_dmg: { ja: 'クリダメ', en: 'Crit DMG' },
+  atk_speed: { ja: '攻速', en: 'ATK SPD' },
+  energy_regen: { ja: 'エネ回復', en: 'Energy Regen' },
+  dmg_up: { ja: '与ダメ', en: 'DMG' },
+  skill_dmg: { ja: 'スキルダメ', en: 'Skill DMG' },
+  normal_dmg: { ja: '通常ダメ', en: 'Normal DMG' },
+  magic_dmg: { ja: '魔法ダメ', en: 'Magic DMG' },
+  physical_dmg: { ja: '物理ダメ', en: 'Phys DMG' },
+  elemental_dmg: { ja: '元素ダメ', en: 'Elem DMG' },
+  freeze_dmg: { ja: '凍結ダメ', en: 'Freeze DMG' },
+  summon_dmg: { ja: '召喚物ダメ', en: 'Summon DMG' },
+  heal_effect: { ja: '回復効果', en: 'Heal Effect' },
+  dmg_reduction: { ja: '被ダメ軽減', en: 'DMG Red' },
+};
+
+// 刻印の部位 I / II / III 最大強化ステータスを日英整形文字列へ変換（ツールチップ表示用）
+export function formatCrimebrandSlotStats(cb: Crimebrand | undefined, locale: Locale = 'ja'): string {
+  if (!cb?.slot_stats) return '';
+  const parts: string[] = [];
+  const entries: Array<{ key: '1' | '2' | '3'; roman: string }> = [
+    { key: '1', roman: 'I' },
+    { key: '2', roman: 'II' },
+    { key: '3', roman: 'III' },
+  ];
+  for (const { key, roman } of entries) {
+    const st = cb.slot_stats[key];
+    if (!st) continue;
+    const labelRec = SLOT_STAT_LABELS[st.stat];
+    const statLabel = labelRec ? labelRec[locale] : st.stat;
+    if (st.unit === 'flat') {
+      parts.push(`${roman}: ${statLabel} +${st.value}`);
+    } else {
+      const pct = Math.round(st.value * 1000) / 10;
+      const pctStr = Number.isInteger(pct) ? String(pct) : pct.toFixed(1);
+      parts.push(`${roman}: ${statLabel} +${pctStr}%`);
+    }
+  }
+  return parts.join(' / ');
+}
+
 export function filterCrimebrands(
   crimebrands: readonly Crimebrand[],
   options: CrimebrandFilterOptions = {}
@@ -630,8 +686,13 @@ export function filterCrimebrands(
   const normalizedQuery = (options.query ?? '').trim().toLowerCase();
   const slotFilter = options.slotFilter ?? 'all';
   const tagFilter = options.tagFilter ?? 'all';
+  const rarityFilter = options.rarityFilter ?? 'all';
 
-  return crimebrands.filter((cb) => {
+  const filtered = crimebrands.filter((cb) => {
+    if (rarityFilter !== 'all' && cb.rarity !== rarityFilter) {
+      return false;
+    }
+
     if (slotFilter !== 'all') {
       const slots = normalizeCrimebrandSlots(cb.slots);
       if (!slots.includes(slotFilter)) {
@@ -658,6 +719,13 @@ export function filterCrimebrands(
         haystackParts.push(...collectAllLocalizedStrings(mod.label));
         haystackParts.push(...collectAllLocalizedStrings(mod.description));
       }
+      for (const trig of getStructuredCrimebrandTriggers(cb)) {
+        for (const mod of trig.modifiers) {
+          haystackParts.push(mod.id, mod.bucket);
+          haystackParts.push(...collectAllLocalizedStrings(mod.label));
+          haystackParts.push(...collectAllLocalizedStrings(mod.description));
+        }
+      }
       const haystack = haystackParts.join('\n').toLowerCase();
       if (!haystack.includes(normalizedQuery)) {
         return false;
@@ -666,6 +734,20 @@ export function filterCrimebrands(
 
     return true;
   });
+
+  // 探しやすさのためレアリティ降順（S -> A -> B）→ スロット数降順 → 先頭スロット昇順 → ID 辞書順へ安定整列
+  filtered.sort((a, b) => {
+    const rDiff = (RARITY_SORT_ORDER[a.rarity] ?? 9) - (RARITY_SORT_ORDER[b.rarity] ?? 9);
+    if (rDiff !== 0) return rDiff;
+    const slotsA = normalizeCrimebrandSlots(a.slots);
+    const slotsB = normalizeCrimebrandSlots(b.slots);
+    if (slotsB.length !== slotsA.length) return slotsB.length - slotsA.length;
+    const minDiff = (slotsA[0] ?? 1) - (slotsB[0] ?? 1);
+    if (minDiff !== 0) return minDiff;
+    return a.id.localeCompare(b.id);
+  });
+
+  return filtered;
 }
 
 // ---- 5. ラウンドトリップ保証 Roster YAML シリアライザ ----

@@ -10,8 +10,9 @@ import {
   type SimulationTimeline,
 } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
-import type { ChartFile, RosterFile } from '../schema/index.ts';
+import type { ChartFile, Crimebrand, Rarity, RosterFile } from '../schema/index.ts';
 import { formatShortTime } from './playback.ts';
+import { formatCrimebrandSlotStats } from './roster_editor.ts';
 import { useTooltip } from './TooltipLayer.tsx';
 import type { CrimebrandFinderPresetRequest, TimeDisplayMode } from './types.ts';
 import {
@@ -93,6 +94,8 @@ export function CrimebrandFinderPane({
     return other ?? rosterUnitIds[0] ?? '';
   });
   const [excludeOtherAlliesEquipped, setExcludeOtherAlliesEquipped] = useState<boolean>(false);
+  // 空配列 = ALL（全レアリティ対象）、1〜2件指定 = 該当レアリティのみ探索対象
+  const [selectedRarities, setSelectedRarities] = useState<Rarity[]>([]);
   const [pinnedHitTarget, setPinnedHitTarget] = useState<CrimebrandFinderHitTarget | null>(
     () => presetRequest?.hitTarget ?? null
   );
@@ -167,6 +170,7 @@ export function CrimebrandFinderPane({
       targetAllyId: evaluationScope === 'target_ally' ? effectiveTargetAllyId : undefined,
       hitTarget: mode === 'single_hit' ? activeHitTarget : undefined,
       excludeOtherAlliesEquipped,
+      allowedRarities: selectedRarities.length > 0 ? selectedRarities : undefined,
       topN: 12,
     });
   }, [
@@ -180,7 +184,21 @@ export function CrimebrandFinderPane({
     effectiveTargetAllyId,
     activeHitTarget,
     excludeOtherAlliesEquipped,
+    selectedRarities,
   ]);
+
+  const toggleFinderRarity = (rarity: Rarity) => {
+    setSelectedRarities((prev) => {
+      const next = prev.includes(rarity)
+        ? prev.filter((r) => r !== rarity)
+        : [...prev, rarity];
+      // 全3種選択または0種選択は ALL（空配列）へ正規化
+      if (next.length === 0 || next.length === 3) {
+        return [];
+      }
+      return next;
+    });
+  };
 
   const getRoleTagLabel = (tag: string): string => {
     switch (tag) {
@@ -200,9 +218,39 @@ export function CrimebrandFinderPane({
         return t('finder.roleTagCrit');
       case 'opening':
         return t('finder.roleTagOpening');
+      case 'defense':
+        return t('finder.roleTagDefense');
+      case 'heal':
+        return t('finder.roleTagHeal');
+      case 'utility':
+        return t('finder.roleTagUtility');
       default:
         return tag;
     }
+  };
+
+  const buildCbTooltipLines = (cb: Crimebrand | undefined, fallbackId: string): string[] => {
+    if (!cb) return [fallbackId];
+    const lines: string[] = [];
+    const slotStatsStr = formatCrimebrandSlotStats(cb, locale);
+    if (slotStatsStr.length > 0) {
+      lines.push(t('roster.slotStatsLine', { stats: slotStatsStr }));
+    }
+    const desc = resolveText(cb.description);
+    if (desc.length > 0) {
+      lines.push(desc);
+    } else {
+      const modLines = cb.modifiers
+        .map((m) => resolveText(m.label, m.id))
+        .filter((s) => s.length > 0);
+      if (modLines.length > 0) {
+        lines.push(...modLines);
+      } else {
+        const note = resolveText(cb.notes);
+        if (note.length > 0) lines.push(note);
+      }
+    }
+    return lines.length > 0 ? lines : [fallbackId];
   };
 
   const renderCrimebrandChips = (ids: readonly string[]) => {
@@ -213,26 +261,22 @@ export function CrimebrandFinderPane({
       const cb = sim.dataset.crimebrands[cbId];
       const name = cb ? resolveText(cb.name, cb.id) : cbId;
       const slotsLabel = cb ? formatSlotsRoman(cb.slots) : 'I/II/III';
-      const descLines = cb
-        ? cb.modifiers.map((m) => resolveText(m.label, m.id)).filter((s) => s.length > 0)
-        : [];
+      const rarity = cb?.rarity ?? 'S';
       return (
         <span
           key={cbId}
-          className="finder-cb-chip"
+          className={`finder-cb-chip is-rarity-${rarity}`}
           {...tooltip.bind(
             {
               title: `${name} [${slotsLabel}]`,
-              lines:
-                descLines.length > 0
-                  ? descLines
-                  : [resolveText(cb?.description ?? cb?.notes, cbId)],
-              badge: cb?.rarity,
-              accent: 'cyan',
+              lines: buildCbTooltipLines(cb, cbId),
+              badge: rarity,
+              accent: rarity === 'S' ? 'amber' : rarity === 'A' ? 'violet' : 'cyan',
             },
             { includeFocus: false }
           )}
         >
+          <span className={`badge badge-rarity-${rarity} finder-cb-rarity-tag`}>{rarity}</span>
           <span className="finder-cb-slot-tag">{slotsLabel}</span>
           <span className="finder-cb-name">{name}</span>
         </span>
@@ -422,6 +466,51 @@ export function CrimebrandFinderPane({
               </select>
             </label>
           )}
+
+          {/* 探索対象レアリティフィルタ（ALL / S / A / B） */}
+          <div className="roster-field">
+            <span className="editor-label">{t('finder.rarityFilterLabel')}</span>
+            <div
+              className="roster-seg-group roster-rarity-group"
+              role="group"
+              aria-label={t('finder.rarityFilterAria')}
+              {...tooltip.bind(
+                {
+                  title: t('finder.rarityFilterTipTitle'),
+                  lines: [t('finder.rarityFilterTipLine')],
+                  accent: 'amber',
+                },
+                { includeFocus: false }
+              )}
+            >
+              <button
+                type="button"
+                className={`roster-seg-btn roster-rarity-btn${
+                  selectedRarities.length === 0 ? ' active' : ''
+                }`}
+                aria-pressed={selectedRarities.length === 0}
+                onClick={() => setSelectedRarities([])}
+              >
+                {t('finder.rarityFilterAll')}
+              </button>
+              {(['S', 'A', 'B'] as const).map((r) => {
+                const isSelected = selectedRarities.includes(r);
+                return (
+                  <button
+                    key={r}
+                    type="button"
+                    className={`roster-seg-btn roster-rarity-btn is-rarity-${r}${
+                      isSelected ? ' active' : ''
+                    }`}
+                    aria-pressed={isSelected}
+                    onClick={() => toggleFinderRarity(r)}
+                  >
+                    {r}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           {/* 他キャラ装着中の刻印を除外 */}
           <label
@@ -700,13 +789,30 @@ export function CrimebrandFinderPane({
                     {finderResult.utilityReferences.map((uRef) => {
                       const cb = sim.dataset.crimebrands[uRef.crimebrandId];
                       const cbName = cb ? resolveText(cb.name, cb.id) : uRef.crimebrandId;
+                      const rarity = cb?.rarity ?? 'S';
+                      const slotsLabel = formatSlotsRoman(uRef.slots);
                       return (
                         <div key={uRef.crimebrandId} className="finder-utility-row">
-                          <div className="finder-utility-info">
+                          <div
+                            className="finder-utility-info"
+                            {...tooltip.bind(
+                              {
+                                title: `${cbName} [${slotsLabel}]`,
+                                lines: buildCbTooltipLines(cb, uRef.crimebrandId),
+                                badge: rarity,
+                                accent:
+                                  rarity === 'S'
+                                    ? 'amber'
+                                    : rarity === 'A'
+                                      ? 'violet'
+                                      : 'cyan',
+                              },
+                              { includeFocus: false }
+                            )}
+                          >
                             <div className="finder-rank-top-row">
-                              <span className="finder-cb-slot-tag">
-                                {formatSlotsRoman(uRef.slots)}
-                              </span>
+                              <span className={`badge badge-rarity-${rarity}`}>{rarity}</span>
+                              <span className="finder-cb-slot-tag">{slotsLabel}</span>
                               <strong>{cbName}</strong>
                               {uRef.roleTags.map((tg) => (
                                 <span key={tg} className="roster-mini-tag">

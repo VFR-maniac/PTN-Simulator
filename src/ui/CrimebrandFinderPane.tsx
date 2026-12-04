@@ -97,6 +97,7 @@ export function CrimebrandFinderPane({
     return other ?? rosterUnitIds[0] ?? '';
   });
   const [excludeOtherAlliesEquipped, setExcludeOtherAlliesEquipped] = useState<boolean>(false);
+  const [enforceCopyLimit, setEnforceCopyLimit] = useState<boolean>(true);
   const [excludeUnowned, setExcludeUnowned] = useState<boolean>(true);
   // 空配列 = ALL（全レアリティ対象）、1〜2件指定 = 該当レアリティのみ探索対象
   const [selectedRarities, setSelectedRarities] = useState<Rarity[]>([]);
@@ -185,6 +186,7 @@ export function CrimebrandFinderPane({
       targetAllyId: evaluationScope === 'target_ally' ? effectiveTargetAllyId : undefined,
       hitTarget: mode === 'single_hit' ? activeHitTarget : undefined,
       excludeOtherAlliesEquipped,
+      enforceCopyLimit,
       excludeCrimebrandIds:
         excludeUnowned && unownedCrimebrandSet.size > 0 ? unownedCrimebrandSet : undefined,
       allowedRarities: selectedRarities.length > 0 ? selectedRarities : undefined,
@@ -201,6 +203,7 @@ export function CrimebrandFinderPane({
     effectiveTargetAllyId,
     activeHitTarget,
     excludeOtherAlliesEquipped,
+    enforceCopyLimit,
     excludeUnowned,
     unownedCrimebrandSet,
     selectedRarities,
@@ -251,6 +254,9 @@ export function CrimebrandFinderPane({
   const buildCbTooltipLines = (cb: Crimebrand | undefined, fallbackId: string): string[] => {
     if (!cb) return [fallbackId];
     const lines: string[] = [];
+    if (cb.max_copies === 1) {
+      lines.push(t('roster.oneSetTooltipLine'));
+    }
     const slotStatsStr = formatCrimebrandSlotStats(cb, locale);
     if (slotStatsStr.length > 0) {
       lines.push(t('roster.slotStatsLine', { stats: slotStatsStr }));
@@ -272,6 +278,18 @@ export function CrimebrandFinderPane({
     return lines.length > 0 ? lines : [fallbackId];
   };
 
+  const baselineHasCopyLimitConflict = useMemo(() => {
+    if (!enforceCopyLimit || !finderResult) return false;
+    return finderResult.baseline.crimebrandIds.some((cbId) => {
+      const cb = sim.dataset.crimebrands[cbId];
+      if (cb?.max_copies === undefined) return false;
+      const otherCount = draftRoster.entries.filter(
+        (e) => e.convict_id !== effectiveUnitId && e.crimebrands.includes(cbId)
+      ).length;
+      return otherCount >= cb.max_copies;
+    });
+  }, [enforceCopyLimit, finderResult, sim.dataset.crimebrands, draftRoster.entries, effectiveUnitId]);
+
   const renderCrimebrandChips = (ids: readonly string[]) => {
     if (ids.length === 0) {
       return <span className="finder-empty-chip">{t('finder.emptyLoadoutName')}</span>;
@@ -282,6 +300,7 @@ export function CrimebrandFinderPane({
       const slotsLabel = cb ? formatSlotsRoman(cb.slots) : 'I/II/III';
       const rarity = cb?.rarity ?? 'S';
       const isCbUnowned = unownedCrimebrandSet.has(cbId);
+      const isOneSet = cb?.max_copies === 1;
       return (
         <span
           key={cbId}
@@ -293,7 +312,11 @@ export function CrimebrandFinderPane({
                 ...(isCbUnowned ? [t('roster.unownedEquippedWarning')] : []),
                 ...buildCbTooltipLines(cb, cbId),
               ],
-              badge: isCbUnowned ? `${rarity} · ${t('roster.unownedBadge')}` : rarity,
+              badge: isCbUnowned
+                ? `${rarity} · ${t('roster.unownedBadge')}`
+                : isOneSet
+                  ? `${rarity} · ${t('roster.oneSetBadge')}`
+                  : rarity,
               accent: isCbUnowned
                 ? 'amber'
                 : rarity === 'S'
@@ -562,6 +585,26 @@ export function CrimebrandFinderPane({
             <span>{t('finder.excludeUnownedLabel', { count: catalogUnownedCount })}</span>
           </label>
 
+          {/* 1セット限定の上限を考慮（既定 ON） */}
+          <label
+            className="finder-checkbox-row"
+            {...tooltip.bind(
+              {
+                title: t('finder.enforceCopyLimitTipTitle'),
+                lines: [t('finder.enforceCopyLimitTipLine')],
+                accent: 'violet',
+              },
+              { includeFocus: false }
+            )}
+          >
+            <input
+              type="checkbox"
+              checked={enforceCopyLimit}
+              onChange={(e) => setEnforceCopyLimit(e.target.checked)}
+            />
+            <span>{t('finder.enforceCopyLimitLabel')}</span>
+          </label>
+
           {/* 他キャラ装着中の刻印を除外 */}
           <label
             className="finder-checkbox-row"
@@ -629,6 +672,27 @@ export function CrimebrandFinderPane({
                     })}
                   </span>
                 )}
+                {enforceCopyLimit && (finderResult.meta.excludedCopyLimitCount ?? 0) > 0 && (
+                  <span
+                    className="badge badge-copy-limit"
+                    {...tooltip.bind(
+                      {
+                        title: t('finder.excludedCopyLimitMetaTipTitle'),
+                        lines: [
+                          t('finder.excludedCopyLimitMetaTipLine', {
+                            count: finderResult.meta.excludedCopyLimitCount ?? 0,
+                          }),
+                        ],
+                        accent: 'violet',
+                      },
+                      { includeFocus: false }
+                    )}
+                  >
+                    {t('finder.excludedCopyLimitMeta', {
+                      count: finderResult.meta.excludedCopyLimitCount ?? 0,
+                    })}
+                  </span>
+                )}
                 {finderResult.meta.wasPruned && (
                   <span
                     className="badge badge-warning"
@@ -655,6 +719,9 @@ export function CrimebrandFinderPane({
               finderResult.baseline.crimebrandIds.some((id) => unownedCrimebrandSet.has(id)) && (
                 <div className="finder-fallback-note">{t('finder.baselineHasUnownedNote')}</div>
               )}
+            {baselineHasCopyLimitConflict && (
+              <div className="finder-fallback-note">{t('finder.baselineHasCopyLimitNote')}</div>
+            )}
             {finderResult.meta.evaluatedHitCount === 0 && (
               <div className="finder-fallback-note">{t('finder.noHitsNotice')}</div>
             )}
@@ -876,7 +943,10 @@ export function CrimebrandFinderPane({
                               {
                                 title: `${cbName} [${slotsLabel}]`,
                                 lines: buildCbTooltipLines(cb, uRef.crimebrandId),
-                                badge: rarity,
+                                badge:
+                                  cb?.max_copies === 1
+                                    ? `${rarity} · ${t('roster.oneSetBadge')}`
+                                    : rarity,
                                 accent:
                                   rarity === 'S'
                                     ? 'amber'

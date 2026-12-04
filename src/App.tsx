@@ -1144,6 +1144,7 @@ export function App() {
             onSetAllSkillLevels={editor.handleSetAllSkillLevels}
             onEquipCrimebrand={editor.handleEquipCrimebrand}
             onUnequipCrimebrand={editor.handleUnequipCrimebrand}
+            onTransferCrimebrand={editor.handleTransferCrimebrand}
             onReplaceUnitCrimebrands={editor.handleReplaceUnitCrimebrands}
             ownershipState={ownershipState}
             onToggleCrimebrandOwned={handleToggleCrimebrandOwned}

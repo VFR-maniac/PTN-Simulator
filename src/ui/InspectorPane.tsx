@@ -117,6 +117,7 @@ export interface InspectorPaneProps {
   onSetAllSkillLevels: (unitId: string, level: number) => void;
   onEquipCrimebrand: (unitId: string, crimebrandId: string) => void;
   onUnequipCrimebrand: (unitId: string, crimebrandId: string) => void;
+  onTransferCrimebrand: (toUnitId: string, crimebrandId: string) => void;
   onReplaceUnitCrimebrands: (unitId: string, crimebrandIds: readonly string[]) => void;
   ownershipState: OwnershipState;
   onToggleCrimebrandOwned: (crimebrandId: string) => void;
@@ -208,6 +209,7 @@ export function InspectorPane({
   onSetAllSkillLevels,
   onEquipCrimebrand,
   onUnequipCrimebrand,
+  onTransferCrimebrand,
   onReplaceUnitCrimebrands,
   ownershipState,
   onToggleCrimebrandOwned,
@@ -1078,6 +1080,7 @@ export function InspectorPane({
             onSetAllSkillLevels={onSetAllSkillLevels}
             onEquipCrimebrand={onEquipCrimebrand}
             onUnequipCrimebrand={onUnequipCrimebrand}
+            onTransferCrimebrand={onTransferCrimebrand}
             onReplaceUnitCrimebrands={onReplaceUnitCrimebrands}
             ownershipState={ownershipState}
             onToggleCrimebrandOwned={onToggleCrimebrandOwned}

@@ -66,6 +66,20 @@ export interface EquipCrimebrandResult {
   reason: 'equipped' | 'replaced' | 'duplicate' | 'unknown_unit' | 'unknown_crimebrand';
 }
 
+export interface TransferCrimebrandResult {
+  roster: RosterFile;
+  changed: boolean;
+  removedFromUnitIds: string[];
+  replacedIds: string[];
+  reason:
+    | 'transferred'
+    | 'equipped'
+    | 'replaced'
+    | 'duplicate'
+    | 'unknown_unit'
+    | 'unknown_crimebrand';
+}
+
 export interface ReplaceUnitCrimebrandsResult {
   roster: RosterFile;
   changed: boolean;
@@ -484,6 +498,89 @@ export function unequipCrimebrand(
   }
   entry.crimebrands = entry.crimebrands.filter((id) => id !== crimebrandId);
   return next;
+}
+
+// 対象キャラ以外で該当刻印を装着中の味方 ID 一覧を編成順で返す純粋ヘルパ
+export function getOtherAlliesEquippingCrimebrand(
+  roster: RosterFile,
+  unitId: string,
+  crimebrandId: string
+): string[] {
+  const result: string[] = [];
+  for (const entry of roster.entries) {
+    if (entry.convict_id === unitId) continue;
+    if (entry.crimebrands.includes(crimebrandId)) {
+      result.push(entry.convict_id);
+    }
+  }
+  return result;
+}
+
+// 他味方（上限超過分・通常先頭1名）から該当刻印を外しつつ、同時に toUnitId へ equipCrimebrand
+// （スロット競合入替込み）を 1 回のイミュータブル更新（1 Undo ステップ）で実行する純粋ヘルパ
+export function transferCrimebrand(
+  roster: RosterFile,
+  toUnitId: string,
+  crimebrandId: string,
+  crimebrandMaster: Readonly<Record<string, Crimebrand>>
+): TransferCrimebrandResult {
+  const toEntry = roster.entries.find((e) => e.convict_id === toUnitId);
+  if (!toEntry) {
+    return {
+      roster: cloneRoster(roster),
+      changed: false,
+      removedFromUnitIds: [],
+      replacedIds: [],
+      reason: 'unknown_unit',
+    };
+  }
+  const spec = crimebrandMaster[crimebrandId];
+  if (!spec) {
+    return {
+      roster: cloneRoster(roster),
+      changed: false,
+      removedFromUnitIds: [],
+      replacedIds: [],
+      reason: 'unknown_crimebrand',
+    };
+  }
+  if (toEntry.crimebrands.includes(crimebrandId)) {
+    return {
+      roster: cloneRoster(roster),
+      changed: false,
+      removedFromUnitIds: [],
+      replacedIds: [],
+      reason: 'duplicate',
+    };
+  }
+
+  const otherAllies = getOtherAlliesEquippingCrimebrand(roster, toUnitId, crimebrandId);
+  const removalsNeeded =
+    spec.max_copies !== undefined
+      ? Math.max(0, otherAllies.length + 1 - spec.max_copies)
+      : otherAllies.length > 0
+        ? 1
+        : 0;
+  const removedFromUnitIds = otherAllies.slice(0, removalsNeeded);
+
+  const working = cloneRoster(roster);
+  if (removedFromUnitIds.length > 0) {
+    const removeSet = new Set(removedFromUnitIds);
+    for (const entry of working.entries) {
+      if (removeSet.has(entry.convict_id)) {
+        entry.crimebrands = entry.crimebrands.filter((id) => id !== crimebrandId);
+      }
+    }
+  }
+
+  const equipOutcome = equipCrimebrand(working, toUnitId, crimebrandId, crimebrandMaster);
+  return {
+    roster: equipOutcome.roster,
+    changed: equipOutcome.changed,
+    removedFromUnitIds,
+    replacedIds: equipOutcome.replacedIds,
+    reason: removedFromUnitIds.length > 0 ? 'transferred' : equipOutcome.reason,
+  };
 }
 
 // 1 クリック試着用：対象キャラの刻印配列をスロット I/II/III 整合検証の上で丸ごと安全置換する

@@ -4490,3 +4490,60 @@ input {
   border-color: rgba(251, 191, 36, 0.72);
   background: rgba(245, 158, 11, 0.14);
 }
+
+/* ============================================================================
+ * 1セット限定刻印（max_copies）バッジ・入替装着・上限超過警告スタイル
+ * ============================================================================ */
+
+.badge-copy-limit {
+  background: rgba(139, 92, 246, 0.18);
+  border: 1px solid rgba(167, 139, 250, 0.52);
+  color: #ddd6fe;
+  font-weight: 700;
+}
+
+.badge-ally-equipped {
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.52);
+  color: #fde68a;
+  font-weight: 600;
+}
+
+.badge-copy-limit-warn {
+  background: rgba(239, 68, 68, 0.2);
+  border: 1px solid rgba(248, 113, 113, 0.68);
+  color: #fecaca;
+  font-weight: 700;
+}
+
+.btn-transfer {
+  background: rgba(217, 119, 6, 0.24);
+  border-color: rgba(251, 191, 36, 0.68);
+  color: #fef3c7;
+  font-weight: 700;
+}
+
+.btn-transfer:hover:not(:disabled) {
+  background: rgba(217, 119, 6, 0.38);
+  border-color: #fcd34d;
+  color: #ffffff;
+}
+
+.roster-cb-row.is-copy-limit-held {
+  border-color: rgba(251, 191, 36, 0.38);
+}
+
+.roster-cb-slot-pill.is-copy-limit-exceeded,
+.roster-equipped-chip.is-copy-limit-exceeded {
+  border-color: rgba(248, 113, 113, 0.78);
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.roster-copy-limit-dot {
+  width: 0.44rem;
+  height: 0.44rem;
+  border-radius: 50%;
+  background: #f87171;
+  box-shadow: 0 0 5px rgba(248, 113, 113, 0.85);
+  flex-shrink: 0;
+}

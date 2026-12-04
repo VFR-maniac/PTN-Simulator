@@ -11,6 +11,7 @@ import {
   filterCrimebrands,
   formatCrimebrandSlotStats,
   getConflictingCrimebrandIds,
+  getOtherAlliesEquippingCrimebrand,
   getUnitCrimebrandSlots,
   type CrimebrandCategoryTag,
   type CrimebrandRarityFilter,
@@ -61,6 +62,7 @@ export interface RosterEditorPaneProps {
   onSetAllSkillLevels: (unitId: string, level: number) => void;
   onEquipCrimebrand: (unitId: string, crimebrandId: string) => void;
   onUnequipCrimebrand: (unitId: string, crimebrandId: string) => void;
+  onTransferCrimebrand: (toUnitId: string, crimebrandId: string) => void;
   onReplaceUnitCrimebrands: (unitId: string, crimebrandIds: readonly string[]) => void;
   ownershipState: OwnershipState;
   onToggleCrimebrandOwned: (crimebrandId: string) => void;
@@ -127,6 +129,7 @@ export function RosterEditorPane({
   onSetAllSkillLevels,
   onEquipCrimebrand,
   onUnequipCrimebrand,
+  onTransferCrimebrand,
   onReplaceUnitCrimebrands,
   ownershipState,
   onToggleCrimebrandOwned,
@@ -223,6 +226,9 @@ export function RosterEditorPane({
 
   const buildCrimebrandTooltipLines = (cb: Crimebrand): string[] => {
     const lines: string[] = [];
+    if (cb.max_copies === 1) {
+      lines.push(t('roster.oneSetTooltipLine'));
+    }
     const slotStatsStr = formatCrimebrandSlotStats(cb, locale);
     if (slotStatsStr.length > 0) {
       lines.push(t('roster.slotStatsLine', { stats: slotStatsStr }));
@@ -494,30 +500,54 @@ export function RosterEditorPane({
                   const cbSpec = sl.cbId ? sim.dataset.crimebrands[sl.cbId] : undefined;
                   const cbName = cbSpec ? resolveText(cbSpec.name, cbSpec.id) : sl.cbId;
                   const isSlotUnowned = Boolean(sl.cbId && unownedCrimebrandSet.has(sl.cbId));
+                  const otherSlotAllies = sl.cbId
+                    ? getOtherAlliesEquippingCrimebrand(draftRoster, entry.convict_id, sl.cbId)
+                    : [];
+                  const isSlotCopyExceeded = Boolean(
+                    cbSpec?.max_copies !== undefined &&
+                      otherSlotAllies.length + 1 > cbSpec.max_copies
+                  );
+                  const otherSlotAlliesLabel = otherSlotAllies
+                    .map((uid) => resolveActorName(sim.dataset, uid, locale))
+                    .join(locale === 'ja' ? '・' : ', ');
                   return (
                     <div
                       key={sl.num}
                       className={`roster-cb-slot-pill${sl.cbId ? ' is-occupied' : ''}${
                         isSlotUnowned ? ' is-unowned-equipped' : ''
-                      }`}
+                      }${isSlotCopyExceeded ? ' is-copy-limit-exceeded' : ''}`}
                       {...(cbSpec
                         ? tooltip.bind(
                             {
                               title: `${t('roster.slotLabel', { roman: sl.roman })}: ${cbName}`,
                               lines: [
+                                ...(isSlotCopyExceeded && cbSpec.max_copies !== undefined
+                                  ? [
+                                      t('roster.copyLimitExceededWarning', {
+                                        maxCopies: cbSpec.max_copies,
+                                        allies: otherSlotAlliesLabel,
+                                      }),
+                                    ]
+                                  : []),
                                 ...(isSlotUnowned ? [t('roster.unownedEquippedWarning')] : []),
                                 ...buildCrimebrandTooltipLines(cbSpec),
                               ],
-                              badge: isSlotUnowned
-                                ? `${cbSpec.rarity} · ${t('roster.unownedBadge')}`
-                                : `${cbSpec.rarity} · ${formatSlotsRoman(cbSpec.slots)}`,
-                              accent: isSlotUnowned
-                                ? 'amber'
-                                : cbSpec.rarity === 'S'
+                              badge: isSlotCopyExceeded
+                                ? `${cbSpec.rarity} · ${t('roster.copyLimitExceededBadge')}`
+                                : isSlotUnowned
+                                  ? `${cbSpec.rarity} · ${t('roster.unownedBadge')}`
+                                  : cbSpec.max_copies === 1
+                                    ? `${cbSpec.rarity} · ${t('roster.oneSetBadge')}`
+                                    : `${cbSpec.rarity} · ${formatSlotsRoman(cbSpec.slots)}`,
+                              accent: isSlotCopyExceeded
+                                ? 'dmg'
+                                : isSlotUnowned
                                   ? 'amber'
-                                  : cbSpec.rarity === 'A'
-                                    ? 'violet'
-                                    : 'cyan',
+                                  : cbSpec.rarity === 'S'
+                                    ? 'amber'
+                                    : cbSpec.rarity === 'A'
+                                      ? 'violet'
+                                      : 'cyan',
                             },
                             { includeFocus: false }
                           )
@@ -527,6 +557,9 @@ export function RosterEditorPane({
                       <span className="roster-cb-slot-name">
                         {cbName ?? t('roster.slotEmpty')}
                       </span>
+                      {isSlotCopyExceeded && (
+                        <span className="roster-copy-limit-dot" aria-hidden="true" />
+                      )}
                       {isSlotUnowned && (
                         <span className="roster-unowned-dot" aria-hidden="true" />
                       )}
@@ -541,12 +574,24 @@ export function RosterEditorPane({
                     const cbSpec = sim.dataset.crimebrands[cbId];
                     const cbName = cbSpec ? resolveText(cbSpec.name, cbSpec.id) : cbId;
                     const isEquippedUnowned = unownedCrimebrandSet.has(cbId);
+                    const otherChipAllies = getOtherAlliesEquippingCrimebrand(
+                      draftRoster,
+                      entry.convict_id,
+                      cbId
+                    );
+                    const isChipCopyExceeded = Boolean(
+                      cbSpec?.max_copies !== undefined &&
+                        otherChipAllies.length + 1 > cbSpec.max_copies
+                    );
+                    const otherChipAlliesLabel = otherChipAllies
+                      .map((uid) => resolveActorName(sim.dataset, uid, locale))
+                      .join(locale === 'ja' ? '・' : ', ');
                     return (
                       <div
                         key={cbId}
                         className={`roster-equipped-chip${
                           isEquippedUnowned ? ' is-unowned-equipped' : ''
-                        }`}
+                        }${isChipCopyExceeded ? ' is-copy-limit-exceeded' : ''}`}
                       >
                         {cbSpec && (
                           <span className={`badge badge-rarity-${cbSpec.rarity}`}>
@@ -557,6 +602,26 @@ export function RosterEditorPane({
                           {cbSpec ? formatSlotsRoman(cbSpec.slots) : 'I/II/III'}
                         </span>
                         <span className="roster-equipped-name">{cbName}</span>
+                        {isChipCopyExceeded && cbSpec?.max_copies !== undefined && (
+                          <span
+                            className="badge badge-copy-limit-warn"
+                            {...tooltip.bind(
+                              {
+                                title: cbName,
+                                lines: [
+                                  t('roster.copyLimitExceededWarning', {
+                                    maxCopies: cbSpec.max_copies,
+                                    allies: otherChipAlliesLabel,
+                                  }),
+                                ],
+                                accent: 'dmg',
+                              },
+                              { includeFocus: false }
+                            )}
+                          >
+                            {t('roster.copyLimitExceededBadge')}
+                          </span>
+                        )}
                         {isEquippedUnowned && (
                           <span
                             className="badge badge-unowned"
@@ -723,6 +788,16 @@ export function RosterEditorPane({
                       {filteredCrimebrands.map((cb) => {
                         const isEquipped = entry.crimebrands.includes(cb.id);
                         const isCbUnowned = unownedCrimebrandSet.has(cb.id);
+                        const otherAllyIds = getOtherAlliesEquippingCrimebrand(
+                          draftRoster,
+                          entry.convict_id,
+                          cb.id
+                        );
+                        const otherAllyNames = otherAllyIds
+                          .map((uid) => resolveActorName(sim.dataset, uid, locale))
+                          .join(locale === 'ja' ? '・' : ', ');
+                        const isAtCopyLimitByOthers =
+                          cb.max_copies !== undefined && otherAllyIds.length >= cb.max_copies;
                         const conflicts = isEquipped
                           ? []
                           : getConflictingCrimebrandIds(entry, cb.id, sim.dataset.crimebrands);
@@ -735,13 +810,20 @@ export function RosterEditorPane({
                             resolveText(sim.dataset.crimebrands[cid]?.name, cid)
                           )
                           .join(', ');
+                        const transferFromNames =
+                          cb.max_copies !== undefined
+                            ? otherAllyIds
+                                .slice(0, Math.max(1, otherAllyIds.length + 1 - cb.max_copies))
+                                .map((uid) => resolveActorName(sim.dataset, uid, locale))
+                                .join(locale === 'ja' ? '・' : ', ')
+                            : otherAllyNames;
 
                         return (
                           <div
                             key={cb.id}
                             className={`roster-cb-row${isEquipped ? ' is-equipped' : ''}${
                               isCbUnowned ? ' is-unowned' : ''
-                            }`}
+                            }${isAtCopyLimitByOthers && !isEquipped ? ' is-copy-limit-held' : ''}`}
                           >
                             <div
                               className="roster-cb-row-info"
@@ -749,12 +831,21 @@ export function RosterEditorPane({
                                 {
                                   title: `${cbName} [${formatSlotsRoman(cb.slots)}]`,
                                   lines: [
+                                    ...(isAtCopyLimitByOthers
+                                      ? [
+                                          t('roster.equippedByAllyTipLine', {
+                                            allies: otherAllyNames,
+                                          }),
+                                        ]
+                                      : []),
                                     ...(isCbUnowned ? [t('roster.unownedEquippedWarning')] : []),
                                     ...buildCrimebrandTooltipLines(cb),
                                   ],
                                   badge: isCbUnowned
                                     ? `${cb.rarity} · ${t('roster.unownedBadge')}`
-                                    : cb.rarity,
+                                    : cb.max_copies === 1
+                                      ? `${cb.rarity} · ${t('roster.oneSetBadge')}`
+                                      : cb.rarity,
                                   accent: isCbUnowned
                                     ? 'amber'
                                     : cb.rarity === 'S'
@@ -774,6 +865,42 @@ export function RosterEditorPane({
                                 <span className="badge badge-info">
                                   {formatSlotsRoman(cb.slots)}
                                 </span>
+                                {cb.max_copies === 1 && (
+                                  <span
+                                    className="badge badge-copy-limit"
+                                    {...tooltip.bind(
+                                      {
+                                        title: t('roster.oneSetTipTitle'),
+                                        lines: [t('roster.oneSetTipLine')],
+                                        accent: 'violet',
+                                      },
+                                      { stopPropagation: true, includeFocus: false }
+                                    )}
+                                  >
+                                    {t('roster.oneSetBadge')}
+                                  </span>
+                                )}
+                                {isAtCopyLimitByOthers && (
+                                  <span
+                                    className="badge badge-ally-equipped"
+                                    {...tooltip.bind(
+                                      {
+                                        title: t('roster.equippedByAllyTipTitle'),
+                                        lines: [
+                                          t('roster.equippedByAllyTipLine', {
+                                            allies: otherAllyNames,
+                                          }),
+                                        ],
+                                        accent: 'amber',
+                                      },
+                                      { stopPropagation: true, includeFocus: false }
+                                    )}
+                                  >
+                                    {t('roster.equippedByAllyBadge', {
+                                      allies: otherAllyNames,
+                                    })}
+                                  </span>
+                                )}
                                 {isEquipped && (
                                   <span className="badge badge-wave-optimal">
                                     {t('roster.equippedBadge')}
@@ -827,6 +954,31 @@ export function RosterEditorPane({
                                   onClick={() => onUnequipCrimebrand(entry.convict_id, cb.id)}
                                 >
                                   {t('roster.unequipBtn')}
+                                </button>
+                              ) : isAtCopyLimitByOthers ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-transfer"
+                                  onClick={() => onTransferCrimebrand(entry.convict_id, cb.id)}
+                                  {...tooltip.bind({
+                                    title: t('roster.transferTipTitle'),
+                                    lines: [
+                                      t('roster.transferTipLine', {
+                                        from: transferFromNames,
+                                        name: cbName,
+                                      }),
+                                      ...(conflicts.length > 0
+                                        ? [
+                                            t('roster.transferSwapTipLine', {
+                                              others: conflictNames,
+                                            }),
+                                          ]
+                                        : []),
+                                    ],
+                                    accent: 'amber',
+                                  })}
+                                >
+                                  {t('roster.transferEquipBtn')}
                                 </button>
                               ) : (
                                 <button

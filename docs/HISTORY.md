@@ -4,6 +4,22 @@
 
 ---
 
+## v0.24.0 — データ信頼度バッジ・ダメージ計算項別「仮置き解除条件」可視化・『データ検証状況 ＆ 情報募集中』モーダル Web UI 統合
+
+- **ヘッダ信頼度バッジ ＆ モーダル状態管理・背面ショートカット抑止（`src/App.tsx`, `src/ui/HeaderBar.tsx`, `src/ui/shortcuts.ts`）**：
+  - `App.tsx` で `analyzeChartVerifications` をメモ化算出し、`HeaderBar.tsx` 上段操作群へ `.board-canvas-wrap` 0px レイアウトシフト厳守・`--ui-scale` 連動のクリック可能な信頼度バッジ（影響中 1 件以上：琥珀色 `⚠ 仮置き N件` / `⚠ N Assumed/Est.`、0 件：緑 `✓ 確定値のみ` / `✓ Verified Only`、共通 `useTooltip` で未実測／推定内訳と影響ヒット数を案内）を配置。
+  - `resolveShortcutAction` へ `isModalOpen` ガードを追加し、検証モーダルおよびショートカットヘルプ表示中の背面再生・編集ショートカット誤爆を完全に抑止（`Escape` キーおよびオーバーレイ外クリックでの確実な閉鎖を実装）。
+- **『データ検証状況 ＆ 情報募集中』2 タブモーダル ＆ 純粋 UI コントローラ（`src/ui/VerificationModal.tsx`, `src/ui/verification_ui.ts`, `vite.config.ts`）**：
+  - React 非依存の純粋モジュール `src/ui/verification_ui.ts`（`vite.config.ts` にて `app-ui-logic` チャンクへ振り分け）を新設し、初期タブ選択（`chooseInitialVerificationTab`）・ステータス／カテゴリ／ソース種別／日英マルチトークン検索フィルタ（`filterGlobalVerificationItems`）・複数ヒット仮置き重複排除集約（`aggregateHitRecordsVerification`）・バッジ／マーク／ツールチップ整形・Clipboard API＋一時 `textarea` フォールバック付き報告テンプレートコピー（`copyVerificationReportTemplate`）を提供。
+  - `VerificationModal.tsx` に「このチャートに影響中 (`activeItems`)」タブ（影響ヒット数・対象ユニット／敵サマリ付き）および「全データ情報募集中 (`globalItems`)」タブ（4 軸フィルタ＆日英検索・チャート影響中バッジ付き）を実装し、各カードへ解除条件強調ボックス・検証手順・ワンクリック実測報告 Markdown テンプレコピー（1.8 秒完了フィードバック）・フォーカスハイライトスクロールを搭載。
+- **計算式インスペクタ・タイムライン・因果タイムラインへの仮置き件数＆解除条件統合（`src/ui/FormulaInspector.tsx`, `src/ui/BreakdownCausalTimeline.tsx`, `src/ui/TimelinePane.tsx`, `src/ui/view_helpers.ts`, `src/ui/InspectorPane.tsx`, `src/ui/types.ts`）**：
+  - `FormulaInspector.tsx` のサマリヘッダへ `breakdown.verification` に応じた信頼度バッジを常時表示し、仮置き 1 件以上時は「このダメージの仮置き内訳（どこが埋まれば確定するか）」折りたたみパネル（ステータス・カテゴリ・対象名・`fieldPath`・現行仮値・説明・解除条件強調・検証手順・`[報告テンプレをコピー]`・`[一覧で見る]` モーダル該当項目フォーカス導線）を展開表示。
+  - ヒット履歴一覧、`BreakdownCausalTimeline.tsx` ヘッダ／主攻撃ツールチップ、および `TimelinePane.tsx` の `damage_summary` / `hit_dmg` ピンへコンパクトな琥珀色マーク（`仮N` / `?N`）と `useTooltip` 内訳を統合し、`layoutTimelinePins` の推定ピン幅へ仮置きマーク分を加味して近接ピン重なりを防止。
+- **日英 1:1 i18n・スタイル・単体テスト・仕様書同期・バージョン更新（`src/i18n/locales/{ja,en}.ts`, `src/ui/styles.css`, `tests/ui/verification_ui.test.ts`, `tests/build/vite_config.test.ts`, `tests/ui/playback_and_filters.test.ts`, `package.json`, `package-lock.json`）**：
+  - 全 76 キーの日英 1:1 辞書追加・高コントラスト `--ui-scale` CSS 整備（ネイティブ `title` 属性ゼロ）・`tests/ui/verification_ui.test.ts` 新設により全 28 テストファイル / 191 テスト合格・チャンク警告ゼロビルドを確認し、バージョンを `v0.24.0` へ更新。
+
+---
+
 ## v0.23.0 — データ信頼度＆未検証（仮置き・推定）レジストリ・ダメージ計算項別仮置きトレーサ・実測報告テンプレート生成基盤
 
 - **統一信頼度＆未検証エントリスキーマ（`src/schema/{common,convict,master,stage,rules,breakdown}.ts`）**：

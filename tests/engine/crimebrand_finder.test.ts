@@ -19,6 +19,14 @@ import {
 } from '../../src/schema/index.ts';
 import { loadClonedSampleDataset } from './fixtures.ts';
 
+// ローカル開発環境の厳格基準（単発検索 < 500ms / 組合せ生成 < 100ms）を維持しつつ、
+// GitHub Actions 共有仮想 CPU ランナーでの並列負荷ブレによる誤失敗を防ぐ環境別バジェット
+const CI_ENV = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+  ?.CI;
+const IS_CI = Boolean(CI_ENV) && CI_ENV !== 'false' && CI_ENV !== '0';
+const LOADOUT_GEN_BUDGET_MS = IS_CI ? 500 : 100;
+const FINDER_SINGLE_BUDGET_MS = IS_CI ? 2500 : 500;
+
 function makeCrimebrand(overrides: Partial<Crimebrand> & { id: string }): Crimebrand {
   return {
     id: overrides.id,
@@ -178,7 +186,7 @@ describe('Crimebrand Finder — legal 3-slot puzzle generation & pruning (src/en
     expect(res1.wasPruned).toBe(true);
     expect(res1.totalLegalEstimate).toBeGreaterThan(1000);
     expect(res1.evaluatedCount).toBeLessThanOrEqual(120);
-    expect(elapsed).toBeLessThan(100);
+    expect(elapsed).toBeLessThan(LOADOUT_GEN_BUDGET_MS);
     // Baseline is guaranteed to survive pruning even though it has the lowest heuristic score
     expect(res1.loadouts.some((l) => l.isBaseline)).toBe(true);
     // Top-potential triple should also be selected
@@ -739,9 +747,9 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
     });
     const chartElapsed = performance.now() - t1;
 
-    // 応答速度ベンチマーク（全104刻印に対して単発・チャート全体ともに < 500ms）
-    expect(singleElapsed).toBeLessThan(500);
-    expect(chartElapsed).toBeLessThan(500);
+    // 応答速度ベンチマーク（全104刻印に対して単発・チャート全体ともにローカル < 500ms / CI < 2500ms）
+    expect(singleElapsed).toBeLessThan(FINDER_SINGLE_BUDGET_MS);
+    expect(chartElapsed).toBeLessThan(FINDER_SINGLE_BUDGET_MS);
     expect(singleRes.meta.totalLegalEstimate).toBeGreaterThan(1500);
     expect(singleRes.meta.wasPruned).toBe(true);
     expect(singleRes.meta.fastPathCount ?? 0).toBeGreaterThan(singleRes.meta.fullSimCount ?? 0);
@@ -820,7 +828,7 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
         maxPriority: 20,
       },
     });
-    expect(supRes.meta.elapsedMs).toBeLessThan(500);
+    expect(supRes.meta.elapsedMs).toBeLessThan(FINDER_SINGLE_BUDGET_MS);
     const supTopAll = new Set(supRes.rankings.flatMap((r) => r.crimebrandIds));
     // ファルルは 94F にコア破壊するため「心の早世」(+20% 被ダメ)＋70F権能で「牧者」(+12% 被ダメ) や「裂界深淵」等が上位選出される
     expect(supTopAll.has('early_demise')).toBe(true);
@@ -845,7 +853,7 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
         maxPriority: 20,
       },
     });
-    expect(reqPotRes.meta.elapsedMs).toBeLessThan(500);
+    expect(reqPotRes.meta.elapsedMs).toBeLessThan(FINDER_SINGLE_BUDGET_MS);
     const reqPotIds = new Set(reqPotRes.rankings.flatMap((r) => r.crimebrandIds));
     expect(reqPotIds.has('deep_pollution')).toBe(true);
   });
@@ -1389,7 +1397,7 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
     });
     const teamElapsed = performance.now() - t0;
 
-    expect(teamElapsed).toBeLessThan(500);
+    expect(teamElapsed).toBeLessThan(FINDER_SINGLE_BUDGET_MS);
     expect(teamRes.baseline.estimatedDamage).not.toBeNull();
     // 暗濁の洞窟 + オアシスの組み合わせが上位ランキング（Top 5 以内）に必ず浮上すること
     const teamComboRank = teamRes.rankings.findIndex(
@@ -1445,7 +1453,7 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
     });
     const targetElapsed = performance.now() - t1;
 
-    expect(targetElapsed).toBeLessThan(500);
+    expect(targetElapsed).toBeLessThan(FINDER_SINGLE_BUDGET_MS);
     const targetComboRank = targetRes.rankings.findIndex(
       (r) =>
         !r.isCopyLimitBlocked &&
@@ -1659,7 +1667,7 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
     });
     const elapsed = performance.now() - t0;
 
-    expect(elapsed).toBeLessThan(500);
+    expect(elapsed).toBeLessThan(FINDER_SINGLE_BUDGET_MS);
     expect(assumedRes.assumeConditionalTriggers).toBe(true);
     const eorTrio = assumedRes.rankings.find(
       (r) =>
@@ -2005,7 +2013,7 @@ describe('Crimebrand Finder — core-break effect exclusion (0-core burst) & 4-w
       excludeCoreBreakEffects: true,
     });
     const elapsedFullOff = performance.now() - t0;
-    expect(elapsedFullOff).toBeLessThan(500);
+    expect(elapsedFullOff).toBeLessThan(FINDER_SINGLE_BUDGET_MS);
     expect(fullOffRes.excludeCoreBreakEffects).toBe(true);
     expect(fullOffRes.meta.excludedCoreBreakCount).toBe(9);
     for (const r of fullOffRes.rankings) {
@@ -2041,7 +2049,7 @@ describe('Crimebrand Finder — core-break effect exclusion (0-core burst) & 4-w
       excludeCoreBreakEffects: true,
     });
     const elapsedFullOn = performance.now() - t1;
-    expect(elapsedFullOn).toBeLessThan(500);
+    expect(elapsedFullOn).toBeLessThan(FINDER_SINGLE_BUDGET_MS);
     for (const r of fullOnRes.rankings) {
       expect(r.assumedRequirements ?? []).not.toContain('core_break');
       for (const id of r.crimebrandIds) {
@@ -2072,7 +2080,8 @@ describe('Crimebrand Finder — core-break effect exclusion (0-core burst) & 4-w
       assumeConditionalTriggers: true,
       damageTypeFilter: 'physical',
     });
-    expect(performance.now() - tPhys).toBeLessThan(500);
+    const physElapsed = performance.now() - tPhys;
+    expect(physElapsed).toBeLessThan(FINDER_SINGLE_BUDGET_MS);
     expect(physRes.damageTypeFilter).toBe('physical');
     expect(physRes.meta.excludedDamageTypeCount).toBe(18); // 14 magic_only + 4 true_only
     for (const cand of physRes.rankings) {
@@ -2104,7 +2113,8 @@ describe('Crimebrand Finder — core-break effect exclusion (0-core burst) & 4-w
       assumeConditionalTriggers: true,
       damageTypeFilter: 'magic',
     });
-    expect(performance.now() - tMag).toBeLessThan(500);
+    const magElapsed = performance.now() - tMag;
+    expect(magElapsed).toBeLessThan(FINDER_SINGLE_BUDGET_MS);
     expect(magRes.damageTypeFilter).toBe('magic');
     expect(magRes.meta.excludedDamageTypeCount).toBe(14); // 10 physical_only + 4 true_only
     for (const cand of magRes.rankings) {
@@ -2149,7 +2159,8 @@ describe('Crimebrand Finder — core-break effect exclusion (0-core burst) & 4-w
         maxPriority: 20,
       },
     });
-    expect(performance.now() - tTrue).toBeLessThan(500);
+    const trueElapsed = performance.now() - tTrue;
+    expect(trueElapsed).toBeLessThan(FINDER_SINGLE_BUDGET_MS);
     expect(trueRes.damageTypeFilter).toBe('true');
     expect(trueRes.meta.excludedDamageTypeCount).toBe(24); // 10 physical_only + 14 magic_only
     for (const cand of trueRes.rankings) {

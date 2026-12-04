@@ -4,10 +4,13 @@ import { describe, expect, it } from 'vitest';
 import {
   buildDamageLedger,
   buildTimeline,
+  classifyCrimebrandCoreBreakDependency,
+  classifyCrimebrandDamageAffinity,
   evaluateDamageBreakdown,
   findOptimalCrimebrands,
   generateValidCrimebrandLoadouts,
   getStateAt,
+  matchesCrimebrandDamageTypeFilter,
 } from '../../src/engine/index.ts';
 import {
   usesResource,
@@ -1732,5 +1735,433 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
     expect(eorPotential).toBeDefined();
     expect(eorPotential?.requiredActions).toEqual(['move']);
     expect(eorPotential?.potentialDeltaPct).toBeGreaterThan(0);
+  });
+});
+
+describe('Crimebrand Finder — core-break effect exclusion (0-core burst) & 4-way damage affinity filter (v0.19.3)', () => {
+  it('classifies all 104 crimebrands accurately for core-break dependency and 4-way damage affinity', () => {
+    const dataset = loadClonedSampleDataset();
+    const allCbs = Object.values(dataset.crimebrands);
+    expect(allCbs).toHaveLength(104);
+
+    // Core-break dependency classification
+    const cbCounts = { core_break_only: 0, hybrid: 0, none: 0 };
+    for (const cb of allCbs) {
+      cbCounts[classifyCrimebrandCoreBreakDependency(cb)] += 1;
+    }
+    expect(cbCounts.core_break_only).toBe(9);
+    expect(cbCounts.hybrid).toBe(1);
+    expect(cbCounts.none).toBe(94);
+    expect(cbCounts.core_break_only + cbCounts.hybrid + cbCounts.none).toBe(104);
+
+    expect(classifyCrimebrandCoreBreakDependency(dataset.crimebrands.early_demise!)).toBe('core_break_only');
+    expect(classifyCrimebrandCoreBreakDependency(dataset.crimebrands.embrace_of_the_dead!)).toBe('core_break_only');
+    expect(classifyCrimebrandCoreBreakDependency(dataset.crimebrands.golden_city!)).toBe('core_break_only');
+    expect(classifyCrimebrandCoreBreakDependency(dataset.crimebrands.paradise_regained!)).toBe('core_break_only');
+    expect(classifyCrimebrandCoreBreakDependency(dataset.crimebrands.city_of_nonexistence!)).toBe('hybrid');
+    expect(classifyCrimebrandCoreBreakDependency(dataset.crimebrands.belltower!)).toBe('none');
+    expect(classifyCrimebrandCoreBreakDependency(dataset.crimebrands.oasis!)).toBe('none');
+
+    // Synthetic target.is_broken condition support
+    const synCoreOnly = makeCrimebrand({
+      id: 'syn_is_broken_only',
+      modifiers: [
+        { id: 'm_sb', label: 'Broken', scope: 'self', bucket: 'dmg_up', value: 0.3, condition: 'target.is_broken' },
+      ],
+    });
+    const synHybrid = makeCrimebrand({
+      id: 'syn_is_broken_hybrid',
+      modifiers: [
+        { id: 'm_sb1', label: 'Broken', scope: 'self', bucket: 'dmg_up', value: 0.2, condition: 'target.is_broken' },
+        { id: 'm_sb2', label: 'Always', scope: 'self', bucket: 'atk_pct', value: 0.1 },
+      ],
+    });
+    expect(classifyCrimebrandCoreBreakDependency(synCoreOnly)).toBe('core_break_only');
+    expect(classifyCrimebrandCoreBreakDependency(synHybrid)).toBe('hybrid');
+
+    // 4-way damage affinity classification
+    const affCounts = { physical_only: 0, magic_only: 0, true_only: 0, universal: 0 };
+    for (const cb of allCbs) {
+      affCounts[classifyCrimebrandDamageAffinity(cb)] += 1;
+    }
+    expect(affCounts.physical_only).toBe(10);
+    expect(affCounts.magic_only).toBe(14);
+    expect(affCounts.true_only).toBe(4);
+    expect(affCounts.universal).toBe(76);
+    expect(
+      affCounts.physical_only + affCounts.magic_only + affCounts.true_only + affCounts.universal
+    ).toBe(104);
+
+    expect(classifyCrimebrandDamageAffinity(dataset.crimebrands.soul_rift!)).toBe('physical_only');
+    expect(classifyCrimebrandDamageAffinity(dataset.crimebrands.beneath_the_false_face!)).toBe('physical_only');
+    expect(classifyCrimebrandDamageAffinity(dataset.crimebrands.into_the_fire!)).toBe('physical_only');
+    expect(classifyCrimebrandDamageAffinity(dataset.crimebrands.oasis!)).toBe('magic_only');
+    expect(classifyCrimebrandDamageAffinity(dataset.crimebrands.end_of_the_road!)).toBe('magic_only');
+    expect(classifyCrimebrandDamageAffinity(dataset.crimebrands.darkest_light!)).toBe('magic_only');
+    expect(classifyCrimebrandDamageAffinity(dataset.crimebrands.city_of_nonexistence!)).toBe('magic_only');
+    expect(classifyCrimebrandDamageAffinity(dataset.crimebrands.rift_abyss!)).toBe('magic_only');
+    expect(classifyCrimebrandDamageAffinity(dataset.crimebrands.bloom_in_ashes!)).toBe('true_only');
+    expect(classifyCrimebrandDamageAffinity(dataset.crimebrands.belltower!)).toBe('universal');
+    expect(classifyCrimebrandDamageAffinity(dataset.crimebrands.justice!)).toBe('universal');
+    expect(classifyCrimebrandDamageAffinity(dataset.crimebrands.nightmare_revelation!)).toBe('universal');
+    expect(classifyCrimebrandDamageAffinity(dataset.crimebrands.shepherd!)).toBe('universal');
+
+    expect(matchesCrimebrandDamageTypeFilter(dataset.crimebrands.soul_rift!, 'physical')).toBe(true);
+    expect(matchesCrimebrandDamageTypeFilter(dataset.crimebrands.soul_rift!, 'magic')).toBe(false);
+    expect(matchesCrimebrandDamageTypeFilter(dataset.crimebrands.soul_rift!, 'true')).toBe(false);
+    expect(matchesCrimebrandDamageTypeFilter(dataset.crimebrands.oasis!, 'magic')).toBe(true);
+    expect(matchesCrimebrandDamageTypeFilter(dataset.crimebrands.oasis!, 'physical')).toBe(false);
+    expect(matchesCrimebrandDamageTypeFilter(dataset.crimebrands.oasis!, 'true')).toBe(false);
+    expect(matchesCrimebrandDamageTypeFilter(dataset.crimebrands.bloom_in_ashes!, 'true')).toBe(true);
+    expect(matchesCrimebrandDamageTypeFilter(dataset.crimebrands.bloom_in_ashes!, 'physical')).toBe(false);
+    expect(matchesCrimebrandDamageTypeFilter(dataset.crimebrands.bloom_in_ashes!, 'magic')).toBe(false);
+    expect(matchesCrimebrandDamageTypeFilter(dataset.crimebrands.belltower!, 'true')).toBe(true);
+  });
+
+  it('excludes core_break_only crimebrands while keeping hybrid city_of_nonexistence evaluated via non-break magic pen only, and suppresses core_break assumptions', () => {
+    // 1. Direct breakdown verification: city_of_nonexistence with 3 potestas casts on broken boss_yakuzo (96F, MDF 800)
+    const directDs = loadClonedSampleDataset();
+    directDs.charts.yakuzo_sample!.commands.unshift(
+      {
+        id: 'cmd_emp_10',
+        input_f: 10,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'empower',
+        purpose: 'action',
+        target_unit: 'requiem',
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'cmd_emp_30',
+        input_f: 30,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'empower',
+        purpose: 'action',
+        target_unit: 'requiem',
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'cmd_emp_50',
+        input_f: 50,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'empower',
+        purpose: 'action',
+        target_unit: 'requiem',
+        depends_on: [],
+        tier: 'core',
+      }
+    );
+
+    const baseSim = buildTimeline(directDs, 'yakuzo_sample', 'ja');
+    const baseState96 = getStateAt(baseSim, 96, 0, { maxPriority: 20, locale: 'ja' });
+    const baseBd = evaluateDamageBreakdown(
+      baseState96,
+      directDs.rules,
+      directDs,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo',
+      { locale: 'ja', enemyMdfOverride: 600, includeCrimebrandSlotStats: false }
+    );
+
+    // Equip city_of_nonexistence on Falulu (team scope: +1.5%/stack magic pen + +2.5%/stack broken dmg)
+    directDs.rosters.sample_roster!.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [
+      'city_of_nonexistence',
+    ];
+    const citySim = buildTimeline(directDs, 'yakuzo_sample', 'ja');
+    const cityState96 = getStateAt(citySim, 96, 0, { maxPriority: 20, locale: 'ja' });
+
+    const bdWithBreak = evaluateDamageBreakdown(
+      cityState96,
+      directDs.rules,
+      directDs,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo',
+      {
+        locale: 'ja',
+        enemyMdfOverride: 600,
+        includeCrimebrandSlotStats: false,
+        ignoreCoreBreakEffects: false,
+      }
+    );
+    const bdNoBreak = evaluateDamageBreakdown(
+      cityState96,
+      directDs.rules,
+      directDs,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo',
+      {
+        locale: 'ja',
+        enemyMdfOverride: 600,
+        includeCrimebrandSlotStats: false,
+        ignoreCoreBreakEffects: true,
+      }
+    );
+
+    // With ignoreCoreBreakEffects=false: broken DMG (+7.5%) AND magic pen (+4.5%) both active
+    const brokenEntryFull = bdWithBreak.buckets
+      .find((b) => b.bucketId === 'dmg_up')
+      ?.entries.find((e) => e.modifierId === 'cb_city_nonexist_broken');
+    const mpenEntryFull = bdWithBreak.buckets
+      .find((b) => b.bucketId === 'magic_pen_pct')
+      ?.entries.find((e) => e.modifierId === 'cb_city_nonexist_mpen');
+    expect(brokenEntryFull?.status).toBe('active');
+    expect(mpenEntryFull?.status).toBe('active');
+    expect(bdWithBreak.statContext?.penetrationPct).toBeCloseTo(0.045, 6);
+
+    // With ignoreCoreBreakEffects=true: broken DMG is disabled, magic pen (+4.5%) STILL active!
+    const brokenEntryNoBreak = bdNoBreak.buckets
+      .find((b) => b.bucketId === 'dmg_up')
+      ?.entries.find((e) => e.modifierId === 'cb_city_nonexist_broken');
+    const mpenEntryNoBreak = bdNoBreak.buckets
+      .find((b) => b.bucketId === 'magic_pen_pct')
+      ?.entries.find((e) => e.modifierId === 'cb_city_nonexist_mpen');
+    expect(brokenEntryNoBreak?.status).toBe('inactive_condition');
+    expect(mpenEntryNoBreak?.status).toBe('active');
+    expect(bdNoBreak.totalEffectiveMultiplier).toBeCloseTo(baseBd.totalEffectiveMultiplier, 6);
+    expect(bdNoBreak.statContext?.penetrationPct).toBeCloseTo(0.045, 6);
+    expect(bdNoBreak.estimatedDamage!).toBeGreaterThan(baseBd.estimatedDamage!);
+    expect(bdNoBreak.estimatedDamage!).toBeLessThan(bdWithBreak.estimatedDamage!);
+
+    // 2. Finder verification with excludeCoreBreakEffects=true across all 104 crimebrands
+    const finderDs = loadClonedSampleDataset();
+    // Focused catalog containing core_break_only + hybrid + universal to assert exact presence & scoring
+    const subsetDs = loadClonedSampleDataset();
+    subsetDs.crimebrands = {
+      early_demise: finderDs.crimebrands.early_demise!,
+      embrace_of_the_dead: finderDs.crimebrands.embrace_of_the_dead!,
+      golden_city: finderDs.crimebrands.golden_city!,
+      paradise_regained: finderDs.crimebrands.paradise_regained!,
+      city_of_nonexistence: finderDs.crimebrands.city_of_nonexistence!,
+      justice: finderDs.crimebrands.justice!,
+    };
+
+    const subRes = findOptimalCrimebrands({
+      dataset: subsetDs,
+      roster: subsetDs.rosters.sample_roster!,
+      chart: subsetDs.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'falulu',
+      mode: 'single_hit',
+      evaluationScope: 'target_ally',
+      targetAllyId: 'requiem',
+      scoreMetric: 'estimated_damage',
+      includeCrimebrandSlotStats: false,
+      enemyMdfOverride: 600,
+      assumeConditionalTriggers: true,
+      excludeCoreBreakEffects: true,
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+
+    const rankedIds = new Set(subRes.rankings.flatMap((r) => r.crimebrandIds));
+    const utilIds = new Set(subRes.utilityReferences.map((u) => u.crimebrandId));
+    expect(rankedIds.has('early_demise')).toBe(false);
+    expect(rankedIds.has('embrace_of_the_dead')).toBe(false);
+    expect(rankedIds.has('golden_city')).toBe(false);
+    expect(utilIds.has('early_demise')).toBe(false);
+    expect(utilIds.has('paradise_regained')).toBe(false);
+
+    // Hybrid city_of_nonexistence remains in rankings, scores via magic pen (+1.5%), and ONLY assumes 'potestas' (never 'core_break')
+    const cityCand = subRes.rankings.find(
+      (r) => r.crimebrandIds.length === 1 && r.crimebrandIds[0] === 'city_of_nonexistence'
+    );
+    expect(cityCand).toBeDefined();
+    expect(cityCand!.score).toBeGreaterThan(subRes.baseline.score);
+    expect(cityCand!.multiplierScore).toBeCloseTo(subRes.baseline.multiplierScore!, 5);
+    expect(cityCand!.assumedRequirements).toEqual(['potestas']);
+    expect(cityCand!.activeHighlights.some((h) => h.includes('魔法貫通'))).toBe(true);
+    for (const cand of subRes.rankings) {
+      expect(cand.assumedRequirements ?? []).not.toContain('core_break');
+    }
+
+    // 3. Full 104-crimebrand check with assumeConditionalTriggers=false (conditionalPotentials) and true (rankings)
+    const t0 = performance.now();
+    const fullOffRes = findOptimalCrimebrands({
+      dataset: finderDs,
+      roster: finderDs.rosters.sample_roster!,
+      chart: finderDs.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'falulu',
+      mode: 'chart_total',
+      evaluationScope: 'team_total',
+      scoreMetric: 'estimated_damage',
+      includeCrimebrandSlotStats: true,
+      enemyMdfOverride: 800,
+      assumeConditionalTriggers: false,
+      excludeCoreBreakEffects: true,
+    });
+    const elapsedFullOff = performance.now() - t0;
+    expect(elapsedFullOff).toBeLessThan(500);
+    expect(fullOffRes.excludeCoreBreakEffects).toBe(true);
+    expect(fullOffRes.meta.excludedCoreBreakCount).toBe(9);
+    for (const r of fullOffRes.rankings) {
+      for (const id of r.crimebrandIds) {
+        expect(classifyCrimebrandCoreBreakDependency(finderDs.crimebrands[id]!)).not.toBe('core_break_only');
+      }
+    }
+    for (const p of fullOffRes.conditionalPotentials ?? []) {
+      expect(classifyCrimebrandCoreBreakDependency(finderDs.crimebrands[p.crimebrandId]!)).not.toBe(
+        'core_break_only'
+      );
+      expect(p.requiredActions).not.toContain('core_break');
+    }
+    for (const u of fullOffRes.utilityReferences) {
+      expect(classifyCrimebrandCoreBreakDependency(finderDs.crimebrands[u.crimebrandId]!)).not.toBe(
+        'core_break_only'
+      );
+    }
+
+    const t1 = performance.now();
+    const fullOnRes = findOptimalCrimebrands({
+      dataset: finderDs,
+      roster: finderDs.rosters.yakuzo_requiem6_roster!,
+      chart: finderDs.charts.yakuzo_requiem6_sample!,
+      locale: 'ja',
+      unitId: 'falulu',
+      mode: 'chart_total',
+      evaluationScope: 'team_total',
+      scoreMetric: 'estimated_damage',
+      includeCrimebrandSlotStats: true,
+      enemyMdfOverride: 800,
+      assumeConditionalTriggers: true,
+      excludeCoreBreakEffects: true,
+    });
+    const elapsedFullOn = performance.now() - t1;
+    expect(elapsedFullOn).toBeLessThan(500);
+    for (const r of fullOnRes.rankings) {
+      expect(r.assumedRequirements ?? []).not.toContain('core_break');
+      for (const id of r.crimebrandIds) {
+        expect(classifyCrimebrandCoreBreakDependency(finderDs.crimebrands[id]!)).not.toBe('core_break_only');
+      }
+    }
+  });
+
+  it('filters opposite-attribute crimebrands cleanly across physical / magic / true before pruning while staying < 500ms', () => {
+    const dataset = loadClonedSampleDataset();
+    const roster = dataset.rosters.yakuzo_requiem6_roster!;
+    const chart = dataset.charts.yakuzo_requiem6_sample!;
+
+    // 1. damageTypeFilter: 'physical' -> excludes magic_only & true_only, keeps physical_only + universal
+    const tPhys = performance.now();
+    const physRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'lichen',
+      mode: 'chart_total',
+      evaluationScope: 'team_total',
+      scoreMetric: 'estimated_damage',
+      includeCrimebrandSlotStats: true,
+      enemyDefOverride: 800,
+      enemyMdfOverride: 800,
+      assumeConditionalTriggers: true,
+      damageTypeFilter: 'physical',
+    });
+    expect(performance.now() - tPhys).toBeLessThan(500);
+    expect(physRes.damageTypeFilter).toBe('physical');
+    expect(physRes.meta.excludedDamageTypeCount).toBe(18); // 14 magic_only + 4 true_only
+    for (const cand of physRes.rankings) {
+      if (cand.isCurrent) continue;
+      for (const id of cand.crimebrandIds) {
+        const aff = classifyCrimebrandDamageAffinity(dataset.crimebrands[id]!);
+        expect(aff === 'physical_only' || aff === 'universal').toBe(true);
+      }
+    }
+    for (const u of physRes.utilityReferences) {
+      const aff = classifyCrimebrandDamageAffinity(dataset.crimebrands[u.crimebrandId]!);
+      expect(aff === 'physical_only' || aff === 'universal').toBe(true);
+    }
+
+    // 2. damageTypeFilter: 'magic' -> excludes physical_only & true_only, keeps magic_only + universal
+    const tMag = performance.now();
+    const magRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'lichen',
+      mode: 'chart_total',
+      evaluationScope: 'team_total',
+      scoreMetric: 'estimated_damage',
+      includeCrimebrandSlotStats: true,
+      enemyDefOverride: 800,
+      enemyMdfOverride: 800,
+      assumeConditionalTriggers: true,
+      damageTypeFilter: 'magic',
+    });
+    expect(performance.now() - tMag).toBeLessThan(500);
+    expect(magRes.damageTypeFilter).toBe('magic');
+    expect(magRes.meta.excludedDamageTypeCount).toBe(14); // 10 physical_only + 4 true_only
+    for (const cand of magRes.rankings) {
+      if (cand.isCurrent) continue;
+      for (const id of cand.crimebrandIds) {
+        const aff = classifyCrimebrandDamageAffinity(dataset.crimebrands[id]!);
+        expect(aff === 'magic_only' || aff === 'universal').toBe(true);
+      }
+    }
+    // Oasis + End of the Road (magic_only) + Murky Cavern (universal) remain top-ranked for magic team
+    expect(
+      magRes.rankings.some(
+        (r) =>
+          r.crimebrandIds.includes('murky_cavern') &&
+          r.crimebrandIds.includes('oasis') &&
+          r.crimebrandIds.includes('end_of_the_road')
+      )
+    ).toBe(true);
+
+    // 3. damageTypeFilter: 'true' -> excludes physical_only & magic_only, keeps true_only (bloom_in_ashes) + universal
+    const tTrue = performance.now();
+    const trueRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      scoreMetric: 'estimated_damage',
+      includeCrimebrandSlotStats: true,
+      enemyDefOverride: 800,
+      enemyMdfOverride: 800,
+      assumeConditionalTriggers: true,
+      damageTypeFilter: 'true',
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    expect(performance.now() - tTrue).toBeLessThan(500);
+    expect(trueRes.damageTypeFilter).toBe('true');
+    expect(trueRes.meta.excludedDamageTypeCount).toBe(24); // 10 physical_only + 14 magic_only
+    for (const cand of trueRes.rankings) {
+      if (cand.isCurrent) continue;
+      for (const id of cand.crimebrandIds) {
+        const aff = classifyCrimebrandDamageAffinity(dataset.crimebrands[id]!);
+        expect(aff === 'true_only' || aff === 'universal').toBe(true);
+      }
+    }
+    for (const u of trueRes.utilityReferences) {
+      const aff = classifyCrimebrandDamageAffinity(dataset.crimebrands[u.crimebrandId]!);
+      expect(aff === 'true_only' || aff === 'universal').toBe(true);
+    }
   });
 });

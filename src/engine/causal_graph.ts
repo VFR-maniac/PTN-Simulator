@@ -28,6 +28,7 @@ import {
   referencesCasterLastUlt,
   referencesTargetCoreState,
 } from './expr.ts';
+import { buildUnitExprContext } from './breakdown.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareTimePoint } from './time.ts';
 import { expandDamageTags, type SimulationTimeline, type TimelineEvent } from './timeline.ts';
@@ -256,30 +257,17 @@ function buildBaseExprEnv(
     ? Object.fromEntries(Object.entries(enemySnap.marks).map(([k, v]) => [k, v.stacks]))
     : {};
 
-  const teamMembers = (roster?.entries ?? []).map((entry) => {
-    const c = dataset.convicts[entry.convict_id];
-    return {
-      id: entry.convict_id,
-      profile: c?.profile ?? {},
-      tendency: c?.tendency ?? null,
-      rarity: c?.rarity ?? null,
-      combat_tags: c?.combat_tags ?? [],
-      shackle: entry.shackle,
-      ecb_level: entry.ecb_level,
-    };
+  const teamMembers = (roster?.entries ?? []).map((entry) =>
+    buildUnitExprContext(entry, dataset.convicts[entry.convict_id])
+  );
+  const casterCtx = buildUnitExprContext(rosterEntry, caster, {
+    idOverride: casterId,
+    lastUltId: casterSnap?.lastUltId ?? null,
   });
 
   return {
-    caster: {
-      id: casterId,
-      last_ult_id: casterSnap?.lastUltId ?? null,
-      profile: caster?.profile ?? {},
-      tendency: caster?.tendency ?? null,
-      rarity: caster?.rarity ?? null,
-      combat_tags: caster?.combat_tags ?? [],
-      shackle: rosterEntry?.shackle ?? 0,
-      ecb_level: rosterEntry?.ecb_level ?? 0,
-    },
+    caster: casterCtx,
+    unit: casterCtx,
     action: {
       id: actionId,
       category: action?.category ?? null,

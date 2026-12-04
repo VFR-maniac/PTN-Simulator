@@ -74,6 +74,7 @@ export const StatGradeSchema = z.enum(['S+', 'S', 'A', 'B', 'C', 'D', 'E']);
 export const DefenseKindSchema = z.enum(['physical', 'magic', 'true']);
 export const CritModeSchema = z.enum(['allowed', 'requires_enable', 'forbidden']);
 export const CombineRuleSchema = z.enum(['sum', 'mul', 'max', 'replace']);
+export const SkillSlotSchema = z.enum(['normal', 'ult', 'passive1', 'passive2']);
 export const ConfidenceSchema = z.enum(['measured', 'cn_verified', 'assumed']).default('assumed');
 
 export const ModifierSourceTypeSchema = z.enum([
@@ -163,6 +164,11 @@ export const ModifierSpecSchema = z.object({
   bucket: z.string().min(1),
   combine_override: CombineRuleSchema.optional(),
   value: z.number().optional(),
+  // 将来の実キャラ向け Lv 別スケール受け皿（未指定時は既存 value / formula を 100% 維持）
+  skill_slot: SkillSlotSchema.optional(),
+  values_by_level: z.array(z.number()).min(1).max(10).optional(),
+  values_by_ecb_level: z.array(z.number()).min(1).max(3).optional(),
+  ecb_effect_key: z.string().min(1).optional(),
   formula: z.string().optional(),
   condition: z.string().optional(),
   // ステータス変換型バフ用（例: 発動時スナップショットまたは動的ATK変換）
@@ -182,6 +188,10 @@ export const EffectAtomSchema = z.discriminatedUnion('type', [
     type: z.literal('dmg'),
     pri: z.number().int().default(20),
     mult: z.number(),
+    // 将来の実キャラ向け スキル Lv 1..10 / 専属 Lv 1..3 倍率配列受け皿（未指定時は mult を 100% 維持）
+    skill_slot: SkillSlotSchema.optional(),
+    level_multipliers: z.array(z.number()).min(1).max(10).optional(),
+    ecb_multipliers: z.array(z.number()).min(1).max(3).optional(),
     defense_kind: DefenseKindSchema.optional(),
     damage_tags: z.array(z.string()).default([]),
     crit_mode: CritModeSchema.default('requires_enable'),
@@ -336,6 +346,7 @@ export type StatGrade = z.infer<typeof StatGradeSchema>;
 export type DefenseKind = z.infer<typeof DefenseKindSchema>;
 export type CritMode = z.infer<typeof CritModeSchema>;
 export type CombineRule = z.infer<typeof CombineRuleSchema>;
+export type SkillSlot = z.infer<typeof SkillSlotSchema>;
 export type Confidence = z.infer<typeof ConfidenceSchema>;
 export type ModifierSourceType = z.infer<typeof ModifierSourceTypeSchema>;
 export type Timing = z.infer<typeof TimingSchema>;

@@ -237,6 +237,13 @@ export function getStateAt(
 
     if (convict) {
       for (const passive of convict.passives) {
+        if (passive.source_type === 'ecb' && entry.ecb_level <= 0) {
+          inactivePassives.push({
+            modifier: passive,
+            reason: translate(locale, 'engine.req.ecbLocked'),
+          });
+          continue;
+        }
         const req = checkRequires(passive.requires, entry, locale);
         if (req.satisfied) {
           activePassives.push(passive);

@@ -5,16 +5,16 @@ import { GridPosSchema, LocalizedTextSchema } from './common.ts';
 
 export const RosterEntrySchema = z.object({
   convict_id: z.string().min(1),
-  level: z.number().int().min(1).default(90),
+  level: z.number().int().min(1).max(90).default(90),
   shackle: z.number().int().min(0).max(5).default(0),
   compliance: z.number().int().min(0).max(100).default(100),
   ecb_level: z.number().int().min(0).max(3).default(1),
   skills: z
     .tuple([
-      z.number().int().min(1),
-      z.number().int().min(1),
-      z.number().int().min(1),
-      z.number().int().min(1),
+      z.number().int().min(1).max(10),
+      z.number().int().min(1).max(10),
+      z.number().int().min(1).max(10),
+      z.number().int().min(1).max(10),
     ])
     .default([10, 10, 10, 10]),
   reconstructions: z.array(z.string().min(1)).default([]),

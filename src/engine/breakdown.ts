@@ -11,6 +11,7 @@ import type {
   ActionSpec,
   BucketEntryTrace,
   BucketTrace,
+  Convict,
   DamageBreakdown,
   DefenseKind,
   DependencyTrace,
@@ -19,7 +20,9 @@ import type {
   GridPos,
   ModifierSourceType,
   ModifierSpec,
+  RosterEntry,
   RulesFile,
+  SkillSlot,
 } from '../schema/index.ts';
 import {
   evaluateCondition,
@@ -32,6 +35,112 @@ import {
 import type { AllySnapshot, BattleSnapshot, EnemySnapshot } from './state.ts';
 import { roundTo } from './time.ts';
 import { checkRequires, expandDamageTags, type StateProvenance } from './timeline.ts';
+
+// 編成エントリから指定スキル枠 (normal / ult / passive1 / passive2) の Lv (1..10) を安全取得する
+export function getSkillLevelFromRoster(
+  rosterEntry: RosterEntry | undefined,
+  slot: SkillSlot
+): number {
+  const skills = rosterEntry?.skills ?? [10, 10, 10, 10];
+  switch (slot) {
+    case 'normal':
+      return skills[0];
+    case 'ult':
+      return skills[1];
+    case 'passive1':
+      return skills[2];
+    case 'passive2':
+      return skills[3];
+  }
+}
+
+// expr.ts 評価コンテキスト向けのユニット情報（level / shackle / ecb_level / skills / skill_levels / ecb_effects）を構築する
+export function buildUnitExprContext(
+  rosterEntry: RosterEntry | undefined,
+  convict: Convict | undefined,
+  options?: { idOverride?: string; lastUltId?: string | null }
+): Record<string, unknown> {
+  const skills = rosterEntry?.skills ?? [10, 10, 10, 10];
+  const ecbLevel = rosterEntry?.ecb_level ?? 0;
+  const ecbEffects =
+    ecbLevel > 0 && convict?.ecb?.effects_by_level
+      ? (convict.ecb.effects_by_level[String(ecbLevel)] ?? {})
+      : {};
+  const ctx: Record<string, unknown> = {
+    id: options?.idOverride ?? rosterEntry?.convict_id ?? convict?.id ?? '',
+    profile: convict?.profile ?? {},
+    tendency: convict?.tendency ?? null,
+    rarity: convict?.rarity ?? null,
+    combat_tags: convict?.combat_tags ?? [],
+    level: rosterEntry?.level ?? 90,
+    shackle: rosterEntry?.shackle ?? 0,
+    ecb_level: ecbLevel,
+    skills: [...skills],
+    skill_levels: {
+      normal: skills[0],
+      ult: skills[1],
+      passive1: skills[2],
+      passive2: skills[3],
+    },
+    ecb_effects: ecbEffects,
+  };
+  if (options && 'lastUltId' in options) {
+    ctx.last_ult_id = options.lastUltId ?? null;
+  }
+  return ctx;
+}
+
+// スキル Lv 1..10 / 専属 Lv 1..3 別倍率定義があれば現在編成から解決し、未定義時は既存 mult を返す（100% 後方互換）
+export function resolveDamageMultiplier(
+  dmgEffect: Extract<EffectAtom, { type: 'dmg' }> | undefined,
+  action: ActionSpec | undefined,
+  rosterEntry: RosterEntry | undefined
+): number {
+  if (!dmgEffect) return 1.0;
+  if (dmgEffect.ecb_multipliers && dmgEffect.ecb_multipliers.length > 0) {
+    const ecbLv = rosterEntry?.ecb_level ?? 0;
+    if (ecbLv <= 0) return 0;
+    const idx = Math.max(0, Math.min(dmgEffect.ecb_multipliers.length - 1, ecbLv - 1));
+    return dmgEffect.ecb_multipliers[idx] ?? dmgEffect.mult;
+  }
+  if (dmgEffect.level_multipliers && dmgEffect.level_multipliers.length > 0) {
+    const slot: SkillSlot =
+      dmgEffect.skill_slot ?? (action?.category === 'normal' ? 'normal' : 'ult');
+    const skillLv = getSkillLevelFromRoster(rosterEntry, slot);
+    const idx = Math.max(0, Math.min(dmgEffect.level_multipliers.length - 1, skillLv - 1));
+    return dmgEffect.level_multipliers[idx] ?? dmgEffect.mult;
+  }
+  return dmgEffect.mult;
+}
+
+// モディファイアに専属 Lv 別値・ecb_effect_key・スキル Lv 別値配列があれば解決し、未定義時は既存 value を返す（100% 後方互換）
+export function resolveModifierValue(
+  modifier: ModifierSpec,
+  sourceRosterEntry: RosterEntry | undefined,
+  sourceConvict: Convict | undefined
+): number {
+  if (modifier.values_by_ecb_level && modifier.values_by_ecb_level.length > 0) {
+    const ecbLv = sourceRosterEntry?.ecb_level ?? 0;
+    if (ecbLv <= 0) return 0;
+    const idx = Math.max(0, Math.min(modifier.values_by_ecb_level.length - 1, ecbLv - 1));
+    return modifier.values_by_ecb_level[idx] ?? modifier.value ?? 0;
+  }
+  if (modifier.ecb_effect_key && sourceConvict?.ecb?.effects_by_level) {
+    const ecbLv = sourceRosterEntry?.ecb_level ?? 0;
+    if (ecbLv <= 0) return 0;
+    const lvMap = sourceConvict.ecb.effects_by_level[String(ecbLv)];
+    if (lvMap && typeof lvMap[modifier.ecb_effect_key] === 'number') {
+      return lvMap[modifier.ecb_effect_key]!;
+    }
+  }
+  if (modifier.values_by_level && modifier.values_by_level.length > 0) {
+    const slot: SkillSlot = modifier.skill_slot ?? 'passive1';
+    const skillLv = getSkillLevelFromRoster(sourceRosterEntry, slot);
+    const idx = Math.max(0, Math.min(modifier.values_by_level.length - 1, skillLv - 1));
+    return modifier.values_by_level[idx] ?? modifier.value ?? 0;
+  }
+  return modifier.value ?? 0;
+}
 
 export interface ExtraModifierInput {
   sourceUnitId: string;
@@ -71,6 +180,7 @@ interface CandidateModifier {
   provenance?: StateProvenance;
   stateKey?: string;
   fieldLabel?: string;
+  inactiveReason?: string;
 }
 
 function resolveCandidateDependencies(
@@ -377,6 +487,26 @@ function collectCandidateModifiers(
       }
     }
 
+    // 枷数・専属未開放等の requires 未達パッシブも inactive_condition として根拠ツリーへ可視化する
+    for (const inactive of ally.inactivePassives) {
+      const passive = inactive.modifier;
+      const applies =
+        isCaster ||
+        passive.scope === 'team' ||
+        passive.scope === 'all_enemies' ||
+        passive.scope === 'enemy';
+      if (applies) {
+        candidates.push({
+          sourceUnitId: ally.convictId,
+          sourceType: passive.source_type ?? 'convict',
+          modifier: passive,
+          stacks: 1,
+          originKind: 'passive',
+          inactiveReason: inactive.reason,
+        });
+      }
+    }
+
     const rosterEntry = roster?.entries.find((e) => e.convict_id === ally.convictId);
     if (rosterEntry) {
       for (const cbId of rosterEntry.crimebrands) {
@@ -543,33 +673,22 @@ export function evaluateDamageBreakdown(
     options.defenseKindOverride ?? dmgEffect?.defense_kind
   );
 
-  const baseMultiplier = options.baseMultiplierOverride ?? dmgEffect?.mult ?? 1.0;
+  const baseMultiplier =
+    options.baseMultiplierOverride ?? resolveDamageMultiplier(dmgEffect, action, rosterEntry);
 
   const currentMarks = enemySnap ? Object.keys(enemySnap.marks) : [];
-  const teamMembers = (roster?.entries ?? []).map((entry) => {
-    const c = dataset.convicts[entry.convict_id];
-    return {
-      id: entry.convict_id,
-      profile: c?.profile ?? {},
-      tendency: c?.tendency ?? null,
-      rarity: c?.rarity ?? null,
-      combat_tags: c?.combat_tags ?? [],
-      shackle: entry.shackle,
-      ecb_level: entry.ecb_level,
-    };
+  const teamMembers = (roster?.entries ?? []).map((entry) =>
+    buildUnitExprContext(entry, dataset.convicts[entry.convict_id])
+  );
+
+  const casterExprCtx = buildUnitExprContext(rosterEntry, caster, {
+    idOverride: casterId,
+    lastUltId: casterSnap?.lastUltId ?? null,
   });
 
   const exprEnv: Record<string, unknown> = {
-    caster: {
-      id: casterId,
-      last_ult_id: casterSnap?.lastUltId ?? null,
-      profile: caster?.profile ?? {},
-      tendency: caster?.tendency ?? null,
-      rarity: caster?.rarity ?? null,
-      combat_tags: caster?.combat_tags ?? [],
-      shackle: rosterEntry?.shackle ?? 0,
-      ecb_level: rosterEntry?.ecb_level ?? 0,
-    },
+    caster: casterExprCtx,
+    unit: casterExprCtx,
     action: {
       id: actionId,
       category: action?.category ?? null,
@@ -708,18 +827,59 @@ export function evaluateDamageBreakdown(
       cand.modifier.id
     );
 
-    // 数値解決（formula 優先、なければ value * stacks）
+    const sourceRosterEntry = roster?.entries.find((e) => e.convict_id === cand.sourceUnitId);
+    const sourceConvict = dataset.convicts[cand.sourceUnitId];
+    const candExprEnv: Record<string, unknown> =
+      cand.sourceUnitId === casterId
+        ? exprEnv
+        : {
+            ...exprEnv,
+            unit: sourceRosterEntry
+              ? buildUnitExprContext(sourceRosterEntry, sourceConvict, {
+                  idOverride: cand.sourceUnitId,
+                  lastUltId: state.allies[cand.sourceUnitId]?.lastUltId ?? null,
+                })
+              : casterExprCtx,
+          };
+
+    // 数値解決（formula 優先、なければ Lv 別スケールまたは既存 value * stacks）
     let rawValue = 0;
     let formulaError: string | undefined;
     if (cand.modifier.formula !== undefined) {
-      const fRes = evaluateFormula(cand.modifier.formula, exprEnv);
+      const fRes = evaluateFormula(cand.modifier.formula, candExprEnv);
       if (!fRes.ok) {
         formulaError = fRes.error;
       } else {
         rawValue = roundTo(fRes.value * cand.stacks, 6);
       }
     } else {
-      rawValue = roundTo((cand.modifier.value ?? 0) * cand.stacks, 6);
+      const resolvedVal = resolveModifierValue(cand.modifier, sourceRosterEntry, sourceConvict);
+      rawValue = roundTo(resolvedVal * cand.stacks, 6);
+    }
+
+    // 枷数・専属未開放等の前提未達パッシブ、または ecb_level === 0 時の専属由来バフは
+    // conditionExpr を付与せず inactive_condition として記録（因果ミニ図の誤ニアミス検出を防止）
+    const ecbLockedReason =
+      cand.sourceType === 'ecb' && sourceRosterEntry !== undefined && sourceRosterEntry.ecb_level <= 0
+        ? translate(locale, 'engine.req.ecbLocked')
+        : undefined;
+    const preInactiveReason = cand.inactiveReason ?? ecbLockedReason;
+    if (preInactiveReason !== undefined) {
+      bucketList.push({
+        bucketId: cand.modifier.bucket,
+        maxGroup: cand.modifier.max_group,
+        combineOverride: cand.modifier.combine_override,
+        trace: {
+          sourceUnitId: cand.sourceUnitId,
+          sourceType: cand.sourceType,
+          label: resolvedModLabel,
+          rawValue,
+          status: 'inactive_condition',
+          reason: preInactiveReason,
+          modifierId: cand.modifier.id,
+        },
+      });
+      continue;
     }
 
     if (formulaError !== undefined) {
@@ -743,7 +903,7 @@ export function evaluateDamageBreakdown(
 
     // 条件式評価
     if (cand.modifier.condition !== undefined) {
-      const cRes = evaluateCondition(cand.modifier.condition, exprEnv);
+      const cRes = evaluateCondition(cand.modifier.condition, candExprEnv);
       if (!cRes.ok) {
         bucketList.push({
           bucketId: cand.modifier.bucket,

@@ -800,4 +800,10 @@ export const enMessages: Record<MessageKey, string> = {
   'editor.activeActorEmptyDesc': 'No commands for this convict yet. Cast a skill from the board popup (or action dock).',
   'editor.activeActorMismatchDesc': 'The selected command belongs to another actor. Switch below to pick from all commands.',
   'editor.showAllCommandsBtn': 'Edit from All Commands',
+
+  // Roster safety & engine ECB/level extensions
+  'safety.duplicateCrimebrand': "Convict '{convictId}' has duplicate crimebrand '{cbId}' equipped.",
+  'safety.crimebrandSlotConflict': "Crimebrand '{cbId}' on convict '{convictId}' conflicts with '{otherCbId}' on slot {slot}.",
+  'engine.req.ecbLocked': 'Exclusive Crimebrand is locked (current Lv.0)',
+  'engine.lint.ecbNotUnlocked': "Convict '{actor}' has Exclusive Crimebrand locked (Lv.0), so ECB action '{action}' cannot activate.",
 };

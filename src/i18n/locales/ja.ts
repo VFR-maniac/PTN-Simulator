@@ -798,6 +798,12 @@ export const jaMessages = {
   'editor.activeActorEmptyDesc': 'このキャラのコマンドはまだありません。盤面ポップアップ（または下ドック）からスキルを発動してください。',
   'editor.activeActorMismatchDesc': '現在選択中のコマンドは別キャラのものです。下のボタンから全コマンド一覧へ切り替えられます。',
   'editor.showAllCommandsBtn': '全コマンドから選んで編集',
+
+  // Roster safety & engine ECB/level extensions
+  'safety.duplicateCrimebrand': "コンビクト '{convictId}' に同じ刻印 '{cbId}' が重複装着されています。",
+  'safety.crimebrandSlotConflict': "コンビクト '{convictId}' の刻印 '{cbId}' がスロット {slot} で '{otherCbId}' と競合しています。",
+  'engine.req.ecbLocked': '専属刻印が未開放です (現在 Lv.0)',
+  'engine.lint.ecbNotUnlocked': "コンビクト '{actor}' の専属刻印が未開放 (Lv.0) のため、専属アクション '{action}' は発動できません。",
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

@@ -26,7 +26,8 @@ export type SafetyIssueCode =
   | 'MISSING_REFERENCE'
   | 'OUT_OF_BOUNDS'
   | 'CIRCULAR_DEPENDENCY'
-  | 'CHIEF_DISABLED';
+  | 'CHIEF_DISABLED'
+  | 'CRIMEBRAND_SLOT_CONFLICT';
 
 export interface SafetyValidationIssue {
   code: SafetyIssueCode;
@@ -710,8 +711,25 @@ export function validateDatasetIntegrity(
         }
       });
 
+      const seenCrimebrands = new Set<string>();
+      const occupiedSlots = new Map<number, string>();
       entry.crimebrands.forEach((cbId, cIdx) => {
-        if (!dataset.crimebrands[cbId]) {
+        if (seenCrimebrands.has(cbId)) {
+          issues.push({
+            code: 'DUPLICATE_ID',
+            source,
+            path: `entries[${idx}].crimebrands[${cIdx}]`,
+            message: translate(locale, 'safety.duplicateCrimebrand', {
+              cbId,
+              convictId: entry.convict_id,
+            }),
+          });
+          return;
+        }
+        seenCrimebrands.add(cbId);
+
+        const cbSpec = dataset.crimebrands[cbId];
+        if (!cbSpec) {
           issues.push({
             code: 'MISSING_REFERENCE',
             source,
@@ -721,6 +739,27 @@ export function validateDatasetIntegrity(
               convictId: entry.convict_id,
             }),
           });
+          return;
+        }
+
+        const slots = cbSpec.slots.length > 0 ? cbSpec.slots : [1, 2, 3];
+        for (const slot of slots) {
+          const prevCbId = occupiedSlots.get(slot);
+          if (prevCbId !== undefined) {
+            issues.push({
+              code: 'CRIMEBRAND_SLOT_CONFLICT',
+              source,
+              path: `entries[${idx}].crimebrands[${cIdx}]`,
+              message: translate(locale, 'safety.crimebrandSlotConflict', {
+                cbId,
+                otherCbId: prevCbId,
+                slot,
+                convictId: entry.convict_id,
+              }),
+            });
+            break;
+          }
+          occupiedSlots.set(slot, cbId);
         }
       });
     });

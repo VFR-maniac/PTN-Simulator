@@ -729,7 +729,10 @@ export function buildTimeline(
     }
 
     const rosterEntry = cmd.actor === 'chief' ? undefined : rosterMap.get(cmd.actor);
-    const actionReq = checkRequires(action.requires, rosterEntry, locale);
+    const ecbLocked = action.category === 'ecb' && rosterEntry !== undefined && rosterEntry.ecb_level <= 0;
+    const actionReq: RequiresCheckResult = ecbLocked
+      ? { satisfied: false, reason: translate(locale, 'engine.req.ecbLocked') }
+      : checkRequires(action.requires, rosterEntry, locale);
 
     pendingQueue.push({
       id: allocId('cmd'),

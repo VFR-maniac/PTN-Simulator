@@ -9,6 +9,7 @@ import {
 import { getFootprintTiles } from '../safety/safety_guard.ts';
 import type { ActionSpec, GridPos, ModifierSpec } from '../schema/index.ts';
 import { evaluateCondition, extractReferencedTargetMarks } from './expr.ts';
+import { buildUnitExprContext } from './breakdown.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareTimePoint } from './time.ts';
 import {
@@ -29,7 +30,8 @@ export type LintCode =
   | 'CORE_NOT_EXPOSED'
   | 'MISSING_SYNERGY_MARK'
   | 'TARGET_ALREADY_DEFEATED'
-  | 'DEFEAT_BEFORE_APPEAR';
+  | 'DEFEAT_BEFORE_APPEAR'
+  | 'ECB_NOT_UNLOCKED';
 
 export interface LintDiagnostic {
   abs_f: number;
@@ -147,30 +149,15 @@ function buildLintExprEnv(
   const enemy = snapshot.enemies[targetEnemyId];
   const rosterEntry = sim.roster.entries.find((e) => e.convict_id === casterId);
 
-  const team = sim.roster.entries.map((e) => {
-    const c = sim.dataset.convicts[e.convict_id];
-    return {
-      id: e.convict_id,
-      profile: c?.profile ?? {},
-      tendency: c?.tendency ?? null,
-      rarity: c?.rarity ?? null,
-      combat_tags: c?.combat_tags ?? [],
-      shackle: e.shackle,
-      ecb_level: e.ecb_level,
-    };
-  });
+  const team = sim.roster.entries.map((e) =>
+    buildUnitExprContext(e, sim.dataset.convicts[e.convict_id])
+  );
 
   return {
-    caster: {
-      id: casterId,
-      last_ult_id: ally?.lastUltId ?? null,
-      profile: caster?.profile ?? {},
-      tendency: caster?.tendency ?? null,
-      rarity: caster?.rarity ?? null,
-      combat_tags: caster?.combat_tags ?? [],
-      shackle: rosterEntry?.shackle ?? 0,
-      ecb_level: rosterEntry?.ecb_level ?? 0,
-    },
+    caster: buildUnitExprContext(rosterEntry, caster, {
+      idOverride: casterId,
+      lastUltId: ally?.lastUltId ?? null,
+    }),
     action: {
       id: actionId,
     },
@@ -270,6 +257,31 @@ export function lintTimeline(
 
   for (const ev of cmdEvents) {
     const cmd = ev.command;
+
+    // (0) 専属刻印未開放（ecb_level === 0）での専属アクション発動警告
+    if (ev.actionCategory === 'ecb' && cmd.actor !== 'chief') {
+      const rosterEntry = sim.roster.entries.find((e) => e.convict_id === cmd.actor);
+      if (rosterEntry && rosterEntry.ecb_level <= 0) {
+        diagnostics.push({
+          abs_f: cmd.input_f,
+          sub_f: cmd.sub_f,
+          severity: 'warning',
+          code: 'ECB_NOT_UNLOCKED',
+          commandId: cmd.id,
+          actor: cmd.actor,
+          actionId: cmd.action_id,
+          message: translate(locale, 'engine.lint.ecbNotUnlocked', {
+            actor: resolveLocalizedText(
+              sim.dataset.convicts[cmd.actor]?.name,
+              locale,
+              undefined,
+              cmd.actor
+            ),
+            action: cmd.action_id,
+          }),
+        });
+      }
+    }
 
     // (a) エミュレータ／実機遅延マージン警告（全キャラ通算）
     if (

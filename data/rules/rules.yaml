@@ -30,6 +30,8 @@ mark_labels:
   fear_mark: { ja: 恐怖, en: Fear }
   bleed_mark: { ja: 流血, en: Bleed }
   electro_mark: { ja: 感電, en: Electro }
+  track_mark: { ja: 追跡, en: Track }
+  dream_path_mark: { ja: 夢路, en: Dream Path }
 
 tag_implications:
   - { tag: burn, implies: [magic], default_defense_kind: magic }

@@ -1,0 +1,149 @@
+id: ninety_nine
+name: { ja: ナインティナイン, en: Ninety-Nine }
+code: "MBCC-S-099"
+rarity: A
+tendency: fury
+combat_tags: [normal_attack, physical, lifesteal]
+ult_resource: energy
+max_energy: 25
+profile:
+  height_cm: null
+  gender: female
+  birthplace: syndicate
+  trait: violence
+  faction: syndicate
+  birthday: null
+base_stats:
+  lv1: { hp: 1282, atk: 152, def: 111, mdf: 110 }
+  lv90: { hp: 5319, atk: 630, def: 459, mdf: 455 }
+  attack_speed: 0.86
+  block: 1
+base_stats_lv90:
+  hp: 5319
+  atk: 630
+  def: 459
+  mdf: 455
+  block: 1
+  max_energy: 25
+frame_accuracy: provisional
+frame_notes:
+  ja: "必殺『燼滅』継続13秒(195F)・1枷16秒(240F)は確定。個別15fpsモーション着弾Fは暫定値。"
+  en: "Ult 'Incinerate' 13s (195F) / S1 16s (240F) duration is verified; individual 15fps hit frames are provisional."
+description:
+  ja: "現在HPを代償に高いATKと吸血を発揮し、専属の致死回避無敵で前線を張り続けるA級フューリー。"
+  en: "A-rank Fury berserker sacrificing current HP for ATK and lifesteal, backed by a fatal-hit invincibility ECB."
+notes:
+  ja: "特性：吸血+5%。深化：吸血+10%。P1『沸騰』：失ったHP10%毎に攻速UP。P2『狂化』：同一敵へ連続攻撃で与ダメ+4%→+7.2%（最大5層）。1枷：必殺+3秒(13s→16s)。2/5枷：通常ダメ+5%/+5%。3枷：失ったHP10%毎にATK+2%（最大9層）。4枷：必殺消費-3(25→22)。専属『血の救済』：致死ダメ受領時に死亡回避＆6/7.5/9秒無敵（戦闘中1回）。※HP割合連動（P1・3枷）・被ダメ遅延・吸血はメモ管理。グローバル版実装済みの極域再構築あり、本定義は通常版ベース。"
+  en: "Trait: Lifesteal +5%. Deepen: Lifesteal +10%. P1: ATK Speed scales per 10% HP lost. P2: consecutive hits grant +4%->+7.2% DMG (max 5). S1: +3s Ult (13s->16s). S2/S5: Normal DMG +5%/+5%. S3: +2% ATK per 10% HP lost (max 9). S4: Ult cost -3 (25->22). ECB 'Blood Salvation': prevents fatal hit with 6/7.5/9s invincibility (1/battle). HP-loss scaling and lifesteal are tracked in notes; Global Reforge exists (base version modeled here)."
+
+ecb:
+  name: { ja: 血の救済, en: Blood Salvation }
+  uses_per_battle: 1
+  effects_by_level:
+    1: { invincible_s: 6 }
+    2: { invincible_s: 7.5 }
+    3: { invincible_s: 9 }
+
+passives:
+  - id: nn_s2_normal_dmg
+    label:
+      ja: 2枷『枷共鳴Ⅰ』（通常攻撃ダメ+5%）
+      en: S2 (Normal Attack DMG +5%)
+    scope: self
+    bucket: dmg_up
+    value: 0.05
+    condition: "'normal' in event.damage_tags"
+    requires: { min_shackle: 2 }
+  - id: nn_s5_normal_dmg
+    label:
+      ja: 5枷『枷共鳴Ⅱ』（通常攻撃ダメ+5%）
+      en: S5 (Normal Attack DMG +5%)
+    scope: self
+    bucket: dmg_up
+    value: 0.05
+    condition: "'normal' in event.damage_tags"
+    requires: { min_shackle: 5 }
+
+actions:
+  - id: nn_normal
+    name: { ja: 通常『怒りの一撃』（P2連続与ダメUP）, en: Normal (Furious Attack — P2 Ramp) }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.94
+            skill_slot: normal
+            level_multipliers: [1.08, 1.15, 1.23, 1.31, 1.40, 1.50, 1.60, 1.71, 1.82, 1.94]
+            defense_kind: physical
+            damage_tags: [normal, physical]
+          - type: buff
+            pri: 40
+            modifier:
+              id: nn_p2_berserk_dmg
+              label: { ja: "P2『狂化』連続攻撃与ダメUP（最大5層）", en: "P2 Berserk (Consecutive Hit DMG Up, max 5)" }
+              source_type: convict
+              scope: self
+              bucket: dmg_up
+              skill_slot: passive2
+              value: 0.072
+              values_by_level: [0.04, 0.043, 0.046, 0.049, 0.052, 0.055, 0.059, 0.063, 0.067, 0.072]
+              duration_f: 90
+              stack: { max: 5, refresh_on_add: true }
+
+  - id: nn_ult
+    name: { ja: 必殺『燼滅』（ATK UP・195F）, en: Ult (Incinerate — ATK Up 195F) }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 25
+    notes:
+      ja: "現在HP50%消費し13秒(195F・1枷240F)【燼滅】状態へ移行。ATK+20%→+36%、被ダメ遅延発生（期間中エネ自動回復停止）。"
+      en: "Consumes 50% current HP to enter [Incinerate] for 13s (195F, S1 240F): ATK +20% to +36%, incoming damage delayed (pauses energy regen)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 2 }
+        area: self
+        requires: { max_shackle: 0 }
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            modifier:
+              id: nn_ult_atk
+              label: { ja: 必殺『燼滅』ATK UP (195F), en: Ult Incinerate ATK Up (195F) }
+              source_type: convict
+              scope: self
+              bucket: atk_pct
+              skill_slot: ult
+              value: 0.36
+              values_by_level: [0.20, 0.213, 0.228, 0.243, 0.26, 0.277, 0.296, 0.316, 0.337, 0.36]
+              duration_f: 195
+      - seq: 2
+        timing: { mode: fixed, offset_f: 2 }
+        area: self
+        requires: { min_shackle: 1 }
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            modifier:
+              id: nn_ult_atk
+              label: { ja: 必殺『燼滅』ATK UP (1枷240F), en: Ult Incinerate ATK Up (S1 240F) }
+              source_type: convict
+              scope: self
+              bucket: atk_pct
+              skill_slot: ult
+              value: 0.36
+              values_by_level: [0.20, 0.213, 0.228, 0.243, 0.26, 0.277, 0.296, 0.316, 0.337, 0.36]
+              duration_f: 240

@@ -1,0 +1,115 @@
+id: kk
+name: { ja: K.K., en: K.K. }
+code: "MBCC-S-217"
+rarity: B
+tendency: endura
+combat_tags: [tank, physical, def_up]
+ult_resource: energy
+max_energy: 25
+profile:
+  height_cm: null
+  gender: female
+  birthplace: syndicate
+  trait: chaos
+  faction: whitestone
+  birthday: null
+base_stats:
+  lv1: { hp: 1476, atk: 101, def: 153, mdf: 126 }
+  lv90: { hp: 5903, atk: 403, def: 587, mdf: 503 }
+  attack_speed: 0.86
+  block: 2
+base_stats_lv90:
+  hp: 5903
+  atk: 403
+  def: 587
+  mdf: 503
+  block: 2
+  max_energy: 25
+frame_accuracy: provisional
+frame_notes:
+  ja: "必殺『防御姿勢』のDEF UP継続12秒(180F)は確定。個別15fpsモーション着弾Fは暫定値。"
+  en: "Ult 'Defensive Stance' 12s (180F) DEF Up duration is verified; individual 15fps hit frames are provisional."
+description:
+  ja: "高い物理防御力（DEF）と1枷挑発による攻撃引き付けに特化した初期配布B級エンデュア。"
+  en: "Starter B-rank Endura tank specializing in high physical DEF stacking and S1 Taunt aggro control."
+notes:
+  ja: "特性：同時2体ブロック、ブロック1体毎にDEF+3%（最大5層）。深化：DEF強化。P1『痛み耐性』：被弾毎にDEF+0.5%→+0.8%（最大20〜30層）。P2『堅固な防衛線』：ブロック数連動DEF UP。1枷：必殺中【挑発】付与。2/5枷：DEF+5%/+5%。3枷：防御補助強化。4枷：必殺消費-3(25→22)。専属『ここにいる』：必殺継続中、被弾時に攻撃者へ自身DEFの16/20/24%の物理反射ダメ。※被弾・ブロック連動スタックおよび反射ダメはメモ管理。"
+  en: "Trait: 2 blocks, DEF +3% per blocked enemy (max 5). P1: DEF +0.5%->+0.8% per hit taken (max 20-30 stacks). P2: DEF scales with blocked enemies. S1: Ult grants [Taunt]. S2/S5: DEF +5%/+5%. S4: Ult cost -3 (25->22). ECB 'I'm Here': during Ult, reflects 16/20/24% of DEF as physical DMG when hit. Dynamic block/hit stacks and reflect damage are tracked in notes."
+
+ecb:
+  name: { ja: ここにいる, en: "I'm Here" }
+  uses_per_battle: 0
+  effects_by_level:
+    1: { reflect_def_ratio: 0.16 }
+    2: { reflect_def_ratio: 0.20 }
+    3: { reflect_def_ratio: 0.24 }
+
+passives:
+  - id: kk_s2_def
+    label:
+      ja: 2枷『枷共鳴Ⅰ』（DEF+5%）
+      en: S2 (DEF +5%)
+    scope: self
+    bucket: def_pct
+    value: 0.05
+    requires: { min_shackle: 2 }
+  - id: kk_s5_def
+    label:
+      ja: 5枷『枷共鳴Ⅱ』（DEF+5%）
+      en: S5 (DEF +5%)
+    scope: self
+    bucket: def_pct
+    value: 0.05
+    requires: { min_shackle: 5 }
+
+actions:
+  - id: kk_normal
+    name: { ja: 通常『ストリートファイト』, en: Normal (Street Fight) }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.60
+            skill_slot: normal
+            level_multipliers: [0.89, 0.95, 1.01, 1.08, 1.15, 1.23, 1.31, 1.40, 1.50, 1.60]
+            defense_kind: physical
+            damage_tags: [normal, physical]
+
+  - id: kk_ult
+    name: { ja: 必殺『防御姿勢』（DEF UP・180F）, en: Ult (Defensive Stance — DEF Up 180F) }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 25
+    notes:
+      ja: "12秒(180F)の間自身のDEF+20%→+36%（期間中エネ自動回復停止）。1枷以上で【挑発】状態を獲得。"
+      en: "Increases own DEF by 20% to 36% for 12s (180F, pauses natural energy regen). Grants [Taunt] at S1+."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 2 }
+        area: self
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            modifier:
+              id: kk_ult_def_up
+              label: { ja: 必殺『防御姿勢』DEF UP (180F), en: Ult Defensive Stance DEF Up (180F) }
+              source_type: convict
+              scope: self
+              bucket: def_pct
+              skill_slot: ult
+              value: 0.36
+              values_by_level: [0.20, 0.213, 0.228, 0.243, 0.26, 0.277, 0.296, 0.316, 0.337, 0.36]
+              duration_f: 180

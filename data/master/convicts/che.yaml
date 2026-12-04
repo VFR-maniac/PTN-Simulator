@@ -1,0 +1,167 @@
+id: che
+name: { ja: 澈, en: Che }
+code: "MBCC-S-270"
+rarity: B
+tendency: fury
+combat_tags: [core_break, support, debuff, physical]
+ult_resource: energy
+max_energy: 28
+profile:
+  height_cm: 168
+  gender: male
+  birthplace: syndicate
+  trait: chaos
+  faction: whitestone
+  birthday: "11-13"
+base_stats:
+  lv1: { hp: 1104, atk: 140, def: 120, mdf: 104 }
+  lv90: { hp: 4412, atk: 560, def: 480, mdf: 415 }
+  attack_speed: 1.07
+  block: 1
+base_stats_lv90:
+  hp: 4412
+  atk: 560
+  def: 480
+  mdf: 415
+  block: 1
+  max_energy: 28
+frame_accuracy: provisional
+frame_notes:
+  ja: "必殺『狩猟開始』の広範囲2コアダメージ（深化込み）・【追跡】11秒(165F)/1枷15秒(225F)・P1被ダメUP5秒(75F)最大5層は確定。個別15fps着弾Fは暫定値。"
+  en: "Ult 'Happy Hunting' AoE 2-core damage (with Deepen), [Track] 11s (165F) / S1 15s (225F), and P1 DMG Taken Up 5s (75F) max 5 stacks are verified; 15fps hit frames are provisional."
+description:
+  ja: "広範囲2コア破壊必殺と、味方全員の火力を底上げするスタック式被ダメージUPデバフを兼ね備える初期配布B級フューリー。"
+  en: "Starter B-rank Fury staple combining wide-area 2-core break with a stackable team-wide enemy Damage Taken Up debuff."
+notes:
+  ja: "深化『コア突破』：必殺コアダメ+1（計2コア）。P1『ダガープラス』：【追跡】持ちへダガー通常命中で被ダメ+2.5%→+4.5%（5s=75F・最大5層=計+22.5%）。P2『アクスプラス』：【追跡】持ちへアクス通常命中で20%→36%の確率でエネ+1。1枷：追跡+4秒(11s→15s)。2/5枷：攻速+5%/+5%。3枷：3撃目に同時斬り（1.4倍）追加。4枷：開幕エネ+10。専属『再会』：必殺命中敵1体毎に攻速+7.5/10/12.5%（15s・最大4層）。※特化はグローバル版公式仕様のフューリー。P2確率エネ回復・専属攻速はメモ管理。"
+  en: "Deepen: +1 Ult core DMG (2 total). P1: Dagger normal hits on [Track] enemies apply +2.5%->+4.5% DMG Taken Up (5s=75F, max 5 stacks = +22.5%). P2: Axe hits on [Track] enemies have 20%->36% chance for +1 Energy. S1: +4s [Track] (11s->15s). S2/S5: ATK Speed +5%/+5%. S3: adds 3rd dual-strike (1.4x). S4: +10 initial energy. ECB 'Reunion': +7.5/10/12.5% ATK Speed per enemy hit by Ult (15s, max 4). Tendency is official Fury; P2 RNG energy and ECB ATK Speed are tracked in notes."
+
+ecb:
+  name: { ja: 再会, en: Reunion }
+  uses_per_battle: 0
+  effects_by_level:
+    1: { atk_speed_per_enemy: 0.075 }
+    2: { atk_speed_per_enemy: 0.10 }
+    3: { atk_speed_per_enemy: 0.125 }
+
+passives: []
+
+actions:
+  - id: che_normal
+    name: { ja: 通常『双刃』（P1被ダメUP付与）, en: Normal (Twin Blades — P1 Vuln) }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    notes:
+      ja: "ダガー・アクス交互攻撃（84%→151%物理）。【追跡】マーク付与中の敵へ命中するとP1被ダメUP（+2.5%→+4.5%・75F・最大5層）をスタック付与。"
+      en: "Alternating Dagger/Axe strike (84% to 151% physical). Hitting [Track] targets stacks P1 DMG Taken Up (+2.5% to +4.5%, 75F, max 5)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.51
+            skill_slot: normal
+            level_multipliers: [0.84, 0.90, 0.96, 1.02, 1.09, 1.16, 1.24, 1.33, 1.42, 1.51]
+            defense_kind: physical
+            damage_tags: [normal, physical]
+          - type: buff
+            pri: 40
+            modifier:
+              id: che_p1_dmg_taken
+              label: { ja: "P1『ダガープラス』被ダメUP（最大5層）", en: "P1 Dagger Plus (DMG Taken Up, max 5)" }
+              source_type: convict
+              scope: enemy
+              bucket: dmg_taken_up
+              skill_slot: passive1
+              value: 0.045
+              values_by_level: [0.025, 0.027, 0.028, 0.03, 0.032, 0.035, 0.037, 0.039, 0.042, 0.045]
+              condition: "'track_mark' in target.marks"
+              duration_f: 75
+              stack: { max: 5, refresh_on_add: true }
+
+  - id: che_normal_s3
+    name: { ja: 3枷通常『双刃・同時斬』（1.4倍＋P1被ダメUP）, en: S3 Normal (Dual Slash 1.4x + P1 Vuln) }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    requires: { min_shackle: 3 }
+    notes:
+      ja: "3枷追加の第3撃目（通常倍率の1.4倍・物理ダメージ＋ダガー＆アクス同時判定でP1被ダメUP付与）。"
+      en: "S3 3rd combo hit dealing 1.4x physical DMG with simultaneous Dagger/Axe hit triggering P1 DMG Taken Up."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 2.11
+            skill_slot: normal
+            level_multipliers: [1.18, 1.26, 1.34, 1.43, 1.53, 1.62, 1.74, 1.86, 1.99, 2.11]
+            defense_kind: physical
+            damage_tags: [normal, physical]
+          - type: buff
+            pri: 40
+            modifier:
+              id: che_p1_dmg_taken
+              label: { ja: "P1『ダガープラス』被ダメUP（最大5層）", en: "P1 Dagger Plus (DMG Taken Up, max 5)" }
+              source_type: convict
+              scope: enemy
+              bucket: dmg_taken_up
+              skill_slot: passive1
+              value: 0.045
+              values_by_level: [0.025, 0.027, 0.028, 0.03, 0.032, 0.035, 0.037, 0.039, 0.042, 0.045]
+              condition: "'track_mark' in target.marks"
+              duration_f: 75
+              stack: { max: 5, refresh_on_add: true }
+
+  - id: che_ult
+    name: { ja: 必殺『狩猟開始』（広範囲2コア＋【追跡】）, en: Ult (Happy Hunting — AoE 2-Core) }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 4
+    cancel_mode: after_lock
+    snapshot_mode: on_cast_tile
+    energy_cost: 28
+    notes:
+      ja: "前方広範囲（3×3近似）の全敵へ400%→720%物理ダメ＋2コアダメ（深化込み）＋【追跡】マーク付与（11s=165F・1枷15s=225F）。"
+      en: "Deals 400% to 720% AoE physical DMG (3x3 approx.) + 2 Core DMG (with Deepen) + applies [Track] (11s=165F, S1 15s=225F)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 4 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 7.20
+            skill_slot: ult
+            level_multipliers: [4.00, 4.27, 4.56, 4.87, 5.19, 5.54, 5.92, 6.32, 6.74, 7.20]
+            defense_kind: physical
+            damage_tags: [skill, ult, physical]
+          - { type: core, pri: 30, value: 2 }
+      - seq: 2
+        timing: { mode: fixed, offset_f: 4 }
+        area: grid_3x3
+        requires: { max_shackle: 0 }
+        confidence: assumed
+        effects:
+          - { type: mark, pri: 40, tag: track_mark, duration_f: 165, max_stacks: 1 }
+      - seq: 3
+        timing: { mode: fixed, offset_f: 4 }
+        area: grid_3x3
+        requires: { min_shackle: 1 }
+        confidence: assumed
+        effects:
+          - { type: mark, pri: 40, tag: track_mark, duration_f: 225, max_stacks: 1 }

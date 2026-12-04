@@ -1,0 +1,99 @@
+id: countess_chelsea
+name: { ja: チェルシー伯爵, en: Countess Chelsea }
+code: "MBCC-S-148"
+rarity: A
+tendency: endura
+combat_tags: [tank, summon, control, physical]
+ult_resource: energy
+max_energy: 40
+profile:
+  height_cm: null
+  gender: female
+  birthplace: eastside
+  trait: greed
+  faction: eastside
+  birthday: null
+base_stats:
+  lv1: { hp: 1105, atk: 100, def: 133, mdf: 133 }
+  lv90: { hp: 4585, atk: 414, def: 551, mdf: 551 }
+  attack_speed: 0.83
+  block: 1
+base_stats_lv90:
+  hp: 4585
+  atk: 414
+  def: 551
+  mdf: 551
+  block: 1
+  max_energy: 40
+frame_accuracy: provisional
+frame_notes:
+  ja: "必殺『キスミーキャット』の【シディー】召喚20秒(300F・専属開放時は永続)は確定。個別15fps着弾Fは暫定値。"
+  en: "Ult 'Dear Kitty' [Sitri] summon 20s (300F, permanent with ECB) is verified; individual 15fps hit frames are provisional."
+description:
+  ja: "2ブロック召喚物【シディー】による2レーン封鎖と、HP割合均衡・範囲石化で戦線を固めるA級エンデュア。"
+  en: "A-rank Endura tank summoning 2-block [Sitri] for dual-lane holding, HP equalization, and AoE petrification."
+notes:
+  ja: "特性：最大HP+10%。深化：最大HP+15%。P1『石化してみる？』：本体＆シディー通常攻撃時、8%→14.4%確率で2秒石化（CT12s）。P2『運命の共有』：シディー被ダメ軽減10%→18%＆4秒毎に本体とHP割合を均衡化。1枷：敵石化時に本体＆シディー最大HP3%回復。2/5枷：HP+10%/+10%。3枷：HP均衡化時に30%未満なら4%追加回復。4枷：開幕エネ+10。専属『煌めく救済』：シディーが永続化し、シディー存在中の必殺再発動でシディー最大HP40/45/50%回復＋周囲3×3全敵を2秒石化。※召喚物攻撃・確率石化・HP均衡化はメモ管理。"
+  en: "Trait: Max HP +10%. Deepen: Max HP +15%. P1: 8%->14.4% chance on normal hits to Petrify 2s (12s CT). P2: Sitri DMG Reduction 10%->18% & equalizes HP% with Chelsea every 4s. S1: heals 3% Max HP on Petrify. S2/S5: Max HP +10%/+10%. S3: +4% heal when <30% HP after P2. S4: +10 initial energy. ECB 'Shining Redemption': Sitri becomes permanent; recasting Ult heals Sitri 40/45/50% HP & petrifies 3x3 enemies for 2s. Summon attacks and HP sharing are tracked in notes."
+
+ecb:
+  name: { ja: 煌めく救済, en: Shining Redemption }
+  uses_per_battle: 0
+  effects_by_level:
+    1: { sitri_heal_pct: 0.40 }
+    2: { sitri_heal_pct: 0.45 }
+    3: { sitri_heal_pct: 0.50 }
+
+passives: []
+
+actions:
+  - id: chelsea_normal
+    name: { ja: 通常『晶石爪撃』, en: Normal (Crystal Claws) }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.68
+            skill_slot: normal
+            level_multipliers: [0.93, 0.99, 1.06, 1.13, 1.21, 1.29, 1.38, 1.47, 1.57, 1.68]
+            defense_kind: physical
+            damage_tags: [normal, physical]
+
+  - id: chelsea_ult
+    name: { ja: 必殺『キスミーキャット』（【シディー】召喚）, en: Ult (Dear Kitty — Summon Sitri) }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    snapshot_mode: on_cast_tile
+    energy_cost: 40
+    notes:
+      ja: "指定マスへ2ブロック召喚物【シディー】を召喚（20s=300F、専属開放時は永続＋再発動でシディー回復＆3×3石化）。"
+      en: "Summons 2-block [Sitri] at target tile (20s=300F; permanent with ECB, recasting heals Sitri and petrifies 3x3)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: tile
+        confidence: assumed
+        effects:
+          - type: summon
+            pri: 50
+            summon_id: chelsea_sitri
+            label: { ja: シディー, en: Sitri }
+            faction: ally
+            duration_f: 300
+            max_instances: 1
+            inherit:
+              stats: snapshot
+              modifiers: snapshot
+              exclude_tags: []

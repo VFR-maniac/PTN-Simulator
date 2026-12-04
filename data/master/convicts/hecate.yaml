@@ -1,0 +1,185 @@
+id: hecate
+name: { ja: ヘカテー, en: Hecate }
+code: "MBCC-S-019"
+rarity: A
+tendency: arcane
+combat_tags: [core_break, summon, magic, support, skill_dmg]
+ult_resource: energy
+max_energy: 30
+profile:
+  height_cm: 162
+  gender: female
+  birthplace: unknown
+  trait: chaos
+  faction: mbcc
+  birthday: "03-17"
+base_stats:
+  lv1: { hp: 921, atk: 146, def: 54, mdf: 54 }
+  lv90: { hp: 3821, atk: 604, def: 224, mdf: 224 }
+  attack_speed: 0.75
+  block: 1
+base_stats_lv90:
+  hp: 3821
+  atk: 604
+  def: 224
+  mdf: 224
+  block: 1
+  max_energy: 30
+frame_accuracy: provisional
+frame_notes:
+  ja: "必殺『光なき鏡』の2コアダメージ（深化込み）・P2常駐魔法貫通は確定。個別15fpsモーション着弾Fは暫定値。"
+  en: "Ult 'Lightless Mirror' 2-core damage (with Deepen) and permanent P2 team Magic Pen are verified; 15fps hit frames are provisional."
+description:
+  ja: "味方全体への常駐魔法貫通バフ、2コア破壊必殺、専属【悪夢】2ブロック召喚を併せ持つ初期配布A級アーケイン。"
+  en: "Starter A-rank Arcane offering permanent team-wide Magic Penetration, 2-core-break Ultimate, and a 2-block Nightmare summon via ECB."
+notes:
+  ja: "深化『寂滅の水影』：必殺コアダメ+1（計2コア）。P1『インナイト』：ダメージ毎に【夢路】付与（最大10層、1層ごと自身与ダメ+1%→+1.8%）。P2『怪しき影』：戦闘開始後、全味方の魔法貫通+10%→+18%。1枷：必殺発動毎にスキル与ダメ+10%（最大3層=+30%）。2/5枷：ATK+5%/+5%。3枷：【夢路】持ちへ攻撃命中で被ダメ-15%(2s)。4枷：必殺消費-3(30→27)。専属『夢と影』：戦闘中1回『死の舞踏』で【悪夢】召喚（HP120/135/150%・ATK60/70/80%・DEF/MDF160/180/200%継承、2ブロック、撃破時ヘカテー5秒行動不能）。※召喚物の個別攻撃・反転ペナルティはメモ管理。"
+  en: "Deepen: +1 Ult core DMG (2 total). P1: hits apply [Dream Path] (max 10 stacks, +1%->+1.8% DMG per stack for Hecate & Nightmare). P2: team-wide Magic Pen +10%->+18%. S1: +10% skill DMG per Ult cast (max 3 stacks). S2/S5: ATK +5%/+5%. S3: -15% DMG taken for 2s on hitting Dream Path targets. S4: Ult cost -3 (30->27). ECB 'Dream and Shadow': 1/battle summon [Nightmare] (inherits 120/135/150% HP, 60/70/80% ATK, 160/180/200% DEF/MDF, 2 blocks; stun 5s if Nightmare dies). Summon auto-attacks are tracked in notes."
+
+ecb:
+  name: { ja: 夢と影, en: Dream and Shadow }
+  uses_per_battle: 1
+  action_id: hecate_ecb
+  effects_by_level:
+    1: { inherit_hp: 1.20, inherit_atk: 0.60, inherit_def: 1.60 }
+    2: { inherit_hp: 1.35, inherit_atk: 0.70, inherit_def: 1.80 }
+    3: { inherit_hp: 1.50, inherit_atk: 0.80, inherit_def: 2.00 }
+
+passives:
+  - id: hecate_p2_magic_pen
+    label:
+      ja: P2『怪しき影』（全味方 魔法貫通UP）
+      en: P2 (Team Magic Pen Up)
+    scope: team
+    bucket: magic_pen_pct
+    skill_slot: passive2
+    value: 0.18
+    values_by_level: [0.10, 0.107, 0.114, 0.122, 0.13, 0.139, 0.148, 0.158, 0.169, 0.18]
+    description:
+      ja: "戦闘開始後、味方ユニット全員の魔法貫通が10%→18%アップする。"
+      en: "Increases all allies' Magic Penetration by 10% to 18% from battle start."
+  - id: hecate_p1_dream_path
+    label:
+      ja: P1『インナイト』【夢路】（1層毎与ダメUP・最大10層）
+      en: P1 [Dream Path] DMG Up per Stack (max 10)
+    scope: self
+    bucket: dmg_up
+    skill_slot: passive1
+    condition: "'dream_path_mark' in target.marks"
+    formula: "min(target.mark_stacks.dream_path_mark, 10) * (0.01 + (caster.skill_levels.passive1 - 1) * 0.008 / 9)"
+  - id: hecate_s2_atk
+    label:
+      ja: 2枷『枷共鳴Ⅰ』（ATK+5%）
+      en: S2 (ATK +5%)
+    scope: self
+    bucket: atk_pct
+    value: 0.05
+    requires: { min_shackle: 2 }
+  - id: hecate_s5_atk
+    label:
+      ja: 5枷『枷共鳴Ⅱ』（ATK+5%）
+      en: S5 (ATK +5%)
+    scope: self
+    bucket: atk_pct
+    value: 0.05
+    requires: { min_shackle: 5 }
+
+actions:
+  - id: hecate_normal
+    name: { ja: 通常『虚構幻想』, en: Normal (Illusion) }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.89
+            skill_slot: normal
+            level_multipliers: [1.05, 1.12, 1.20, 1.28, 1.36, 1.46, 1.55, 1.66, 1.77, 1.89]
+            defense_kind: magic
+            damage_tags: [normal, magic]
+          - { type: mark, pri: 40, tag: dream_path_mark, duration_f: 9999, max_stacks: 10 }
+
+  - id: hecate_ult
+    name: { ja: 必殺『光なき鏡』（2コア・魔法）, en: Ult (Lightless Mirror — 2-Core) }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 4
+    cancel_mode: after_lock
+    snapshot_mode: on_cast_tile
+    energy_cost: 30
+    notes:
+      ja: "指定マス内の全敵へ合計630%→1134%魔法ダメ＋2コアダメ（深化込み）＋【夢路】付与。1枷で発動毎に自身のスキル与ダメ+10%（最大3層）。"
+      en: "Deals 630% to 1134% total magic DMG + 2 Core DMG (with Deepen) + applies [Dream Path] in target tile. S1 stacks +10% skill DMG (max 3)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 4 }
+        area: tile
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 11.34
+            skill_slot: ult
+            level_multipliers: [6.30, 6.72, 7.14, 7.63, 8.19, 8.68, 9.31, 9.94, 10.57, 11.34]
+            defense_kind: magic
+            damage_tags: [skill, ult, magic]
+          - { type: core, pri: 30, value: 2 }
+          - { type: mark, pri: 40, tag: dream_path_mark, duration_f: 9999, max_stacks: 10 }
+      - seq: 2
+        timing: { mode: fixed, offset_f: 4 }
+        area: self
+        requires: { min_shackle: 1 }
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            modifier:
+              id: hecate_s1_skill_dmg
+              label: { ja: 1枷『悪魔の化身』スキル与ダメ+10%×最大3層, en: S1 Avatar of Nightmare (+10% Skill DMG x3) }
+              source_type: convict
+              scope: self
+              bucket: dmg_up
+              value: 0.10
+              condition: "'skill' in event.damage_tags"
+              duration_f: 9999
+              stack: { max: 3, refresh_on_add: true }
+
+  - id: hecate_ecb
+    name: { ja: 専属必殺『死の舞踏』（【悪夢】召喚）, en: ECB (Danse Macabre — Summon Nightmare) }
+    category: ecb
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 0
+    reset_on_enter: false
+    uses_per_battle: 1
+    max_uses: 1
+    notes:
+      ja: "指定マスへ2ブロック召喚物【悪夢】を永続召喚（戦闘中1回）。HP120/135/150%・ATK60/70/80%・DEF/MDF160/180/200%継承。"
+      en: "Summons 2-block [Nightmare] permanently at target tile (1/battle). Inherits 120/135/150% HP, 60/70/80% ATK, and 160/180/200% DEF/MDF."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: tile
+        confidence: assumed
+        effects:
+          - type: summon
+            pri: 50
+            summon_id: hecate_nightmare
+            label: { ja: 悪夢, en: Nightmare }
+            faction: ally
+            duration_f: 9999
+            max_instances: 1
+            inherit:
+              stats: snapshot
+              modifiers: snapshot
+              exclude_tags: []

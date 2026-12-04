@@ -1,0 +1,82 @@
+id: demolia
+name: { ja: デモーリー, en: Demolia }
+code: "MBCC-S-117"
+rarity: B
+tendency: endura
+combat_tags: [tank, physical, self_heal]
+ult_resource: energy
+max_energy: 35
+profile:
+  height_cm: 156
+  gender: female
+  birthplace: new_city
+  trait: chaos
+  faction: independent
+  birthday: "05-01"
+base_stats:
+  lv1: { hp: 1630, atk: 108, def: 138, mdf: 134 }
+  lv90: { hp: 6520, atk: 431, def: 551, mdf: 535 }
+  attack_speed: 0.67
+  block: 2
+base_stats_lv90:
+  hp: 6520
+  atk: 431
+  def: 551
+  mdf: 535
+  block: 2
+  max_energy: 35
+frame_accuracy: provisional
+frame_notes:
+  ja: "必殺自己回復・専属ブロック+1条件は確定。個別15fpsモーション着弾Fは暫定値。"
+  en: "Ult self-heal and ECB +1 block threshold are verified; individual 15fps hit frames are provisional."
+description:
+  ja: "高い最大HPと豊富な自己回復手段を備え、専属開放で最大3体ブロックもこなす初期配布B級エンデュア。"
+  en: "Starter B-rank Endura tank featuring massive Max HP, multi-source self-healing, and up to 3 blocks with ECB."
+notes:
+  ja: "特性：同時2体ブロック・最大HP+10%。深化『エンドレス』：最大HP+15%。必殺『立て直し』：最大HPの30%→45%を回復。P1『阻む者』：ブロック1体毎に被回復+5%→+9%（最大3層）。P2『一致協力』：他味方の必殺発動時に最大HPの4%→7.2%回復（CT3秒）。1枷：必殺チャージ+1。2/5枷：被回復+5%/+5%。3枷：必殺後5秒間、毎秒最大HP2%回復。4枷：必殺消費-3(35→32)。専属『あたいの人生』：HP60/50/40%以上でブロック数+1（計3ブロック）。※回復量・ブロック増減はメモ管理。"
+  en: "Trait: 2 blocks, Max HP +10%. Deepen: Max HP +15%. Ult restores 30%->45% Max HP. P1: +5%->+9% healing received per blocked enemy (max 3). P2: restores 4%->7.2% Max HP when another ally casts Ult (3s CT). S1: +1 Ult charge. S2/S5: Healing Received +5%/+5%. S3: +2% Max HP/s for 5s after Ult. S4: Ult cost -3 (35->32). ECB 'My Way of Life': +1 block when HP >= 60/50/40%. Healing and dynamic block are tracked in notes."
+
+ecb:
+  name: { ja: あたいの人生, en: My Way of Life }
+  uses_per_battle: 0
+  effects_by_level:
+    1: { hp_threshold: 0.60, extra_block: 1 }
+    2: { hp_threshold: 0.50, extra_block: 1 }
+    3: { hp_threshold: 0.40, extra_block: 1 }
+
+passives: []
+
+actions:
+  - id: demolia_normal
+    name: { ja: 通常『ドカン！』, en: Normal (Bang!) }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 2.15
+            skill_slot: normal
+            level_multipliers: [1.19, 1.27, 1.36, 1.45, 1.55, 1.66, 1.77, 1.89, 2.01, 2.15]
+            defense_kind: physical
+            damage_tags: [normal, physical]
+
+  - id: demolia_ult
+    name: { ja: 必殺『立て直し』（自己回復）, en: Ult (Regroup — Self Heal) }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 35
+    notes:
+      ja: "自身の最大HP30%→45%を即時回復（3枷で追加5秒間毎秒2%回復）。"
+      en: "Instantly restores 30% to 45% Max HP (S3 adds 2% Max HP/s HoT for 5s)."
+    events: []

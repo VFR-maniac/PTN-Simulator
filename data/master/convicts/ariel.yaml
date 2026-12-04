@@ -1,0 +1,97 @@
+id: ariel
+name: { ja: アリエル, en: Ariel }
+code: "MBCC-S-193"
+rarity: A
+tendency: catalyst
+combat_tags: [heal, support, magic]
+ult_resource: energy
+max_energy: 35
+profile:
+  height_cm: null
+  gender: female
+  birthplace: eastside
+  trait: love
+  faction: eastside
+  birthday: null
+base_stats:
+  lv1: { hp: 918, atk: 128, def: 52, mdf: 48 }
+  lv90: { hp: 3809, atk: 530, def: 215, mdf: 198 }
+  attack_speed: 0.75
+  block: 1
+base_stats_lv90:
+  hp: 3809
+  atk: 530
+  def: 215
+  mdf: 198
+  block: 1
+  max_energy: 35
+frame_accuracy: provisional
+frame_notes:
+  ja: "必殺『暗域微光』の3×3【微光の域】5回(1枷6回)連続治癒は確定。15fps個別着弾Fおよび継続5秒(75F)は暫定値。"
+  en: "Ult 'Abyssal Glimmer' 3x3 [Glimmer Realm] 5-tick (S1: 6-tick) heal is verified; 15fps hit frames and 5s (75F) field duration are provisional."
+description:
+  ja: "任意3×3マスへ高回転の瞬間範囲回復を展開でき、序盤〜中盤のパーティ耐久を大きく安定させるA級カタリシス。"
+  en: "A-rank Catalyst burst healer deploying a targetable 3x3 healing zone to stabilize early-to-midgame squads."
+notes:
+  ja: "特性：エネ回復速度+10%。深化『強力治癒』：回復効果+10%。必殺『暗域微光』：指定3×3へ【微光の域】展開、5回（1枷6回）ATK90%→162%回復。P1『癒合』：周囲3×3味方へ定期ATK回復（CTあり）。P2『祈願の助』：【微光の域】内味方へ追加持続回復。1枷：治癒回数+1。2/5枷：回復効果+5%/+5%。3枷：戦闘開始時全味方HP+10%。4枷：必殺消費-3(35→32)。専属『純白の葬儀』：必殺時に自身中心へ追加【微光の域】を展開（追加域の回復-60/55/50%）。※グローバル版実装済みの極域再構築（通常治癒化・必殺チャージ+1・デバフ解除等）あり、本定義は通常版ベース。"
+  en: "Trait: Energy Regen +10%. Deepen: Healing +10%. Ult creates 3x3 [Glimmer Realm] healing 5x (S1: 6x) for 90%->162% ATK. P1: periodic 3x3 heal around Ariel. P2: extra HoT inside Glimmer Realm. S1: +1 Ult heal tick. S2/S5: Healing +5%/+5%. S3: Team Max HP +10%. S4: Ult cost -3 (35->32). ECB 'Pure White Funeral': spawns an extra Glimmer Realm on Ariel (-60/55/50% heal). Note: Global Reforge adds healing basics/extra charge/cleanse; this entry models the base version."
+
+ecb:
+  name: { ja: 純白の葬儀, en: Pure White Funeral }
+  uses_per_battle: 0
+  effects_by_level:
+    1: { extra_field_heal_penalty: 0.60 }
+    2: { extra_field_heal_penalty: 0.55 }
+    3: { extra_field_heal_penalty: 0.50 }
+
+passives: []
+
+actions:
+  - id: ariel_normal
+    name: { ja: 通常『慈悲』, en: Normal (Mercy) }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 2.02
+            skill_slot: normal
+            level_multipliers: [1.12, 1.20, 1.28, 1.36, 1.45, 1.55, 1.66, 1.77, 1.89, 2.02]
+            defense_kind: magic
+            damage_tags: [normal, magic]
+
+  - id: ariel_ult
+    name: { ja: 必殺『暗域微光』（3×3【微光の域】回復）, en: Ult (Abyssal Glimmer — 3x3 Heal Field) }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    snapshot_mode: on_cast_tile
+    energy_cost: 35
+    notes:
+      ja: "指定マス中心3×3へ【微光の域】を展開し範囲内味方を5回（1枷6回）治療。専属開放時は自身中心にも追加展開。"
+      en: "Deploys 3x3 [Glimmer Realm] healing allies inside 5 times (6 at S1). ECB deploys a second zone on Ariel."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - type: field
+            pri: 40
+            field_id: ariel_glimmer_realm
+            label: { ja: 微光の域（3×3範囲回復）, en: Glimmer Realm (3x3 AoE Heal) }
+            area: grid_3x3
+            duration_f: 75
+            max_instances: 2
+            overflow: replace_oldest
+            modifiers: []

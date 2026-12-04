@@ -1,0 +1,150 @@
+id: hella
+name: { ja: ヘラ, en: Hella }
+code: "MBCC-S-098"
+rarity: B
+tendency: fury
+combat_tags: [normal_attack, physical, self_heal]
+ult_resource: energy
+max_energy: 21
+profile:
+  height_cm: 152
+  gender: female
+  birthplace: syndicate
+  trait: violence
+  faction: syndicate
+  birthday: "12-02"
+base_stats:
+  lv1: { hp: 1313, atk: 146, def: 121, mdf: 103 }
+  lv90: { hp: 5251, atk: 583, def: 483, mdf: 411 }
+  attack_speed: 0.75
+  block: 1
+base_stats_lv90:
+  hp: 5251
+  atk: 583
+  def: 483
+  mdf: 411
+  block: 1
+  max_energy: 21
+frame_accuracy: provisional
+frame_notes:
+  ja: "必殺『熱血の町』継続10秒(150F)・1枷12秒(180F)は確定。通常・強化通常の個別15fpsモーション着弾Fは暫定値。"
+  en: "Ult 'Frenzied Street' 10s (150F) / S1 12s (180F) duration is verified; individual 15fps hit frames are provisional."
+description:
+  ja: "自己治癒による高い継戦能力と、必殺中のATK上昇＆強化連打で前線を支える初期配布B級フューリー。"
+  en: "Starter B-rank Fury bruiser pairing strong self-healing sustain with an ATK-boosting rapid-strike ultimate."
+notes:
+  ja: "特性：最大HP+10%・与ダメ+5%。深化『再生』：被回復効果+10%。P1『緩慢癒合』：4秒間被弾なしで毎秒最大HP4%→6%回復。P2『自然治癒』：HP20%以下で最大HP20%→36%回復（戦闘中1回）。1枷：必殺+2秒。2/5枷：HP+10%/+10%。3枷：自然治癒時に全デバフ解除。4枷：必殺消費-3(21→18)。専属『癒合不可』：自然治癒回復+10/12.5/15%＆CT40/35/30秒で複数回発動可。※グローバル版実装済みの極域再構築（スタン付与・エネルギー獲得・生存強化等）あり、本定義は通常版ベース。"
+  en: "Trait: Max HP +10%, DMG +5%. Deepen: Healing Received +10%. P1: restores 4%->6% Max HP/s after 4s without damage. P2: restores 20%->36% Max HP when HP <= 20% (1/battle). S1: +2s Ult. S2/S5: HP +10%/+10%. S3: P2 cleanses debuffs. S4: Ult cost -3 (21->18). ECB 'Incurable': P2 heal +10/12.5/15% and repeatable on 40/35/30s CT. Note: Global Reforge adds stun/energy/sustain upgrades; this entry models the base version."
+
+ecb:
+  name: { ja: 癒合不可, en: Incurable }
+  uses_per_battle: 0
+  effects_by_level:
+    1: { heal_bonus_pct: 0.10, cooldown_s: 40 }
+    2: { heal_bonus_pct: 0.125, cooldown_s: 35 }
+    3: { heal_bonus_pct: 0.15, cooldown_s: 30 }
+
+passives:
+  - id: hella_trait_dmg
+    label:
+      ja: 特性（与ダメ+5%）
+      en: Trait (DMG +5%)
+    scope: self
+    bucket: dmg_up
+    value: 0.05
+
+actions:
+  - id: hella_normal
+    name: { ja: 通常『棒打ち』, en: Normal (Pipe Swing) }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 2.04
+            skill_slot: normal
+            level_multipliers: [1.13, 1.21, 1.29, 1.38, 1.47, 1.57, 1.68, 1.79, 1.91, 2.04]
+            defense_kind: physical
+            damage_tags: [normal, physical]
+
+  - id: hella_ult
+    name: { ja: 必殺『熱血の町』（ATK UP・通常強化）, en: Ult (Frenzied Street — ATK Up) }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    energy_cost: 21
+    notes:
+      ja: "10秒(150F・1枷180F)の間ATK+20%→+36%、通常攻撃を【バンバン！】へ強化（期間中エネ自動回復停止）。"
+      en: "Grants ATK +20% to +36% for 10s (150F, 180F at S1) and upgrades basic attacks into Bang Bang! (pauses natural energy regen)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 2 }
+        area: self
+        requires: { max_shackle: 0 }
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            modifier:
+              id: hella_ult_atk
+              label: { ja: 必殺『熱血の町』ATK UP (150F), en: Ult Frenzied Street ATK Up (150F) }
+              source_type: convict
+              scope: self
+              bucket: atk_pct
+              skill_slot: ult
+              value: 0.36
+              values_by_level: [0.20, 0.21, 0.23, 0.24, 0.26, 0.28, 0.30, 0.32, 0.34, 0.36]
+              duration_f: 150
+      - seq: 2
+        timing: { mode: fixed, offset_f: 2 }
+        area: self
+        requires: { min_shackle: 1 }
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            modifier:
+              id: hella_ult_atk
+              label: { ja: 必殺『熱血の町』ATK UP (1枷180F), en: Ult Frenzied Street ATK Up (S1 180F) }
+              source_type: convict
+              scope: self
+              bucket: atk_pct
+              skill_slot: ult
+              value: 0.36
+              values_by_level: [0.20, 0.21, 0.23, 0.24, 0.26, 0.28, 0.30, 0.32, 0.34, 0.36]
+              duration_f: 180
+
+  - id: hella_ult_bang
+    name: { ja: 強化通常『バンバン！』, en: Enhanced Normal (Bang Bang!) }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    notes:
+      ja: "必殺『熱血の町』継続中の強化通常攻撃（間隔短縮・90%→163%物理ダメージ）。"
+      en: "Rapid enhanced basic attack during Frenzied Street (90% to 163% ATK physical DMG)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.63
+            skill_slot: ult
+            level_multipliers: [0.90, 0.97, 1.03, 1.10, 1.17, 1.25, 1.34, 1.43, 1.52, 1.63]
+            defense_kind: physical
+            damage_tags: [normal, physical]

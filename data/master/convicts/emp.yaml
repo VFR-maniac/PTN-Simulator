@@ -1,0 +1,127 @@
+id: emp
+name: { ja: EMP, en: EMP }
+code: "MBCC-S-107"
+rarity: B
+tendency: reticle
+combat_tags: [core_break, skill_dmg, physical, crit]
+ult_resource: energy
+max_energy: 28
+profile:
+  height_cm: 155
+  gender: female
+  birthplace: syndicate
+  trait: betrayal
+  faction: syndicate
+  birthday: "06-09"
+base_stats:
+  lv1: { hp: 879, atk: 147, def: 46, mdf: 49 }
+  lv90: { hp: 3515, atk: 587, def: 183, mdf: 195 }
+  attack_speed: 0.75
+  block: 1
+base_stats_lv90:
+  hp: 3515
+  atk: 587
+  def: 183
+  mdf: 195
+  block: 1
+  max_energy: 28
+frame_accuracy: provisional
+frame_notes:
+  ja: "必殺『インフィニティアロー』の1コアダメージ・単体高倍率・深化物理貫通15%は確定。15fps個別着弾Fは暫定値。"
+  en: "Ult 'Ultimate Bow' 1-core DMG, single-target scaling, and Deepen 15% Phys Pen are verified; 15fps hit frames are provisional."
+description:
+  ja: "長射程からの単体高倍率1コア破壊必殺と、撃破リチャージで雑魚掃討・トドメに強い初期配布B級レチクル。"
+  en: "Starter B-rank Reticle sniper delivering long-range high-multiplier 1-core-break shots with kill-reset recharge."
+notes:
+  ja: "深化『直撃』：物理貫通+15%。通常『雷の矢』：3撃目は85%→136%×2回。P1『二重ベクトル』：必殺で敵撃退時エネ1回リチャージ（CT45s→25s）。P2『オーバーロード』：敵撃退毎にATK+1%→+2%（最大6層=+12%）。1枷『アローレイン』：必殺ダメージ後、同マス全敵へ必殺0.5倍の追加物理ダメ。2/5枷：クリダメ+10%/+10%。3枷『精密射撃』：敵撃退後、次必殺1回確定クリティカル。4枷：必殺消費-3(28→25)。専属『三日坊主』：クリダメ+20/25/30%＆P1が2回発動後にCT進入。※クリダメ乗区・撃破即リチャージはメモ管理。"
+  en: "Deepen: Phys Pen +15%. Normal 3rd hit strikes twice (85%->136% x2). P1: killing with Ult recharges Ult (45s->25s CT). P2: +1%->+2% ATK per enemy defeated (max 6 = +12%). S1: Ult triggers 0.5x AoE physical follow-up in target tile. S2/S5: Crit DMG +10%/+10%. S3: kill guarantees next Ult crits. S4: Ult cost -3 (28->25). ECB 'Short-Lived Effort': Crit DMG +20/25/30% & P1 triggers twice before CT. Crit DMG and kill-recharge are tracked in notes."
+
+ecb:
+  name: { ja: 三日坊主, en: Short-Lived Effort }
+  uses_per_battle: 0
+  effects_by_level:
+    1: { crit_dmg_pct: 0.20 }
+    2: { crit_dmg_pct: 0.25 }
+    3: { crit_dmg_pct: 0.30 }
+
+passives:
+  - id: emp_deepen_phys_pen
+    label:
+      ja: 深化『直撃』（物理貫通+15%）
+      en: Deepen (Phys Pen +15%)
+    scope: self
+    bucket: phys_pen_pct
+    value: 0.15
+  - id: emp_p2_overload_atk
+    label:
+      ja: P2『オーバーロード』（敵撃退ATK UP・最大6層）
+      en: P2 Overload (ATK Up per Defeated Enemy, max 6)
+    scope: self
+    bucket: atk_pct
+    skill_slot: passive2
+    condition: "battle.defeated_enemy_count >= 1"
+    formula: "min(battle.defeated_enemy_count, 6) * (0.01 + (caster.skill_levels.passive2 - 1) * 0.01 / 9)"
+
+actions:
+  - id: emp_normal
+    name: { ja: 通常『雷の矢』, en: Normal (Thunder Arrow) }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 2.04
+            skill_slot: normal
+            level_multipliers: [1.28, 1.34, 1.42, 1.49, 1.57, 1.66, 1.74, 1.84, 1.94, 2.04]
+            defense_kind: physical
+            damage_tags: [normal, physical]
+
+  - id: emp_ult
+    name: { ja: 必殺『インフィニティアロー』（単体高倍率・1コア）, en: Ult (Ultimate Bow — 1-Core) }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 4
+    cancel_mode: after_lock
+    snapshot_mode: on_cast_tile
+    energy_cost: 28
+    notes:
+      ja: "指定マス内の現在HP最低敵1体へ800%→1280%物理ダメ（クリティカル可能）＋1コアダメ。1枷で同マス全敵へ必殺0.5倍（400%→640%）の追加物理ダメ。"
+      en: "Deals 800% to 1280% physical DMG (can crit) + 1 Core DMG to the lowest-HP enemy in target tile. S1 deals 0.5x AoE follow-up (400% to 640%) in that tile."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 4 }
+        area: tile
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 12.80
+            skill_slot: ult
+            level_multipliers: [8.00, 8.43, 8.88, 9.36, 9.86, 10.39, 10.94, 11.53, 12.15, 12.80]
+            defense_kind: physical
+            damage_tags: [skill, ult, physical]
+            crit_mode: allowed
+          - { type: core, pri: 30, value: 1 }
+      - seq: 2
+        timing: { mode: fixed, offset_f: 5 }
+        area: tile
+        requires: { min_shackle: 1 }
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 6.40
+            skill_slot: ult
+            level_multipliers: [4.00, 4.22, 4.44, 4.68, 4.93, 5.20, 5.47, 5.77, 6.08, 6.40]
+            defense_kind: physical
+            damage_tags: [skill, ult, physical]
+            crit_mode: allowed

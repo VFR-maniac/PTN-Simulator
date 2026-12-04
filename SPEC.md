@@ -86,7 +86,7 @@
 | `src/ui/TooltipLayer.tsx` / `HeaderBar.tsx` / `BoardActionDock.tsx` / `TacticalBoard.tsx` / `InspectorPane.tsx` / `CommandEditorPane.tsx` / `RosterEditorPane.tsx` / `FormulaInspector.tsx` / `BreakdownCausalTimeline.tsx` / `TimelinePane.tsx` / `ErrorPanel.tsx` | 100vh 3 ペイン動的フルハイト SPA コンポーネント群（`--ui-scale` 連動の共通カスタムツールチップ基盤、編集モード＆スキルUI方式切替＆Undo/Redo/YAML出力・UI 表示倍率＆`JA/EN` 言語切替ヘッダ、固定高さの下部アクションドック、固定高さヘッダ／フッタ＆オーバーレイ層による 0px レイアウト不変 2D 盤面 SVG・味方直接 D&D 移動＆スワップ・キャラ横スキルポップアップ／下ドック切替・右下大型丸型局長権能ボタン＆`F` 押下高速発動・オートホールド＆自動再開・盤面クリック座標ピックアップ、5 タブ折り返し保護付き右ペイン（ログ / 警告 / 計算式 / 編集 / 編成）、盤面アクティブキャラ同期＆整合案内付き `[編集]` タブ、観覧モード即反映の `[編成]` タブ（枷数 0〜5・キャラLv 1〜90・専属Lv 0〜3・スキルLv 1〜10 ＆ 7/9/10 プリセット・スロット I/II/III 刻印可視化＆日英検索ピッカー・単一ソース局長権能・Roster YAML コピー＆保存）、依存因果ミニタイムライン付き計算式インスペクタ、1F ドラッグライブ編集付き 15fps タイムライン、エラー可視化） |
 | `src/ui/version.ts` / `types.ts` / `styles.css` | `package.json` バージョン自動同期、UI 共通型、`--ui-scale` 比例スケーリング高コントラストダークテーマ CSS |
 | `src/App.tsx` / `src/main.tsx` | 3 ペイン UI のルートオーケストレータ（`LocaleProvider` ラップ、`requestAnimationFrame` 再生ループ、`hoveredCommandId` 3 ペイン横断因果ハイライト、キーボードリスナー、ドラッグ＆ドロップ読込） |
-| `vite.config.ts` | Vite / Vitest 統合設定（`base: './'` 静的配信維持・`manualChunks` による `vendor-react` / `vendor-zod` / `vendor-yaml` 分離） |
+| `vite.config.ts` | Vite / Vitest 統合設定（`base: './'` 静的配信維持、`server` / `preview` 既定ポート `5732`（`strictPort: false`）、`resolveManualChunk` による `vendor-react` / `vendor-zod` / `vendor-yaml` / `vendor` およびアプリ内部責務別 `app-i18n` / `app-core` / `app-data` / `app-ui-logic` チャンク分離） |
 
 ---
 

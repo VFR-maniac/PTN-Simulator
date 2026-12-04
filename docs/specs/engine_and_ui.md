@@ -167,5 +167,12 @@
 ### 2.3. エラー可視化パネル（`src/ui/ErrorPanel.tsx`）
 外部 YAML 読込時やデータ検証時に構文エラー・スキーマ違反・未定義 ID 参照・循環参照などが発生した場合、アプリを白紙クラッシュさせず、直前の正常状態を保ちつつ対象ファイル名・フィールドパス・エラーコード・原因詳細を表示するエラーパネルとワンクリック `[エラー文をコピー]` ボタンを提示します。
 
-### 2.4. 本番バンドル最適化（`vite.config.ts`）
-`base: './'` によるサブパス配信・オフライン完結動作を保ったまま、`build.rollupOptions.output.manualChunks` によりサードパーティ依存（`vendor-react` / `vendor-zod` / `vendor-yaml` / `vendor`）をアプリケーション本体チャンクから分離し、本番ビルド時の 500 kB 単一チャンクサイズ警告を解消しています。
+### 2.4. 本番バンドル最適化および開発ポート設定（`vite.config.ts`）
+- **ローカル開発／プレビュー既定ポート（`5732`）**：`server: { port: 5732, strictPort: false }` および `preview: { port: 5732, strictPort: false }` を設定し、`npm run dev` / `npm run preview` の既定アクセス先を `http://localhost:5732/` へ統一しつつ、ポート競合時は Vite 標準フォールバックで起動不能を回避します。`base: './'` によるサブパス配信・オフライン完結動作は厳守します。
+- **単方向依存グラフに基づく責務別チャンク分離（`resolveManualChunk`）**：`build.rollupOptions.output.manualChunks` でパス区切りを `/` へ正規化した上で、サードパーティ依存とアプリ内部モジュールを循環参照のない単方向境界に沿って分離し、500 kB 単一チャンク警告および Circular chunk 警告をゼロに保ちます。
+  - **外部依存**：`vendor-react`（`react` / `react-dom` / `scheduler`）、`vendor-zod`（`zod`）、`vendor-yaml`（`js-yaml`）、`vendor`（その他 `node_modules`）。
+  - **`app-i18n`**：`src/i18n/` 配下の React 非依存コア（`locales/`, `resolve.ts`, `types.ts`, `index.ts`）。React に依存する `src/i18n/LocaleContext.tsx` は `index` 側へ残し循環チャンクを構造的に防止します。
+  - **`app-core`**：`src/schema/`, `src/safety/`, `src/engine/` の純粋 TypeScript スキーマ・安全弁・計算エンジン群。
+  - **`app-data`**：`data/` の 5 層 YAML データ資産および `src/data/` ローダ群。将来の実コンビクト・刻印・ステージ YAML 大量追加時にも UI / エンジンチャンクを圧迫しない独立データチャンクとし、ワークスペース上位パスに `/data/` を含む環境での誤分類も正規表現で防止します。
+  - **`app-ui-logic`**：React 非依存の純粋 UI コントローラ群（`view_helpers.ts`, `playback.ts`, `shortcuts.ts`, `chart_editor.ts`, `roster_editor.ts`, `yaml_upload.ts`, `types.ts`, `version.ts`）。
+  - **`index`**：残余の React UI コンポーネント群（`App.tsx`, `main.tsx`, `LocaleContext.tsx`, 各ペイン）。

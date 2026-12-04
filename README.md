@@ -16,7 +16,7 @@ Node.js（LTS 推奨）および npm がインストールされた環境で以�
 # 依存パッケージのインストール
 npm install
 
-# 開発サーバの起動（Vite HMR）
+# 開発サーバの起動（Vite HMR / 既定 URL: http://localhost:5732/）
 npm run dev
 
 # 単体テストの実行（Vitest）
@@ -24,9 +24,12 @@ npm test
 
 # 型チェックおよび静的サイトの本番ビルド（dist/ 出力）
 npm run build
+
+# ビルド済み静的ファイルのローカルプレビュー（既定 URL: http://localhost:5732/）
+npm run preview
 ```
 
-ビルド成果物（`dist/`）は `base: './'` 設定によりサブパス配信（GitHub Pages 等）に対応しています。
+ローカル開発サーバ（`npm run dev`）およびプレビューサーバ（`npm run preview`）は既定で **`http://localhost:5732/`** で起動します（ポート競合時は Vite 標準フォールバック）。またビルド成果物（`dist/`）は `base: './'` 設定によりサブパス配信（GitHub Pages 等）に対応しています。
 
 ---
 
@@ -49,7 +52,7 @@ ptn_simulator/
 ├── index.html                    # SPA エントリ HTML
 ├── package.json                  # 依存関係・npm スクリプト定義
 ├── tsconfig.json                 # TypeScript strict 設定
-├── vite.config.ts                # Vite / Vitest 統合設定（base: './'、vendor チャンク分離）
+├── vite.config.ts                # Vite / Vitest 統合設定（base: './'、dev/preview ポート 5732、vendor・アプリ責務別チャンク分離）
 ├── data/                         # 5 層 YAML データ資産
 │   ├── rules/                    # 乗区定義・ダメージタグ継承ルール
 │   ├── master/                   # コンビクト・汎用刻印・局長権能・モジュールマスタ
@@ -109,6 +112,7 @@ ptn_simulator/
 │       ├── ErrorPanel.tsx        # 検証エラー詳細パネル＆ワンクリックコピー
 │       └── styles.css            # 100vh 3 ペイン・--ui-scale 比例スケーリング高コントラストダークテーマ CSS
 └── tests/                        # サブシステム別 Vitest 単体テスト
+    ├── build/                    # Vite ポート・base・manualChunks チャンク振り分け検証テスト
     ├── i18n/                     # LocalizedText 解決・辞書キー完全一致・永続化・スキーマ＆エンジン多言語互換テスト
     ├── schema/                   # サンプル YAML スキーマ＆整合性検証テスト
     ├── safety/                   # 不正入力・循環参照・論理矛盾の拒絶テスト

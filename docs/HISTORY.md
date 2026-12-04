@@ -4,6 +4,19 @@
 
 ---
 
+## v0.13.1 — 開発／プレビュー既定ポート `5732` 設定 ＆ アプリ内部モジュール責務別チャンク分離（`manualChunks` 拡充）
+
+- **開発・プレビューサーバ既定ポート `5732` 設定（`vite.config.ts`）**：
+  - `base: './'` によるオフライン完結・相対パス静的配信を維持したまま、`server: { port: 5732, strictPort: false }` および `preview: { port: 5732, strictPort: false }` を追加し、ローカル開発・プレビューの既定 URL を `http://localhost:5732/` へ統一（ポート競合時は Vite 標準フォールバック）。
+- **アプリ内部モジュールの単方向責務別 `manualChunks` 拡充（`vite.config.ts`）**：
+  - 既存の `vendor-react` / `vendor-zod` / `vendor-yaml` / `vendor` 分離を維持しつつ、エクスポート済み純粋関数 `resolveManualChunk` によりアプリ内部モジュールを単方向依存グラフ（`index → app-ui-logic → app-data → app-core → app-i18n`）に沿って分離。
+  - React 依存の `src/i18n/LocaleContext.tsx` を `index` 側へ残して `app-i18n` を純粋リーフチャンク化し、ワークスペース上位パスに `/data/` が含まれる環境での誤分類も防ぐ安全設計を適用。
+  - 本番ビルドで 500 kB 警告ゼロ・Circular chunk 警告ゼロを達成し、`dist/assets/index-*.js` を `494.80 kB` から `188.85 kB`（-61.8%）へ大幅削減するとともに、将来の実コンビクト・刻印 YAML 群追加を吸収する専用 `app-data` チャンク（`28.06 kB`）を独立確保。
+- **単体テスト追加・同期（`tests/build/vite_config.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - `tests/build/vite_config.test.ts` を新設し、`base: './'`・`server/preview.port === 5732`・`strictPort === false`・`resolveManualChunk` のベンダー／アプリ内部代表パス（POSIX・Windows 区切り、上位 `/data/` 非誤分類含む）をロックし、`APP_VERSION` (`0.13.1`) を同期（全 18 ファイル・103 テスト合格）。
+
+---
+
 ## v0.13.0 — 編成（Roster）GUI パネル・刻印絞り込み検索・エンジン Lv/枷/専属/刻印連動・盤面 0px レイアウト固定 ＆ アクティブキャラ編集同期
 
 - **盤面数 px 縮小（レイアウトシフト）撲滅 ＆ アクティブキャラ編集同期（`src/ui/TacticalBoard.tsx`, `src/ui/styles.css`, `src/ui/chart_editor.ts`, `src/ui/useChartEditor.ts`, `src/ui/CommandEditorPane.tsx`, `src/ui/InspectorPane.tsx`, `src/App.tsx`）**：

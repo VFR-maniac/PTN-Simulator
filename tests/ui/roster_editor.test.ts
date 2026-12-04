@@ -22,6 +22,7 @@ import {
   getConflictingCrimebrandIds,
   getUnitCrimebrandSlots,
   redoRosterEdit,
+  replaceUnitCrimebrands,
   resetRosterEdits,
   serializeRosterToYaml,
   setAllSkillLevels,
@@ -243,6 +244,104 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
     expect(filterCrimebrands(allCbs, { tagFilter: 'energy' }).map((c) => c.id)).toContain(
       'tuning_zero'
     );
+  });
+
+  it('batch-replaces unit crimebrands with slot integrity guards and reverts in 1 Undo step', () => {
+    const dataset = loadClonedSampleDataset();
+    const slot1Cb: Crimebrand = {
+      id: 'tuning_zero',
+      name: { ja: '調律・ゼロ', en: 'Tuning: Zero' },
+      rarity: 'A',
+      set_size: 1,
+      slots: [1],
+      triggers: ['battle_init'],
+      modifiers: [],
+      listeners: [],
+    };
+    const slot23Cb: Crimebrand = {
+      id: 'hope_pair',
+      name: { ja: '希望の対', en: 'Pair of Hope' },
+      rarity: 'A',
+      set_size: 2,
+      slots: [2, 3],
+      triggers: ['always'],
+      modifiers: [],
+      listeners: [],
+    };
+    const master: Record<string, Crimebrand> = {
+      ...dataset.crimebrands,
+      tuning_zero: slot1Cb,
+      hope_pair: slot23Cb,
+    };
+
+    const base = equipCrimebrand(
+      equipCrimebrand(dataset.rosters.sample_roster!, 'requiem', 'tuning_zero', master).roster,
+      'requiem',
+      'hope_pair',
+      master
+    ).roster;
+    let state = createRosterEditorState(base);
+
+    // 1-click try-on replaces 2 crimebrands ['tuning_zero', 'hope_pair'] with ['embrace_of_the_dead'] in 1 Undo step
+    const tryOn = replaceUnitCrimebrands(state.draftRoster, 'requiem', ['embrace_of_the_dead'], master);
+    expect(tryOn.changed).toBe(true);
+    expect(tryOn.reason).toBe('replaced');
+    state = commitRosterEdit(state, tryOn.roster);
+    expect(state.past).toHaveLength(1);
+    expect(state.draftRoster.entries.find((e) => e.convict_id === 'requiem')?.crimebrands).toEqual([
+      'embrace_of_the_dead',
+    ]);
+
+    // Single Undo restores exact previous multi-slot loadout
+    state = undoRosterEdit(state);
+    expect(state.past).toHaveLength(0);
+    expect(state.isDirty).toBe(false);
+    expect(state.draftRoster.entries.find((e) => e.convict_id === 'requiem')?.crimebrands).toEqual([
+      'tuning_zero',
+      'hope_pair',
+    ]);
+
+    // Guards: slot conflict, duplicate, unknown crimebrand, unknown unit, unchanged
+    const conflict = replaceUnitCrimebrands(
+      state.draftRoster,
+      'requiem',
+      ['tuning_zero', 'embrace_of_the_dead'],
+      master
+    );
+    expect(conflict.changed).toBe(false);
+    expect(conflict.reason).toBe('slot_conflict');
+
+    const dup = replaceUnitCrimebrands(
+      state.draftRoster,
+      'requiem',
+      ['tuning_zero', 'tuning_zero'],
+      master
+    );
+    expect(dup.changed).toBe(false);
+    expect(dup.reason).toBe('duplicate');
+
+    const unknownCb = replaceUnitCrimebrands(state.draftRoster, 'requiem', ['no_such_cb'], master);
+    expect(unknownCb.changed).toBe(false);
+    expect(unknownCb.reason).toBe('unknown_crimebrand');
+
+    const unknownUnit = replaceUnitCrimebrands(state.draftRoster, 'no_such_unit', ['advent'], master);
+    expect(unknownUnit.changed).toBe(false);
+    expect(unknownUnit.reason).toBe('unknown_unit');
+
+    const unchanged = replaceUnitCrimebrands(
+      state.draftRoster,
+      'requiem',
+      ['tuning_zero', 'hope_pair'],
+      master
+    );
+    expect(unchanged.changed).toBe(false);
+    expect(unchanged.reason).toBe('unchanged');
+
+    // Empty array clears all slots safely
+    const cleared = replaceUnitCrimebrands(state.draftRoster, 'requiem', [], master);
+    expect(cleared.changed).toBe(true);
+    expect(cleared.reason).toBe('replaced');
+    expect(cleared.roster.entries.find((e) => e.convict_id === 'requiem')?.crimebrands).toEqual([]);
   });
 
   it('round-trips edited Roster YAML through parseAndValidateYaml and loadDatasetFromRawFiles with zero errors', () => {

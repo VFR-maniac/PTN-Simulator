@@ -1,0 +1,602 @@
+// Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
+
+import { describe, expect, it } from 'vitest';
+import {
+  buildDamageLedger,
+  buildTimeline,
+  evaluateDamageBreakdown,
+  findOptimalCrimebrands,
+  generateValidCrimebrandLoadouts,
+  getStateAt,
+} from '../../src/engine/index.ts';
+import type { Crimebrand } from '../../src/schema/index.ts';
+import { loadClonedSampleDataset } from './fixtures.ts';
+
+function makeCrimebrand(overrides: Partial<Crimebrand> & { id: string }): Crimebrand {
+  return {
+    id: overrides.id,
+    name: overrides.name ?? { ja: overrides.id, en: overrides.id },
+    description: overrides.description,
+    rarity: overrides.rarity ?? 'S',
+    set_size: overrides.set_size ?? (overrides.slots ? overrides.slots.length : 3),
+    slots: overrides.slots ?? [1, 2, 3],
+    triggers: overrides.triggers ?? ['always'],
+    scope: overrides.scope,
+    unique_in_team: overrides.unique_in_team,
+    role_tags: overrides.role_tags,
+    modifiers: overrides.modifiers ?? [],
+    listeners: overrides.listeners ?? [],
+    notes: overrides.notes,
+  };
+}
+
+describe('Crimebrand Finder — legal 3-slot puzzle generation & pruning (src/engine/crimebrand_finder.ts)', () => {
+  it('enumerates all legal I/II/III slot combinations without slot overlap or duplicates and respects exclusions & baseline', () => {
+    const master: Record<string, Crimebrand> = {
+      s1_a: makeCrimebrand({ id: 's1_a', slots: [1] }),
+      s2_a: makeCrimebrand({ id: 's2_a', slots: [2] }),
+      s3_a: makeCrimebrand({ id: 's3_a', slots: [3] }),
+      s12_a: makeCrimebrand({ id: 's12_a', slots: [1, 2] }),
+      s23_a: makeCrimebrand({ id: 's23_a', slots: [2, 3] }),
+      s123_a: makeCrimebrand({ id: 's123_a', slots: [1, 2, 3] }),
+    };
+
+    const res = generateValidCrimebrandLoadouts(master, {
+      baselineIds: ['s1_a', 's23_a'],
+    });
+
+    // Exact legal count:
+    // empty(1) + singles(6) + 1+1 pairs(3) + 2+1 pairs(s12+s3, s23+s1 => 2) + 1+1+1 triple(1) = 13
+    expect(res.totalLegalEstimate).toBe(13);
+    expect(res.evaluatedCount).toBe(13);
+    expect(res.wasPruned).toBe(false);
+
+    // Every loadout has strictly unique IDs and non-overlapping slots
+    const keys = new Set<string>();
+    for (const lo of res.loadouts) {
+      expect(keys.has(lo.key)).toBe(false);
+      keys.add(lo.key);
+
+      const usedSlots = new Set<number>();
+      for (const cbId of lo.crimebrandIds) {
+        for (const s of master[cbId]!.slots) {
+          expect(usedSlots.has(s)).toBe(false);
+          usedSlots.add(s);
+        }
+      }
+      expect(lo.occupiedSlots).toEqual(Array.from(usedSlots).sort((a, b) => a - b));
+    }
+
+    // Contains 1x3, 2+1, 3x1, and empty
+    expect(res.loadouts.some((l) => l.crimebrandIds.length === 0)).toBe(true);
+    expect(res.loadouts.some((l) => l.crimebrandIds.join(',') === 's1_a,s2_a,s3_a')).toBe(true);
+    expect(res.loadouts.some((l) => l.crimebrandIds.join(',') === 's1_a,s23_a' && l.isBaseline)).toBe(
+      true
+    );
+    expect(res.loadouts.some((l) => l.crimebrandIds.join(',') === 's123_a')).toBe(true);
+
+    // Exclude other ally's crimebrand ('s123_a'), while baseline ['s1_a', 's23_a'] stays included even if excluded
+    const excluded = generateValidCrimebrandLoadouts(master, {
+      baselineIds: ['s1_a', 's23_a'],
+      excludeCrimebrandIds: new Set(['s123_a', 's23_a']),
+    });
+    expect(excluded.loadouts.some((l) => l.crimebrandIds.includes('s123_a'))).toBe(false);
+    expect(excluded.loadouts.some((l) => l.isBaseline && l.crimebrandIds.join(',') === 's1_a,s23_a')).toBe(
+      true
+    );
+  });
+
+  it('deterministically prunes large synthetic catalogs (36+ crimebrands) within maxLoadouts while preserving baseline', () => {
+    const master: Record<string, Crimebrand> = {};
+    // 10 each of [1], [2], [3] => 10*10*10 = 1000 triples alone + 6 three-slots
+    for (let i = 0; i < 10; i += 1) {
+      master[`slot1_${i}`] = makeCrimebrand({
+        id: `slot1_${i}`,
+        slots: [1],
+        modifiers: [
+          {
+            id: `m_s1_${i}`,
+            label: `S1 ${i}`,
+            scope: 'self',
+            bucket: 'dmg_up',
+            value: 0.02 * (i + 1),
+          },
+        ],
+      });
+      master[`slot2_${i}`] = makeCrimebrand({
+        id: `slot2_${i}`,
+        slots: [2],
+        modifiers: [
+          {
+            id: `m_s2_${i}`,
+            label: `S2 ${i}`,
+            scope: 'self',
+            bucket: 'atk_pct',
+            value: 0.015 * (i + 1),
+          },
+        ],
+      });
+      master[`slot3_${i}`] = makeCrimebrand({
+        id: `slot3_${i}`,
+        slots: [3],
+        modifiers: [
+          {
+            id: `m_s3_${i}`,
+            label: `S3 ${i}`,
+            scope: 'self',
+            bucket: 'dmg_up',
+            value: 0.01 * (i + 1),
+          },
+        ],
+      });
+    }
+    for (let i = 0; i < 6; i += 1) {
+      master[`full3_${i}`] = makeCrimebrand({
+        id: `full3_${i}`,
+        slots: [1, 2, 3],
+        modifiers: [
+          {
+            id: `m_f3_${i}`,
+            label: `Full ${i}`,
+            scope: 'self',
+            bucket: 'dmg_up',
+            value: 0.05 * (i + 1),
+          },
+        ],
+      });
+    }
+
+    const t0 = performance.now();
+    const res1 = generateValidCrimebrandLoadouts(master, {
+      baselineIds: ['slot1_0', 'slot2_0', 'slot3_0'],
+      maxLoadouts: 120,
+    });
+    const elapsed = performance.now() - t0;
+    const res2 = generateValidCrimebrandLoadouts(master, {
+      baselineIds: ['slot1_0', 'slot2_0', 'slot3_0'],
+      maxLoadouts: 120,
+    });
+
+    expect(res1.wasPruned).toBe(true);
+    expect(res1.totalLegalEstimate).toBeGreaterThan(1000);
+    expect(res1.evaluatedCount).toBeLessThanOrEqual(120);
+    expect(elapsed).toBeLessThan(100);
+    // Baseline is guaranteed to survive pruning even though it has the lowest heuristic score
+    expect(res1.loadouts.some((l) => l.isBaseline)).toBe(true);
+    // Top-potential triple should also be selected
+    expect(
+      res1.loadouts.some((l) => l.crimebrandIds.join(',') === 'slot1_9,slot2_9,slot3_9')
+    ).toBe(true);
+    // Strictly deterministic across repeated invocations
+    expect(res1.loadouts.map((l) => l.key)).toEqual(res2.loadouts.map((l) => l.key));
+  });
+});
+
+describe('Crimebrand Finder — single_hit, chart_total, dilution, supporter scope & unique_in_team', () => {
+  it('ranks crimebrands accurately with bucket dilution in single_hit and chart_total modes', () => {
+    const dataset = loadClonedSampleDataset();
+    // Add a separate-bucket 1-slot + 2-slot combo and a strong atk_pct crimebrand to verify dilution
+    dataset.crimebrands.atk_crest_1 = makeCrimebrand({
+      id: 'atk_crest_1',
+      name: { ja: '攻勢の紋章I', en: 'Assault Crest I' },
+      slots: [1],
+      modifiers: [
+        {
+          id: 'm_atk_crest_1',
+          label: { ja: 'ATK+15%', en: 'ATK +15%' },
+          source_type: 'crimebrand',
+          scope: 'self',
+          bucket: 'atk_pct',
+          value: 0.15,
+        },
+      ],
+    });
+    dataset.crimebrands.indep_pair_23 = makeCrimebrand({
+      id: 'indep_pair_23',
+      name: { ja: '独立増幅対II/III', en: 'Independent Pair II/III' },
+      slots: [2, 3],
+      modifiers: [
+        {
+          id: 'm_indep_pair_23',
+          label: { ja: '独立乗算+30%', en: 'Independent Mul +30%' },
+          source_type: 'crimebrand',
+          scope: 'self',
+          bucket: 'independent_mul',
+          value: 0.3,
+        },
+      ],
+    });
+
+    const roster = dataset.rosters.sample_roster!;
+    const chart = dataset.charts.yakuzo_sample!;
+
+    // Single hit: Requiem Ult4 at 96F on broken boss_yakuzo
+    // Baseline (no cb): 38.55375x
+    // atk_crest_1 (+15% atk_pct) + indep_pair_23 (+30% independent_mul) => 1.15 * 1.30 = 1.495x (+49.5%)
+    // embrace_of_the_dead (+40% dmg_up) => 1.40x (+40.0%)
+    const singleRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+
+    expect(singleRes.baseline.score).toBeCloseTo(38.55375, 4);
+    expect(singleRes.meta.evaluatedHitCount).toBe(1);
+    expect(singleRes.rankings[0]?.crimebrandIds).toEqual(['atk_crest_1', 'indep_pair_23']);
+    expect(singleRes.rankings[0]?.score).toBeCloseTo(38.55375 * 1.15 * 1.3, 3);
+    expect(singleRes.rankings[0]?.deltaPct).toBeCloseTo(49.5, 1);
+    expect(singleRes.rankings[0]?.activeHighlights.length).toBeGreaterThanOrEqual(2);
+
+    // Chart total for Requiem (hits on boss_yakuzo + mob_1 = 4 hits, matching buildDamageLedger 100%)
+    const baseSim = buildTimeline(dataset, 'yakuzo_sample');
+    const baseLedger = buildDamageLedger(baseSim, dataset.rules, dataset);
+    const reqLedgerHits = baseLedger.hits.filter((h) => h.casterId === 'requiem');
+    const reqLedgerTotal = reqLedgerHits.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
+
+    const chartRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'chart_total',
+      evaluationScope: 'self',
+    });
+
+    expect(chartRes.meta.evaluatedHitCount).toBe(reqLedgerHits.length);
+    expect(chartRes.meta.evaluatedHitCount).toBe(4);
+    expect(chartRes.baseline.score).toBeCloseTo(reqLedgerTotal, 4);
+    expect(chartRes.rankings[0]?.crimebrandIds).toEqual(['atk_crest_1', 'indep_pair_23']);
+    expect(chartRes.rankings[0]?.deltaScore).toBeCloseTo(
+      chartRes.rankings[0]!.score - chartRes.baseline.score,
+      4
+    );
+
+    // Explicit additive dilution test: with +100% existing dmg_up, +25% atk_pct (+25% net) beats +40% dmg_up (+20% net)
+    const dilutionDataset = loadClonedSampleDataset();
+    dilutionDataset.convicts.requiem!.passives.push({
+      id: 'req_heavy_dmg_up_test',
+      label: 'Existing DMG Up +100%',
+      scope: 'self',
+      bucket: 'dmg_up',
+      value: 1.0,
+    });
+    dilutionDataset.crimebrands = {
+      dmg40: makeCrimebrand({
+        id: 'dmg40',
+        name: { ja: '与ダメ40刻印', en: 'DMG +40% Brand' },
+        slots: [1, 2, 3],
+        modifiers: [
+          { id: 'm_dmg40', label: 'DMG +40%', scope: 'self', bucket: 'dmg_up', value: 0.4 },
+        ],
+      }),
+      atk25: makeCrimebrand({
+        id: 'atk25',
+        name: { ja: '攻撃25刻印', en: 'ATK +25% Brand' },
+        slots: [1, 2, 3],
+        modifiers: [
+          { id: 'm_atk25', label: 'ATK +25%', scope: 'self', bucket: 'atk_pct', value: 0.25 },
+        ],
+      }),
+    };
+    const dilRes = findOptimalCrimebrands({
+      dataset: dilutionDataset,
+      roster: dilutionDataset.rosters.sample_roster!,
+      chart: dilutionDataset.charts.yakuzo_sample!,
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    expect(dilRes.rankings[0]?.crimebrandIds).toEqual(['atk25']);
+    expect(dilRes.rankings[0]?.deltaPct).toBeCloseTo(25.0, 1);
+    expect(dilRes.rankings[1]?.crimebrandIds).toEqual(['dmg40']);
+    expect(dilRes.rankings[1]?.deltaPct).toBeCloseTo(20.0, 1);
+
+    // Zero baseline score safely returns deltaPct === null (no NaN / Infinity)
+    const emptyChartDataset = loadClonedSampleDataset();
+    emptyChartDataset.charts.yakuzo_sample!.commands = [];
+    const zeroRes = findOptimalCrimebrands({
+      dataset: emptyChartDataset,
+      roster: emptyChartDataset.rosters.sample_roster!,
+      chart: emptyChartDataset.charts.yakuzo_sample!,
+      unitId: 'requiem',
+      mode: 'chart_total',
+      evaluationScope: 'self',
+    });
+    expect(zeroRes.baseline.score).toBe(0);
+    expect(zeroRes.rankings[0]?.deltaPct).toBeNull();
+
+    // Verify belltower (on_enter, duration_f: 450) expires at 500F
+    const lateRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'en',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 500,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+      },
+    });
+    const bellCandidate = lateRes.rankings.find(
+      (r) => r.crimebrandIds.length === 1 && r.crimebrandIds[0] === 'belltower'
+    );
+    expect(bellCandidate).toBeDefined();
+    expect(bellCandidate?.deltaScore).toBe(0);
+    expect(bellCandidate?.inactiveReasons.some((r) => r.toLowerCase().includes('expired'))).toBe(true);
+  });
+
+  it('evaluates supporter crimebrands (scope: team / other_allies) and enforces unique_in_team without double-counting', () => {
+    const dataset = loadClonedSampleDataset();
+
+    // Add supporter crimebrands mimicking Nightmare Revelation (team, unique_in_team) and Other-Allies aura
+    dataset.crimebrands.nightmare_rev = makeCrimebrand({
+      id: 'nightmare_rev',
+      name: { ja: 'ナイトメアの啓示', en: 'Nightmare Revelation' },
+      slots: [1, 2, 3],
+      triggers: ['always'],
+      scope: 'team',
+      unique_in_team: true,
+      role_tags: ['support', 'damage'],
+      modifiers: [
+        {
+          id: 'cb_nightmare_atk',
+          label: { ja: 'ナイトメアの啓示（全体ATK+18%）', en: 'Nightmare Revelation (Team ATK +18%)' },
+          source_type: 'crimebrand',
+          scope: 'self', // Inherits crimebrand scope: 'team'
+          bucket: 'atk_pct',
+          value: 0.18,
+        },
+      ],
+    });
+    dataset.crimebrands.shepherd_aura = makeCrimebrand({
+      id: 'shepherd_aura',
+      name: { ja: '牧者の導き', en: "Shepherd's Guidance" },
+      slots: [1, 2, 3],
+      triggers: ['always'],
+      scope: 'other_allies',
+      unique_in_team: true,
+      role_tags: ['support', 'debuff'],
+      modifiers: [
+        {
+          id: 'cb_shepherd_dmg',
+          label: { ja: '牧者（他味方与ダメ+25%）', en: 'Shepherd (Other Allies DMG +25%)' },
+          source_type: 'crimebrand',
+          scope: 'self', // Inherits crimebrand scope: 'other_allies'
+          bucket: 'dmg_up',
+          value: 0.25,
+        },
+      ],
+    });
+
+    const roster = dataset.rosters.sample_roster!;
+    const chart = dataset.charts.yakuzo_sample!;
+
+    // 1. Optimize Falulu's crimebrands for target_ally = Requiem (single_hit at 96F)
+    // shepherd_aura (+25% dmg_up to other allies) > nightmare_rev (+18% atk_pct to team) > self-only crimebrands (+0%)
+    const supForReq = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'falulu',
+      mode: 'single_hit',
+      evaluationScope: 'target_ally',
+      targetAllyId: 'requiem',
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    expect(supForReq.rankings[0]?.crimebrandIds).toEqual(['shepherd_aura']);
+    expect(supForReq.rankings[0]?.deltaPct).toBeCloseTo(25.0, 1);
+    expect(supForReq.rankings[1]?.crimebrandIds).toEqual(['nightmare_rev']);
+    expect(supForReq.rankings[1]?.deltaPct).toBeCloseTo(18.0, 1);
+
+    // Self-only crimebrand on Falulu gives 0% boost to Requiem
+    const embraceOnFal = supForReq.rankings.find(
+      (r) => r.crimebrandIds.length === 1 && r.crimebrandIds[0] === 'embrace_of_the_dead'
+    );
+    expect(embraceOnFal?.deltaScore).toBe(0);
+
+    // 2. Optimize Falulu's crimebrands for team_total across the whole chart (6 total hits: Falulu 2 + Requiem 4)
+    const teamRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'falulu',
+      mode: 'chart_total',
+      evaluationScope: 'team_total',
+    });
+    expect(teamRes.meta.evaluatedHitCount).toBe(6);
+    expect(teamRes.rankings[0]?.score).toBeGreaterThan(teamRes.baseline.score);
+    expect(['nightmare_rev', 'shepherd_aura']).toContain(teamRes.rankings[0]?.crimebrandIds[0]);
+
+    // 3. unique_in_team: If Requiem ALREADY equips nightmare_rev, Falulu equipping nightmare_rev MUST NOT double-count!
+    const dupDataset = loadClonedSampleDataset();
+    dupDataset.crimebrands.nightmare_rev = dataset.crimebrands.nightmare_rev;
+    dupDataset.crimebrands.shepherd_aura = dataset.crimebrands.shepherd_aura;
+    const dupRoster = dupDataset.rosters.sample_roster!;
+    dupRoster.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = ['nightmare_rev'];
+
+    // Direct breakdown check with both wearing nightmare_rev vs only Requiem wearing it
+    const simOne = buildTimeline(dupDataset, 'yakuzo_sample');
+    const bdOne = evaluateDamageBreakdown(
+      getStateAt(simOne, 96, 0, { maxPriority: 20 }),
+      dupDataset.rules,
+      dupDataset,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo'
+    );
+
+    const dupBothDataset = loadClonedSampleDataset();
+    dupBothDataset.crimebrands.nightmare_rev = dataset.crimebrands.nightmare_rev;
+    dupBothDataset.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = [
+      'nightmare_rev',
+    ];
+    dupBothDataset.rosters.sample_roster!.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [
+      'nightmare_rev',
+    ];
+    const simBoth = buildTimeline(dupBothDataset, 'yakuzo_sample');
+    const bdBoth = evaluateDamageBreakdown(
+      getStateAt(simBoth, 96, 0, { maxPriority: 20 }),
+      dupBothDataset.rules,
+      dupBothDataset,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo'
+    );
+    expect(bdBoth.totalEffectiveMultiplier).toBeCloseTo(bdOne.totalEffectiveMultiplier, 6);
+
+    // Finder check: nightmare_rev for Falulu gives deltaScore === 0 and reports unique_in_team reason
+    const uniqueFinderJa = findOptimalCrimebrands({
+      dataset: dupDataset,
+      roster: dupRoster,
+      chart: dupDataset.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'falulu',
+      mode: 'chart_total',
+      evaluationScope: 'target_ally',
+      targetAllyId: 'requiem',
+    });
+    const nmCandJa = uniqueFinderJa.rankings.find(
+      (r) => r.crimebrandIds.length === 1 && r.crimebrandIds[0] === 'nightmare_rev'
+    );
+    expect(nmCandJa?.deltaScore).toBe(0);
+    expect(nmCandJa?.inactiveReasons.some((r) => r.includes('編成内唯一'))).toBe(true);
+    // Shepherd aura (not yet equipped by anyone) wins #1!
+    expect(uniqueFinderJa.rankings[0]?.crimebrandIds).toEqual(['shepherd_aura']);
+  });
+
+  it('extracts utilityReferences (energy / core_break / summon) and switches highlights/reasons cleanly between JA and EN', () => {
+    const dataset = loadClonedSampleDataset();
+    dataset.crimebrands.tuning_zero = makeCrimebrand({
+      id: 'tuning_zero',
+      name: { ja: '調律・ゼロ', en: 'Tuning: Zero' },
+      description: { ja: '開幕エネルギー回復', en: 'Initial energy recovery' },
+      slots: [1],
+      triggers: ['battle_init'],
+      role_tags: ['energy'],
+      modifiers: [],
+    });
+    dataset.crimebrands.soul_rift_core = makeCrimebrand({
+      id: 'soul_rift_core',
+      name: { ja: '破核補助刻印', en: 'Core Breaker Brand' },
+      slots: [2, 3],
+      triggers: ['on_core_break'],
+      role_tags: ['core_break'],
+      modifiers: [],
+    });
+    dataset.crimebrands.echo_summon = makeCrimebrand({
+      id: 'echo_summon',
+      name: { ja: '召喚共鳴', en: 'Summon Resonance' },
+      slots: [1, 2, 3],
+      triggers: ['always'],
+      role_tags: ['summon'],
+      modifiers: [],
+    });
+
+    // Equip tuning_zero on Requiem to verify slot compatibility notes
+    const roster = dataset.rosters.sample_roster!;
+    roster.entries.find((e) => e.convict_id === 'requiem')!.crimebrands = ['tuning_zero'];
+    const chart = dataset.charts.yakuzo_sample!;
+
+    const resJa = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    const resEn = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'en',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+
+    // Numerical parity between JA and EN
+    expect(resEn.baseline.score).toBe(resJa.baseline.score);
+    expect(resEn.rankings.map((r) => r.crimebrandIds.join(','))).toEqual(
+      resJa.rankings.map((r) => r.crimebrandIds.join(','))
+    );
+    expect(resEn.rankings.map((r) => r.score)).toEqual(resJa.rankings.map((r) => r.score));
+
+    // Utility references extracted completely with accurate slot compatibility notes
+    const utilIdsJa = resJa.utilityReferences.map((u) => u.crimebrandId);
+    expect(utilIdsJa).toContain('tuning_zero');
+    expect(utilIdsJa).toContain('soul_rift_core');
+    expect(utilIdsJa).toContain('echo_summon');
+
+    const tuningJa = resJa.utilityReferences.find((u) => u.crimebrandId === 'tuning_zero')!;
+    const soulJa = resJa.utilityReferences.find((u) => u.crimebrandId === 'soul_rift_core')!;
+    const echoJa = resJa.utilityReferences.find((u) => u.crimebrandId === 'echo_summon')!;
+    expect(tuningJa.isCurrentlyEquipped).toBe(true);
+    expect(tuningJa.slotCompatibilityNote).toContain('現在装着中');
+    expect(soulJa.slotCompatibilityNote).toContain('空きスロット II/III');
+    expect(soulJa.suggestedLoadoutIds).toEqual(['tuning_zero', 'soul_rift_core']);
+    expect(echoJa.slotCompatibilityNote).toContain('入替');
+    expect(echoJa.suggestedLoadoutIds).toEqual(['echo_summon']);
+
+    const soulEn = resEn.utilityReferences.find((u) => u.crimebrandId === 'soul_rift_core')!;
+    const echoEn = resEn.utilityReferences.find((u) => u.crimebrandId === 'echo_summon')!;
+    expect(soulEn.slotCompatibilityNote).toContain('open slot');
+    expect(echoEn.slotCompatibilityNote).toContain('Swaps');
+
+    // Highlights localize cleanly
+    expect(resJa.rankings[0]?.activeHighlights[0]).toMatch(/[\u3040-\u30ff\u4e00-\u9faf]/);
+    expect(resEn.rankings[0]?.activeHighlights[0]).toMatch(/[A-Za-z]/);
+  });
+});

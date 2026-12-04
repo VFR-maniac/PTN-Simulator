@@ -33,7 +33,8 @@ export type LintCode =
   | 'DEFEAT_BEFORE_APPEAR'
   | 'ECB_NOT_UNLOCKED'
   | 'POTESTAS_MISSED'
-  | 'POTESTAS_RETARGETED';
+  | 'POTESTAS_RETARGETED'
+  | 'CRIMEBRAND_COPY_LIMIT_EXCEEDED';
 
 export interface LintDiagnostic {
   abs_f: number;
@@ -206,7 +207,7 @@ function tilesOverlap(a: readonly GridPos[], b: readonly GridPos[]): boolean {
   return false;
 }
 
-// 展開済みタイムラインおよび状態遷移から全8種の戦術リント診断を検出する
+// 展開済みタイムラインおよび状態遷移から全12種の戦術リント診断を検出する
 export function lintTimeline(
   sim: SimulationTimeline,
   locale: Locale = DEFAULT_LOCALE
@@ -224,7 +225,48 @@ export function lintTimeline(
   const reportedDefeated = new Set<string>();
   const reportedPotestas = new Set<string>();
 
-  // 0. Wave・撃破タイミングの物理矛盾診断（出現前の撃破指定 / 最終敵出現前の全滅指定）
+  // 0a. 編成全体の 1 セット限定刻印など max_copies 上限超過診断（非破壊 warning）
+  const wearersByCrimebrand = new Map<string, string[]>();
+  for (const entry of sim.roster.entries) {
+    const seenOnUnit = new Set<string>();
+    for (const cbId of entry.crimebrands) {
+      if (seenOnUnit.has(cbId)) continue;
+      seenOnUnit.add(cbId);
+      const list = wearersByCrimebrand.get(cbId);
+      if (list) {
+        list.push(entry.convict_id);
+      } else {
+        wearersByCrimebrand.set(cbId, [entry.convict_id]);
+      }
+    }
+  }
+  for (const [cbId, unitIds] of wearersByCrimebrand.entries()) {
+    const cb = sim.dataset.crimebrands[cbId];
+    if (!cb || cb.max_copies === undefined || unitIds.length <= cb.max_copies) {
+      continue;
+    }
+    const cbName = resolveLocalizedText(cb.name, locale, undefined, cb.id);
+    const allyNames = unitIds.map((uid) =>
+      resolveLocalizedText(sim.dataset.convicts[uid]?.name, locale, undefined, uid)
+    );
+    diagnostics.push({
+      abs_f: 0,
+      sub_f: 0,
+      severity: 'warning',
+      code: 'CRIMEBRAND_COPY_LIMIT_EXCEEDED',
+      commandId: '',
+      actor: unitIds[0],
+      targetId: cbId,
+      message: translate(locale, 'engine.lint.crimebrandCopyLimitExceeded', {
+        name: cbName,
+        count: unitIds.length,
+        maxCopies: cb.max_copies,
+        allies: allyNames.join(locale === 'ja' ? '・' : ', '),
+      }),
+    });
+  }
+
+  // 0b. Wave・撃破タイミングの物理矛盾診断（出現前の撃破指定 / 最終敵出現前の全滅指定）
   for (const re of sim.waveResolution.enemies) {
     if (re.hasDefeatBeforeAppearAnomaly && re.rawDefeatedF !== null) {
       diagnostics.push({
@@ -771,7 +813,9 @@ export function lintTimeline(
     if (timeCmp !== 0) return timeCmp;
     const sevCmp = SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity];
     if (sevCmp !== 0) return sevCmp;
-    return a.code.localeCompare(b.code);
+    const codeCmp = a.code.localeCompare(b.code);
+    if (codeCmp !== 0) return codeCmp;
+    return (a.targetId ?? '').localeCompare(b.targetId ?? '');
   });
 
   return diagnostics;

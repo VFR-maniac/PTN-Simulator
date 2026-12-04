@@ -999,4 +999,34 @@ export const enMessages: Record<MessageKey, string> = {
   'finder.excludedUnownedMetaTipTitle': 'Owned-Only Ranking Active',
   'finder.excludedUnownedMetaTipLine': 'Excluded {count} unowned crimebrand(s) from search rankings and utility references',
   'finder.baselineHasUnownedNote': 'Current baseline includes unowned crimebrand(s); rankings below suggest optimal owned-only alternatives.',
+
+  // Crimebrand Copy Limit (max_copies) Engine Lint & UI
+  'engine.lint.crimebrandCopyLimitExceeded':
+    "Copy-limited crimebrand '{name}' exceeds its limit ({count}/{maxCopies} sets equipped by: {allies}).",
+  'roster.oneSetBadge': '1-set',
+  'roster.oneSetTipTitle': '1-Set Limited Crimebrand',
+  'roster.oneSetTipLine':
+    'Limited to 1 set per account (e.g., Surveillance / Tide of Ashes / Echoes of Phantasm; only 1 ally can equip it at once)',
+  'roster.oneSetTooltipLine': 'Copy Limit: 1-set limited',
+  'roster.equippedByAllyBadge': 'On {allies}',
+  'roster.equippedByAllyTipTitle': 'Equipped by Another Ally (At Copy Limit)',
+  'roster.equippedByAllyTipLine':
+    'Already equipped by {allies}. Use "Transfer" to move it here in a single Undo step',
+  'roster.transferEquipBtn': 'Transfer',
+  'roster.transferTipTitle': 'Transfer from Another Ally',
+  'roster.transferTipLine':
+    'Removes "{name}" from {from} and equips it here (single Undo restores both)',
+  'roster.transferSwapTipLine': 'Also swaps conflicting slot(s): {others}',
+  'roster.copyLimitExceededWarning': '⚠ Copy limit exceeded (max {maxCopies}): also equipped by {allies}',
+  'roster.copyLimitExceededBadge': 'Over Limit',
+  'finder.enforceCopyLimitLabel': 'Enforce 1-set copy limits',
+  'finder.enforceCopyLimitTipTitle': 'Enforce 1-Set Copy Limits',
+  'finder.enforceCopyLimitTipLine':
+    'Automatically excludes 1-set limited crimebrands equipped by other allies while keeping farmable multi-copy crimebrands eligible',
+  'finder.excludedCopyLimitMeta': '{count} copy-limited',
+  'finder.excludedCopyLimitMetaTipTitle': 'Copy-Limited Crimebrands Excluded',
+  'finder.excludedCopyLimitMetaTipLine':
+    'Excluded {count} copy-limited crimebrand(s) already at max_copies on other allies from rankings and utility references',
+  'finder.baselineHasCopyLimitNote':
+    'Current baseline overlaps a copy-limited crimebrand with another ally; rankings below suggest conflict-free alternatives.',
 };

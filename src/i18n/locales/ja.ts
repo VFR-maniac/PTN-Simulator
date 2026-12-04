@@ -997,6 +997,36 @@ export const jaMessages = {
   'finder.excludedUnownedMetaTipTitle': '手持ち刻印のみでランキング算出中',
   'finder.excludedUnownedMetaTipLine': '未所持マーク中の {count} 件を探索候補および参考候補から除外しています',
   'finder.baselineHasUnownedNote': '現行装備に未所持刻印が含まれるため、ランキングでは手持ち刻印のみによる代替最適セットを提案しています。',
+
+  // Crimebrand Copy Limit (max_copies) Engine Lint & UI
+  'engine.lint.crimebrandCopyLimitExceeded':
+    '所持上限付き刻印「{name}」が上限（最大 {maxCopies} セット）を超えて {count} 名に同時装着されています（装着中: {allies}）。',
+  'roster.oneSetBadge': '1限定',
+  'roster.oneSetTipTitle': '1セット限定刻印',
+  'roster.oneSetTipLine':
+    '監察交換・灰の交換・霧境残音などの 1 アカウント 1 セット限定刻印です（編成内で同時に 1 名のみ装着可能）',
+  'roster.oneSetTooltipLine': '所持上限: 1セット限定',
+  'roster.equippedByAllyBadge': '{allies}装備中',
+  'roster.equippedByAllyTipTitle': '他味方が装着中（所持上限到達）',
+  'roster.equippedByAllyTipLine':
+    '{allies} がすでに装備中です。「入替装着」で外しつつ 1 Undo ステップで付け替えできます',
+  'roster.transferEquipBtn': '入替装着',
+  'roster.transferTipTitle': '他味方から外して入替装着',
+  'roster.transferTipLine':
+    '{from} から「{name}」を外してこのキャラへ装着します（Undo 1回で双方元通り）',
+  'roster.transferSwapTipLine': 'スロット重複する「{others}」も同時に入れ替えます',
+  'roster.copyLimitExceededWarning': '⚠ 上限超過（最大 {maxCopies} セット）: {allies} と重複装備中',
+  'roster.copyLimitExceededBadge': '上限超過',
+  'finder.enforceCopyLimitLabel': '1セット限定の上限を考慮',
+  'finder.enforceCopyLimitTipTitle': '1セット限定刻印の所持上限を自動考慮',
+  'finder.enforceCopyLimitTipLine':
+    '他キャラ装着中の 1 セット限定刻印のみ自動除外します。回廊響音・調律・ゼロ等の複数持てる常設刻印は候補に残します',
+  'finder.excludedCopyLimitMeta': '上限除外 {count}件',
+  'finder.excludedCopyLimitMetaTipTitle': '所持上限到達の限定刻印を除外中',
+  'finder.excludedCopyLimitMetaTipLine':
+    '他味方が装着済みで所持上限（max_copies）に達している {count} 件をランキング・参考候補から自動除外しています',
+  'finder.baselineHasCopyLimitNote':
+    '現行装備に他味方と重複中の 1 セット限定刻印が含まれるため、ランキングでは上限違反を解消する代替最適セットを提案しています。',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

@@ -33,6 +33,7 @@ import {
 } from '../schema/index.ts';
 import {
   evaluateDamageBreakdown,
+  isCoreBreakCondition,
   type AssumedConditionFlags,
   type AssumedTriggerModifierInput,
   type DamageEvalOptions,
@@ -48,10 +49,14 @@ import {
 
 export type { AssumedActionRequirement };
 
+export type CrimebrandMaster = Crimebrand;
 export type CrimebrandSlot = 1 | 2 | 3;
 export type CrimebrandFinderMode = 'single_hit' | 'chart_total';
 export type CrimebrandFinderScope = 'self' | 'team_total' | 'target_ally';
 export type CrimebrandFinderScoreMetric = 'multiplier' | 'estimated_damage';
+export type CrimebrandCoreBreakDependency = 'core_break_only' | 'hybrid' | 'none';
+export type CrimebrandDamageAffinity = 'physical_only' | 'magic_only' | 'true_only' | 'universal';
+export type CrimebrandDamageTypeFilter = 'all' | 'physical' | 'magic' | 'true';
 
 export interface CrimebrandLoadout {
   crimebrandIds: string[];
@@ -112,6 +117,10 @@ export interface CrimebrandFinderOptions {
   enemyMdfOverride?: number | null;
   /** 未発火の条件付き刻印（移動・配置・権能等）を 1 回発動仮定で評価するか（エンジン API 既定 false） */
   assumeConditionalTriggers?: boolean;
+  /** 0 コア速攻モード：コア破壊専用刻印を除外し、複合刻印は非ブレイク効果のみで評価する（既定 false） */
+  excludeCoreBreakEffects?: boolean;
+  /** 4 属性ダメージフィルタ（既定 'all'：事前枝刈りの前段階で他属性専用刻印を除外） */
+  damageTypeFilter?: CrimebrandDamageTypeFilter;
 }
 
 export interface CrimebrandCopyLimitConflict {
@@ -188,6 +197,8 @@ export interface CrimebrandFinderMeta {
   excludedUnownedCount?: number;
   excludedCopyLimitCount?: number;
   copyLimitBlockedCandidateCount?: number;
+  excludedCoreBreakCount?: number;
+  excludedDamageTypeCount?: number;
 }
 
 export interface CrimebrandFinderResult {
@@ -198,6 +209,8 @@ export interface CrimebrandFinderResult {
   scoreMetric?: CrimebrandFinderScoreMetric;
   includeCrimebrandSlotStats?: boolean;
   assumeConditionalTriggers?: boolean;
+  excludeCoreBreakEffects?: boolean;
+  damageTypeFilter?: CrimebrandDamageTypeFilter;
   baseline: CrimebrandFinderBaseline;
   rankings: CrimebrandFinderCandidate[];
   utilityReferences: CrimebrandUtilityReference[];
@@ -279,6 +292,22 @@ const FLAT_STAT_BUCKETS = new Set<string>([
 ]);
 
 const UTILITY_ROLE_TAGS = new Set<string>(['energy', 'core_break', 'summon']);
+
+const PHYSICAL_AFFINITY_BUCKETS = new Set<string>([
+  'def_down_pct',
+  'phys_pen_pct',
+  'def_pen_flat',
+  'def_shred',
+]);
+
+const MAGIC_AFFINITY_BUCKETS = new Set<string>([
+  'mdf_down_pct',
+  'magic_pen_pct',
+  'mdf_pen_flat',
+  'res_shred',
+  'elemental_dmg_up',
+  'elemental_vuln',
+]);
 
 function nowMs(): number {
   if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
@@ -585,7 +614,8 @@ function canStructuredTriggerFireInChart(
 // 常駐（always / battle_init）刻印は動的空間／戦闘コンテキスト式を含んでいても中立スナップショット上で 100% 同一評価できるため高速経路を使用。
 function crimebrandRequiresFullSimulation(
   cb: Crimebrand | undefined,
-  eventPresence?: ChartEventPresence
+  eventPresence?: ChartEventPresence,
+  excludeCoreBreakEffects = false
 ): boolean {
   if (!cb) return false;
   if (cb.listeners.length > 0) return true;
@@ -596,6 +626,9 @@ function crimebrandRequiresFullSimulation(
   if (structured.length > 0) {
     if (!eventPresence) return true;
     for (const trig of structured) {
+      if (excludeCoreBreakEffects && (trig.event === 'on_core_break' || isCoreBreakCondition(trig.condition))) {
+        continue;
+      }
       // ダメージ計算に影響する modifiers が空（例: energy_gain のみ）のトリガーはダメージ倍率を変えないため再シム不要
       if (trig.modifiers.length === 0) continue;
       if (canStructuredTriggerFireInChart(trig, eventPresence)) {
@@ -809,6 +842,176 @@ export function isCrimebrandInaptForConvictUtility(
   return false;
 }
 
+// ---------------------------------------------------------------------------
+// 効果単位のコアブレイク依存分類 ＆ 4 属性ダメージ親和性分類（純粋関数）
+// ---------------------------------------------------------------------------
+
+/**
+ * 刻印のセット効果がコアブレイクにどの程度依存するかを効果単位で分類する純粋関数。
+ * - 'core_break_only': 全セット効果が on_core_break トリガーまたは target.core_state=='broken' / target.is_broken 条件のみに依存
+ * - 'hybrid': ブレイク前提効果と非ブレイク効果の双方を持つ複合刻印（例: 存在しない都市＝魔法貫通＋破核敵与ダメ）
+ * - 'none': コアブレイク前提効果を持たない
+ */
+export function classifyCrimebrandCoreBreakDependency(
+  cb: CrimebrandMaster
+): CrimebrandCoreBreakDependency {
+  let coreBreakEffectCount = 0;
+  let nonCoreBreakEffectCount = 0;
+
+  const hasStringCoreBreakTrigger = cb.triggers.includes('on_core_break');
+  for (const mod of cb.modifiers) {
+    if (hasStringCoreBreakTrigger || isCoreBreakCondition(mod.condition)) {
+      coreBreakEffectCount += 1;
+    } else {
+      nonCoreBreakEffectCount += 1;
+    }
+  }
+
+  for (const trig of getStructuredCrimebrandTriggers(cb)) {
+    const trigIsCoreBreak = trig.event === 'on_core_break' || isCoreBreakCondition(trig.condition);
+    if (trig.modifiers.length > 0) {
+      for (const mod of trig.modifiers) {
+        if (trigIsCoreBreak || isCoreBreakCondition(mod.condition)) {
+          coreBreakEffectCount += 1;
+        } else {
+          nonCoreBreakEffectCount += 1;
+        }
+      }
+    } else if (trig.energy_gain !== undefined && trig.energy_gain > 0) {
+      if (trigIsCoreBreak) {
+        coreBreakEffectCount += 1;
+      } else {
+        nonCoreBreakEffectCount += 1;
+      }
+    }
+  }
+
+  for (const listener of cb.listeners) {
+    if (
+      listener.on === 'CORE_BROKEN' ||
+      listener.on === 'CORE_DAMAGE_DEALT' ||
+      isCoreBreakCondition(listener.filter)
+    ) {
+      coreBreakEffectCount += 1;
+    } else {
+      nonCoreBreakEffectCount += 1;
+    }
+  }
+
+  if (coreBreakEffectCount > 0 && nonCoreBreakEffectCount > 0) {
+    return 'hybrid';
+  }
+  if (coreBreakEffectCount > 0) {
+    return 'core_break_only';
+  }
+  if (nonCoreBreakEffectCount > 0) {
+    return 'none';
+  }
+
+  // 構造化モディファイア未定義のカタログ刻印（復楽園・予知夢・心の逆・骸の痕・虚無の嵐・幻影の痛み等）は
+  // 明示的な on_core_break トリガーまたは role_tags: ['core_break'] で判定する
+  if (hasStringCoreBreakTrigger || Boolean(cb.role_tags?.includes('core_break'))) {
+    return 'core_break_only';
+  }
+  return 'none';
+}
+
+/**
+ * 刻印のダメージ属性親和性（physical_only / magic_only / true_only / universal）を分類する純粋関数。
+ * 構造化 modifiers / triggers の bucket・condition を一次根拠とし、単一属性専用のセット効果を含む複合刻印
+ * （例: 存在しない都市・修羅・灰寂に咲く）は当該属性の専用区分へ分類する。
+ * 構造化モディファイア未定義のカタログ刻印は slot_stats および description から属性限定を判定する。
+ */
+export function classifyCrimebrandDamageAffinity(
+  cb: CrimebrandMaster
+): CrimebrandDamageAffinity {
+  const allMods = collectAllCrimebrandModifiersWithScope(cb);
+  let hasPhysical = false;
+  let hasMagic = false;
+  let hasTrue = false;
+
+  if (allMods.length > 0) {
+    for (const { mod } of allMods) {
+      const cond = mod.condition ?? '';
+      if (
+        PHYSICAL_AFFINITY_BUCKETS.has(mod.bucket) ||
+        /event\.defense_kind\s*==\s*['"]physical['"]/.test(cond) ||
+        /['"](physical|wind_erosion)['"]\s+in\s+event\.damage_tags/.test(cond)
+      ) {
+        hasPhysical = true;
+      }
+      if (
+        MAGIC_AFFINITY_BUCKETS.has(mod.bucket) ||
+        /event\.defense_kind\s*==\s*['"]magic['"]/.test(cond) ||
+        /['"](magic|burn|freeze|electro)['"]\s+in\s+event\.damage_tags/.test(cond)
+      ) {
+        hasMagic = true;
+      }
+      if (
+        /event\.defense_kind\s*==\s*['"]true['"]/.test(cond) ||
+        /['"]true['"]\s+in\s+event\.damage_tags/.test(cond)
+      ) {
+        hasTrue = true;
+      }
+    }
+  } else {
+    if (cb.slot_stats) {
+      for (const slotKey of ['1', '2', '3'] as const) {
+        const st = cb.slot_stats[slotKey];
+        if (!st) continue;
+        if (st.stat === 'physical_dmg' || st.stat === 'phys_dmg_pct') {
+          hasPhysical = true;
+        } else if (
+          st.stat === 'magic_dmg' ||
+          st.stat === 'magic_dmg_pct' ||
+          st.stat === 'elemental_dmg' ||
+          st.stat === 'elemental_dmg_pct' ||
+          st.stat === 'freeze_dmg'
+        ) {
+          hasMagic = true;
+        } else if (st.stat === 'true_dmg' || st.stat === 'true_dmg_pct') {
+          hasTrue = true;
+        }
+      }
+    }
+    const descText = collectLocalizedStrings(cb.description).join(' ');
+    if (/物理ダメ|被物理ダメ|敵def\s*-|物理貫通|physical\s+dmg|physical\s+pen/i.test(descText)) {
+      hasPhysical = true;
+    }
+    if (
+      /魔法ダメ|被魔法ダメ|敵mdf\s*-|魔法貫通|元素ダメ|被元素ダメ|magic\s+dmg|magic\s+pen|elemental\s+dmg/i.test(
+        descText
+      )
+    ) {
+      hasMagic = true;
+    }
+    if (/防御無視(?:追加)?ダメ|true\s+dmg/i.test(descText)) {
+      hasTrue = true;
+    }
+  }
+
+  const affinityCount = (hasPhysical ? 1 : 0) + (hasMagic ? 1 : 0) + (hasTrue ? 1 : 0);
+  if (affinityCount !== 1) {
+    return 'universal';
+  }
+  if (hasPhysical) return 'physical_only';
+  if (hasMagic) return 'magic_only';
+  return 'true_only';
+}
+
+/** 4 属性ダメージフィルタに対して刻印が通過するかを判定する純粋ヘルパ */
+export function matchesCrimebrandDamageTypeFilter(
+  cb: CrimebrandMaster,
+  filter: CrimebrandDamageTypeFilter
+): boolean {
+  if (filter === 'all') return true;
+  const affinity = classifyCrimebrandDamageAffinity(cb);
+  if (affinity === 'universal') return true;
+  if (filter === 'physical') return affinity === 'physical_only';
+  if (filter === 'magic') return affinity === 'magic_only';
+  return affinity === 'true_only';
+}
+
 interface TriggerAssumptionContext {
   enabled: boolean;
   canAssumeMove: boolean;
@@ -819,6 +1022,7 @@ interface TriggerAssumptionContext {
   bearerHasUltAction: boolean;
   bearerNoNormalAttack: boolean;
   bearerUsesStandardEnergy: boolean;
+  excludeCoreBreakEffects: boolean;
 }
 
 function mapTriggerToAssumedRequirement(
@@ -841,6 +1045,7 @@ function mapTriggerToAssumedRequirement(
       if (actorFilter === 'bearer' && !ctx.bearerHasUltAction) return null;
       return 'ult';
     case 'on_core_break':
+      if (ctx.excludeCoreBreakEffects) return null;
       if (actorFilter === 'chief') return null;
       if (!ctx.hasTargetEnemyWithCore) return null;
       if (actorFilter === 'bearer' && !ctx.bearerCanBreakCore) return null;
@@ -899,7 +1104,8 @@ function scoreCrimebrandPotential(
   includeSlotStats = false,
   scoreMetric: CrimebrandFinderScoreMetric = 'multiplier',
   convict?: Convict,
-  assumeCtx?: TriggerAssumptionContext
+  assumeCtx?: TriggerAssumptionContext,
+  excludeCoreBreakEffects = false
 ): number {
   // キャラ適性に反する死に刻印（通常攻撃なしキャラの通常起点刻印・攻速非依存キャラの攻速専用刻印等）は優先度 0
   if (convict?.no_normal_attack === true && isNormalAttackOnlyCrimebrand(cb)) {
@@ -993,13 +1199,23 @@ function scoreCrimebrandPotential(
   };
 
   const cbDefaultScope = cb.scope ?? 'self';
+  const hasStrCoreBreakTrigger = cb.triggers.includes('on_core_break');
   for (const mod of cb.modifiers) {
+    if (excludeCoreBreakEffects && (hasStrCoreBreakTrigger || isCoreBreakCondition(mod.condition))) {
+      continue;
+    }
     const effectiveScope =
       mod.scope === 'self' && cbDefaultScope !== 'self' ? cbDefaultScope : mod.scope;
     scoreMod(mod, effectiveScope, mod.stack?.max ?? 1);
   }
 
   for (const trig of getStructuredCrimebrandTriggers(cb)) {
+    if (
+      excludeCoreBreakEffects &&
+      (trig.event === 'on_core_break' || isCoreBreakCondition(trig.condition))
+    ) {
+      continue;
+    }
     const firesInChart = !eventPresence || canStructuredTriggerFireInChart(trig, eventPresence);
     const firesByAssumption =
       !firesInChart &&
@@ -1013,6 +1229,9 @@ function scoreCrimebrandPotential(
     }
     const trigScope = triggerTargetScopeToModifierScope(trig.target_scope);
     for (const mod of trig.modifiers) {
+      if (excludeCoreBreakEffects && isCoreBreakCondition(mod.condition)) {
+        continue;
+      }
       scoreMod(mod, trigScope, mod.stack?.max ?? trig.max_stacks ?? 1);
     }
   }
@@ -1925,10 +2144,13 @@ export function findOptimalCrimebrands(
   const includeCrimebrandSlotStats =
     options.includeCrimebrandSlotStats ?? scoreMetric === 'estimated_damage';
   const assumeConditionalTriggers = Boolean(options.assumeConditionalTriggers);
+  const excludeCoreBreakEffects = Boolean(options.excludeCoreBreakEffects);
+  const damageTypeFilter: CrimebrandDamageTypeFilter = options.damageTypeFilter ?? 'all';
   const evalDamageOptions: DamageEvalOptions = {
     includeCrimebrandSlotStats,
     enemyDefOverride: options.enemyDefOverride,
     enemyMdfOverride: options.enemyMdfOverride,
+    ...(excludeCoreBreakEffects ? { ignoreCoreBreakEffects: true } : {}),
   };
   const topN = Math.max(1, Math.floor(options.topN ?? DEFAULT_TOP_N));
   const maxLoadouts = Math.max(1, Math.floor(options.maxLoadouts ?? DEFAULT_MAX_LOADOUTS));
@@ -1984,6 +2206,30 @@ export function findOptimalCrimebrands(
     : new Set<string>();
   const explicitExcludeIds = options.excludeCrimebrandIds ?? new Set<string>();
   const strictExcludeIds = new Set<string>(explicitExcludeIds);
+
+  // 事前枝刈りの前段階で、コアブレイク専用刻印および他属性専用刻印を除外集合へ追加する
+  // （'hybrid' 刻印［例: 存在しない都市］は絶対に除外せず、評価側 ignoreCoreBreakEffects で非ブレイク効果のみ正当評価する）
+  let excludedCoreBreakCount = 0;
+  let excludedDamageTypeCount = 0;
+  if (excludeCoreBreakEffects || damageTypeFilter !== 'all') {
+    for (const cb of Object.values(dataset.crimebrands)) {
+      if (
+        excludeCoreBreakEffects &&
+        classifyCrimebrandCoreBreakDependency(cb) === 'core_break_only'
+      ) {
+        strictExcludeIds.add(cb.id);
+        excludedCoreBreakCount += 1;
+      }
+      if (
+        damageTypeFilter !== 'all' &&
+        !matchesCrimebrandDamageTypeFilter(cb, damageTypeFilter)
+      ) {
+        strictExcludeIds.add(cb.id);
+        excludedDamageTypeCount += 1;
+      }
+    }
+  }
+
   const combinedExcludeIds = new Set<string>(otherAlliesExcludeIds);
   for (const cbId of strictExcludeIds) {
     combinedExcludeIds.add(cbId);
@@ -2140,6 +2386,7 @@ export function findOptimalCrimebrands(
     bearerHasUltAction: Boolean(targetConvict?.actions.some((a) => a.category === 'ult')),
     bearerNoNormalAttack: targetConvict?.no_normal_attack === true,
     bearerUsesStandardEnergy: usesStandardEnergy(targetConvict),
+    excludeCoreBreakEffects,
   };
   const activeAssumeCtx: TriggerAssumptionContext = {
     ...baseAssumeCapabilities,
@@ -2168,7 +2415,8 @@ export function findOptimalCrimebrands(
         includeCrimebrandSlotStats,
         scoreMetric,
         targetConvict,
-        activeAssumeCtx
+        activeAssumeCtx,
+        excludeCoreBreakEffects
       ),
   });
 
@@ -2245,7 +2493,11 @@ export function findOptimalCrimebrands(
       loadout.crimebrandIds
     );
     const triggeredIds = loadout.crimebrandIds.filter((cbId) =>
-      crimebrandRequiresFullSimulation(dataset.crimebrands[cbId], eventPresence)
+      crimebrandRequiresFullSimulation(
+        dataset.crimebrands[cbId],
+        eventPresence,
+        excludeCoreBreakEffects
+      )
     );
     const needsRebuild = hasCbRequires || triggeredIds.length > 0;
     const simKey = hasCbRequires ? loadout.key : triggeredIds.join('\0');
@@ -2807,6 +3059,8 @@ export function findOptimalCrimebrands(
     scoreMetric,
     includeCrimebrandSlotStats,
     assumeConditionalTriggers,
+    excludeCoreBreakEffects,
+    damageTypeFilter,
     baseline: {
       crimebrandIds: [...baselineEval.loadout.crimebrandIds],
       occupiedSlots: [...baselineEval.loadout.occupiedSlots],
@@ -2831,6 +3085,8 @@ export function findOptimalCrimebrands(
       excludedUnownedCount,
       excludedCopyLimitCount,
       copyLimitBlockedCandidateCount: blockedSelected.length,
+      excludedCoreBreakCount,
+      excludedDamageTypeCount,
     },
   };
 }

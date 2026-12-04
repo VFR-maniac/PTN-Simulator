@@ -1292,6 +1292,30 @@ export const jaMessages = {
   'finder.conditionalPotentialsDesc':
     '現在のチャート（厳密実測モード）では未発火ですが、移動・配置・権能等を 1 回挟むと火力が伸びる有力刻印です。',
   'finder.conditionalPotentialDelta': '発動時 +{pct}%',
+
+  // Crimebrand Finder: Core-Break Effect Exclusion & 4-Way Damage Affinity Filter
+  'engine.bd.coreBreakExcluded': 'コアブレイク前提効果除外モード（0コア速攻）により無効',
+  'finder.excludeCoreBreakLabel': 'コアブレイク前提効果を除外（0コア速攻向け）',
+  'finder.excludeCoreBreakTipTitle': 'コアブレイク前提効果を除外（0コア速攻）',
+  'finder.excludeCoreBreakTipLine':
+    '心の早世・亡者の抱擁などブレイク専用刻印を除外し、存在しない都市のような複合刻印は魔法貫通などの非ブレイク効果のみで評価します',
+  'finder.damageAffinityLabel': '属性フィルタ',
+  'finder.damageAffinityAria': '探索対象のダメージ属性フィルタを切替',
+  'finder.damageAffinityAll': 'すべて',
+  'finder.damageAffinityPhysical': '物理',
+  'finder.damageAffinityMagic': '魔法',
+  'finder.damageAffinityTrue': '防御無視',
+  'finder.damageAffinityTipTitle': '4 属性ダメージフィルタ',
+  'finder.damageAffinityTipLine':
+    '敵の物理／魔法耐性・無効・回避ギミックや防御無視編成に合わせて、他属性専用の刻印を除外します',
+  'finder.excludedCoreBreakMeta': '破核専用 {count}件除外',
+  'finder.excludedCoreBreakMetaTipTitle': '0 コア速攻モード適用中',
+  'finder.excludedCoreBreakMetaTipLine':
+    'ブレイク専用刻印 {count} 件を除外し、複合刻印（存在しない都市等）の破核依存効果のみ無効化して評価しています',
+  'finder.excludedDamageTypeMeta': '他属性 {count}件除外',
+  'finder.excludedDamageTypeMetaTipTitle': '属性フィルタ適用中',
+  'finder.excludedDamageTypeMetaTipLine':
+    '選択属性（{affinity}）と汎用刻印のみを残し、他属性専用刻印 {count} 件を事前除外しています',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

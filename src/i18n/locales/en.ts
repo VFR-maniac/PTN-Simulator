@@ -1294,4 +1294,28 @@ export const enMessages: Record<MessageKey, string> = {
   'finder.conditionalPotentialsDesc':
     'Currently unfired in strict chart mode, but adding one move, positioning tweak, or potestas cast unlocks significant damage.',
   'finder.conditionalPotentialDelta': '+{pct}% if active',
+
+  // Crimebrand Finder: Core-Break Effect Exclusion & 4-Way Damage Affinity Filter
+  'engine.bd.coreBreakExcluded': 'Disabled by exclude core-break effects mode (0-core burst)',
+  'finder.excludeCoreBreakLabel': 'Exclude core-break effects (0-core burst)',
+  'finder.excludeCoreBreakTipTitle': 'Exclude Core-Break Effects (0-Core Burst)',
+  'finder.excludeCoreBreakTipLine':
+    'Excludes core-break-only crimebrands (e.g. Early Demise, Embrace of the Dead), while evaluating hybrid crimebrands like City of Nonexistence using only their non-break effects such as Magic Penetration',
+  'finder.damageAffinityLabel': 'Damage Affinity',
+  'finder.damageAffinityAria': 'Switch crimebrand damage affinity filter',
+  'finder.damageAffinityAll': 'All',
+  'finder.damageAffinityPhysical': 'Physical',
+  'finder.damageAffinityMagic': 'Magic',
+  'finder.damageAffinityTrue': 'True',
+  'finder.damageAffinityTipTitle': '4-Way Damage Affinity Filter',
+  'finder.damageAffinityTipLine':
+    'Excludes crimebrands locked to other damage types to match enemy physical/magic resistance, immunity, evasion gimmicks, or true-damage comps',
+  'finder.excludedCoreBreakMeta': '{count} break-only excluded',
+  'finder.excludedCoreBreakMetaTipTitle': '0-Core Burst Mode Active',
+  'finder.excludedCoreBreakMetaTipLine':
+    'Excluded {count} core-break-only crimebrands and disabled core-break-dependent effects on hybrid crimebrands (e.g. City of Nonexistence)',
+  'finder.excludedDamageTypeMeta': '{count} other-type excluded',
+  'finder.excludedDamageTypeMetaTipTitle': 'Damage Affinity Filter Active',
+  'finder.excludedDamageTypeMetaTipLine':
+    'Keeping {affinity} + universal crimebrands only; excluded {count} crimebrands locked to other damage types before pruning',
 };

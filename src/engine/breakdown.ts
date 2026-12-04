@@ -15,6 +15,7 @@ import type {
   BucketEntryTrace,
   BucketTrace,
   Convict,
+  Crimebrand,
   DamageBreakdown,
   DamageStatContext,
   DefenseKind,
@@ -263,6 +264,8 @@ export interface DamageEvalOptions {
   includeCrimebrandSlotStats?: boolean;
   /** 発動仮定モード用：未充足条件・未発火トリガーを副作用ゼロで仮定評価する（既定 undefined） */
   assumedConditions?: AssumedConditionFlags;
+  /** 0 コア速攻モード用：刻印のコアブレイク依存効果（target.core_state=='broken' / target.is_broken / on_core_break）のみ無効化する（既定 false） */
+  ignoreCoreBreakEffects?: boolean;
 }
 
 export interface DamageBreakdownOptions extends DamageEvalOptions {
@@ -328,6 +331,62 @@ const MAGIC_ONLY_STAT_BUCKETS = new Set<string>([
   'mdf_pen_flat',
 ]);
 
+/**
+ * 条件式がコアブレイク状態（target.core_state == 'broken' / target.is_broken 等）に依存するか判定する純粋ヘルパ。
+ * 明示的な否定条件（!= 'broken' / !target.is_broken / target.is_broken == false）は非依存として扱う。
+ */
+export function isCoreBreakCondition(condition: string | undefined): boolean {
+  if (!condition) return false;
+  const trimmed = condition.trim();
+  if (trimmed.length === 0) return false;
+  if (
+    /target\.core_state\s*!=\s*['"]broken['"]/.test(trimmed) ||
+    /!\s*target\.is_broken\b/.test(trimmed) ||
+    /target\.is_broken\s*==\s*false\b/.test(trimmed)
+  ) {
+    return false;
+  }
+  if (/\btarget\.is_broken\b/.test(trimmed)) {
+    return true;
+  }
+  if (/target\.core_state\s*==\s*['"]broken['"]/.test(trimmed)) {
+    return true;
+  }
+  return referencesTargetCoreState(trimmed);
+}
+
+const coreBreakTriggerModIdsCache = new WeakMap<
+  Readonly<Record<string, Crimebrand>>,
+  ReadonlySet<string>
+>();
+
+/** 刻印マスタから on_core_break トリガー由来のモディファイア ID 集合を O(1) キャッシュで取得する */
+export function getCrimebrandCoreBreakTriggerModifierIds(
+  crimebrands: Readonly<Record<string, Crimebrand>>
+): ReadonlySet<string> {
+  const cached = coreBreakTriggerModIdsCache.get(crimebrands);
+  if (cached) return cached;
+  const ids = new Set<string>();
+  for (const cb of Object.values(crimebrands)) {
+    const hasStringCoreBreakTrigger = cb.triggers.includes('on_core_break');
+    if (hasStringCoreBreakTrigger) {
+      for (const mod of cb.modifiers) {
+        ids.add(mod.id);
+      }
+    }
+    for (const trig of cb.triggers) {
+      if (typeof trig !== 'object' || trig === null) continue;
+      if (trig.event === 'on_core_break' || isCoreBreakCondition(trig.condition)) {
+        for (const mod of trig.modifiers) {
+          ids.add(mod.id);
+        }
+      }
+    }
+  }
+  coreBreakTriggerModIdsCache.set(crimebrands, ids);
+  return ids;
+}
+
 // 装備者（bearer）の白値・実効ステータス（ATK / DEF / MDF）を循環参照なしで純粋計算する。
 // オアシス（装備者MDF×12%減防）等のステータス依存刻印や、離塵【破禁】白値入替＋暗濁の洞窟(+300 MDF)の参照元。
 export function resolveUnitCombatStats(
@@ -337,7 +396,8 @@ export function resolveUnitCombatStats(
   includeSlotStats: boolean,
   baseTeamMembers?: readonly Record<string, unknown>[],
   battleExprCtx?: Record<string, unknown>,
-  assumedConditions?: AssumedConditionFlags
+  assumedConditions?: AssumedConditionFlags,
+  ignoreCoreBreakEffects = false
 ): UnitCombatStats | null {
   const convict = dataset.convicts[unitId];
   const roster = dataset.rosters[state.rosterId];
@@ -465,6 +525,9 @@ export function resolveUnitCombatStats(
     }
   };
 
+  const coreBreakTriggerModIds = ignoreCoreBreakEffects
+    ? getCrimebrandCoreBreakTriggerModifierIds(dataset.crimebrands)
+    : null;
   const appliedUniqueCbIds = new Set<string>();
   for (const ally of Object.values(state.allies)) {
     const isSelf = ally.convictId === unitId;
@@ -492,6 +555,12 @@ export function resolveUnitCombatStats(
         let appliedAny = false;
         for (const mod of cb.modifiers) {
           if (!STAT_CONTEXT_BUCKETS.has(mod.bucket)) continue;
+          if (
+            coreBreakTriggerModIds &&
+            (isCoreBreakCondition(mod.condition) || coreBreakTriggerModIds.has(mod.id))
+          ) {
+            continue;
+          }
           if (!checkRequires(mod.requires, srcRoster).satisfied) continue;
           const effectiveScope =
             mod.scope === 'self' && cbDefaultScope !== 'self' ? cbDefaultScope : mod.scope;
@@ -513,6 +582,14 @@ export function resolveUnitCombatStats(
     if (isSelf) {
       for (const buff of ally.activeBuffs) {
         if (!STAT_CONTEXT_BUCKETS.has(buff.modifier.bucket)) continue;
+        if (
+          coreBreakTriggerModIds &&
+          buff.sourceType === 'crimebrand' &&
+          (isCoreBreakCondition(buff.modifier.condition) ||
+            coreBreakTriggerModIds.has(buff.modifier.id))
+        ) {
+          continue;
+        }
         const bRoster = roster?.entries.find((e) => e.convict_id === buff.sourceUnitId);
         const bConvict = dataset.convicts[buff.sourceUnitId];
         applyStatModifier(
@@ -544,6 +621,14 @@ export function resolveUnitCombatStats(
   if (assumedConditions?.assumedTriggers && assumedConditions.assumedTriggers.length > 0) {
     for (const trig of assumedConditions.assumedTriggers) {
       if (!STAT_CONTEXT_BUCKETS.has(trig.modifier.bucket)) continue;
+      if (
+        coreBreakTriggerModIds &&
+        (trig.requirement === 'core_break' ||
+          isCoreBreakCondition(trig.modifier.condition) ||
+          coreBreakTriggerModIds.has(trig.modifier.id))
+      ) {
+        continue;
+      }
       const cb = dataset.crimebrands[trig.crimebrandId];
       if (cb?.unique_in_team && appliedUniqueCbIds.has(cb.id)) continue;
       const isSelf = trig.sourceUnitId === unitId;
@@ -1107,6 +1192,9 @@ function collectCandidateModifiers(
     }
 
     for (const trig of options.assumedConditions.assumedTriggers) {
+      if (options.ignoreCoreBreakEffects && trig.requirement === 'core_break') {
+        continue;
+      }
       const cb = dataset.crimebrands[trig.crimebrandId];
       if (
         cb?.unique_in_team &&
@@ -1212,6 +1300,11 @@ export function evaluateDamageBreakdown(
     });
   });
 
+  const ignoreCoreBreakEffects = Boolean(options.ignoreCoreBreakEffects);
+  const coreBreakTriggerModIds = ignoreCoreBreakEffects
+    ? getCrimebrandCoreBreakTriggerModifierIds(dataset.crimebrands)
+    : null;
+
   // 装備者ステータス（base_atk / base_mdf / effective_atk / effective_mdf 等）をユニット単位で遅延解決＆キャッシュ
   const combatStatsCache = new Map<string, UnitCombatStats | null>();
   const getUnitCombatStats = (uid: string): UnitCombatStats | null => {
@@ -1225,7 +1318,8 @@ export function evaluateDamageBreakdown(
       slotStatsApplied,
       baseTeamMembers,
       battleExprCtx,
-      options.assumedConditions
+      options.assumedConditions,
+      ignoreCoreBreakEffects
     );
     combatStatsCache.set(uid, computed);
     return computed;
@@ -1630,6 +1724,15 @@ export function evaluateDamageBreakdown(
       rawValue = roundTo(resolvedVal * cand.stacks, 6);
     }
 
+    // 0 コア速攻モード（ignoreCoreBreakEffects）：刻印のコアブレイク依存効果のみ無効化し、複合刻印の非ブレイク効果は正当評価する
+    const coreBreakExcludedReason =
+      coreBreakTriggerModIds &&
+      cand.sourceType === 'crimebrand' &&
+      (isCoreBreakCondition(cand.modifier.condition) ||
+        coreBreakTriggerModIds.has(cand.modifier.id))
+        ? translate(locale, 'engine.bd.coreBreakExcluded')
+        : undefined;
+
     // 物理／魔法専用の減防・貫通バケットは対応する defenseKind 以外へ誤適用しない（防御無視は双方非適用）
     const defKindMismatchReason =
       (PHYSICAL_ONLY_STAT_BUCKETS.has(cand.modifier.bucket) && defenseKind !== 'physical') ||
@@ -1644,7 +1747,11 @@ export function evaluateDamageBreakdown(
         ? translate(locale, 'engine.req.ecbLocked')
         : undefined;
     const preInactiveReason =
-      cand.inactiveReason ?? ecbLockedReason ?? statTransferMissingReason ?? defKindMismatchReason;
+      cand.inactiveReason ??
+      coreBreakExcludedReason ??
+      ecbLockedReason ??
+      statTransferMissingReason ??
+      defKindMismatchReason;
     if (preInactiveReason !== undefined) {
       bucketList.push({
         bucketId: cand.modifier.bucket,

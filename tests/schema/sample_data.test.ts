@@ -76,7 +76,10 @@ describe('Sample YAML dataset validation', () => {
     expect(stage.grid.rows).toBe(5);
     expect(stage.time_limit_f).toBe(2250);
     const boss = stage.enemies.find((e) => e.instance_id === 'boss_yakuzo');
-    expect(boss?.size).toBe('2x2');
+    expect(boss?.size).toBe('4x5');
+    expect(boss?.footprint).toEqual({ w: 4, h: 5 });
+    expect(boss?.allow_ally_overlap).toBe(true);
+    expect(boss?.spawn.pos).toEqual({ x: 4, y: 0 });
     expect(boss?.stat_grades?.hp).toBe('S');
     expect(boss?.stats).toEqual({ hp: null, def: null, mdf: null });
     expect(boss?.core_spec.has_core).toBe(true);

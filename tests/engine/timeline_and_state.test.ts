@@ -125,13 +125,16 @@ describe('15fps timeline resolution and state snapshots', () => {
     expect(state75.enemies.mob_1?.pos.x).toBeCloseTo(6.5, 5);
     expect(state75.enemies.mob_1?.pos.y).toBeCloseTo(2, 5);
 
-    // boss_yakuzo (2x2 at 6,1) の占有フットプリント確認
-    expect(state75.enemies.boss_yakuzo?.footprint).toEqual([
-      { x: 6, y: 1 },
-      { x: 6, y: 2 },
-      { x: 7, y: 1 },
-      { x: 7, y: 2 },
-    ]);
+    // boss_yakuzo (4x5 at 4,0 / x=4..7, y=0..4 / allow_ally_overlap: true) の占有フットプリント確認
+    const expectedYakuzoFootprint = [];
+    for (let x = 4; x <= 7; x += 1) {
+      for (let y = 0; y <= 4; y += 1) {
+        expectedYakuzoFootprint.push({ x, y });
+      }
+    }
+    expect(state75.enemies.boss_yakuzo?.footprint).toEqual(expectedYakuzoFootprint);
+    expect(state75.enemies.boss_yakuzo?.allowAllyOverlap).toBe(true);
+    expect(state75.enemies.boss_yakuzo?.footprintDims).toEqual({ w: 4, h: 5 });
   });
 
   it('resolves axis_scan, distance (euclidean/manhattan), override_hit_f, and sub_f time-stop ordering', () => {

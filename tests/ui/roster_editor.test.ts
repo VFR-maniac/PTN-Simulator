@@ -17,26 +17,36 @@ import {
   RosterFileSchema,
   type Crimebrand,
 } from '../../src/schema/index.ts';
+import { createChartEditorState } from '../../src/ui/chart_editor.ts';
 import {
+  addConvictToRoster,
   areRostersEqual,
+  commitRosterAndChartEdit,
   commitRosterEdit,
   createRosterEditorState,
   equipCrimebrand,
   extractCrimebrandTags,
+  filterConvicts,
   filterCrimebrands,
   formatCrimebrandSlotStats,
   getConflictingCrimebrandIds,
   getOtherAlliesEquippingCrimebrand,
   getUnitCrimebrandSlots,
+  MAX_ROSTER_UNITS,
+  redoRosterAndChartEdit,
   redoRosterEdit,
+  removeConvictFromRoster,
+  replaceConvictInRoster,
   replaceUnitCrimebrands,
   replaceUnitCrimebrandsWithTransfer,
+  resetRosterAndChartEdits,
   resetRosterEdits,
   serializeRosterToYaml,
   setAllSkillLevels,
   setRosterChiefPotestas,
   setRosterUnitAssist,
   transferCrimebrand,
+  undoRosterAndChartEdit,
   undoRosterEdit,
   unequipCrimebrand,
   updateRosterUnitParams,
@@ -838,5 +848,215 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
     expect(
       assistSwapRes.roster.entries.find((e) => e.convict_id === 'falulu')?.crimebrands
     ).toEqual(['belltower']);
+  });
+
+  it('filters convicts by query/rarity/profession/unowned, adds up to 6 with auto-placement, replaces keeping position & assist, removes safely, and reverts both roster+chart in 1 Undo', () => {
+    const dataset = loadClonedSampleDataset();
+    const stage = dataset.stages.black_abyss_yakuzo!;
+    const allConvicts = Object.values(dataset.convicts);
+
+    // 1. filterConvicts: 検索・特化・レアリティ・未所持除外・excludeUnitIds
+    expect(filterConvicts(allConvicts, { query: '霽川' }, 'ja').map((c) => c.id)).toEqual([
+      'jichuan',
+    ]);
+    expect(filterConvicts(allConvicts, { query: 'MBCC-S-192' }, 'en').map((c) => c.id)).toEqual([
+      'yao',
+    ]);
+    expect(
+      filterConvicts(allConvicts, { professionFilter: 'catalyst' }, 'en').map((c) => c.id)
+    ).toEqual(['celine', 'jichuan']);
+    expect(
+      filterConvicts(allConvicts, { rarityFilter: 'A' }, 'ja')
+    ).toEqual([]);
+    const unowned = new Set<string>(['yao', 'celine']);
+    const ownedOnly = filterConvicts(
+      allConvicts,
+      { hideUnowned: true, unownedIds: unowned },
+      'ja'
+    );
+    expect(ownedOnly.some((c) => c.id === 'yao' || c.id === 'celine')).toBe(false);
+    expect(ownedOnly).toHaveLength(4);
+    const excluded = filterConvicts(
+      allConvicts,
+      { excludeUnitIds: new Set(['requiem', 'falulu']) },
+      'ja'
+    );
+    expect(excluded).toHaveLength(4);
+
+    // 2. addConvictToRoster: 空きマス自動配置・重複防止・最大 6 名上限ガード・1 Undo 復帰
+    let rosterState = createRosterEditorState(dataset.rosters.sample_roster!);
+    let chartState = createChartEditorState(dataset.charts.yakuzo_sample!);
+    expect(MAX_ROSTER_UNITS).toBe(6);
+
+    // 重複追加は拒否されること
+    const dupAdd = addConvictToRoster(
+      rosterState.draftRoster,
+      chartState.draftChart,
+      'requiem',
+      dataset.convicts,
+      stage
+    );
+    expect(dupAdd.changed).toBe(false);
+    expect(dupAdd.reason).toBe('duplicate');
+
+    // jichuan を追加 → 初期配置が空きマスへ自動割当され、1 回の Undo で Roster と Chart 初期配置が双方戻る
+    const addJichuan = addConvictToRoster(
+      rosterState.draftRoster,
+      chartState.draftChart,
+      'jichuan',
+      dataset.convicts,
+      stage
+    );
+    expect(addJichuan.changed).toBe(true);
+    expect(addJichuan.reason).toBe('added');
+    expect(addJichuan.assignedPos).not.toBeNull();
+    expect(addJichuan.roster.entries.find((e) => e.convict_id === 'jichuan')).toMatchObject({
+      level: 90,
+      shackle: 0,
+      ecb_level: 1,
+      skills: [7, 7, 7, 7],
+    });
+    expect(addJichuan.chart.initial_positions.jichuan).toEqual(addJichuan.assignedPos);
+    // 既存味方 (3,2), (4,1) および局長 (0,2)・出怪口と重複しないこと
+    expect(addJichuan.assignedPos).not.toEqual({ x: 3, y: 2 });
+    expect(addJichuan.assignedPos).not.toEqual({ x: 4, y: 1 });
+    expect(addJichuan.assignedPos).not.toEqual(stage.grid.chief_pos);
+
+    let coupled = commitRosterAndChartEdit(
+      rosterState,
+      chartState,
+      addJichuan.roster,
+      addJichuan.chart
+    );
+    rosterState = coupled.rosterState;
+    chartState = coupled.chartState;
+    expect(rosterState.draftRoster.entries).toHaveLength(3);
+    expect(chartState.draftChart.initial_positions.jichuan).toBeDefined();
+
+    // 1 Undo で追加前の 2 名＆初期配置へ完全復帰、1 Redo で再適用
+    coupled = undoRosterAndChartEdit(rosterState, chartState);
+    rosterState = coupled.rosterState;
+    chartState = coupled.chartState;
+    expect(rosterState.draftRoster.entries).toHaveLength(2);
+    expect(chartState.draftChart.initial_positions.jichuan).toBeUndefined();
+
+    coupled = redoRosterAndChartEdit(rosterState, chartState);
+    rosterState = coupled.rosterState;
+    chartState = coupled.chartState;
+    expect(rosterState.draftRoster.entries).toHaveLength(3);
+    expect(chartState.draftChart.initial_positions.jichuan).toBeDefined();
+
+    // 残り 3 名 (lichen, celine, yao) を追加して 6 名到達 → 7 人目追加は max_reached で拒否
+    for (const cid of ['lichen', 'celine', 'yao'] as const) {
+      const res = addConvictToRoster(
+        rosterState.draftRoster,
+        chartState.draftChart,
+        cid,
+        dataset.convicts,
+        stage
+      );
+      expect(res.changed).toBe(true);
+      coupled = commitRosterAndChartEdit(rosterState, chartState, res.roster, res.chart);
+      rosterState = coupled.rosterState;
+      chartState = coupled.chartState;
+    }
+    expect(rosterState.draftRoster.entries).toHaveLength(6);
+    // 6 名全員の初期配置が重複なし
+    const posSet = new Set(
+      Object.values(chartState.draftChart.initial_positions).map((p) => `${p.x},${p.y}`)
+    );
+    expect(posSet.size).toBe(6);
+
+    const extraMaster = {
+      ...dataset.convicts,
+      extra_unit: { ...dataset.convicts.yao, id: 'extra_unit' },
+    };
+    const overMax = addConvictToRoster(
+      rosterState.draftRoster,
+      chartState.draftChart,
+      'extra_unit',
+      extraMaster,
+      stage
+    );
+    expect(overMax.changed).toBe(false);
+    expect(overMax.reason).toBe('max_reached');
+
+    // 3. replaceConvictInRoster: 座標＆助戦 owner_id 引き継ぎ＋旧キャラコマンド整合整理＋1 Undo 復帰
+    const baseWithAssist = setRosterUnitAssist(dataset.rosters.sample_roster!, 'falulu', true);
+    let repRosterState = createRosterEditorState(baseWithAssist);
+    let repChartState = createChartEditorState(dataset.charts.yakuzo_sample!);
+
+    const repRes = replaceConvictInRoster(
+      repRosterState.draftRoster,
+      repChartState.draftChart,
+      'falulu',
+      'lichen',
+      dataset.convicts
+    );
+    expect(repRes.changed).toBe(true);
+    expect(repRes.reason).toBe('replaced');
+    expect(repRes.inheritedPos).toEqual({ x: 4, y: 1 });
+    expect(repRes.inheritedAssist).toBe(true);
+    expect(repRes.chart.initial_positions.falulu).toBeUndefined();
+    expect(repRes.chart.initial_positions.lichen).toEqual({ x: 4, y: 1 });
+    const replacedEntry = repRes.roster.entries.find((e) => e.convict_id === 'lichen');
+    expect(isAssistRosterUnit(replacedEntry)).toBe(true);
+    expect(resolveRosterUnitOwnerId(replacedEntry)).toBe('assist:lichen');
+    // falulu のコマンド (cmd_1, cmd_2) と cmd_3.depends_on の孤立参照がクリーンアップされ safety_guard 通過
+    expect(repRes.removedCommandIds).toEqual(['cmd_1', 'cmd_2']);
+    expect(repRes.chart.commands.some((c) => c.actor === 'falulu')).toBe(false);
+    expect(repRes.chart.commands.find((c) => c.id === 'cmd_3')?.depends_on).toEqual([]);
+
+    const repDataset = {
+      ...dataset,
+      rosters: { ...dataset.rosters, sample_roster: repRes.roster },
+      charts: { yakuzo_sample: repRes.chart },
+    };
+    expect(validateDatasetIntegrity(repDataset)).toEqual([]);
+    expect(() => buildTimeline(repDataset, 'yakuzo_sample')).not.toThrow();
+
+    const repCoupled = commitRosterAndChartEdit(
+      repRosterState,
+      repChartState,
+      repRes.roster,
+      repRes.chart
+    );
+    const undoneRep = undoRosterAndChartEdit(repCoupled.rosterState, repCoupled.chartState);
+    expect(undoneRep.rosterState.draftRoster.entries.map((e) => e.convict_id)).toEqual([
+      'requiem',
+      'falulu',
+    ]);
+    expect(undoneRep.chartState.draftChart.initial_positions.falulu).toEqual({ x: 4, y: 1 });
+    expect(undoneRep.chartState.draftChart.commands).toHaveLength(5);
+
+    // 4. removeConvictFromRoster: 整合削除・最低 1 名保護・クラッシュ防止・Reset 整合
+    const rmRes = removeConvictFromRoster(
+      dataset.rosters.sample_roster!,
+      dataset.charts.yakuzo_sample!,
+      'falulu'
+    );
+    expect(rmRes.changed).toBe(true);
+    expect(rmRes.reason).toBe('removed');
+    expect(rmRes.roster.entries.map((e) => e.convict_id)).toEqual(['requiem']);
+    expect(rmRes.chart.initial_positions.falulu).toBeUndefined();
+    expect(rmRes.chart.commands.some((c) => c.actor === 'falulu')).toBe(false);
+
+    const rmDataset = {
+      ...dataset,
+      rosters: { ...dataset.rosters, sample_roster: rmRes.roster },
+      charts: { yakuzo_sample: rmRes.chart },
+    };
+    expect(validateDatasetIntegrity(rmDataset)).toEqual([]);
+    expect(() => buildTimeline(rmDataset, 'yakuzo_sample')).not.toThrow();
+
+    // 残り 1 名の削除は min_units_required で安全に拒否されること
+    const rmLast = removeConvictFromRoster(rmRes.roster, rmRes.chart, 'requiem');
+    expect(rmLast.changed).toBe(false);
+    expect(rmLast.reason).toBe('min_units_required');
+
+    // resetRosterAndChartEdits で初期編成と初期チャートへ整合復帰
+    const resetCoupled = resetRosterAndChartEdits(rosterState, chartState);
+    expect(resetCoupled.rosterState.draftRoster.entries).toHaveLength(2);
+    expect(resetCoupled.chartState.draftChart.initial_positions.jichuan).toBeUndefined();
   });
 });

@@ -15,17 +15,20 @@ import {
   getStructuredCrimebrandTriggers,
   type ChartFile,
   type Crimebrand,
+  type CrimebrandTriggerActorFilter,
+  type CrimebrandTriggerEvent,
+  type CrimebrandTriggerSpec,
   type CrimebrandTriggerTargetScope,
   type DamageBreakdown,
   type EffectAtom,
   type GameDataset,
   type LocalizedText,
   type ModifierSpec,
+  type Rarity,
   type RosterFile,
 } from '../schema/index.ts';
 import { evaluateDamageBreakdown } from './breakdown.ts';
 import { buildDamageLedger } from './damage_ledger.ts';
-import { referencesDynamicBattleContext } from './expr.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareEventOrder, roundTo } from './time.ts';
 import { buildTimeline, type SimulationTimeline, type TimelineEvent } from './timeline.ts';
@@ -44,6 +47,7 @@ export interface CrimebrandLoadout {
 export interface GenerateLoadoutsOptions {
   baselineIds?: readonly string[];
   excludeCrimebrandIds?: ReadonlySet<string>;
+  allowedRarities?: readonly Rarity[];
   maxLoadouts?: number;
   scorer?: (cb: Crimebrand) => number;
 }
@@ -77,6 +81,7 @@ export interface CrimebrandFinderOptions {
   targetAllyId?: string;
   hitTarget?: CrimebrandFinderHitTarget;
   excludeOtherAlliesEquipped?: boolean;
+  allowedRarities?: readonly Rarity[];
   topN?: number;
   maxLoadouts?: number;
 }
@@ -118,6 +123,8 @@ export interface CrimebrandFinderMeta {
   wasPruned: boolean;
   elapsedMs: number;
   evaluatedHitCount: number;
+  fullSimCount?: number;
+  fastPathCount?: number;
 }
 
 export interface CrimebrandFinderResult {
@@ -264,31 +271,133 @@ function collectAllCrimebrandModifiersWithScope(
   return out;
 }
 
-const EVENT_TRIGGER_TAGS = new Set<string>([
-  'on_enter',
-  'on_cast',
-  'on_potestas',
-  'on_ult',
-  'on_core_break',
-  'on_move',
-  'on_enemy_defeat',
-  'on_damage_dealt',
-  'periodic',
-]);
+// 中立タイムライン上に存在する一次イベントの有無（未発火トリガーのフル再シムを安全スキップするために事前集計）
+export interface ChartEventPresence {
+  hasPotestas: boolean;
+  hasUltAnyAlly: boolean;
+  hasUltByBearer: boolean;
+  hasCoreBreakAny: boolean;
+  hasCoreBreakByBearer: boolean;
+  hasMoveAnyAlly: boolean;
+  hasMoveByBearer: boolean;
+  hasEnemyDefeat: boolean;
+}
 
-// イベント起動型トリガーまたは動的状態／空間依存の式を持つ刻印はフル再シミュレーション経路を通す
-function crimebrandRequiresFullSimulation(cb: Crimebrand | undefined): boolean {
-  if (!cb) return false;
-  if (cb.listeners.length > 0) return true;
-  if (getStructuredCrimebrandTriggers(cb).length > 0) return true;
-  for (const trig of cb.triggers) {
-    if (typeof trig === 'string' && EVENT_TRIGGER_TAGS.has(trig)) {
-      return true;
+function collectChartEventPresence(
+  sim: SimulationTimeline,
+  unitId: string
+): ChartEventPresence {
+  let hasPotestas = false;
+  let hasUltAnyAlly = false;
+  let hasUltByBearer = false;
+  let hasCoreBreakAny = false;
+  let hasCoreBreakByBearer = false;
+  let hasMoveAnyAlly = false;
+  let hasMoveByBearer = false;
+  let hasEnemyDefeat = false;
+
+  for (const ev of sim.events) {
+    if (ev.kind === 'command_input') {
+      if (ev.command.actor === 'chief') {
+        hasPotestas = true;
+      } else if (ev.actionCategory === 'ult') {
+        hasUltAnyAlly = true;
+        if (ev.command.actor === unitId) {
+          hasUltByBearer = true;
+        }
+      }
+    } else if (ev.kind === 'unit_move') {
+      hasMoveAnyAlly = true;
+      if (ev.actor === unitId) {
+        hasMoveByBearer = true;
+      }
+    } else if (ev.kind === 'enemy_defeat') {
+      hasEnemyDefeat = true;
+    } else if (ev.kind === 'core_break_start') {
+      hasCoreBreakAny = true;
+      if (ev.sourceActor === unitId) {
+        hasCoreBreakByBearer = true;
+      }
     }
   }
-  for (const mod of cb.modifiers) {
-    if (mod.condition && referencesDynamicBattleContext(mod.condition)) return true;
-    if (mod.formula && referencesDynamicBattleContext(mod.formula)) return true;
+
+  return {
+    hasPotestas,
+    hasUltAnyAlly,
+    hasUltByBearer,
+    hasCoreBreakAny,
+    hasCoreBreakByBearer,
+    hasMoveAnyAlly,
+    hasMoveByBearer,
+    hasEnemyDefeat,
+  };
+}
+
+function defaultTriggerActorFilter(event: CrimebrandTriggerEvent): CrimebrandTriggerActorFilter {
+  switch (event) {
+    case 'on_potestas':
+      return 'chief';
+    case 'on_enemy_defeat':
+      return 'any';
+    case 'on_ult':
+    case 'on_core_break':
+    case 'on_move':
+      return 'bearer';
+  }
+}
+
+function canStructuredTriggerFireInChart(
+  trig: CrimebrandTriggerSpec,
+  presence: ChartEventPresence
+): boolean {
+  const actorFilter = trig.actor_filter ?? defaultTriggerActorFilter(trig.event);
+  switch (trig.event) {
+    case 'on_potestas':
+      return presence.hasPotestas && (actorFilter === 'chief' || actorFilter === 'any');
+    case 'on_ult':
+      return actorFilter === 'bearer'
+        ? presence.hasUltByBearer
+        : actorFilter === 'chief'
+          ? false
+          : presence.hasUltAnyAlly;
+    case 'on_core_break':
+      return actorFilter === 'bearer'
+        ? presence.hasCoreBreakByBearer
+        : actorFilter === 'chief'
+          ? false
+          : presence.hasCoreBreakAny;
+    case 'on_move':
+      return actorFilter === 'bearer'
+        ? presence.hasMoveByBearer
+        : actorFilter === 'chief'
+          ? false
+          : presence.hasMoveAnyAlly;
+    case 'on_enemy_defeat':
+      return presence.hasEnemyDefeat && (actorFilter === 'any');
+  }
+}
+
+// タイムラインのイベント列自体を変化させる刻印（on_enter 有効果・発火可能な構造化トリガー・listeners）のみフル再シムを通す。
+// 常駐（always / battle_init）刻印は動的空間／戦闘コンテキスト式を含んでいても中立スナップショット上で 100% 同一評価できるため高速経路を使用。
+function crimebrandRequiresFullSimulation(
+  cb: Crimebrand | undefined,
+  eventPresence?: ChartEventPresence
+): boolean {
+  if (!cb) return false;
+  if (cb.listeners.length > 0) return true;
+  if (cb.triggers.includes('on_enter') && cb.modifiers.length > 0) {
+    return true;
+  }
+  const structured = getStructuredCrimebrandTriggers(cb);
+  if (structured.length > 0) {
+    if (!eventPresence) return true;
+    for (const trig of structured) {
+      // ダメージ計算に影響する modifiers が空（例: energy_gain のみ）のトリガーはダメージ倍率を変えないため再シム不要
+      if (trig.modifiers.length === 0) continue;
+      if (canStructuredTriggerFireInChart(trig, eventPresence)) {
+        return true;
+      }
+    }
   }
   return false;
 }
@@ -397,28 +506,40 @@ export function resolveCrimebrandRoleTags(cb: Crimebrand): string[] {
 }
 
 // 事前枝刈り用の決定論的ヒューリスティック寄与見込みスコア
+// 現行チャートで発火不能な構造化トリガーの寄与を 0 とすることで、大規模カタログでも主要上位刻印の脱落を防ぐ
 function scoreCrimebrandPotential(
   cb: Crimebrand,
-  evaluationScope: CrimebrandFinderScope
+  evaluationScope: CrimebrandFinderScope,
+  eventPresence?: ChartEventPresence
 ): number {
   let potential = 0;
 
-  for (const { mod, effectiveScope, maxStacks } of collectAllCrimebrandModifiersWithScope(cb)) {
+  const scoreMod = (
+    mod: ModifierSpec,
+    effectiveScope: ModifierSpec['scope'],
+    maxStacks: number
+  ): void => {
     let scopeWeight = 1.0;
     if (evaluationScope === 'self') {
       scopeWeight =
         effectiveScope === 'other_allies'
-          ? 0.05
-          : effectiveScope === 'self' || effectiveScope === 'team' || effectiveScope === 'enemy' || effectiveScope === 'all_enemies'
+          ? 0.0
+          : effectiveScope === 'self' ||
+              effectiveScope === 'team' ||
+              effectiveScope === 'enemy' ||
+              effectiveScope === 'all_enemies'
             ? 1.0
-            : 0.3;
+            : 0.25;
     } else if (evaluationScope === 'target_ally') {
       scopeWeight =
         effectiveScope === 'self'
-          ? 0.05
-          : effectiveScope === 'team' || effectiveScope === 'other_allies' || effectiveScope === 'enemy' || effectiveScope === 'all_enemies'
+          ? 0.0
+          : effectiveScope === 'team' ||
+              effectiveScope === 'other_allies' ||
+              effectiveScope === 'enemy' ||
+              effectiveScope === 'all_enemies'
             ? 1.5
-            : 0.4;
+            : 0.35;
     } else {
       // team_total
       scopeWeight =
@@ -428,17 +549,35 @@ function scoreCrimebrandPotential(
             ? 1.4
             : 1.0;
     }
+    if (scopeWeight <= 0) return;
 
     const bucketWeight = DAMAGE_BUCKETS.has(mod.bucket) ? 1.2 : 0.4;
     const baseVal =
       typeof mod.value === 'number' && Number.isFinite(mod.value)
-        ? Math.abs(mod.value)
+        ? Math.max(0, mod.value)
         : mod.formula
           ? 0.25
           : 0.1;
     const stackFactor = maxStacks > 1 ? 1 + Math.log2(maxStacks) : 1;
 
     potential += baseVal * stackFactor * scopeWeight * bucketWeight;
+  };
+
+  const cbDefaultScope = cb.scope ?? 'self';
+  for (const mod of cb.modifiers) {
+    const effectiveScope =
+      mod.scope === 'self' && cbDefaultScope !== 'self' ? cbDefaultScope : mod.scope;
+    scoreMod(mod, effectiveScope, mod.stack?.max ?? 1);
+  }
+
+  for (const trig of getStructuredCrimebrandTriggers(cb)) {
+    if (eventPresence && !canStructuredTriggerFireInChart(trig, eventPresence)) {
+      continue;
+    }
+    const trigScope = triggerTargetScopeToModifierScope(trig.target_scope);
+    for (const mod of trig.modifiers) {
+      scoreMod(mod, trigScope, mod.stack?.max ?? trig.max_stacks ?? 1);
+    }
   }
 
   // レアリティと修飾子存在の微小タイブレーク
@@ -490,6 +629,10 @@ export function generateValidCrimebrandLoadouts(
     : { ...crimebrands };
   const allList = Object.values(cbMap);
   const excludeSet = options.excludeCrimebrandIds ?? new Set<string>();
+  const allowedRaritySet =
+    options.allowedRarities && options.allowedRarities.length > 0
+      ? new Set<Rarity>(options.allowedRarities)
+      : null;
   const maxLoadouts = Math.max(1, Math.floor(options.maxLoadouts ?? DEFAULT_MAX_LOADOUTS));
   const scorer = options.scorer ?? ((cb: Crimebrand) => scoreCrimebrandPotential(cb, 'self'));
 
@@ -514,6 +657,7 @@ export function generateValidCrimebrandLoadouts(
 
   for (const cb of allList) {
     if (excludeSet.has(cb.id)) continue;
+    if (allowedRaritySet && !allowedRaritySet.has(cb.rarity)) continue;
     const mask = slotsToMask(normalizeCrimebrandSlots(cb.slots));
     const bucket = groups[mask];
     if (bucket) {
@@ -1050,6 +1194,7 @@ function buildUtilityReferences(
   dataset: GameDataset,
   currentCrimebrandIds: readonly string[],
   excludeCrimebrandIds: ReadonlySet<string>,
+  allowedRaritySet: ReadonlySet<Rarity> | null,
   locale: Locale
 ): CrimebrandUtilityReference[] {
   const currentSet = new Set(currentCrimebrandIds);
@@ -1057,6 +1202,9 @@ function buildUtilityReferences(
 
   for (const cb of Object.values(dataset.crimebrands)) {
     if (excludeCrimebrandIds.has(cb.id) && !currentSet.has(cb.id)) {
+      continue;
+    }
+    if (allowedRaritySet && !allowedRaritySet.has(cb.rarity) && !currentSet.has(cb.id)) {
       continue;
     }
     const roleTags = resolveCrimebrandRoleTags(cb);
@@ -1157,19 +1305,25 @@ export function findOptimalCrimebrands(
   const excludeCrimebrandIds = options.excludeOtherAlliesEquipped
     ? otherAlliesCrimebrands
     : new Set<string>();
+  const allowedRaritySet =
+    options.allowedRarities && options.allowedRarities.length > 0
+      ? new Set<Rarity>(options.allowedRarities)
+      : null;
 
-  // 1. 合法3枠組み合わせ生成（枝刈り＋現行装備必ず含有）
+  // 1. 対象キャラ刻印を空にした中立タイムラインを 1 回だけ構築し、一次イベント有無を事前判定する
+  const neutralDataset = createSwappedDataset(dataset, roster, chart, unitId, []);
+  const neutralSim = buildTimeline(neutralDataset, chart.id, locale);
+  const eventPresence = collectChartEventPresence(neutralSim, unitId);
+  const hasCbRequires = unitHasCrimebrandRequires(dataset, unitId);
+
+  // 2. 合法3枠組み合わせ生成（一次イベント有無を加味した枝刈り＋レアリティフィルタ＋現行装備必ず含有）
   const gen = generateValidCrimebrandLoadouts(dataset.crimebrands, {
     baselineIds: currentCrimebrandIds,
     excludeCrimebrandIds,
+    allowedRarities: options.allowedRarities,
     maxLoadouts,
-    scorer: (cb) => scoreCrimebrandPotential(cb, evaluationScope),
+    scorer: (cb) => scoreCrimebrandPotential(cb, evaluationScope, eventPresence),
   });
-
-  // 2. 対象キャラ刻印を空にした中立タイムラインを 1 回だけ構築し、on_enter / requires.crimebrand 不要候補を高速評価
-  const neutralDataset = createSwappedDataset(dataset, roster, chart, unitId, []);
-  const neutralSim = buildTimeline(neutralDataset, chart.id, locale);
-  const hasCbRequires = unitHasCrimebrandRequires(dataset, unitId);
 
   // 評価対象ヒット計画の事前解決
   const singleHitSpecs =
@@ -1248,6 +1402,9 @@ export function findOptimalCrimebrands(
     }
   }
 
+  let fullSimCount = 0;
+  let fastPathCount = 0;
+
   const evaluateLoadout = (
     loadout: CrimebrandLoadout
   ): { score: number; breakdowns: DamageBreakdown[]; hitCount: number } => {
@@ -1258,10 +1415,15 @@ export function findOptimalCrimebrands(
       unitId,
       loadout.crimebrandIds
     );
-    const hasDynamicOrTriggeredCb = loadout.crimebrandIds.some((cbId) =>
-      crimebrandRequiresFullSimulation(dataset.crimebrands[cbId])
+    const hasActiveTriggeredCb = loadout.crimebrandIds.some((cbId) =>
+      crimebrandRequiresFullSimulation(dataset.crimebrands[cbId], eventPresence)
     );
-    const needsRebuild = hasCbRequires || hasDynamicOrTriggeredCb;
+    const needsRebuild = hasCbRequires || hasActiveTriggeredCb;
+    if (needsRebuild) {
+      fullSimCount += 1;
+    } else {
+      fastPathCount += 1;
+    }
 
     if (mode === 'single_hit') {
       if (singleHitSpecs.length === 0) {
@@ -1456,6 +1618,7 @@ export function findOptimalCrimebrands(
     dataset,
     currentCrimebrandIds,
     excludeCrimebrandIds,
+    allowedRaritySet,
     locale
   );
 
@@ -1482,6 +1645,8 @@ export function findOptimalCrimebrands(
       wasPruned: gen.wasPruned,
       elapsedMs,
       evaluatedHitCount,
+      fullSimCount,
+      fastPathCount,
     },
   };
 }

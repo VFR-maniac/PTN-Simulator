@@ -10,7 +10,12 @@ import {
   lintTimeline,
 } from '../../src/engine/index.ts';
 import { validateDatasetIntegrity } from '../../src/safety/safety_guard.ts';
-import { ConvictSchema, formatConvictCode } from '../../src/schema/index.ts';
+import {
+  ConvictSchema,
+  formatConvictCode,
+  usesResource,
+  usesStandardEnergy,
+} from '../../src/schema/index.ts';
 import { canMoveUnitToTile, moveUnitOnBoard } from '../../src/ui/chart_editor.ts';
 
 const EXPECTED_CONVICT_IDS = ['requiem', 'falulu', 'jichuan', 'lichen', 'celine', 'yao'] as const;
@@ -100,6 +105,37 @@ describe('Convicts catalog, base_stats, 4x5 Yakuzo overlap, and 6-unit Requiem b
     const jichuanHeaven = data.convicts.jichuan.actions.find((a) => a.id === 'jichuan_ult_heaven');
     expect(jichuanHeaven?.energy_cost).toBe(36);
     expect(jichuanHeaven?.events).toHaveLength(2);
+
+    // 2 軸リソース定義（ult_resource / secondary_resources）および攻速・通常攻撃適性メタの検証
+    expect(data.convicts.lichen.ult_resource).toBe('inspiration');
+    expect(data.convicts.lichen.ignores_attack_speed).toBe(true);
+    expect(data.convicts.lichen.no_normal_attack).toBe(true);
+    expect(usesStandardEnergy(data.convicts.lichen)).toBe(false);
+    expect(usesResource(data.convicts.lichen, 'inspiration')).toBe(true);
+    expect(usesResource(data.convicts.lichen, 'energy')).toBe(false);
+
+    expect(data.convicts.celine.ult_resource).toBe('mark');
+    expect(data.convicts.celine.ignores_attack_speed).toBe(false);
+    expect(data.convicts.celine.no_normal_attack).toBe(false);
+    expect(usesStandardEnergy(data.convicts.celine)).toBe(false);
+    expect(usesResource(data.convicts.celine, 'mark')).toBe(true);
+
+    expect(data.convicts.jichuan.ult_resource).toBe('energy');
+    expect(data.convicts.jichuan.secondary_resources).toEqual(['overlimit']);
+    expect(usesStandardEnergy(data.convicts.jichuan)).toBe(true);
+    expect(usesResource(data.convicts.jichuan, 'energy')).toBe(true);
+    expect(usesResource(data.convicts.jichuan, 'overlimit')).toBe(true);
+
+    expect(data.convicts.requiem.ult_resource).toBe('energy');
+    expect(data.convicts.requiem.ignores_attack_speed).toBe(true);
+    expect(data.convicts.requiem.no_normal_attack).toBe(true);
+    expect(usesStandardEnergy(data.convicts.requiem)).toBe(true);
+
+    expect(data.convicts.falulu.ult_resource).toBe('energy');
+    expect(usesStandardEnergy(data.convicts.falulu)).toBe(true);
+    expect(data.convicts.yao.ult_resource).toBe('energy');
+    expect(usesStandardEnergy(data.convicts.yao)).toBe(true);
+
     expect(validateDatasetIntegrity(data)).toEqual([]);
   });
 

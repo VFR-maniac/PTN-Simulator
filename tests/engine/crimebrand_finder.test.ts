@@ -9,7 +9,11 @@ import {
   generateValidCrimebrandLoadouts,
   getStateAt,
 } from '../../src/engine/index.ts';
-import type { Crimebrand } from '../../src/schema/index.ts';
+import {
+  usesResource,
+  usesStandardEnergy,
+  type Crimebrand,
+} from '../../src/schema/index.ts';
 import { loadClonedSampleDataset } from './fixtures.ts';
 
 function makeCrimebrand(overrides: Partial<Crimebrand> & { id: string }): Crimebrand {
@@ -1213,12 +1217,19 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
     expect(selfRes.meta.excludedCopyLimitCount).toBe(1);
     expect(selfRes.meta.copyLimitBlockedCandidateCount).toBeGreaterThanOrEqual(1);
 
-    // 装備可能な通常候補（!isCopyLimitBlocked）は topN 件欠けずに availableRank: 1, 2, ..., topN で並ぶ
+    // 装備可能な通常候補（!isCopyLimitBlocked）は topN 件欠けずに標準競技順位（同率タイ対応）で並ぶ
     const availableSelf = selfRes.rankings.filter((r) => !r.isCopyLimitBlocked);
     expect(availableSelf).toHaveLength(topN);
-    expect(availableSelf.map((r) => r.availableRank)).toEqual(
-      Array.from({ length: topN }, (_, i) => i + 1)
-    );
+    expect(availableSelf[0]?.availableRank).toBe(1);
+    for (let i = 1; i < availableSelf.length; i += 1) {
+      const prev = availableSelf[i - 1]!;
+      const cur = availableSelf[i]!;
+      if (Math.abs(cur.score - prev.score) <= 1e-4) {
+        expect(cur.availableRank).toBe(prev.availableRank);
+      } else {
+        expect(cur.availableRank).toBe(i + 1);
+      }
+    }
     // 全体ランキングはスコア降順を維持していること
     for (let i = 1; i < selfRes.rankings.length; i += 1) {
       expect(selfRes.rankings[i - 1]!.score).toBeGreaterThanOrEqual(
@@ -1441,5 +1452,285 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
     expect(targetComboRank).toBeGreaterThanOrEqual(0);
     expect(targetComboRank).toBeLessThan(5);
     expect(targetRes.rankings[targetComboRank]!.score).toBeGreaterThan(targetRes.baseline.score);
+  });
+
+  it('filters dead energy/atk_speed/normal-attack crimebrands via 2-axis resource & convict aptitude metadata (Lichen, Celine, Immortal hybrid vs M-only)', () => {
+    const dataset = loadClonedSampleDataset();
+    const roster = dataset.rosters.yakuzo_requiem6_roster!;
+    const chart = dataset.charts.yakuzo_requiem6_sample!;
+
+    // 1. 離塵（ult_resource: inspiration, no_normal_attack: true, ignores_attack_speed: true）
+    const lichenRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'lichen',
+      mode: 'chart_total',
+      evaluationScope: 'team_total',
+      scoreMetric: 'estimated_damage',
+      includeCrimebrandSlotStats: true,
+      enemyMdfOverride: 800,
+      assumeConditionalTriggers: true,
+    });
+    const lichenUtilIds = lichenRes.utilityReferences.map((u) => u.crimebrandId);
+    expect(lichenUtilIds).not.toContain('corridor_echo');
+    expect(lichenUtilIds).not.toContain('tuning_zero');
+    expect(lichenUtilIds).not.toContain('hope');
+    expect(lichenUtilIds).not.toContain('otherworld_phantom_flower');
+    expect(lichenUtilIds).not.toContain('singularity');
+    // 発動仮定 ON でも no_normal_attack の離塵に対して通常攻撃起点（soul_rift）は仮定発火しない
+    for (const cand of lichenRes.rankings) {
+      if (cand.crimebrandIds.includes('soul_rift')) {
+        expect(cand.assumedDetails?.some((d) => d.crimebrandId === 'soul_rift')).toBe(false);
+      }
+    }
+
+    // 2. シーリン（ult_resource: mark）：通常 EG 参考刻印を自動除外
+    const celineRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'celine',
+      mode: 'chart_total',
+      evaluationScope: 'team_total',
+      scoreMetric: 'estimated_damage',
+      includeCrimebrandSlotStats: true,
+    });
+    const celineUtilIds = celineRes.utilityReferences.map((u) => u.crimebrandId);
+    expect(celineUtilIds).not.toContain('corridor_echo');
+    expect(celineUtilIds).not.toContain('tuning_zero');
+    expect(celineUtilIds).not.toContain('hope');
+
+    // 3. 合成テスト：不朽・併用型（ult_resource: 'energy', secondary_resources: ['m_value']）vs M値単独型（ult_resource: 'm_value'）
+    const hybridDs = loadClonedSampleDataset();
+    hybridDs.convicts.falulu!.ult_resource = 'energy';
+    hybridDs.convicts.falulu!.secondary_resources = ['m_value'];
+    expect(usesStandardEnergy(hybridDs.convicts.falulu)).toBe(true);
+    expect(usesResource(hybridDs.convicts.falulu, 'energy')).toBe(true);
+    expect(usesResource(hybridDs.convicts.falulu, 'm_value')).toBe(true);
+
+    const hybridRes = findOptimalCrimebrands({
+      dataset: hybridDs,
+      roster: hybridDs.rosters.sample_roster!,
+      chart: hybridDs.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'falulu',
+      mode: 'chart_total',
+      evaluationScope: 'self',
+    });
+    expect(
+      hybridRes.utilityReferences.some(
+        (u) => u.crimebrandId === 'corridor_echo' || u.crimebrandId === 'tuning_zero'
+      )
+    ).toBe(true);
+
+    const mOnlyDs = loadClonedSampleDataset();
+    mOnlyDs.convicts.falulu!.ult_resource = 'm_value';
+    mOnlyDs.convicts.falulu!.secondary_resources = [];
+    expect(usesStandardEnergy(mOnlyDs.convicts.falulu)).toBe(false);
+    expect(usesResource(mOnlyDs.convicts.falulu, 'm_value')).toBe(true);
+    expect(usesResource(mOnlyDs.convicts.falulu, 'energy')).toBe(false);
+
+    const mOnlyRes = findOptimalCrimebrands({
+      dataset: mOnlyDs,
+      roster: mOnlyDs.rosters.sample_roster!,
+      chart: mOnlyDs.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'falulu',
+      mode: 'chart_total',
+      evaluationScope: 'self',
+    });
+    const mOnlyUtilIds = mOnlyRes.utilityReferences.map((u) => u.crimebrandId);
+    expect(mOnlyUtilIds).not.toContain('corridor_echo');
+    expect(mOnlyUtilIds).not.toContain('tuning_zero');
+    expect(mOnlyUtilIds).not.toContain('hope');
+  });
+
+  it('collapses zero-delta remainder-slot padding into minimal core with freeSlots and assigns Standard Competition Ranking (1, 1, 3)', () => {
+    // 1. 高防御離塵（assumeConditionalTriggers: false）で murky_cavern + oasis の増分ゼロ枠 III パディングが 1 件へ代表集約されること
+    const dataset = loadClonedSampleDataset();
+    const roster = dataset.rosters.yakuzo_requiem6_roster!;
+    const chart = dataset.charts.yakuzo_requiem6_sample!;
+
+    const strictLichen = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'lichen',
+      mode: 'chart_total',
+      evaluationScope: 'team_total',
+      scoreMetric: 'estimated_damage',
+      includeCrimebrandSlotStats: true,
+      enemyMdfOverride: 800,
+      assumeConditionalTriggers: false,
+      topN: 12,
+    });
+
+    const coreMatch = strictLichen.rankings.find(
+      (r) =>
+        !r.isCopyLimitBlocked &&
+        r.crimebrandIds.length === 2 &&
+        r.crimebrandIds.includes('murky_cavern') &&
+        r.crimebrandIds.includes('oasis')
+    );
+    expect(coreMatch).toBeDefined();
+    expect(coreMatch?.freeSlots).toEqual([3]);
+
+    // 同一スコアの枠 III パディング（murky_cavern + oasis + 余り枠）が代表コアと並存して上位を埋め尽くしていないこと
+    const redundantPaddings = strictLichen.rankings.filter(
+      (r) =>
+        !r.isCopyLimitBlocked &&
+        r.crimebrandIds.length === 3 &&
+        r.crimebrandIds.includes('murky_cavern') &&
+        r.crimebrandIds.includes('oasis') &&
+        Math.abs(r.score - coreMatch!.score) <= 1e-4
+    );
+    expect(redundantPaddings).toHaveLength(0);
+
+    // 2. 標準競技順位（1, 1, 3, ...）：完全同点の別構成 2 つ＋下位 1 つで 1, 1, 3 となること
+    const tieDs = loadClonedSampleDataset();
+    tieDs.crimebrands = {
+      tie_a: makeCrimebrand({
+        id: 'tie_a',
+        slots: [1, 2, 3],
+        modifiers: [{ id: 'm_tie_a', label: 'A +30%', scope: 'self', bucket: 'dmg_up', value: 0.3 }],
+      }),
+      tie_b: makeCrimebrand({
+        id: 'tie_b',
+        slots: [1, 2, 3],
+        modifiers: [{ id: 'm_tie_b', label: 'B +30%', scope: 'self', bucket: 'atk_pct', value: 0.3 }],
+      }),
+      third_c: makeCrimebrand({
+        id: 'third_c',
+        slots: [1, 2, 3],
+        modifiers: [{ id: 'm_third_c', label: 'C +10%', scope: 'self', bucket: 'dmg_up', value: 0.1 }],
+      }),
+    };
+    const tieRes = findOptimalCrimebrands({
+      dataset: tieDs,
+      roster: tieDs.rosters.sample_roster!,
+      chart: tieDs.charts.yakuzo_sample!,
+      locale: 'ja',
+      unitId: 'requiem',
+      mode: 'single_hit',
+      evaluationScope: 'self',
+      hitTarget: {
+        enemyId: 'boss_yakuzo',
+        absF: 96,
+        subF: 0,
+        casterId: 'requiem',
+        actionId: 'req_ult4',
+        maxPriority: 20,
+      },
+    });
+    expect(tieRes.rankings[0]?.availableRank).toBe(1);
+    expect(tieRes.rankings[1]?.availableRank).toBe(1);
+    expect(tieRes.rankings[2]?.availableRank).toBe(3);
+    expect(tieRes.rankings[0]?.score).toBeCloseTo(tieRes.rankings[1]!.score, 4);
+    expect(tieRes.rankings[2]!.score).toBeLessThan(tieRes.rankings[0]!.score);
+  });
+
+  it('elevates Murky Cavern + Oasis + End of the Road with assumedRequirements=[move] when assumeConditionalTriggers=true (< 500ms), drops [move] when chart has real move, and reports conditionalPotentials when OFF', () => {
+    const dataset = loadClonedSampleDataset();
+    const roster = dataset.rosters.yakuzo_requiem6_roster!;
+    const chart = dataset.charts.yakuzo_requiem6_sample!;
+
+    // 1. 移動なしチャート + assumeConditionalTriggers: true -> 暗濁の洞窟 + オアシス + 道の果てが ['move'] 付きで 1 位帯へ浮上 (< 500ms)
+    const t0 = performance.now();
+    const assumedRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'lichen',
+      mode: 'chart_total',
+      evaluationScope: 'team_total',
+      scoreMetric: 'estimated_damage',
+      includeCrimebrandSlotStats: true,
+      enemyMdfOverride: 800,
+      assumeConditionalTriggers: true,
+      topN: 12,
+    });
+    const elapsed = performance.now() - t0;
+
+    expect(elapsed).toBeLessThan(500);
+    expect(assumedRes.assumeConditionalTriggers).toBe(true);
+    const eorTrio = assumedRes.rankings.find(
+      (r) =>
+        !r.isCopyLimitBlocked &&
+        r.crimebrandIds.includes('murky_cavern') &&
+        r.crimebrandIds.includes('oasis') &&
+        r.crimebrandIds.includes('end_of_the_road')
+    );
+    expect(eorTrio).toBeDefined();
+    expect(eorTrio?.availableRank).toBe(1);
+    expect(eorTrio?.assumedRequirements).toEqual(['move']);
+    expect(eorTrio?.assumedDetails).toEqual([
+      { crimebrandId: 'end_of_the_road', requirements: ['move'] },
+    ]);
+
+    // 2. チャートへ実移動を追加すると、道の果ては実発火扱いとなり assumedRequirements に 'move' が付かないこと
+    const movedDs = loadClonedSampleDataset();
+    movedDs.charts.yakuzo_requiem6_sample!.commands.push({
+      id: 'cmd_real_move_req',
+      input_f: 85,
+      sub_f: 0,
+      actor: 'requiem',
+      action_id: 'move',
+      purpose: 'reposition',
+      target_pos: { x: 3, y: 1 },
+      depends_on: [],
+      tier: 'optimize',
+    });
+    const movedRes = findOptimalCrimebrands({
+      dataset: movedDs,
+      roster: movedDs.rosters.yakuzo_requiem6_roster!,
+      chart: movedDs.charts.yakuzo_requiem6_sample!,
+      locale: 'ja',
+      unitId: 'lichen',
+      mode: 'chart_total',
+      evaluationScope: 'team_total',
+      scoreMetric: 'estimated_damage',
+      includeCrimebrandSlotStats: true,
+      enemyMdfOverride: 800,
+      assumeConditionalTriggers: true,
+      topN: 12,
+    });
+    const movedEorTrio = movedRes.rankings.find(
+      (r) =>
+        !r.isCopyLimitBlocked &&
+        r.crimebrandIds.includes('murky_cavern') &&
+        r.crimebrandIds.includes('oasis') &&
+        r.crimebrandIds.includes('end_of_the_road')
+    );
+    expect(movedEorTrio).toBeDefined();
+    expect(movedEorTrio?.assumedRequirements ?? []).not.toContain('move');
+
+    // 3. 発動仮定 OFF（厳密チャート実測モード）時：移動なしチャートで conditionalPotentials に end_of_the_road (['move']) が提示されること
+    const offRes = findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'lichen',
+      mode: 'chart_total',
+      evaluationScope: 'team_total',
+      scoreMetric: 'estimated_damage',
+      includeCrimebrandSlotStats: true,
+      enemyMdfOverride: 800,
+      assumeConditionalTriggers: false,
+      topN: 12,
+    });
+    expect(offRes.assumeConditionalTriggers).toBe(false);
+    expect(offRes.conditionalPotentials).toBeDefined();
+    const eorPotential = offRes.conditionalPotentials?.find(
+      (p) => p.crimebrandId === 'end_of_the_road'
+    );
+    expect(eorPotential).toBeDefined();
+    expect(eorPotential?.requiredActions).toEqual(['move']);
+    expect(eorPotential?.potentialDeltaPct).toBeGreaterThan(0);
   });
 });

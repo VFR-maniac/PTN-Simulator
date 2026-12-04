@@ -4,6 +4,25 @@
 
 ---
 
+## v0.15.0 — 局長権能「付与」`+3F` 遅延着弾＆座標ロック・スワップ移動順序＆状態／空間コンテキスト拡張・イベント起動型刻印トリガー＆ファインダー完全連動
+
+- **局長権能「付与（Empower）」の `+3F` 遅延着弾＆座標ロックモデル（`data/master/chief_potestas.yaml`, `src/schema/master.ts`, `src/engine/timeline.ts`, `src/engine/state.ts`, `src/engine/lint.ts`, `src/ui/view_helpers.ts`, `src/ui/TimelinePane.tsx`）**：
+  - `ChiefPotestasSchema` へ汎用オプショナル項目 `delay_f?: number` を追加し、`empower` に実機実測値 `delay_f: 3`, `snapshot_mode: on_cast_tile`, `timing: { mode: fixed, offset_f: 3 }` を設定するとともに、日英説明文の「即時回復／immediately restores」誤表記を実機準拠の記述へ訂正。
+  - 対象味方／対象マス指定型の局長権能について、発動フレーム `t` で盤面座標 `lockedPos` をロックし、着弾フレーム `t + 3F` 時点で `lockedPos` にいる味方を判定（正常着弾 `hit`・空振り `missed`・別味方誤爆 `retargeted`）。空振り時は `POTESTAS_MISSED`（`warning`）、別味方誤爆時は `POTESTAS_RETARGETED`（`warning`）を発報（全 11 種リント、日英対応）。
+  - 局長トラックへ `+3F` 遅延着弾ピン（`hit_energy`）と発動→着弾 SVG 因果アーク、およびログ行への着弾結果（対象名／空振り `MISS`／誤爆 `MISFIRE`）を接続。権能トリガー（`on_potestas`）自体は着弾成否に依らず権能発動フレーム `t` を起点に発火。
+- **スワップ移動順序固定 ＆ 状態・空間コンテキスト拡張（`src/ui/chart_editor.ts`, `src/engine/state.ts`, `src/engine/expr.ts`, `src/engine/breakdown.ts`）**：
+  - `moveUnitOnBoard` の戦闘中 2 人スワップ生成順を「操作主体 `sub_f: baseSubF` → 押し出された交換相手 `sub_f: baseSubF + 1`」に固定し、押し出された側が直近移動味方（`lastMovedAllyId`）になる実機挙動を再現。
+  - `BattleSnapshot` に `lastMovedAllyId`, `lastMovedAllyProvenance`, `potestasCastCount`, `ultCastCountByUnit`, `defeatedEnemyCount`, `teamProfessionCount`, `expiredBuffs` を追加。
+  - `expr.ts` へホワイトリスト純粋空間関数（`manhattan_dist`, `chebyshev_dist`, `is_within_3x3`, `is_within_manhattan`, `is_in_front_of`）を追加し、`breakdown.ts` の式評価環境へ `bearer`・`caster`・`target.pos` / `footprint`・`battle` および事前計算プロパティ（`is_in_front_of_bearer`, `caster_in_bearer_3x3`, `enemy_in_bearer_3x3`, `caster_is_last_moved`, `bearer_unique_profession`, `caster_unique_profession`）を公開。
+- **イベント起動型刻印トリガー ＆ 因果トレース・安全弁・ファインダー完全連動（`src/schema/master.ts`, `src/safety/safety_guard.ts`, `src/engine/timeline.ts`, `src/engine/state.ts`, `src/engine/breakdown.ts`, `src/engine/causal_graph.ts`, `src/engine/crimebrand_finder.ts`, `src/ui/roster_editor.ts`, `src/ui/BreakdownCausalTimeline.tsx`, `src/i18n/locales/{ja,en}.ts`）**：
+  - `CrimebrandSchema.triggers` を既存文字列配列と完全後方互換のまま構造化トリガー `CrimebrandTriggerSpec`（`on_potestas` / `on_ult` / `on_core_break` / `on_move` / `on_enemy_defeat`、`actor_filter`, `delay_f`, `cooldown_f`, `duration_f`, `max_stacks`, `target_scope`, `modifiers`, `energy_gain`）とのユニオン配列へ拡張し、`safety_guard.ts` へトリガー内モディファイアの乗区検証を追加。
+  - タイムライン前方走査で全 5 種のイベント起動型刻印トリガーを CT・遅延・スタック・`unique_in_team`・`other_allies_3x3` を含めて展開（生成イベントから再帰発火させず無限連鎖を遮断）。`causal_graph.ts` へ着弾直前に切れた時限効果の `expired_before_hit` ニアミス検出を追加。
+  - `crimebrand_finder.ts` でイベント起動型トリガーおよび動的状態／空間参照式を持つ刻印をフル再シミュレーション経路へ自動振り分け、ヒューリスティック・ロールタグ・ハイライト／未発動理由・補助刻印抽出（`energy_gain` のみの刻印含む）を完全連動。
+- **単体テスト追加・同期（`tests/engine/potestas_and_triggers.test.ts`, `tests/ui/playback_and_filters.test.ts`）**：
+  - `empower` `+3F` 座標ロック（正常着弾・空振り・誤爆・日英リント＆タイムラインピン）、2 人スワップ順序＆`lastMovedAllyId`、空間／特化条件、全 5 種イベント起動型トリガー（遅延・CT・期限切れニアミス・スタック上限・`unique_in_team`・`other_allies_3x3`・安全弁棄却）、ファインダー連動、および `APP_VERSION` (`0.15.0`) を Vitest でロック（全 20 ファイル・118 テスト合格）。
+
+---
+
 ## v0.14.0 — 最適刻印ファインダー（3枠 I/II/III 合法パズル組み合わせ探索・単発／チャート全体・サポーター貢献＆チーム唯一制約・1クリック試着・`[計算式]` 直結導線）
 
 - **サポーター向け刻印スキーマ拡張 ＆ エンジン受け皿補強（`src/schema/common.ts`, `src/schema/master.ts`, `src/engine/timeline.ts`, `src/engine/state.ts`, `src/engine/breakdown.ts`）**：

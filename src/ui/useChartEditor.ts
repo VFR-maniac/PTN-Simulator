@@ -36,10 +36,12 @@ import {
   equipCrimebrand,
   redoRosterEdit,
   replaceUnitCrimebrands,
+  replaceUnitCrimebrandsWithTransfer,
   resetRosterEdits,
   serializeRosterToYaml,
   setAllSkillLevels,
   setRosterChiefPotestas,
+  setRosterUnitAssist,
   transferCrimebrand,
   undoRosterEdit,
   unequipCrimebrand,
@@ -747,6 +749,14 @@ export function useChartEditor({
     [dataset]
   );
 
+  const handleSetRosterUnitAssist = useCallback((unitId: string, isAssist: boolean) => {
+    setRosterEditorState((prev) => {
+      const cur = prev ?? activeRosterStateRef.current;
+      if (!cur) return cur;
+      return commitRosterEdit(cur, setRosterUnitAssist(cur.draftRoster, unitId, isAssist));
+    });
+  }, []);
+
   const handleReplaceUnitCrimebrands = useCallback(
     (unitId: string, crimebrandIds: readonly string[]) => {
       if (!dataset) return;
@@ -754,6 +764,24 @@ export function useChartEditor({
         const cur = prev ?? activeRosterStateRef.current;
         if (!cur) return cur;
         const outcome = replaceUnitCrimebrands(
+          cur.draftRoster,
+          unitId,
+          crimebrandIds,
+          dataset.crimebrands
+        );
+        return outcome.changed ? commitRosterEdit(cur, outcome.roster) : cur;
+      });
+    },
+    [dataset]
+  );
+
+  const handleReplaceUnitCrimebrandsWithTransfer = useCallback(
+    (unitId: string, crimebrandIds: readonly string[]) => {
+      if (!dataset) return;
+      setRosterEditorState((prev) => {
+        const cur = prev ?? activeRosterStateRef.current;
+        if (!cur) return cur;
+        const outcome = replaceUnitCrimebrandsWithTransfer(
           cur.draftRoster,
           unitId,
           crimebrandIds,
@@ -894,10 +922,12 @@ export function useChartEditor({
     handleDownloadYaml,
     handleUpdateRosterUnitParams,
     handleSetAllSkillLevels,
+    handleSetRosterUnitAssist,
     handleEquipCrimebrand,
     handleUnequipCrimebrand,
     handleTransferCrimebrand,
     handleReplaceUnitCrimebrands,
+    handleReplaceUnitCrimebrandsWithTransfer,
     handleUndoRosterEdit,
     handleRedoRosterEdit,
     handleResetRosterEdits,

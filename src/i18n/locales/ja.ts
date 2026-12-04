@@ -1004,7 +1004,7 @@ export const jaMessages = {
   'roster.oneSetBadge': '1限定',
   'roster.oneSetTipTitle': '1セット限定刻印',
   'roster.oneSetTipLine':
-    '監察交換・灰の交換・霧境残音などの 1 アカウント 1 セット限定刻印です（編成内で同時に 1 名のみ装着可能）',
+    '監察交換・灰の交換・霧境残音などの 1 アカウント 1 セット限定刻印です（同一在庫プール内で同時に 1 名のみ装着可能・助戦は別プール）',
   'roster.oneSetTooltipLine': '所持上限: 1セット限定',
   'roster.equippedByAllyBadge': '{allies}装備中',
   'roster.equippedByAllyTipTitle': '他味方が装着中（所持上限到達）',
@@ -1020,13 +1020,34 @@ export const jaMessages = {
   'finder.enforceCopyLimitLabel': '1セット限定の上限を考慮',
   'finder.enforceCopyLimitTipTitle': '1セット限定刻印の所持上限を自動考慮',
   'finder.enforceCopyLimitTipLine':
-    '他キャラ装着中の 1 セット限定刻印のみ自動除外します。回廊響音・調律・ゼロ等の複数持てる常設刻印は候補に残します',
-  'finder.excludedCopyLimitMeta': '上限除外 {count}件',
-  'finder.excludedCopyLimitMetaTipTitle': '所持上限到達の限定刻印を除外中',
+    '同プール他キャラ装着中の 1 セット限定刻印をグレーアウト（使用中・入替試着）表示します。通常候補の上位枠は削らず、複数持てる常設刻印はそのまま候補に残します',
+  'finder.excludedCopyLimitMeta': '使用中 {count}種',
+  'finder.excludedCopyLimitMetaTipTitle': '同プール他味方装備中の 1 セット限定刻印',
   'finder.excludedCopyLimitMetaTipLine':
-    '他味方が装着済みで所持上限（max_copies）に達している {count} 件をランキング・参考候補から自動除外しています',
+    '同プール他味方が上限まで装着中の {count} 種をグレーアウト行（入替試着可）として上位帯に表示しています（装備可能候補の上位枠は減りません）',
   'finder.baselineHasCopyLimitNote':
-    '現行装備に他味方と重複中の 1 セット限定刻印が含まれるため、ランキングでは上限違反を解消する代替最適セットを提案しています。',
+    '現行装備に同プール他味方と重複中の 1 セット限定刻印が含まれるため、重複行はグレーアウト表示し装備可能な代替最適セットも並べて提案しています。',
+
+  // Assist Inventory Pool & Option A Greyout / Swap Try-On
+  'roster.assistBtn': '助戦',
+  'roster.assistBadge': '助戦',
+  'roster.assistTipTitle': '助戦（アシスト）在庫プール切替',
+  'roster.assistTipLine1':
+    '別局長在庫プール扱い：1セット限定刻印の自前重複を許可（極限挑戦等の助戦仕様）',
+  'roster.assistTipLine2':
+    '効果の「唯一（unique_in_team）」は編成全体で1回のみ適用／自前未所持リスト非適用',
+  'roster.assistPickerNotice':
+    '助戦キャラ（別局長プール）：自前未所持フィルタ非適用・自前装備中の1セット限定刻印もそのまま装着可',
+  'finder.assistUnitSuffix': ' [助戦]',
+  'finder.assistPoolBanner':
+    '助戦キャラ（別局長プール：1セット限定の上限・自前未所持を独立扱い）',
+  'finder.unownedBypassedBadge': '助戦のため非適用',
+  'finder.unownedBypassedTipLine':
+    '助戦キャラは他局長の所持枠のため、自前の未所持刻印リストは自動適用されません',
+  'finder.inUseBadge': '使用中',
+  'finder.swapTryOnBtn': '入替試着',
+  'finder.swapTryOnTipTitle': '他味方から外して入替試着',
+  'finder.swapTryOnTipLine': '{from} から外して装着（Undo 1回で両方元通り）',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

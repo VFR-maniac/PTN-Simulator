@@ -4,6 +4,8 @@ import yaml from 'js-yaml';
 import type { Locale } from '../i18n/index.ts';
 import {
   getStructuredCrimebrandTriggers,
+  isAssistRosterUnit,
+  resolveRosterUnitOwnerId,
   type Crimebrand,
   type LocalizedText,
   type Rarity,
@@ -90,6 +92,24 @@ export interface ReplaceUnitCrimebrandsResult {
     | 'unknown_crimebrand'
     | 'duplicate'
     | 'slot_conflict';
+}
+
+export interface ReplaceUnitCrimebrandsWithTransferResult {
+  roster: RosterFile;
+  changed: boolean;
+  removedFromAllies: Array<{ unitId: string; crimebrandId: string }>;
+  reason:
+    | 'transferred'
+    | 'replaced'
+    | 'unchanged'
+    | 'unknown_unit'
+    | 'unknown_crimebrand'
+    | 'duplicate'
+    | 'slot_conflict';
+}
+
+export interface OtherAlliesEquippingOptions {
+  sameOwnerOnly?: boolean;
 }
 
 export interface CrimebrandFilterOptions {
@@ -191,6 +211,9 @@ function cleanEntry(entry: RosterEntry): RosterEntry {
       ? entry.crimebrands.filter((id) => typeof id === 'string' && id.trim().length > 0)
       : [],
   };
+  if (isAssistRosterUnit(entry)) {
+    cleaned.owner_id = resolveRosterUnitOwnerId(entry);
+  }
   if (entry.stat_override) {
     const ov: { atk?: number; hp?: number } = {};
     if (typeof entry.stat_override.atk === 'number' && Number.isFinite(entry.stat_override.atk)) {
@@ -394,6 +417,26 @@ export function setRosterChiefPotestas(
   return next;
 }
 
+// 対象キャラの助戦（アシスト）フラグを切り替える純粋ヘルパ
+// isAssist === true で他局長在庫プール 'assist:<unitId>' を割り当て、false で自前プール（owner_id 削除）へ戻す
+export function setRosterUnitAssist(
+  roster: RosterFile,
+  unitId: string,
+  isAssist: boolean
+): RosterFile {
+  const next = cloneRoster(roster);
+  const entry = next.entries.find((e) => e.convict_id === unitId);
+  if (!entry) {
+    return next;
+  }
+  if (isAssist) {
+    entry.owner_id = `assist:${unitId}`;
+  } else {
+    delete entry.owner_id;
+  }
+  return next;
+}
+
 // ---- 3. 刻印 I / II / III スロット制約 ＆ 着脱ヘルパ ----
 
 export function getUnitCrimebrandSlots(
@@ -501,14 +544,20 @@ export function unequipCrimebrand(
 }
 
 // 対象キャラ以外で該当刻印を装着中の味方 ID 一覧を編成順で返す純粋ヘルパ
+// 既定（sameOwnerOnly !== false）では対象キャラと同一 owner_id 在庫プールに属する他味方のみを返す
 export function getOtherAlliesEquippingCrimebrand(
   roster: RosterFile,
   unitId: string,
-  crimebrandId: string
+  crimebrandId: string,
+  options?: OtherAlliesEquippingOptions
 ): string[] {
+  const sameOwnerOnly = options?.sameOwnerOnly !== false;
+  const targetEntry = roster.entries.find((e) => e.convict_id === unitId);
+  const targetOwnerId = resolveRosterUnitOwnerId(targetEntry);
   const result: string[] = [];
   for (const entry of roster.entries) {
     if (entry.convict_id === unitId) continue;
+    if (sameOwnerOnly && resolveRosterUnitOwnerId(entry) !== targetOwnerId) continue;
     if (entry.crimebrands.includes(crimebrandId)) {
       result.push(entry.convict_id);
     }
@@ -516,8 +565,8 @@ export function getOtherAlliesEquippingCrimebrand(
   return result;
 }
 
-// 他味方（上限超過分・通常先頭1名）から該当刻印を外しつつ、同時に toUnitId へ equipCrimebrand
-// （スロット競合入替込み）を 1 回のイミュータブル更新（1 Undo ステップ）で実行する純粋ヘルパ
+// 同一 owner_id プール内で上限到達している他味方から該当刻印を外しつつ、同時に toUnitId へ
+// equipCrimebrand（スロット競合入替込み）を 1 回のイミュータブル更新（1 Undo ステップ）で実行する純粋ヘルパ
 export function transferCrimebrand(
   roster: RosterFile,
   toUnitId: string,
@@ -554,7 +603,9 @@ export function transferCrimebrand(
     };
   }
 
-  const otherAllies = getOtherAlliesEquippingCrimebrand(roster, toUnitId, crimebrandId);
+  const otherAllies = getOtherAlliesEquippingCrimebrand(roster, toUnitId, crimebrandId, {
+    sameOwnerOnly: true,
+  });
   const removalsNeeded =
     spec.max_copies !== undefined
       ? Math.max(0, otherAllies.length + 1 - spec.max_copies)
@@ -633,6 +684,83 @@ export function replaceUnitCrimebrands(
 
   entry.crimebrands = normalizedIds;
   return { roster: next, changed: true, reason: 'replaced' };
+}
+
+// ファインダー [入替試着] 用純粋ヘルパ：
+// 対象キャラへ crimebrandIds を一括装着する際、同一 owner_id プール内で max_copies 上限を超過する
+// 他味方装着分を自動的に解除し、1 回のイミュータブル更新（1 Undo ステップ）で双方整合完了させる
+export function replaceUnitCrimebrandsWithTransfer(
+  roster: RosterFile,
+  toUnitId: string,
+  crimebrandIds: readonly string[],
+  crimebrandMaster: Readonly<Record<string, Crimebrand>>
+): ReplaceUnitCrimebrandsWithTransferResult {
+  const next = cloneRoster(roster);
+  const entry = next.entries.find((e) => e.convict_id === toUnitId);
+  if (!entry) {
+    return { roster: next, changed: false, removedFromAllies: [], reason: 'unknown_unit' };
+  }
+
+  const seenIds = new Set<string>();
+  const usedSlots = new Set<CrimebrandSlotNumber>();
+  const normalizedIds: string[] = [];
+
+  for (const rawId of crimebrandIds) {
+    const cbId = rawId.trim();
+    if (cbId.length === 0) continue;
+    if (seenIds.has(cbId)) {
+      return { roster: next, changed: false, removedFromAllies: [], reason: 'duplicate' };
+    }
+    const spec = crimebrandMaster[cbId];
+    if (!spec) {
+      return { roster: next, changed: false, removedFromAllies: [], reason: 'unknown_crimebrand' };
+    }
+    const slots = normalizeCrimebrandSlots(spec.slots);
+    for (const s of slots) {
+      if (usedSlots.has(s)) {
+        return { roster: next, changed: false, removedFromAllies: [], reason: 'slot_conflict' };
+      }
+      usedSlots.add(s);
+    }
+    if (usedSlots.size > 3) {
+      return { roster: next, changed: false, removedFromAllies: [], reason: 'slot_conflict' };
+    }
+    seenIds.add(cbId);
+    normalizedIds.push(cbId);
+  }
+
+  const removedFromAllies: Array<{ unitId: string; crimebrandId: string }> = [];
+  for (const cbId of normalizedIds) {
+    const spec = crimebrandMaster[cbId];
+    if (!spec || spec.max_copies === undefined) continue;
+    const samePoolOthers = getOtherAlliesEquippingCrimebrand(next, toUnitId, cbId, {
+      sameOwnerOnly: true,
+    });
+    const removalsNeeded = Math.max(0, samePoolOthers.length + 1 - spec.max_copies);
+    if (removalsNeeded <= 0) continue;
+    const toRemove = samePoolOthers.slice(0, removalsNeeded);
+    const removeSet = new Set(toRemove);
+    for (const ally of next.entries) {
+      if (!removeSet.has(ally.convict_id)) continue;
+      ally.crimebrands = ally.crimebrands.filter((id) => id !== cbId);
+      removedFromAllies.push({ unitId: ally.convict_id, crimebrandId: cbId });
+    }
+  }
+
+  const targetUnchanged =
+    entry.crimebrands.length === normalizedIds.length &&
+    entry.crimebrands.every((id, idx) => id === normalizedIds[idx]);
+  if (targetUnchanged && removedFromAllies.length === 0) {
+    return { roster: next, changed: false, removedFromAllies: [], reason: 'unchanged' };
+  }
+
+  entry.crimebrands = normalizedIds;
+  return {
+    roster: next,
+    changed: true,
+    removedFromAllies,
+    reason: removedFromAllies.length > 0 ? 'transferred' : 'replaced',
+  };
 }
 
 // ---- 4. 刻印絞り込み検索ヘルパ ----
@@ -874,12 +1002,16 @@ export function serializeRosterToYaml(roster: RosterFile): string {
   payload.entries = cleaned.entries.map((entry) => {
     const row: Record<string, unknown> = {
       convict_id: entry.convict_id,
-      level: entry.level,
-      shackle: entry.shackle,
-      compliance: entry.compliance,
-      ecb_level: entry.ecb_level,
-      skills: [...entry.skills],
     };
+    // 自前プール（'self' または未指定）時は出力を省略し既存 YAML 互換を維持、助戦時のみ出力
+    if (isAssistRosterUnit(entry)) {
+      row.owner_id = resolveRosterUnitOwnerId(entry);
+    }
+    row.level = entry.level;
+    row.shackle = entry.shackle;
+    row.compliance = entry.compliance;
+    row.ecb_level = entry.ecb_level;
+    row.skills = [...entry.skills];
     if (entry.reconstructions.length > 0) {
       row.reconstructions = [...entry.reconstructions];
     }

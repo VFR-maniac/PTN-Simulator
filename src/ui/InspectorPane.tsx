@@ -115,10 +115,12 @@ export interface InspectorPaneProps {
   onDownloadRosterYaml: () => void;
   onUpdateRosterUnitParams: (unitId: string, patch: RosterUnitParamsPatch) => void;
   onSetAllSkillLevels: (unitId: string, level: number) => void;
+  onSetRosterUnitAssist: (unitId: string, isAssist: boolean) => void;
   onEquipCrimebrand: (unitId: string, crimebrandId: string) => void;
   onUnequipCrimebrand: (unitId: string, crimebrandId: string) => void;
   onTransferCrimebrand: (toUnitId: string, crimebrandId: string) => void;
   onReplaceUnitCrimebrands: (unitId: string, crimebrandIds: readonly string[]) => void;
+  onReplaceUnitCrimebrandsWithTransfer: (unitId: string, crimebrandIds: readonly string[]) => void;
   ownershipState: OwnershipState;
   onToggleCrimebrandOwned: (crimebrandId: string) => void;
   onToggleConvictOwned: (convictId: string) => void;
@@ -207,10 +209,12 @@ export function InspectorPane({
   onDownloadRosterYaml,
   onUpdateRosterUnitParams,
   onSetAllSkillLevels,
+  onSetRosterUnitAssist,
   onEquipCrimebrand,
   onUnequipCrimebrand,
   onTransferCrimebrand,
   onReplaceUnitCrimebrands,
+  onReplaceUnitCrimebrandsWithTransfer,
   ownershipState,
   onToggleCrimebrandOwned,
   onToggleConvictOwned,
@@ -1078,10 +1082,12 @@ export function InspectorPane({
             onSelectPotestas={onSelectPotestas}
             onUpdateUnitParams={onUpdateRosterUnitParams}
             onSetAllSkillLevels={onSetAllSkillLevels}
+            onSetUnitAssist={onSetRosterUnitAssist}
             onEquipCrimebrand={onEquipCrimebrand}
             onUnequipCrimebrand={onUnequipCrimebrand}
             onTransferCrimebrand={onTransferCrimebrand}
             onReplaceUnitCrimebrands={onReplaceUnitCrimebrands}
+            onReplaceUnitCrimebrandsWithTransfer={onReplaceUnitCrimebrandsWithTransfer}
             ownershipState={ownershipState}
             onToggleCrimebrandOwned={onToggleCrimebrandOwned}
             onToggleConvictOwned={onToggleConvictOwned}

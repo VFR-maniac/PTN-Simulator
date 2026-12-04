@@ -1142,10 +1142,12 @@ export function App() {
             onDownloadRosterYaml={editor.handleDownloadRosterYaml}
             onUpdateRosterUnitParams={editor.handleUpdateRosterUnitParams}
             onSetAllSkillLevels={editor.handleSetAllSkillLevels}
+            onSetRosterUnitAssist={editor.handleSetRosterUnitAssist}
             onEquipCrimebrand={editor.handleEquipCrimebrand}
             onUnequipCrimebrand={editor.handleUnequipCrimebrand}
             onTransferCrimebrand={editor.handleTransferCrimebrand}
             onReplaceUnitCrimebrands={editor.handleReplaceUnitCrimebrands}
+            onReplaceUnitCrimebrandsWithTransfer={editor.handleReplaceUnitCrimebrandsWithTransfer}
             ownershipState={ownershipState}
             onToggleCrimebrandOwned={handleToggleCrimebrandOwned}
             onToggleConvictOwned={handleToggleConvictOwned}

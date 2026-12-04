@@ -4412,7 +4412,84 @@ input {
 
 .roster-convict-own-btn {
   align-self: center;
-  margin-right: 0.5rem;
+  margin-right: 0;
+}
+
+.roster-unit-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding-right: 0.5rem;
+  flex-shrink: 0;
+}
+
+.badge-assist {
+  background: rgba(6, 182, 212, 0.22);
+  border: 1px solid rgba(34, 211, 238, 0.68);
+  color: #a5f3fc;
+  font-weight: 700;
+}
+
+.roster-unit-card.is-assist {
+  border-color: rgba(34, 211, 238, 0.45);
+}
+
+.roster-assist-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.14rem 0.44rem;
+  min-height: 1.7rem;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(30, 41, 59, 0.55);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.roster-assist-toggle-btn:hover {
+  border-color: rgba(34, 211, 238, 0.72);
+  color: #e0f2fe;
+}
+
+.roster-assist-toggle-btn.is-assist {
+  background: rgba(6, 182, 212, 0.24);
+  border-color: rgba(34, 211, 238, 0.78);
+  color: #cffafe;
+  font-weight: 700;
+}
+
+.roster-assist-picker-note,
+.finder-assist-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  padding: 0.28rem 0.48rem;
+  border-radius: 5px;
+  background: rgba(6, 182, 212, 0.12);
+  border: 1px solid rgba(34, 211, 238, 0.42);
+  color: #cffafe;
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+.finder-assist-banner {
+  margin-top: 0.24rem;
+}
+
+.finder-checkbox-row.is-bypassed {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.finder-checkbox-row.is-bypassed input[type='checkbox'] {
+  cursor: not-allowed;
 }
 
 .roster-cb-ownership-bar {
@@ -4517,20 +4594,77 @@ input {
 }
 
 .btn-transfer {
-  background: rgba(217, 119, 6, 0.24);
-  border-color: rgba(251, 191, 36, 0.68);
-  color: #fef3c7;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.34), rgba(217, 119, 6, 0.28));
+  border-color: rgba(251, 191, 36, 0.86);
+  color: #fffbeb;
   font-weight: 700;
+  opacity: 1;
+  filter: none;
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.24);
 }
 
 .btn-transfer:hover:not(:disabled) {
-  background: rgba(217, 119, 6, 0.38);
-  border-color: #fcd34d;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.52), rgba(217, 119, 6, 0.42));
+  border-color: #fde68a;
   color: #ffffff;
 }
 
+/* 案A ピッカーグレーアウト：カード本体（情報部）のみ低彩度・ミュート化し、右端 [入替装着] はフルコントラスト維持 */
 .roster-cb-row.is-copy-limit-held {
-  border-color: rgba(251, 191, 36, 0.38);
+  border-style: dashed;
+  border-color: rgba(148, 163, 184, 0.42);
+  background: rgba(15, 23, 42, 0.46);
+}
+
+.roster-cb-row.is-copy-limit-held .roster-cb-row-info {
+  opacity: 0.54;
+  filter: grayscale(0.55) saturate(0.55);
+  transition: opacity 0.14s, filter 0.14s;
+}
+
+.roster-cb-row.is-copy-limit-held:hover .roster-cb-row-info {
+  opacity: 0.74;
+  filter: grayscale(0.35) saturate(0.7);
+}
+
+.roster-cb-row.is-copy-limit-held .roster-own-toggle-btn {
+  opacity: 0.68;
+}
+
+.roster-cb-row.is-copy-limit-held .roster-own-toggle-btn:hover {
+  opacity: 1;
+}
+
+/* 案A ファインダーグレーアウト行（ランキング＆補助参考刻印）：行本体のみグレーアウトし [入替試着] はフルコントラスト維持 */
+.finder-rank-badge.is-in-use {
+  background: rgba(100, 116, 139, 0.34);
+  border: 1px solid rgba(148, 163, 184, 0.55);
+  color: #cbd5e1;
+  font-family: var(--font-sans);
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+
+.finder-rank-card.is-copy-limit-blocked,
+.finder-utility-row.is-copy-limit-blocked {
+  border-style: dashed;
+  border-color: rgba(148, 163, 184, 0.42);
+  background: rgba(15, 23, 42, 0.52);
+}
+
+.finder-rank-card.is-copy-limit-blocked .finder-rank-left,
+.finder-rank-card.is-copy-limit-blocked .finder-effects-box,
+.finder-utility-row.is-copy-limit-blocked .finder-utility-info {
+  opacity: 0.56;
+  filter: grayscale(0.5) saturate(0.55);
+  transition: opacity 0.14s, filter 0.14s;
+}
+
+.finder-rank-card.is-copy-limit-blocked:hover .finder-rank-left,
+.finder-rank-card.is-copy-limit-blocked:hover .finder-effects-box,
+.finder-utility-row.is-copy-limit-blocked:hover .finder-utility-info {
+  opacity: 0.76;
+  filter: grayscale(0.3) saturate(0.72);
 }
 
 .roster-cb-slot-pill.is-copy-limit-exceeded,

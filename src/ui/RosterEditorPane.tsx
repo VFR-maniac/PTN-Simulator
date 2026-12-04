@@ -3,7 +3,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { SimulationTimeline } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
-import type { ChartFile, Crimebrand, RosterEntry, RosterFile } from '../schema/index.ts';
+import {
+  isAssistRosterUnit,
+  type ChartFile,
+  type Crimebrand,
+  type RosterEntry,
+  type RosterFile,
+} from '../schema/index.ts';
 import { CrimebrandFinderPane } from './CrimebrandFinderPane.tsx';
 import type { OwnershipState } from './ownership_store.ts';
 import {
@@ -60,10 +66,12 @@ export interface RosterEditorPaneProps {
   onSelectPotestas: (potestasId: string) => void;
   onUpdateUnitParams: (unitId: string, patch: RosterUnitParamsPatch) => void;
   onSetAllSkillLevels: (unitId: string, level: number) => void;
+  onSetUnitAssist: (unitId: string, isAssist: boolean) => void;
   onEquipCrimebrand: (unitId: string, crimebrandId: string) => void;
   onUnequipCrimebrand: (unitId: string, crimebrandId: string) => void;
   onTransferCrimebrand: (toUnitId: string, crimebrandId: string) => void;
   onReplaceUnitCrimebrands: (unitId: string, crimebrandIds: readonly string[]) => void;
+  onReplaceUnitCrimebrandsWithTransfer: (unitId: string, crimebrandIds: readonly string[]) => void;
   ownershipState: OwnershipState;
   onToggleCrimebrandOwned: (crimebrandId: string) => void;
   onToggleConvictOwned: (convictId: string) => void;
@@ -127,10 +135,12 @@ export function RosterEditorPane({
   onSelectPotestas,
   onUpdateUnitParams,
   onSetAllSkillLevels,
+  onSetUnitAssist,
   onEquipCrimebrand,
   onUnequipCrimebrand,
   onTransferCrimebrand,
   onReplaceUnitCrimebrands,
+  onReplaceUnitCrimebrandsWithTransfer,
   ownershipState,
   onToggleCrimebrandOwned,
   onToggleConvictOwned,
@@ -173,6 +183,15 @@ export function RosterEditorPane({
     () => Object.values(sim.dataset.crimebrands),
     [sim.dataset.crimebrands]
   );
+  const pickerTargetEntry = useMemo(
+    () =>
+      pickerOpenUnitId
+        ? draftRoster.entries.find((e) => e.convict_id === pickerOpenUnitId)
+        : undefined,
+    [draftRoster.entries, pickerOpenUnitId]
+  );
+  const isPickerForAssist = isAssistRosterUnit(pickerTargetEntry);
+
   const filteredCrimebrands = useMemo(
     () =>
       filterCrimebrands(allCrimebrands, {
@@ -180,10 +199,19 @@ export function RosterEditorPane({
         rarityFilter,
         slotFilter,
         tagFilter,
-        hideUnowned,
+        hideUnowned: isPickerForAssist ? false : hideUnowned,
         unownedIds: unownedCrimebrandSet,
       }),
-    [allCrimebrands, searchQuery, rarityFilter, slotFilter, tagFilter, hideUnowned, unownedCrimebrandSet]
+    [
+      allCrimebrands,
+      searchQuery,
+      rarityFilter,
+      slotFilter,
+      tagFilter,
+      hideUnowned,
+      isPickerForAssist,
+      unownedCrimebrandSet,
+    ]
   );
 
   const activePotestas = activePotestasId
@@ -254,13 +282,14 @@ export function RosterEditorPane({
     const slots = getUnitCrimebrandSlots(entry, sim.dataset.crimebrands);
     const ecbName = convict?.ecb ? resolveText(convict.ecb.name) : '';
     const isConvictUnowned = unownedConvictSet.has(entry.convict_id);
+    const isAssist = isAssistRosterUnit(entry);
 
     return (
       <section
         key={entry.convict_id}
         className={`roster-unit-card${isExpanded ? ' is-expanded' : ''}${
           isConvictUnowned ? ' is-unowned' : ''
-        }`}
+        }${isAssist ? ' is-assist' : ''}`}
         onMouseEnter={() => onHoverSource(entry.convict_id)}
         onMouseLeave={() => onHoverSource(null)}
       >
@@ -283,6 +312,21 @@ export function RosterEditorPane({
                 {tendencyShort}
               </span>
               <strong>{unitName}</strong>
+              {isAssist && (
+                <span
+                  className="badge badge-assist"
+                  {...tooltip.bind(
+                    {
+                      title: t('roster.assistTipTitle'),
+                      lines: [t('roster.assistTipLine1'), t('roster.assistTipLine2')],
+                      accent: 'cyan',
+                    },
+                    { stopPropagation: true, includeFocus: false }
+                  )}
+                >
+                  {t('roster.assistBadge')}
+                </span>
+              )}
               {isConvictUnowned && (
                 <span className="badge badge-unowned">{t('roster.unownedBadge')}</span>
               )}
@@ -299,26 +343,42 @@ export function RosterEditorPane({
               })}
             </span>
           </button>
-          <button
-            type="button"
-            className={`roster-own-toggle-btn roster-convict-own-btn${
-              isConvictUnowned ? ' is-unowned' : ''
-            }`}
-            aria-pressed={isConvictUnowned}
-            aria-label={`${t('roster.toggleConvictOwnedTipTitle')}: ${unitName}`}
-            onClick={() => onToggleConvictOwned(entry.convict_id)}
-            {...tooltip.bind({
-              title: t('roster.toggleConvictOwnedTipTitle'),
-              lines: [
-                isConvictUnowned
-                  ? t('roster.toggleConvictOwnedToOwned', { name: unitName })
-                  : t('roster.toggleConvictOwnedToUnowned', { name: unitName }),
-              ],
-              accent: isConvictUnowned ? 'amber' : 'cyan',
-            })}
-          >
-            {isConvictUnowned ? t('roster.unownedBtn') : t('roster.ownedBtn')}
-          </button>
+          <div className="roster-unit-head-actions">
+            <button
+              type="button"
+              className={`roster-assist-toggle-btn${isAssist ? ' is-assist' : ''}`}
+              aria-pressed={isAssist}
+              aria-label={`${t('roster.assistTipTitle')}: ${unitName}`}
+              onClick={() => onSetUnitAssist(entry.convict_id, !isAssist)}
+              {...tooltip.bind({
+                title: t('roster.assistTipTitle'),
+                lines: [t('roster.assistTipLine1'), t('roster.assistTipLine2')],
+                accent: isAssist ? 'cyan' : 'violet',
+              })}
+            >
+              {t('roster.assistBtn')}
+            </button>
+            <button
+              type="button"
+              className={`roster-own-toggle-btn roster-convict-own-btn${
+                isConvictUnowned ? ' is-unowned' : ''
+              }`}
+              aria-pressed={isConvictUnowned}
+              aria-label={`${t('roster.toggleConvictOwnedTipTitle')}: ${unitName}`}
+              onClick={() => onToggleConvictOwned(entry.convict_id)}
+              {...tooltip.bind({
+                title: t('roster.toggleConvictOwnedTipTitle'),
+                lines: [
+                  isConvictUnowned
+                    ? t('roster.toggleConvictOwnedToOwned', { name: unitName })
+                    : t('roster.toggleConvictOwnedToUnowned', { name: unitName }),
+                ],
+                accent: isConvictUnowned ? 'amber' : 'cyan',
+              })}
+            >
+              {isConvictUnowned ? t('roster.unownedBtn') : t('roster.ownedBtn')}
+            </button>
+          </div>
         </div>
 
         {isExpanded && (
@@ -499,7 +559,9 @@ export function RosterEditorPane({
                 ).map((sl) => {
                   const cbSpec = sl.cbId ? sim.dataset.crimebrands[sl.cbId] : undefined;
                   const cbName = cbSpec ? resolveText(cbSpec.name, cbSpec.id) : sl.cbId;
-                  const isSlotUnowned = Boolean(sl.cbId && unownedCrimebrandSet.has(sl.cbId));
+                  const isSlotUnowned = Boolean(
+                    !isAssist && sl.cbId && unownedCrimebrandSet.has(sl.cbId)
+                  );
                   const otherSlotAllies = sl.cbId
                     ? getOtherAlliesEquippingCrimebrand(draftRoster, entry.convict_id, sl.cbId)
                     : [];
@@ -573,7 +635,7 @@ export function RosterEditorPane({
                   {entry.crimebrands.map((cbId) => {
                     const cbSpec = sim.dataset.crimebrands[cbId];
                     const cbName = cbSpec ? resolveText(cbSpec.name, cbSpec.id) : cbId;
-                    const isEquippedUnowned = unownedCrimebrandSet.has(cbId);
+                    const isEquippedUnowned = !isAssist && unownedCrimebrandSet.has(cbId);
                     const otherChipAllies = getOtherAlliesEquippingCrimebrand(
                       draftRoster,
                       entry.convict_id,
@@ -726,42 +788,53 @@ export function RosterEditorPane({
                     </div>
 
                     <div className="roster-cb-ownership-bar">
-                      <label
-                        className="roster-ownership-toggle"
-                        {...tooltip.bind(
-                          {
-                            title: t('roster.hideUnownedTipTitle'),
-                            lines: [t('roster.hideUnownedTipLine')],
-                            accent: 'amber',
-                          },
-                          { includeFocus: false }
-                        )}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={hideUnowned}
-                          onChange={(e) => setHideUnowned(e.target.checked)}
-                        />
-                        <span>{t('roster.hideUnownedLabel')}</span>
-                        <span
-                          className={`badge ${unownedCbCount > 0 ? 'badge-unowned' : 'badge-muted'}`}
-                        >
-                          {t('roster.unownedCountBadge', { count: unownedCbCount })}
-                        </span>
-                      </label>
-                      {unownedCbCount > 0 && (
-                        <button
-                          type="button"
-                          className="btn btn-sm roster-mini-btn"
-                          onClick={onResetUnownedCrimebrands}
-                          {...tooltip.bind({
-                            title: t('roster.resetUnownedCbTipTitle'),
-                            lines: [t('roster.resetUnownedCbTipLine', { count: unownedCbCount })],
-                            accent: 'cyan',
-                          })}
-                        >
-                          {t('roster.resetUnownedCbBtn')}
-                        </button>
+                      {isAssist ? (
+                        <div className="roster-assist-picker-note">
+                          <span className="badge badge-assist">{t('roster.assistBadge')}</span>
+                          <span>{t('roster.assistPickerNotice')}</span>
+                        </div>
+                      ) : (
+                        <>
+                          <label
+                            className="roster-ownership-toggle"
+                            {...tooltip.bind(
+                              {
+                                title: t('roster.hideUnownedTipTitle'),
+                                lines: [t('roster.hideUnownedTipLine')],
+                                accent: 'amber',
+                              },
+                              { includeFocus: false }
+                            )}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={hideUnowned}
+                              onChange={(e) => setHideUnowned(e.target.checked)}
+                            />
+                            <span>{t('roster.hideUnownedLabel')}</span>
+                            <span
+                              className={`badge ${unownedCbCount > 0 ? 'badge-unowned' : 'badge-muted'}`}
+                            >
+                              {t('roster.unownedCountBadge', { count: unownedCbCount })}
+                            </span>
+                          </label>
+                          {unownedCbCount > 0 && (
+                            <button
+                              type="button"
+                              className="btn btn-sm roster-mini-btn"
+                              onClick={onResetUnownedCrimebrands}
+                              {...tooltip.bind({
+                                title: t('roster.resetUnownedCbTipTitle'),
+                                lines: [
+                                  t('roster.resetUnownedCbTipLine', { count: unownedCbCount }),
+                                ],
+                                accent: 'cyan',
+                              })}
+                            >
+                              {t('roster.resetUnownedCbBtn')}
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
@@ -787,7 +860,8 @@ export function RosterEditorPane({
                     <div className="roster-cb-candidates">
                       {filteredCrimebrands.map((cb) => {
                         const isEquipped = entry.crimebrands.includes(cb.id);
-                        const isCbUnowned = unownedCrimebrandSet.has(cb.id);
+                        const isSelfCbUnowned = unownedCrimebrandSet.has(cb.id);
+                        const isCbUnowned = !isAssist && isSelfCbUnowned;
                         const otherAllyIds = getOtherAlliesEquippingCrimebrand(
                           draftRoster,
                           entry.convict_id,
@@ -930,21 +1004,21 @@ export function RosterEditorPane({
                             <div className="roster-cb-row-actions">
                               <button
                                 type="button"
-                                className={`roster-own-toggle-btn${isCbUnowned ? ' is-unowned' : ''}`}
-                                aria-pressed={isCbUnowned}
+                                className={`roster-own-toggle-btn${isSelfCbUnowned ? ' is-unowned' : ''}`}
+                                aria-pressed={isSelfCbUnowned}
                                 aria-label={`${t('roster.toggleCbOwnedTipTitle')}: ${cbName}`}
                                 onClick={() => onToggleCrimebrandOwned(cb.id)}
                                 {...tooltip.bind({
                                   title: t('roster.toggleCbOwnedTipTitle'),
                                   lines: [
-                                    isCbUnowned
+                                    isSelfCbUnowned
                                       ? t('roster.toggleCbOwnedToOwned', { name: cbName })
                                       : t('roster.toggleCbOwnedToUnowned', { name: cbName }),
                                   ],
-                                  accent: isCbUnowned ? 'amber' : 'cyan',
+                                  accent: isSelfCbUnowned ? 'amber' : 'cyan',
                                 })}
                               >
-                                {isCbUnowned ? t('roster.unownedBtn') : t('roster.ownedBtn')}
+                                {isSelfCbUnowned ? t('roster.unownedBtn') : t('roster.ownedBtn')}
                               </button>
 
                               {isEquipped ? (
@@ -1143,6 +1217,7 @@ export function RosterEditorPane({
           presetRequest={finderPresetRequest}
           ownershipState={ownershipState}
           onReplaceUnitCrimebrands={onReplaceUnitCrimebrands}
+          onReplaceUnitCrimebrandsWithTransfer={onReplaceUnitCrimebrandsWithTransfer}
           onHoverSource={onHoverSource}
         />
       ) : (

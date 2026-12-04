@@ -1006,7 +1006,7 @@ export const enMessages: Record<MessageKey, string> = {
   'roster.oneSetBadge': '1-set',
   'roster.oneSetTipTitle': '1-Set Limited Crimebrand',
   'roster.oneSetTipLine':
-    'Limited to 1 set per account (e.g., Surveillance / Tide of Ashes / Echoes of Phantasm; only 1 ally can equip it at once)',
+    'Limited to 1 set per chief pool (e.g., Surveillance / Tide of Ashes / Echoes of Phantasm; Assist convicts use a separate pool)',
   'roster.oneSetTooltipLine': 'Copy Limit: 1-set limited',
   'roster.equippedByAllyBadge': 'On {allies}',
   'roster.equippedByAllyTipTitle': 'Equipped by Another Ally (At Copy Limit)',
@@ -1022,11 +1022,32 @@ export const enMessages: Record<MessageKey, string> = {
   'finder.enforceCopyLimitLabel': 'Enforce 1-set copy limits',
   'finder.enforceCopyLimitTipTitle': 'Enforce 1-Set Copy Limits',
   'finder.enforceCopyLimitTipLine':
-    'Automatically excludes 1-set limited crimebrands equipped by other allies while keeping farmable multi-copy crimebrands eligible',
-  'finder.excludedCopyLimitMeta': '{count} copy-limited',
-  'finder.excludedCopyLimitMetaTipTitle': 'Copy-Limited Crimebrands Excluded',
+    'Shows 1-set limited crimebrands equipped by same-pool allies as greyed-out (In use / Swap try-on) without reducing normal top slots, while keeping multi-copy crimebrands eligible',
+  'finder.excludedCopyLimitMeta': '{count} in use',
+  'finder.excludedCopyLimitMetaTipTitle': 'Copy-Limited Crimebrands In Use',
   'finder.excludedCopyLimitMetaTipLine':
-    'Excluded {count} copy-limited crimebrand(s) already at max_copies on other allies from rankings and utility references',
+    '{count} copy-limited crimebrand(s) at max_copies on same-pool allies are shown greyed-out with Swap try-on without reducing available ranking slots',
   'finder.baselineHasCopyLimitNote':
-    'Current baseline overlaps a copy-limited crimebrand with another ally; rankings below suggest conflict-free alternatives.',
+    'Current baseline overlaps a copy-limited crimebrand within the same pool; conflicting rows are shown greyed-out alongside conflict-free alternatives.',
+
+  // Assist Inventory Pool & Option A Greyout / Swap Try-On
+  'roster.assistBtn': 'Assist',
+  'roster.assistBadge': 'Assist',
+  'roster.assistTipTitle': 'Toggle Assist Inventory Pool',
+  'roster.assistTipLine1':
+    'Separate chief pool: allows duplicating 1-set limited crimebrands with self convicts',
+  'roster.assistTipLine2':
+    'Unique-in-team effects still apply once team-wide; self unowned list is not applied',
+  'roster.assistPickerNotice':
+    'Assist convict (separate pool): self unowned filter & self 1-set limits are bypassed',
+  'finder.assistUnitSuffix': ' [Assist]',
+  'finder.assistPoolBanner':
+    'Assist convict (Separate pool: 1-set copy limits & self unowned list independent)',
+  'finder.unownedBypassedBadge': 'Bypassed (Assist)',
+  'finder.unownedBypassedTipLine':
+    'Assist convicts belong to another chief, so your self unowned list is not applied',
+  'finder.inUseBadge': 'In use',
+  'finder.swapTryOnBtn': 'Swap try-on',
+  'finder.swapTryOnTipTitle': 'Swap Try-On from Another Ally',
+  'finder.swapTryOnTipLine': 'Removes from {from} and equips here (single Undo restores both)',
 };

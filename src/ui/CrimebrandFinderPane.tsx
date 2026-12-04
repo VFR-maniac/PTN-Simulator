@@ -10,10 +10,19 @@ import {
   type SimulationTimeline,
 } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
-import type { ChartFile, Crimebrand, Rarity, RosterFile } from '../schema/index.ts';
+import {
+  isAssistRosterUnit,
+  type ChartFile,
+  type Crimebrand,
+  type Rarity,
+  type RosterFile,
+} from '../schema/index.ts';
 import type { OwnershipState } from './ownership_store.ts';
 import { formatShortTime } from './playback.ts';
-import { formatCrimebrandSlotStats } from './roster_editor.ts';
+import {
+  formatCrimebrandSlotStats,
+  getOtherAlliesEquippingCrimebrand,
+} from './roster_editor.ts';
 import { useTooltip } from './TooltipLayer.tsx';
 import type { CrimebrandFinderPresetRequest, TimeDisplayMode } from './types.ts';
 import {
@@ -39,6 +48,7 @@ export interface CrimebrandFinderPaneProps {
   presetRequest?: CrimebrandFinderPresetRequest | null;
   ownershipState: OwnershipState;
   onReplaceUnitCrimebrands: (unitId: string, crimebrandIds: readonly string[]) => void;
+  onReplaceUnitCrimebrandsWithTransfer: (unitId: string, crimebrandIds: readonly string[]) => void;
   onHoverSource: (unitId: string | null) => void;
 }
 
@@ -70,6 +80,7 @@ export function CrimebrandFinderPane({
   presetRequest,
   ownershipState,
   onReplaceUnitCrimebrands,
+  onReplaceUnitCrimebrandsWithTransfer,
   onHoverSource,
 }: CrimebrandFinderPaneProps) {
   const { locale, t, resolveText } = useLocale();
@@ -134,6 +145,11 @@ export function CrimebrandFinderPane({
 
   // 編成切替等で選択キャラが消えた場合の安全フォールバック
   const effectiveUnitId = rosterUnitIds.includes(unitId) ? unitId : (rosterUnitIds[0] ?? '');
+  const effectiveUnitEntry = useMemo(
+    () => draftRoster.entries.find((e) => e.convict_id === effectiveUnitId),
+    [draftRoster.entries, effectiveUnitId]
+  );
+  const isTargetAssist = isAssistRosterUnit(effectiveUnitEntry);
   const effectiveTargetAllyId = rosterUnitIds.includes(targetAllyId)
     ? targetAllyId
     : (rosterUnitIds.find((id) => id !== effectiveUnitId) ?? effectiveUnitId);
@@ -187,8 +203,11 @@ export function CrimebrandFinderPane({
       hitTarget: mode === 'single_hit' ? activeHitTarget : undefined,
       excludeOtherAlliesEquipped,
       enforceCopyLimit,
+      // 助戦キャラは他局長の所持枠のため自前未所持リストを自動適用しない
       excludeCrimebrandIds:
-        excludeUnowned && unownedCrimebrandSet.size > 0 ? unownedCrimebrandSet : undefined,
+        !isTargetAssist && excludeUnowned && unownedCrimebrandSet.size > 0
+          ? unownedCrimebrandSet
+          : undefined,
       allowedRarities: selectedRarities.length > 0 ? selectedRarities : undefined,
       topN: 12,
     });
@@ -198,6 +217,7 @@ export function CrimebrandFinderPane({
     draftChart,
     locale,
     effectiveUnitId,
+    isTargetAssist,
     mode,
     evaluationScope,
     effectiveTargetAllyId,
@@ -283,12 +303,14 @@ export function CrimebrandFinderPane({
     return finderResult.baseline.crimebrandIds.some((cbId) => {
       const cb = sim.dataset.crimebrands[cbId];
       if (cb?.max_copies === undefined) return false;
-      const otherCount = draftRoster.entries.filter(
-        (e) => e.convict_id !== effectiveUnitId && e.crimebrands.includes(cbId)
-      ).length;
-      return otherCount >= cb.max_copies;
+      const samePoolOthers = getOtherAlliesEquippingCrimebrand(
+        draftRoster,
+        effectiveUnitId,
+        cbId
+      );
+      return samePoolOthers.length >= cb.max_copies;
     });
-  }, [enforceCopyLimit, finderResult, sim.dataset.crimebrands, draftRoster.entries, effectiveUnitId]);
+  }, [enforceCopyLimit, finderResult, sim.dataset.crimebrands, draftRoster, effectiveUnitId]);
 
   const renderCrimebrandChips = (ids: readonly string[]) => {
     if (ids.length === 0) {
@@ -299,7 +321,7 @@ export function CrimebrandFinderPane({
       const name = cb ? resolveText(cb.name, cb.id) : cbId;
       const slotsLabel = cb ? formatSlotsRoman(cb.slots) : 'I/II/III';
       const rarity = cb?.rarity ?? 'S';
-      const isCbUnowned = unownedCrimebrandSet.has(cbId);
+      const isCbUnowned = !isTargetAssist && unownedCrimebrandSet.has(cbId);
       const isOneSet = cb?.max_copies === 1;
       return (
         <span
@@ -428,10 +450,27 @@ export function CrimebrandFinderPane({
             >
               {draftRoster.entries.map((entry) => (
                 <option key={entry.convict_id} value={entry.convict_id}>
-                  {resolveActorName(sim.dataset, entry.convict_id, locale)} ({entry.convict_id})
+                  {resolveActorName(sim.dataset, entry.convict_id, locale)}
+                  {isAssistRosterUnit(entry) ? t('finder.assistUnitSuffix') : ''} ({entry.convict_id})
                 </option>
               ))}
             </select>
+            {isTargetAssist && (
+              <div
+                className="finder-assist-banner"
+                {...tooltip.bind(
+                  {
+                    title: t('roster.assistTipTitle'),
+                    lines: [t('roster.assistTipLine1'), t('roster.assistTipLine2')],
+                    accent: 'cyan',
+                  },
+                  { includeFocus: false }
+                )}
+              >
+                <span className="badge badge-assist">{t('roster.assistBadge')}</span>
+                <span>{t('finder.assistPoolBanner')}</span>
+              </div>
+            )}
           </label>
 
           {/* 評価モード切替（選択ヒット単発 ⇔ 現行チャート全体） */}
@@ -565,14 +604,17 @@ export function CrimebrandFinderPane({
             </div>
           </div>
 
-          {/* 未所持刻印を除外（既定 ON） */}
+          {/* 未所持刻印を除外（既定 ON・助戦キャラ時は自動バイパス） */}
           <label
-            className="finder-checkbox-row"
+            className={`finder-checkbox-row${isTargetAssist ? ' is-bypassed' : ''}`}
             {...tooltip.bind(
               {
                 title: t('finder.excludeUnownedTipTitle'),
-                lines: [t('finder.excludeUnownedTipLine')],
-                accent: 'amber',
+                lines: [
+                  ...(isTargetAssist ? [t('finder.unownedBypassedTipLine')] : []),
+                  t('finder.excludeUnownedTipLine'),
+                ],
+                accent: isTargetAssist ? 'cyan' : 'amber',
               },
               { includeFocus: false }
             )}
@@ -580,9 +622,13 @@ export function CrimebrandFinderPane({
             <input
               type="checkbox"
               checked={excludeUnowned}
+              disabled={isTargetAssist}
               onChange={(e) => setExcludeUnowned(e.target.checked)}
             />
             <span>{t('finder.excludeUnownedLabel', { count: catalogUnownedCount })}</span>
+            {isTargetAssist && (
+              <span className="badge badge-muted">{t('finder.unownedBypassedBadge')}</span>
+            )}
           </label>
 
           {/* 1セット限定の上限を考慮（既定 ON） */}
@@ -651,7 +697,9 @@ export function CrimebrandFinderPane({
                 })}
               </span>
               <div className="finder-meta-badges">
-                {excludeUnowned && (finderResult.meta.excludedUnownedCount ?? 0) > 0 && (
+                {!isTargetAssist &&
+                  excludeUnowned &&
+                  (finderResult.meta.excludedUnownedCount ?? 0) > 0 && (
                   <span
                     className="badge badge-unowned"
                     {...tooltip.bind(
@@ -715,7 +763,8 @@ export function CrimebrandFinderPane({
                 )}
               </div>
             </div>
-            {excludeUnowned &&
+            {!isTargetAssist &&
+              excludeUnowned &&
               finderResult.baseline.crimebrandIds.some((id) => unownedCrimebrandSet.has(id)) && (
                 <div className="finder-fallback-note">{t('finder.baselineHasUnownedNote')}</div>
               )}
@@ -742,33 +791,60 @@ export function CrimebrandFinderPane({
                 const detailCount =
                   cand.activeHighlights.length + cand.inactiveReasons.length;
                 const isDetailsOpen = Boolean(expandedDetailMap[candKey]);
+                const isBlocked = Boolean(cand.isCopyLimitBlocked);
+                const displayRank = cand.availableRank ?? cand.rank;
+                const conflictHolderIds = Array.from(
+                  new Set((cand.copyLimitConflicts ?? []).flatMap((c) => c.holderUnitIds))
+                );
+                const holderNames = conflictHolderIds
+                  .map((uid) => resolveActorName(sim.dataset, uid, locale))
+                  .join(', ');
+                const hasOneSetConflict = (cand.copyLimitConflicts ?? []).some(
+                  (c) => sim.dataset.crimebrands[c.crimebrandId]?.max_copies === 1
+                );
 
                 return (
                   <div
                     key={candKey}
-                    className={`finder-rank-card${cand.isCurrent ? ' is-current' : ''}${
-                      cand.rank === 1 && !cand.isCurrent ? ' is-top-pick' : ''
-                    }`}
+                    className={`finder-rank-card${cand.isCurrent && !isBlocked ? ' is-current' : ''}${
+                      !isBlocked && displayRank === 1 && !cand.isCurrent ? ' is-top-pick' : ''
+                    }${isBlocked ? ' is-copy-limit-blocked' : ''}`}
                   >
                     <div className="finder-rank-main">
                       <div className="finder-rank-left">
                         <div className="finder-rank-top-row">
-                          <span
-                            className={`finder-rank-badge${
-                              cand.rank === 1
-                                ? ' is-gold'
-                                : cand.rank === 2
-                                  ? ' is-silver'
-                                  : cand.rank === 3
-                                    ? ' is-bronze'
-                                    : ''
-                            }`}
-                          >
-                            #{cand.rank}
-                          </span>
+                          {isBlocked ? (
+                            <span className="finder-rank-badge is-in-use">
+                              {t('finder.inUseBadge')}
+                            </span>
+                          ) : (
+                            <span
+                              className={`finder-rank-badge${
+                                displayRank === 1
+                                  ? ' is-gold'
+                                  : displayRank === 2
+                                    ? ' is-silver'
+                                    : displayRank === 3
+                                      ? ' is-bronze'
+                                      : ''
+                              }`}
+                            >
+                              #{displayRank}
+                            </span>
+                          )}
                           <div className="finder-cb-chip-row">
                             {renderCrimebrandChips(cand.crimebrandIds)}
                           </div>
+                          {isBlocked && hasOneSetConflict && (
+                            <span className="badge badge-copy-limit">
+                              {t('roster.oneSetBadge')}
+                            </span>
+                          )}
+                          {isBlocked && holderNames && (
+                            <span className="badge badge-ally-equipped">
+                              {t('roster.equippedByAllyBadge', { allies: holderNames })}
+                            </span>
+                          )}
                         </div>
 
                         <div className="finder-score-row">
@@ -811,7 +887,25 @@ export function CrimebrandFinderPane({
                       </div>
 
                       <div className="finder-rank-action">
-                        {cand.isCurrent ? (
+                        {isBlocked ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-transfer"
+                            onClick={() =>
+                              onReplaceUnitCrimebrandsWithTransfer(
+                                effectiveUnitId,
+                                cand.crimebrandIds
+                              )
+                            }
+                            {...tooltip.bind({
+                              title: t('finder.swapTryOnTipTitle'),
+                              lines: [t('finder.swapTryOnTipLine', { from: holderNames })],
+                              accent: 'amber',
+                            })}
+                          >
+                            {t('finder.swapTryOnBtn')}
+                          </button>
+                        ) : cand.isCurrent ? (
                           <span className="badge badge-wave-optimal">
                             {t('finder.equippedBadge')}
                           </span>
@@ -935,20 +1029,36 @@ export function CrimebrandFinderPane({
                       const cbName = cb ? resolveText(cb.name, cb.id) : uRef.crimebrandId;
                       const rarity = cb?.rarity ?? 'S';
                       const slotsLabel = formatSlotsRoman(uRef.slots);
+                      const holders = uRef.copyLimitHolders ?? [];
+                      const isUtilBlocked = holders.length > 0;
+                      const holderNames = holders
+                        .map((uid) => resolveActorName(sim.dataset, uid, locale))
+                        .join(', ');
                       return (
-                        <div key={uRef.crimebrandId} className="finder-utility-row">
+                        <div
+                          key={uRef.crimebrandId}
+                          className={`finder-utility-row${
+                            isUtilBlocked ? ' is-copy-limit-blocked' : ''
+                          }`}
+                        >
                           <div
                             className="finder-utility-info"
                             {...tooltip.bind(
                               {
                                 title: `${cbName} [${slotsLabel}]`,
-                                lines: buildCbTooltipLines(cb, uRef.crimebrandId),
+                                lines: [
+                                  ...(isUtilBlocked
+                                    ? [t('finder.swapTryOnTipLine', { from: holderNames })]
+                                    : []),
+                                  ...buildCbTooltipLines(cb, uRef.crimebrandId),
+                                ],
                                 badge:
                                   cb?.max_copies === 1
                                     ? `${rarity} · ${t('roster.oneSetBadge')}`
                                     : rarity,
-                                accent:
-                                  rarity === 'S'
+                                accent: isUtilBlocked
+                                  ? 'amber'
+                                  : rarity === 'S'
                                     ? 'amber'
                                     : rarity === 'A'
                                       ? 'violet'
@@ -958,9 +1068,24 @@ export function CrimebrandFinderPane({
                             )}
                           >
                             <div className="finder-rank-top-row">
+                              {isUtilBlocked && (
+                                <span className="finder-rank-badge is-in-use">
+                                  {t('finder.inUseBadge')}
+                                </span>
+                              )}
                               <span className={`badge badge-rarity-${rarity}`}>{rarity}</span>
                               <span className="finder-cb-slot-tag">{slotsLabel}</span>
                               <strong>{cbName}</strong>
+                              {isUtilBlocked && cb?.max_copies === 1 && (
+                                <span className="badge badge-copy-limit">
+                                  {t('roster.oneSetBadge')}
+                                </span>
+                              )}
+                              {isUtilBlocked && holderNames && (
+                                <span className="badge badge-ally-equipped">
+                                  {t('roster.equippedByAllyBadge', { allies: holderNames })}
+                                </span>
+                              )}
                               {uRef.roleTags.map((tg) => (
                                 <span key={tg} className="roster-mini-tag">
                                   {getRoleTagLabel(tg)}
@@ -969,32 +1094,55 @@ export function CrimebrandFinderPane({
                             </div>
                             <div className="pane-subtitle">{uRef.slotCompatibilityNote}</div>
                           </div>
-                          {uRef.isCurrentlyEquipped ? (
-                            <span className="badge badge-wave-optimal">
-                              {t('finder.equippedBadge')}
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-primary"
-                              onClick={() =>
-                                onReplaceUnitCrimebrands(
-                                  effectiveUnitId,
-                                  uRef.suggestedLoadoutIds
-                                )
-                              }
-                              {...tooltip.bind({
-                                title: t('finder.tryOnTipTitle'),
-                                lines: [
-                                  uRef.slotCompatibilityNote,
-                                  t('finder.tryOnTipLine'),
-                                ],
-                                accent: 'cyan',
-                              })}
-                            >
-                              {t('finder.tryOnBtn')}
-                            </button>
-                          )}
+                          <div className="finder-rank-action">
+                            {isUtilBlocked ? (
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-transfer"
+                                onClick={() =>
+                                  onReplaceUnitCrimebrandsWithTransfer(
+                                    effectiveUnitId,
+                                    uRef.suggestedLoadoutIds
+                                  )
+                                }
+                                {...tooltip.bind({
+                                  title: t('finder.swapTryOnTipTitle'),
+                                  lines: [
+                                    uRef.slotCompatibilityNote,
+                                    t('finder.swapTryOnTipLine', { from: holderNames }),
+                                  ],
+                                  accent: 'amber',
+                                })}
+                              >
+                                {t('finder.swapTryOnBtn')}
+                              </button>
+                            ) : uRef.isCurrentlyEquipped ? (
+                              <span className="badge badge-wave-optimal">
+                                {t('finder.equippedBadge')}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary"
+                                onClick={() =>
+                                  onReplaceUnitCrimebrands(
+                                    effectiveUnitId,
+                                    uRef.suggestedLoadoutIds
+                                  )
+                                }
+                                {...tooltip.bind({
+                                  title: t('finder.tryOnTipTitle'),
+                                  lines: [
+                                    uRef.slotCompatibilityNote,
+                                    t('finder.tryOnTipLine'),
+                                  ],
+                                  accent: 'cyan',
+                                })}
+                              >
+                                {t('finder.tryOnBtn')}
+                              </button>
+                            )}
+                          </div>
                         </div>
                       );
                     })}

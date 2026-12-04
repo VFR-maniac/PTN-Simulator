@@ -133,7 +133,7 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
       memo: '位置調整',
     });
 
-    // 3. 40F: 局長権能「賦与」正常着弾（falulu は (3,2) に留まり +3F=43F で命中）
+    // 3. 40F: 局長権能「能力付与」正常着弾（falulu は (3,2) に留まり +3F=43F で命中）
     chart.commands.push({
       id: 'cmd_emp_hit',
       input_f: 40,
@@ -146,7 +146,7 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
       tier: 'core',
     });
 
-    // 4. 50F: 局長権能「賦与」空振り（50Fで requiem (2,2) へ発動→51Fで (2,1) へ移動して53F空振り）
+    // 4. 50F: 局長権能「能力付与」空振り（50Fで requiem (2,2) へ発動→51Fで (2,1) へ移動して53F空振り）
     chart.commands.push(
       {
         id: 'cmd_emp_miss',
@@ -172,7 +172,7 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
       }
     );
 
-    // 5. 60F: 局長権能「賦与」誤爆（60Fで falulu (3,2) へ発動→61Fで falulu と requiem がスワップし63Fで requiem へ誤爆）
+    // 5. 60F: 局長権能「能力付与」誤爆（60Fで falulu (3,2) へ発動→61Fで falulu と requiem がスワップし63Fで requiem へ誤爆）
     chart.commands.push(
       {
         id: 'cmd_emp_retarget',
@@ -231,7 +231,7 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
     expect(move20?.fromPos).toEqual({ x: 4, y: 1 });
     expect(move20?.targetPos).toEqual({ x: 2, y: 2 });
 
-    // 40F 賦与: 正常着弾 (hit)
+    // 40F 能力付与: 正常着弾 (hit)
     const empHit = feed.find((it) => it.commandId === 'cmd_emp_hit');
     expect(empHit?.kind).toBe('potestas');
     expect(empHit?.targetPos).toEqual({ x: 3, y: 2 });
@@ -239,13 +239,13 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
     expect(empHit?.potestasOutcome).toBe('hit');
     expect(empHit?.targetLabel).toBe('ファルル');
 
-    // 50F 賦与: 空振り (missed)
+    // 50F 能力付与: 空振り (missed)
     const empMiss = feed.find((it) => it.commandId === 'cmd_emp_miss');
     expect(empMiss?.kind).toBe('potestas');
     expect(empMiss?.targetPos).toEqual({ x: 2, y: 2 });
     expect(empMiss?.potestasOutcome).toBe('missed');
 
-    // 60F 賦与: 誤爆 (retargeted -> レクイエム)
+    // 60F 能力付与: 誤爆 (retargeted -> レクイエム)
     const empRetarget = feed.find((it) => it.commandId === 'cmd_emp_retarget');
     expect(empRetarget?.kind).toBe('potestas');
     expect(empRetarget?.targetPos).toEqual({ x: 3, y: 2 });

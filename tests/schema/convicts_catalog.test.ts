@@ -221,4 +221,150 @@ describe('Convicts catalog, base_stats, 4x5 Yakuzo overlap, and 6-unit Requiem b
     );
     expect(yaoBossHits).toHaveLength(5);
   });
+
+  it('verifies Requiem Ult 1-4 + ECB (Frozen Embers +20% field & S3 Tearfire +30% 225F + 1 core dmg) and Falulu official specs / CN 15fps notes', () => {
+    const loaded = loadBundledDataset();
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) throw new Error('Expected valid dataset');
+
+    const { data } = loaded;
+    const requiem = data.convicts.requiem;
+    expect(requiem).toBeDefined();
+    expect(requiem.ecb?.name).toEqual({ ja: '永世の約束', en: 'Eternal Promise' });
+    const reqActionIds = requiem.actions.map((a) => a.id);
+    expect(reqActionIds).toEqual(
+      expect.arrayContaining([
+        'req_normal',
+        'req_ult1',
+        'req_ult2',
+        'req_ult3',
+        'req_ult4',
+        'req_switch',
+        'req_ecb',
+      ])
+    );
+
+    const reqFrameNotesJa =
+      typeof requiem.frame_notes === 'object' ? requiem.frame_notes.ja : requiem.frame_notes;
+    expect(reqFrameNotesJa).toContain('24F');
+    expect(reqFrameNotesJa).toContain('8F');
+    expect(reqFrameNotesJa).toContain('+2F');
+
+    // ファルル公式名称・大陸 15fps 実測フレーム整合検証
+    const falulu = data.convicts.falulu;
+    expect(falulu).toBeDefined();
+    expect(falulu.frame_accuracy).toBe('measured_cn');
+    expect(falulu.ecb?.name).toEqual({ ja: '輝きの方程式', en: 'Equation of Radiance' });
+    expect(falulu.actions.map((a) => a.id)).toEqual(
+      expect.arrayContaining(['fal_normal', 'fal_ult', 'fal_ecb'])
+    );
+    const falUlt = falulu.actions.find((a) => a.id === 'fal_ult');
+    const falEcb = falulu.actions.find((a) => a.id === 'fal_ecb');
+    expect(typeof falUlt?.name === 'object' ? falUlt.name.ja : falUlt?.name).toContain('幸福降臨式');
+    expect(typeof falEcb?.name === 'object' ? falEcb.name.ja : falEcb?.name).toContain('注目の的');
+    const falFrameNotesJa =
+      typeof falulu.frame_notes === 'object' ? falulu.frame_notes.ja : falulu.frame_notes;
+    expect(falFrameNotesJa).toContain('3F');
+    expect(falFrameNotesJa).toContain('5F');
+    expect(falFrameNotesJa).toContain('+2F');
+
+    // レクイエム必殺2（【氷結の残り火】力場 +20%）および必殺3（1コアダメ + 3枷【涙火】被ダメ+30% 225F）の実計算検証
+    const dataset = structuredClone(data);
+    dataset.charts.yakuzo_sample.commands = [
+      {
+        id: 'cmd_req_ult2',
+        input_f: 20,
+        sub_f: 0,
+        actor: 'requiem',
+        action_id: 'req_ult2',
+        purpose: 'action',
+        target_pos: { x: 5, y: 2 },
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'cmd_req_ult3',
+        input_f: 90,
+        sub_f: 0,
+        actor: 'requiem',
+        action_id: 'req_ult3',
+        purpose: 'action',
+        target_pos: { x: 5, y: 2 },
+        depends_on: [],
+        tier: 'core',
+      },
+    ];
+
+    const sim = buildTimeline(dataset, 'yakuzo_sample');
+
+    // 24F (20+4): 【氷結の残り火】力場が展開され、レクイエムの与ダメUP乗区に +20% が適用（ファルルには非適用）
+    const st30 = getStateAt(sim, 30);
+    expect(st30.fields.some((f) => f.fieldId === 'req_frozen_embers')).toBe(true);
+    const bdReqField = evaluateDamageBreakdown(
+      st30,
+      dataset.rules,
+      dataset,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo'
+    );
+    const embersReq = bdReqField.buckets
+      .find((b) => b.bucketId === 'dmg_up')
+      ?.entries.find((e) => e.modifierId === 'req_ult2_embers_dmg_up');
+    expect(embersReq?.status).toBe('active');
+    expect(embersReq?.rawValue).toBeCloseTo(0.2, 6);
+
+    const bdFalField = evaluateDamageBreakdown(
+      st30,
+      dataset.rules,
+      dataset,
+      'falulu',
+      'fal_ecb',
+      'boss_yakuzo',
+      { seq: 1 }
+    );
+    const embersFal = bdFalField.buckets
+      .find((b) => b.bucketId === 'dmg_up')
+      ?.entries.find((e) => e.modifierId === 'req_ult2_embers_dmg_up');
+    expect(embersFal?.status).toBe('inactive_condition');
+
+    // 94F (90+4): req_ult3 が boss_yakuzo (90F で 4コア露出) のコアを 4 -> 3 へ削り、3枷【涙火】被ダメ+30% (225F) を付与
+    const st95 = getStateAt(sim, 95);
+    expect(st95.enemies.boss_yakuzo?.currentCores).toBe(3);
+    expect(st95.enemies.boss_yakuzo?.marks.tearfire_mark?.stacks).toBe(1);
+    const bdTearfire = evaluateDamageBreakdown(
+      st95,
+      dataset.rules,
+      dataset,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo'
+    );
+    const tearfireEntry = bdTearfire.buckets
+      .find((b) => b.bucketId === 'dmg_taken_up')
+      ?.entries.find((e) => e.modifierId === 'req_s3_tearfire_vuln');
+    expect(tearfireEntry?.status).toBe('active');
+    expect(tearfireEntry?.rawValue).toBeCloseTo(0.3, 6);
+
+    // 94 + 225 = 319F で【涙火】デバフおよびマークが期限切れになること
+    const st319 = getStateAt(sim, 319);
+    expect(st319.enemies.boss_yakuzo?.marks.tearfire_mark).toBeUndefined();
+    expect(
+      st319.enemies.boss_yakuzo?.debuffs.some((d) => d.modifier.id === 'req_s3_tearfire_vuln')
+    ).toBe(false);
+
+    // 2枷以下では【涙火】ステップがスキップされること
+    const datasetS2 = structuredClone(dataset);
+    const reqEntry = datasetS2.rosters.sample_roster.entries.find(
+      (e) => e.convict_id === 'requiem'
+    );
+    if (reqEntry) reqEntry.shackle = 2;
+    const simS2 = buildTimeline(datasetS2, 'yakuzo_sample');
+    const st95S2 = getStateAt(simS2, 95);
+    expect(st95S2.enemies.boss_yakuzo?.currentCores).toBe(3);
+    expect(st95S2.enemies.boss_yakuzo?.marks.tearfire_mark).toBeUndefined();
+    expect(
+      st95S2.enemies.boss_yakuzo?.debuffs.some((d) => d.modifier.id === 'req_s3_tearfire_vuln')
+    ).toBe(false);
+  });
 });

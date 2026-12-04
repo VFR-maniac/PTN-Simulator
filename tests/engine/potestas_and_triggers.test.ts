@@ -13,7 +13,8 @@ import {
 } from '../../src/engine/index.ts';
 import { validateDatasetIntegrity } from '../../src/safety/safety_guard.ts';
 import type { Crimebrand } from '../../src/schema/index.ts';
-import { moveUnitOnBoard } from '../../src/ui/chart_editor.ts';
+import { inspectActionTargeting, moveUnitOnBoard } from '../../src/ui/chart_editor.ts';
+import { buildEasyReplayFeed } from '../../src/ui/easy_replay_feed.ts';
 import { buildLogRows, buildTimelineLanes } from '../../src/ui/view_helpers.ts';
 import { loadClonedSampleDataset } from './fixtures.ts';
 
@@ -478,7 +479,7 @@ describe('Event-triggered crimebrands (timeline, state, causal graph, safety, an
     ];
 
     dataset.charts.yakuzo_sample.commands = [
-      // 30F 発動 -> 31F に移動して賦与自体は空振りするが、調律・ゼロは権能発動 30F 起点で 31F (+1F) に発火！
+      // 30F 発動 -> 31F に移動して能力付与自体は空振りするが、調律・ゼロは権能発動 30F 起点で 31F (+1F) に発火！
       {
         id: 'emp_1',
         input_f: 30,
@@ -1078,5 +1079,304 @@ describe('Event-triggered crimebrands (timeline, state, causal graph, safety, an
     expect(withPotRes.rankings[1]?.crimebrandIds).toEqual(['shepherd_strong']);
     expect(withPotRes.rankings[1]?.deltaPct).toBeCloseTo(20.0, 1);
     expect(withPotRes.rankings[2]?.crimebrandIds).toEqual(['steady_support']);
+  });
+});
+
+describe('All 8 Global Chief Potestas catalog, Dark Sound core break, Overlimit stacking, and non-misfire guarantees', () => {
+  const EXPECTED_POTESTAS: ReadonlyArray<{ id: string; ja: string; en: string }> = [
+    { id: 'empower', ja: '能力付与', en: 'Empower' },
+    { id: 'last_stand', ja: '背水の陣', en: 'Last Stand' },
+    { id: 'overlimit', ja: '限界突破', en: 'Overlimit' },
+    { id: 'dark_sound', ja: '残響', en: 'Dark Sound' },
+    { id: 'heal', ja: '回復', en: 'Heal' },
+    { id: 'ignite', ja: '起爆', en: 'Ignite' },
+    { id: 'link', ja: 'リンク', en: 'Link' },
+    { id: 'shield', ja: '庇護', en: 'Shield' },
+  ];
+
+  it('locks all 8 official Chief Potestas with exact JA/EN names, zero legacy wording, and correct targeting modes', () => {
+    const dataset = loadClonedSampleDataset();
+    const ids = Object.keys(dataset.chiefPotestas);
+    expect(ids).toHaveLength(8);
+    expect(ids).toEqual(EXPECTED_POTESTAS.map((p) => p.id));
+
+    for (const expected of EXPECTED_POTESTAS) {
+      const pot = dataset.chiefPotestas[expected.id];
+      expect(pot).toBeDefined();
+      expect(pot?.name).toEqual({ ja: expected.ja, en: expected.en });
+      const rawJson = JSON.stringify(pot);
+      expect(rawJson).not.toContain('賦与');
+    }
+
+    // 能力付与: 消費1・エネ+10・+3F座標ロック
+    const empower = dataset.chiefPotestas.empower!;
+    expect(empower.energy_cost).toBe(1);
+    const empowerEff = empower.action.events[0]?.effects[0];
+    expect(empowerEff?.type === 'energy' && empowerEff.amount).toBe(10);
+
+    // ターゲット種別整合（味方単体 / 味方3x3 / 敵1マス・十字 / 即時全体）
+    expect(inspectActionTargeting(dataset, 'chief', 'empower')).toMatchObject({
+      targetMode: 'ally_tile',
+      isAllyTargeted: true,
+      requiresTile: true,
+    });
+    expect(inspectActionTargeting(dataset, 'chief', 'heal')).toMatchObject({
+      targetMode: 'ally_tile',
+      isAllyTargeted: true,
+      requiresTile: true,
+    });
+    expect(inspectActionTargeting(dataset, 'chief', 'link')).toMatchObject({
+      targetMode: 'ally_tile',
+      isAllyTargeted: true,
+      requiresTile: true,
+    });
+    expect(inspectActionTargeting(dataset, 'chief', 'shield')).toMatchObject({
+      targetMode: 'area_tile',
+      requiresTile: true,
+      previewArea: 'grid_3x3',
+    });
+    expect(inspectActionTargeting(dataset, 'chief', 'dark_sound')).toMatchObject({
+      targetMode: 'enemy_tile',
+      requiresTile: true,
+      previewArea: 'tile',
+    });
+    expect(inspectActionTargeting(dataset, 'chief', 'ignite')).toMatchObject({
+      targetMode: 'area_tile',
+      requiresTile: true,
+      previewArea: 'cross',
+    });
+    expect(inspectActionTargeting(dataset, 'chief', 'last_stand')).toMatchObject({
+      targetMode: 'instant',
+      requiresTile: false,
+      previewArea: 'global',
+    });
+    expect(inspectActionTargeting(dataset, 'chief', 'overlimit')).toMatchObject({
+      targetMode: 'instant',
+      requiresTile: false,
+      previewArea: 'global',
+    });
+  });
+
+  it('applies Overlimit Deep Mania ATK buff (3 stacks = +12% default, caps at 10 stacks = +40%, 90F duration) in breakdown and timeline', () => {
+    const dataset = loadClonedSampleDataset();
+    // 1回目(30F): 3層 (+12%), 2回目(50F): 6層 (+24%), 3回目(70F): 9層 (+36%), 4回目(90F): 10層上限 (+40%, 180F失効)
+    dataset.charts.yakuzo_sample.commands = [
+      {
+        id: 'ov_1',
+        input_f: 30,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'overlimit',
+        purpose: 'action',
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'ov_2',
+        input_f: 50,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'overlimit',
+        purpose: 'action',
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'ov_3',
+        input_f: 70,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'overlimit',
+        purpose: 'action',
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'ov_4',
+        input_f: 90,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'overlimit',
+        purpose: 'action',
+        depends_on: [],
+        tier: 'core',
+      },
+    ];
+
+    const sim = buildTimeline(dataset, 'yakuzo_sample');
+
+    // 1回発動後 (35F): 3層 -> ATK +12%
+    const st35 = getStateAt(sim, 35);
+    expect(
+      st35.allies.requiem?.activeBuffs.find((b) => b.modifier.id === 'chief_overlimit_atk')?.stacks
+    ).toBe(3);
+    const bd35 = evaluateDamageBreakdown(st35, dataset.rules, dataset, 'requiem', 'req_ult4', 'boss_yakuzo');
+    const atk35 = bd35.buckets.find((b) => b.bucketId === 'atk_pct');
+    expect(atk35?.effectiveValue).toBeCloseTo(1.12, 6);
+
+    // 4回発動後 (95F): 最大 10 層上限 -> ATK +40%
+    const st95 = getStateAt(sim, 95);
+    expect(
+      st95.allies.requiem?.activeBuffs.find((b) => b.modifier.id === 'chief_overlimit_atk')?.stacks
+    ).toBe(10);
+    const bd95 = evaluateDamageBreakdown(st95, dataset.rules, dataset, 'requiem', 'req_ult4', 'boss_yakuzo');
+    const atk95 = bd95.buckets.find((b) => b.bucketId === 'atk_pct');
+    expect(atk95?.effectiveValue).toBeCloseTo(1.4, 6);
+
+    // 90 + 90 = 180F で期限切れ
+    const st180 = getStateAt(sim, 180);
+    expect(
+      st180.allies.requiem?.activeBuffs.some((b) => b.modifier.id === 'chief_overlimit_atk')
+    ).toBe(false);
+
+    // 局長レーンにバフ帯が表示され、POTESTAS_MISSED / POTESTAS_RETARGETED が誤爆しないこと
+    const lanes = buildTimelineLanes(sim, 200, undefined, undefined, 'ja');
+    const chiefLane = lanes.find((l) => l.kind === 'chief');
+    expect(chiefLane?.bands.length).toBeGreaterThanOrEqual(1);
+    const lint = lintTimeline(sim, 'ja');
+    expect(lint.some((d) => d.code === 'POTESTAS_MISSED' || d.code === 'POTESTAS_RETARGETED')).toBe(
+      false
+    );
+  });
+
+  it('triggers Core Break via Dark Sound (1 core dmg) and never misfires Empower tile-lock lint on other potestas', () => {
+    const dataset = loadClonedSampleDataset();
+    // boss_yakuzo は 90F で 4コア露出。90F/92F/94F/96F に残響4発を撃ち込んでコア破壊を発生させ、他権能も併走検証する
+    dataset.charts.yakuzo_sample.commands = [
+      {
+        id: 'ds_1',
+        input_f: 90,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'dark_sound',
+        purpose: 'action',
+        target_pos: { x: 5, y: 2 },
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'ds_2',
+        input_f: 92,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'dark_sound',
+        purpose: 'action',
+        target_pos: { x: 5, y: 2 },
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'ds_3',
+        input_f: 94,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'dark_sound',
+        purpose: 'action',
+        target_pos: { x: 5, y: 2 },
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'ds_4',
+        input_f: 96,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'dark_sound',
+        purpose: 'action',
+        target_pos: { x: 5, y: 2 },
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'ign_1',
+        input_f: 100,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'ignite',
+        purpose: 'action',
+        target_pos: { x: 5, y: 2 },
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'heal_1',
+        input_f: 110,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'heal',
+        purpose: 'action',
+        target_unit: 'requiem',
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'link_1',
+        input_f: 120,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'link',
+        purpose: 'action',
+        target_unit: 'requiem',
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'shield_1',
+        input_f: 130,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'shield',
+        purpose: 'action',
+        target_pos: { x: 3, y: 2 },
+        depends_on: [],
+        tier: 'core',
+      },
+    ];
+
+    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    expect(getStateAt(sim, 90).enemies.boss_yakuzo?.currentCores).toBe(3);
+    expect(getStateAt(sim, 96).enemies.boss_yakuzo?.coreState).toBe('broken');
+    expect(getStateAt(sim, 103).enemies.boss_yakuzo?.marks.stun_mark?.stacks).toBe(1);
+    expect(
+      getStateAt(sim, 125).allies.requiem?.activeBuffs.some(
+        (b) => b.modifier.id === 'chief_link_share'
+      )
+    ).toBe(true);
+    expect(getStateAt(sim, 135).fields.some((f) => f.fieldId === 'chief_shield_zone')).toBe(true);
+
+    // 補助権能（heal / link / shield）が DamageBreakdown へ 0% のノイズ行を混入させないこと
+    const bd135 = evaluateDamageBreakdown(
+      getStateAt(sim, 135),
+      dataset.rules,
+      dataset,
+      'requiem',
+      'req_ult4',
+      'boss_yakuzo'
+    );
+    expect(
+      bd135.buckets.some((b) =>
+        b.entries.some(
+          (e) => e.modifierId === 'chief_link_share' || e.modifierId === 'chief_heal_restore'
+        )
+      )
+    ).toBe(false);
+
+    // Empower 以外の全権能で POTESTAS_MISSED / POTESTAS_RETARGETED が誤爆しないこと
+    const lint = lintTimeline(sim, 'ja');
+    expect(lint.some((d) => d.code === 'POTESTAS_MISSED' || d.code === 'POTESTAS_RETARGETED')).toBe(
+      false
+    );
+
+    // タイムライン帯（link 150F / shield 150F）＆ かんたんリプレイ生成確認
+    const lanes = buildTimelineLanes(sim, 300, undefined, undefined, 'ja');
+    const chiefLane = lanes.find((l) => l.kind === 'chief');
+    expect(chiefLane?.bands.some((b) => b.kind === 'buff' && b.endF - b.startF === 150)).toBe(true);
+    expect(chiefLane?.bands.some((b) => b.kind === 'field' && b.endF - b.startF === 150)).toBe(true);
+
+    const feed = buildEasyReplayFeed(sim, null, null, 'ja');
+    expect(feed.find((it) => it.commandId === 'ds_1')?.coreBreakCount).toBe(1);
+    expect(feed.find((it) => it.commandId === 'ds_1')?.targetLabel).toBe('封印崩しの厄像');
+    expect(feed.find((it) => it.commandId === 'ign_1')?.areaCells.length).toBe(5);
+    expect(feed.find((it) => it.commandId === 'shield_1')?.areaCells.length).toBe(9);
   });
 });

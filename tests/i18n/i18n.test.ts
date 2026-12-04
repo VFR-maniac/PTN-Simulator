@@ -73,8 +73,14 @@ describe('i18n core resolution, dictionary parity, and persistence (src/i18n/)',
     for (const key of jaKeys as MessageKey[]) {
       expect(jaMessages[key].trim().length).toBeGreaterThan(0);
       expect(enMessages[key].trim().length).toBeGreaterThan(0);
+      expect(jaMessages[key]).not.toContain('賦与');
       expect(extractPlaceholders(enMessages[key])).toEqual(extractPlaceholders(jaMessages[key]));
     }
+
+    expect(resolveMarkLabel('tearfire_mark', 'ja')).toBe('涙火');
+    expect(resolveMarkLabel('tearfire_mark', 'en')).toBe('Tearfire');
+    expect(resolveMarkLabel('stun_mark', 'ja')).toBe('スタン');
+    expect(resolveMarkLabel('stun_mark', 'en')).toBe('Stun');
 
     expect(translate('ja', 'board.selectedEnemy', { name: '厄像' })).toBe('選択敵: 厄像');
     expect(translate('en', 'board.selectedEnemy', { name: 'Idol' })).toBe('Enemy: Idol');

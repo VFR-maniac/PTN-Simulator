@@ -9,3 +9,4 @@ export * from './lint.ts';
 export * from './breakdown.ts';
 export * from './damage_ledger.ts';
 export * from './causal_graph.ts';
+export * from './crimebrand_finder.ts';

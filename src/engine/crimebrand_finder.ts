@@ -1,0 +1,1386 @@
+// Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
+
+// 最適刻印ファインダー純粋探索エンジン（React / DOM 非依存）。
+// 3枠 I/II/III の合法パズル組み合わせ生成（組み合わせ爆発防止の決定論的事前枝刈り・現行装備含有保証）、
+// 選択ヒット単発／現行チャート全体評価、装備本人／チーム全体／指定アタッカー貢献評価、
+// および補助系参考刻印抽出を一元提供する。
+
+import {
+  DEFAULT_LOCALE,
+  resolveLocalizedText,
+  translate,
+  type Locale,
+} from '../i18n/index.ts';
+import type {
+  ChartFile,
+  Crimebrand,
+  DamageBreakdown,
+  EffectAtom,
+  GameDataset,
+  LocalizedText,
+  RosterFile,
+} from '../schema/index.ts';
+import { evaluateDamageBreakdown } from './breakdown.ts';
+import { buildDamageLedger } from './damage_ledger.ts';
+import { getStateAt, type BattleSnapshot } from './state.ts';
+import { compareEventOrder, roundTo } from './time.ts';
+import { buildTimeline, type SimulationTimeline, type TimelineEvent } from './timeline.ts';
+
+export type CrimebrandSlot = 1 | 2 | 3;
+export type CrimebrandFinderMode = 'single_hit' | 'chart_total';
+export type CrimebrandFinderScope = 'self' | 'team_total' | 'target_ally';
+
+export interface CrimebrandLoadout {
+  crimebrandIds: string[];
+  occupiedSlots: CrimebrandSlot[];
+  key: string;
+  isBaseline: boolean;
+}
+
+export interface GenerateLoadoutsOptions {
+  baselineIds?: readonly string[];
+  excludeCrimebrandIds?: ReadonlySet<string>;
+  maxLoadouts?: number;
+  scorer?: (cb: Crimebrand) => number;
+}
+
+export interface GenerateLoadoutsResult {
+  loadouts: CrimebrandLoadout[];
+  totalLegalEstimate: number;
+  evaluatedCount: number;
+  wasPruned: boolean;
+}
+
+export interface CrimebrandFinderHitTarget {
+  enemyId: string;
+  absF: number;
+  subF?: number;
+  casterId?: string;
+  actionId?: string;
+  commandId?: string;
+  stepIndex?: number;
+  maxPriority?: number;
+}
+
+export interface CrimebrandFinderOptions {
+  dataset: GameDataset;
+  roster: RosterFile;
+  chart: ChartFile;
+  locale?: Locale;
+  unitId: string;
+  mode: CrimebrandFinderMode;
+  evaluationScope: CrimebrandFinderScope;
+  targetAllyId?: string;
+  hitTarget?: CrimebrandFinderHitTarget;
+  excludeOtherAlliesEquipped?: boolean;
+  topN?: number;
+  maxLoadouts?: number;
+}
+
+export interface CrimebrandFinderCandidate {
+  rank: number;
+  crimebrandIds: string[];
+  occupiedSlots: CrimebrandSlot[];
+  score: number;
+  deltaScore: number;
+  deltaPct: number | null;
+  isCurrent: boolean;
+  activeHighlights: string[];
+  inactiveReasons: string[];
+  roleTags: string[];
+}
+
+export interface CrimebrandFinderBaseline {
+  crimebrandIds: string[];
+  occupiedSlots: CrimebrandSlot[];
+  score: number;
+  activeHighlights: string[];
+  inactiveReasons: string[];
+  roleTags: string[];
+}
+
+export interface CrimebrandUtilityReference {
+  crimebrandId: string;
+  slots: CrimebrandSlot[];
+  roleTags: string[];
+  slotCompatibilityNote: string;
+  isCurrentlyEquipped: boolean;
+  suggestedLoadoutIds: string[];
+}
+
+export interface CrimebrandFinderMeta {
+  evaluatedLoadouts: number;
+  totalLegalEstimate: number;
+  wasPruned: boolean;
+  elapsedMs: number;
+  evaluatedHitCount: number;
+}
+
+export interface CrimebrandFinderResult {
+  unitId: string;
+  mode: CrimebrandFinderMode;
+  evaluationScope: CrimebrandFinderScope;
+  targetAllyId: string | null;
+  baseline: CrimebrandFinderBaseline;
+  rankings: CrimebrandFinderCandidate[];
+  utilityReferences: CrimebrandUtilityReference[];
+  meta: CrimebrandFinderMeta;
+}
+
+export const DEFAULT_MAX_LOADOUTS = 400;
+export const DEFAULT_TOP_N = 12;
+const MAX_UTILITY_REFERENCES = 8;
+
+const DAMAGE_BUCKETS = new Set<string>([
+  'dmg_up',
+  'atk_pct',
+  'dmg_taken_up',
+  'elemental_vuln',
+  'skill_scale',
+  'independent_mul',
+  'crit_dmg',
+  'normal_dmg',
+  'ult_dmg',
+  'penetration',
+]);
+
+const DEBUFF_BUCKETS = new Set<string>([
+  'dmg_taken_up',
+  'elemental_vuln',
+  'def_shred',
+  'res_shred',
+]);
+
+const UTILITY_ROLE_TAGS = new Set<string>(['energy', 'core_break', 'summon']);
+
+function nowMs(): number {
+  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+    return performance.now();
+  }
+  return Date.now();
+}
+
+function collectLocalizedStrings(text: LocalizedText | undefined): string[] {
+  if (!text) return [];
+  if (typeof text === 'string') return [text];
+  return Object.values(text).filter((v): v is string => typeof v === 'string');
+}
+
+export function normalizeCrimebrandSlots(slots: readonly number[] | undefined): CrimebrandSlot[] {
+  if (!slots || slots.length === 0) {
+    return [1, 2, 3];
+  }
+  const unique = new Set<CrimebrandSlot>();
+  for (const s of slots) {
+    if (s === 1 || s === 2 || s === 3) {
+      unique.add(s);
+    }
+  }
+  return unique.size > 0 ? Array.from(unique).sort((a, b) => a - b) : [1, 2, 3];
+}
+
+function slotsToMask(slots: readonly CrimebrandSlot[]): number {
+  let mask = 0;
+  for (const s of slots) {
+    mask |= 1 << (s - 1);
+  }
+  return mask;
+}
+
+function maskToSlots(mask: number): CrimebrandSlot[] {
+  const out: CrimebrandSlot[] = [];
+  if (mask & 1) out.push(1);
+  if (mask & 2) out.push(2);
+  if (mask & 4) out.push(3);
+  return out;
+}
+
+function formatSlotsRoman(slots: readonly CrimebrandSlot[]): string {
+  return slots.map((s) => (s === 1 ? 'I' : s === 2 ? 'II' : 'III')).join('/');
+}
+
+function formatSignedPct(rawValue: number): string {
+  const pct = roundTo(rawValue * 100, 1);
+  const sign = pct >= 0 ? '+' : '';
+  return `${sign}${pct.toFixed(1)}%`;
+}
+
+// 刻印のロールタグを解決する（role_tags 明示時はそれを優先し、未指定時はトリガー・モディファイア・説明から自動推定）
+export function resolveCrimebrandRoleTags(cb: Crimebrand): string[] {
+  if (cb.role_tags && cb.role_tags.length > 0) {
+    const explicit = new Set<string>();
+    for (const raw of cb.role_tags) {
+      const tag = raw.trim().toLowerCase();
+      if (tag.length > 0) explicit.add(tag);
+    }
+    if (explicit.size > 0) {
+      return Array.from(explicit);
+    }
+  }
+
+  const tags = new Set<string>();
+  const cbScope = cb.scope ?? 'self';
+  if (cbScope === 'team' || cbScope === 'other_allies') {
+    tags.add('support');
+  }
+  if (cb.triggers.includes('on_enter') || cb.triggers.includes('battle_init')) {
+    tags.add('opening');
+  }
+  if (cb.triggers.includes('on_core_break')) {
+    tags.add('core_break');
+  }
+
+  for (const mod of cb.modifiers) {
+    if (DAMAGE_BUCKETS.has(mod.bucket)) {
+      tags.add('damage');
+    }
+    if (
+      mod.scope === 'team' ||
+      mod.scope === 'other_allies' ||
+      mod.scope === 'ally'
+    ) {
+      tags.add('support');
+    }
+    if (
+      mod.scope === 'enemy' ||
+      mod.scope === 'all_enemies' ||
+      mod.scope === 'target' ||
+      DEBUFF_BUCKETS.has(mod.bucket)
+    ) {
+      tags.add('debuff');
+    }
+    if (mod.bucket.includes('energy')) {
+      tags.add('energy');
+    }
+    if (mod.bucket.includes('crit') || mod.enable_crit_filter) {
+      tags.add('crit');
+    }
+  }
+
+  for (const listener of cb.listeners) {
+    if (listener.on === 'CORE_BROKEN' || listener.on === 'CORE_DAMAGE_DEALT') {
+      tags.add('core_break');
+    }
+  }
+
+  const metaText = [
+    cb.id,
+    ...collectLocalizedStrings(cb.name),
+    ...collectLocalizedStrings(cb.description),
+    ...collectLocalizedStrings(cb.notes),
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  if (
+    metaText.includes('energy') ||
+    metaText.includes('エネ') ||
+    metaText.includes('empower')
+  ) {
+    tags.add('energy');
+  }
+  if (metaText.includes('summon') || metaText.includes('召喚')) {
+    tags.add('summon');
+  }
+  if (metaText.includes('破核') || metaText.includes('core_break') || metaText.includes('core break')) {
+    tags.add('core_break');
+  }
+
+  return Array.from(tags);
+}
+
+// 事前枝刈り用の決定論的ヒューリスティック寄与見込みスコア
+function scoreCrimebrandPotential(
+  cb: Crimebrand,
+  evaluationScope: CrimebrandFinderScope
+): number {
+  const cbDefaultScope = cb.scope ?? 'self';
+  let potential = 0;
+
+  for (const mod of cb.modifiers) {
+    const effectiveScope =
+      mod.scope === 'self' && cbDefaultScope !== 'self' ? cbDefaultScope : mod.scope;
+
+    let scopeWeight = 1.0;
+    if (evaluationScope === 'self') {
+      scopeWeight =
+        effectiveScope === 'other_allies'
+          ? 0.05
+          : effectiveScope === 'self' || effectiveScope === 'team' || effectiveScope === 'enemy' || effectiveScope === 'all_enemies'
+            ? 1.0
+            : 0.3;
+    } else if (evaluationScope === 'target_ally') {
+      scopeWeight =
+        effectiveScope === 'self'
+          ? 0.05
+          : effectiveScope === 'team' || effectiveScope === 'other_allies' || effectiveScope === 'enemy' || effectiveScope === 'all_enemies'
+            ? 1.5
+            : 0.4;
+    } else {
+      // team_total
+      scopeWeight =
+        effectiveScope === 'team' || effectiveScope === 'all_enemies' || effectiveScope === 'enemy'
+          ? 1.6
+          : effectiveScope === 'other_allies'
+            ? 1.4
+            : 1.0;
+    }
+
+    const bucketWeight = DAMAGE_BUCKETS.has(mod.bucket) ? 1.2 : 0.4;
+    const baseVal =
+      typeof mod.value === 'number' && Number.isFinite(mod.value)
+        ? Math.abs(mod.value)
+        : mod.formula
+          ? 0.25
+          : 0.1;
+
+    potential += baseVal * scopeWeight * bucketWeight;
+  }
+
+  // レアリティと修飾子存在の微小タイブレーク
+  const rarityBonus = cb.rarity === 'S' ? 0.015 : cb.rarity === 'A' ? 0.008 : 0.003;
+  return roundTo(potential + rarityBonus, 6);
+}
+
+function canonicalizeLoadout(
+  ids: readonly string[],
+  cbMap: Readonly<Record<string, Crimebrand>>,
+  baselineKey: string | null
+): CrimebrandLoadout | null {
+  const seen = new Set<string>();
+  let mask = 0;
+  const items: Array<{ id: string; minSlot: number; slots: CrimebrandSlot[] }> = [];
+
+  for (const id of ids) {
+    if (seen.has(id)) return null;
+    const cb = cbMap[id];
+    if (!cb) return null;
+    const slots = normalizeCrimebrandSlots(cb.slots);
+    const cbMask = slotsToMask(slots);
+    if ((mask & cbMask) !== 0) return null;
+    mask |= cbMask;
+    seen.add(id);
+    items.push({ id, minSlot: slots[0] ?? 1, slots });
+  }
+
+  // 表示・比較の安定性のためスロット開始昇順→ID辞書順で正規化
+  items.sort((a, b) => (a.minSlot !== b.minSlot ? a.minSlot - b.minSlot : a.id.localeCompare(b.id)));
+  const orderedIds = items.map((x) => x.id);
+  const key = [...orderedIds].sort((a, b) => a.localeCompare(b)).join('\0');
+
+  return {
+    crimebrandIds: orderedIds,
+    occupiedSlots: maskToSlots(mask),
+    key,
+    isBaseline: baselineKey !== null && key === baselineKey,
+  };
+}
+
+// 3枠 I/II/III 合法パズル組み合わせ生成器（決定論的事前枝刈り＋現行装備含有保証）
+export function generateValidCrimebrandLoadouts(
+  crimebrands: Readonly<Record<string, Crimebrand>> | readonly Crimebrand[],
+  options: GenerateLoadoutsOptions = {}
+): GenerateLoadoutsResult {
+  const cbMap: Record<string, Crimebrand> = Array.isArray(crimebrands)
+    ? Object.fromEntries(crimebrands.map((cb) => [cb.id, cb]))
+    : { ...crimebrands };
+  const allList = Object.values(cbMap);
+  const excludeSet = options.excludeCrimebrandIds ?? new Set<string>();
+  const maxLoadouts = Math.max(1, Math.floor(options.maxLoadouts ?? DEFAULT_MAX_LOADOUTS));
+  const scorer = options.scorer ?? ((cb: Crimebrand) => scoreCrimebrandPotential(cb, 'self'));
+
+  const rawBaselineIds = (options.baselineIds ?? []).filter((id) => Boolean(cbMap[id]));
+  const baselineKey =
+    rawBaselineIds.length > 0
+      ? [...new Set(rawBaselineIds)].sort((a, b) => a.localeCompare(b)).join('\0')
+      : '';
+  const baselineIdSet = new Set(rawBaselineIds);
+  const baselineLoadout = canonicalizeLoadout(rawBaselineIds, cbMap, baselineKey);
+
+  // 7 種類のスロットビットマスクごとに分類（1=[1], 2=[2], 3=[1,2], 4=[3], 5=[1,3], 6=[2,3], 7=[1,2,3]）
+  const groups: Record<number, Crimebrand[]> = {
+    1: [],
+    2: [],
+    3: [],
+    4: [],
+    5: [],
+    6: [],
+    7: [],
+  };
+
+  for (const cb of allList) {
+    if (excludeSet.has(cb.id)) continue;
+    const mask = slotsToMask(normalizeCrimebrandSlots(cb.slots));
+    const bucket = groups[mask];
+    if (bucket) {
+      bucket.push(cb);
+    }
+  }
+
+  const scoreCache = new Map<string, number>();
+  const getScore = (cb: Crimebrand): number => {
+    let s = scoreCache.get(cb.id);
+    if (s === undefined) {
+      s = scorer(cb);
+      scoreCache.set(cb.id, s);
+    }
+    return s;
+  };
+
+  for (const mask of [1, 2, 3, 4, 5, 6, 7] as const) {
+    groups[mask]!.sort((a, b) => {
+      const aBase = baselineIdSet.has(a.id) ? 1 : 0;
+      const bBase = baselineIdSet.has(b.id) ? 1 : 0;
+      if (aBase !== bBase) return bBase - aBase;
+      const diff = getScore(b) - getScore(a);
+      if (Math.abs(diff) > 1e-9) return diff;
+      return a.id.localeCompare(b.id);
+    });
+  }
+
+  const n1 = groups[1]!.length;
+  const n2 = groups[2]!.length;
+  const n3 = groups[4]!.length;
+  const n12 = groups[3]!.length;
+  const n13 = groups[5]!.length;
+  const n23 = groups[6]!.length;
+  const n123 = groups[7]!.length;
+
+  // O(1) で全合法組み合わせ総数を厳密算出（空手 1 含む）
+  const totalLegalEstimate =
+    1 +
+    (n1 + n2 + n3 + n12 + n13 + n23 + n123) +
+    (n1 * n2 + n1 * n3 + n2 * n3) +
+    (n1 * n23 + n2 * n13 + n3 * n12) +
+    n1 * n2 * n3;
+
+  const wasPruned = totalLegalEstimate > maxLoadouts;
+
+  // 枝刈り時は各スロット型の候補上限を安全縮小しつつ、上位見込み＋現行装備を優先選抜
+  const cap1 = wasPruned ? Math.max(2, Math.min(8, Math.floor(Math.cbrt(maxLoadouts * 0.55)) + 1)) : n1 + n2 + n3;
+  const cap2 = wasPruned ? Math.max(2, Math.min(10, Math.ceil(maxLoadouts / 45))) : n12 + n13 + n23;
+  const cap3 = wasPruned ? Math.max(4, Math.min(n123, Math.ceil(maxLoadouts * 0.45))) : n123;
+
+  const g1 = groups[1]!.slice(0, cap1);
+  const g2 = groups[2]!.slice(0, cap1);
+  const g3 = groups[4]!.slice(0, cap1);
+  const g12 = groups[3]!.slice(0, cap2);
+  const g13 = groups[5]!.slice(0, cap2);
+  const g23 = groups[6]!.slice(0, cap2);
+  const g123 = groups[7]!.slice(0, cap3);
+
+  interface RankedRawLoadout {
+    loadout: CrimebrandLoadout;
+    heuristic: number;
+  }
+
+  const dedup = new Map<string, RankedRawLoadout>();
+  const register = (ids: readonly string[]): void => {
+    const lo = canonicalizeLoadout(ids, cbMap, baselineKey);
+    if (!lo || dedup.has(lo.key)) return;
+    let heuristic = 0;
+    for (const id of lo.crimebrandIds) {
+      const cb = cbMap[id];
+      if (cb) heuristic += getScore(cb);
+    }
+    dedup.set(lo.key, { loadout: lo, heuristic: roundTo(heuristic, 6) });
+  };
+
+  // 1. 現行装備（枝刈りや他味方除外があっても比較基準として必ず登録）
+  if (baselineLoadout) {
+    register(baselineLoadout.crimebrandIds);
+  }
+  // 2. 空手 []
+  register([]);
+  // 3. 3枠×1
+  for (const a of g123) register([a.id]);
+  // 4. 2枠のみ ＆ 2枠+1枠
+  for (const a of g12) {
+    register([a.id]);
+    for (const b of g3) register([a.id, b.id]);
+  }
+  for (const a of g23) {
+    register([a.id]);
+    for (const b of g1) register([a.id, b.id]);
+  }
+  for (const a of g13) {
+    register([a.id]);
+    for (const b of g2) register([a.id, b.id]);
+  }
+  // 5. 1枠のみ・1枠×2・1枠×3
+  for (const a of g1) register([a.id]);
+  for (const b of g2) register([b.id]);
+  for (const c of g3) register([c.id]);
+
+  for (const a of g1) {
+    for (const b of g2) {
+      register([a.id, b.id]);
+      for (const c of g3) {
+        register([a.id, b.id, c.id]);
+      }
+    }
+  }
+  for (const a of g1) {
+    for (const c of g3) register([a.id, c.id]);
+  }
+  for (const b of g2) {
+    for (const c of g3) register([b.id, c.id]);
+  }
+
+  let ranked = Array.from(dedup.values());
+  if (ranked.length > maxLoadouts) {
+    ranked.sort((a, b) => {
+      if (a.loadout.isBaseline !== b.loadout.isBaseline) {
+        return a.loadout.isBaseline ? -1 : 1;
+      }
+      if (Math.abs(b.heuristic - a.heuristic) > 1e-9) {
+        return b.heuristic - a.heuristic;
+      }
+      if (b.loadout.occupiedSlots.length !== a.loadout.occupiedSlots.length) {
+        return b.loadout.occupiedSlots.length - a.loadout.occupiedSlots.length;
+      }
+      return a.loadout.key.localeCompare(b.loadout.key);
+    });
+    ranked = ranked.slice(0, maxLoadouts);
+  } else {
+    // 枝刈り不要時も決定論的順序に整列
+    ranked.sort((a, b) => {
+      if (a.loadout.isBaseline !== b.loadout.isBaseline) {
+        return a.loadout.isBaseline ? -1 : 1;
+      }
+      if (b.loadout.occupiedSlots.length !== a.loadout.occupiedSlots.length) {
+        return b.loadout.occupiedSlots.length - a.loadout.occupiedSlots.length;
+      }
+      return a.loadout.key.localeCompare(b.loadout.key);
+    });
+  }
+
+  const loadouts = ranked.map((r) => r.loadout);
+
+  return {
+    loadouts,
+    totalLegalEstimate,
+    evaluatedCount: loadouts.length,
+    wasPruned,
+  };
+}
+
+function createSwappedDataset(
+  baseDataset: GameDataset,
+  roster: RosterFile,
+  chart: ChartFile,
+  unitId: string,
+  nextCrimebrandIds: readonly string[]
+): GameDataset {
+  const swappedRoster: RosterFile = {
+    ...roster,
+    entries: roster.entries.map((e) =>
+      e.convict_id === unitId ? { ...e, crimebrands: [...nextCrimebrandIds] } : e
+    ),
+  };
+  return {
+    ...baseDataset,
+    rosters: {
+      ...baseDataset.rosters,
+      [roster.id]: swappedRoster,
+    },
+    charts: {
+      ...baseDataset.charts,
+      [chart.id]: chart,
+    },
+  };
+}
+
+function unitHasCrimebrandRequires(dataset: GameDataset, unitId: string): boolean {
+  const convict = dataset.convicts[unitId];
+  if (!convict) return false;
+  if (convict.passives.some((p) => Boolean(p.requires?.crimebrand))) return true;
+  for (const act of convict.actions) {
+    if (act.requires?.crimebrand) return true;
+    for (const step of act.events) {
+      if (step.requires?.crimebrand) return true;
+    }
+  }
+  return false;
+}
+
+interface ResolvedSingleHitSpec {
+  casterId: string;
+  actionId: string;
+  enemyId: string;
+  absF: number;
+  subF: number;
+  seq?: number;
+  maxPriority?: number;
+  damageTagsOverride?: readonly string[];
+  defenseKindOverride?: Extract<EffectAtom, { type: 'dmg' }>['defense_kind'];
+  baseMultiplierOverride?: number;
+}
+
+function findFirstDamageActionForUnit(dataset: GameDataset, unitId: string): string | null {
+  const convict = dataset.convicts[unitId];
+  if (!convict) return null;
+  for (const action of convict.actions) {
+    for (const step of action.events) {
+      if (step.effects.some((e) => e.type === 'dmg')) {
+        return action.id;
+      }
+    }
+  }
+  return null;
+}
+
+function resolveSingleHitSpec(
+  neutralSim: SimulationTimeline,
+  dataset: GameDataset,
+  unitId: string,
+  evaluationScope: CrimebrandFinderScope,
+  effectiveTargetAllyId: string | null,
+  hitTarget: CrimebrandFinderHitTarget | undefined
+): ResolvedSingleHitSpec[] {
+  const dmgEvents = neutralSim.events
+    .filter(
+      (ev): ev is Extract<TimelineEvent, { kind: 'effect_hit' }> =>
+        ev.kind === 'effect_hit' && ev.effect.type === 'dmg'
+    )
+    .sort(compareEventOrder);
+
+  const defaultEnemyId =
+    hitTarget?.enemyId ??
+    neutralSim.stage.enemies.find((e) => e.classification === 'boss')?.instance_id ??
+    neutralSim.stage.enemies[0]?.instance_id ??
+    '';
+  if (!defaultEnemyId) return [];
+
+  const desiredCasterId =
+    evaluationScope === 'self'
+      ? unitId
+      : evaluationScope === 'target_ally'
+        ? (effectiveTargetAllyId ?? unitId)
+        : (hitTarget?.casterId ?? null);
+
+  // 1. commandId 明示一致（および評価スコープと整合する場合）
+  if (hitTarget?.commandId) {
+    const matched = dmgEvents.find(
+      (ev) =>
+        ev.commandId === hitTarget.commandId &&
+        (hitTarget.stepIndex === undefined || ev.seq === hitTarget.stepIndex) &&
+        (desiredCasterId === null || ev.actor === desiredCasterId)
+    );
+    if (matched && matched.effect.type === 'dmg') {
+      return [
+        {
+          casterId: matched.actor,
+          actionId: matched.actionId,
+          enemyId: hitTarget.enemyId || matched.targetEnemyIds[0] || defaultEnemyId,
+          absF: matched.abs_f,
+          subF: matched.sub_f,
+          seq: matched.seq,
+          maxPriority: hitTarget.maxPriority ?? 20,
+          damageTagsOverride: matched.effect.damage_tags,
+          defenseKindOverride: matched.effect.defense_kind,
+          baseMultiplierOverride: matched.effect.mult,
+        },
+      ];
+    }
+  }
+
+  // 2. 指定フレーム上の実着弾イベントを優先検索
+  if (hitTarget) {
+    const targetSubF = hitTarget.subF ?? 0;
+    const sameFrameHits = dmgEvents.filter(
+      (ev) =>
+        ev.abs_f === hitTarget.absF &&
+        ev.sub_f === targetSubF &&
+        ev.targetEnemyIds.includes(defaultEnemyId) &&
+        (hitTarget.stepIndex === undefined || ev.seq === hitTarget.stepIndex)
+    );
+
+    if (evaluationScope === 'team_total' && !hitTarget.casterId && !hitTarget.actionId && sameFrameHits.length > 0) {
+      return sameFrameHits.map((ev) => ({
+        casterId: ev.actor,
+        actionId: ev.actionId,
+        enemyId: defaultEnemyId,
+        absF: ev.abs_f,
+        subF: ev.sub_f,
+        seq: ev.seq,
+        maxPriority: hitTarget.maxPriority ?? 20,
+        damageTagsOverride: ev.effect.type === 'dmg' ? ev.effect.damage_tags : undefined,
+        defenseKindOverride: ev.effect.type === 'dmg' ? ev.effect.defense_kind : undefined,
+        baseMultiplierOverride: ev.effect.type === 'dmg' ? ev.effect.mult : undefined,
+      }));
+    }
+
+    const matchingSameFrame = sameFrameHits.find(
+      (ev) =>
+        (desiredCasterId === null || ev.actor === desiredCasterId) &&
+        (!hitTarget.actionId || ev.actionId === hitTarget.actionId)
+    );
+    if (matchingSameFrame && matchingSameFrame.effect.type === 'dmg') {
+      return [
+        {
+          casterId: matchingSameFrame.actor,
+          actionId: matchingSameFrame.actionId,
+          enemyId: defaultEnemyId,
+          absF: matchingSameFrame.abs_f,
+          subF: matchingSameFrame.sub_f,
+          seq: matchingSameFrame.seq,
+          maxPriority: hitTarget.maxPriority ?? 20,
+          damageTagsOverride: matchingSameFrame.effect.damage_tags,
+          defenseKindOverride: matchingSameFrame.effect.defense_kind,
+          baseMultiplierOverride: matchingSameFrame.effect.mult,
+        },
+      ];
+    }
+
+    // 指定 casterId / actionId がスコープに整合していれば手動試算としてそのまま評価
+    if (
+      hitTarget.casterId &&
+      hitTarget.actionId &&
+      (desiredCasterId === null || hitTarget.casterId === desiredCasterId)
+    ) {
+      return [
+        {
+          casterId: hitTarget.casterId,
+          actionId: hitTarget.actionId,
+          enemyId: defaultEnemyId,
+          absF: hitTarget.absF,
+          subF: targetSubF,
+          seq: hitTarget.stepIndex,
+          maxPriority: hitTarget.maxPriority,
+        },
+      ];
+    }
+  }
+
+  // 3. スコープ対象キャラのチャート内ヒット（指定フレームに最も近いもの）を探索
+  const scopeHits = dmgEvents.filter(
+    (ev) =>
+      (desiredCasterId === null || ev.actor === desiredCasterId) &&
+      ev.targetEnemyIds.includes(defaultEnemyId)
+  );
+  if (scopeHits.length > 0) {
+    const refF = hitTarget?.absF ?? scopeHits[scopeHits.length - 1]!.abs_f;
+    let best = scopeHits[0]!;
+    let bestDist = Math.abs(best.abs_f - refF);
+    for (const ev of scopeHits) {
+      const dist = Math.abs(ev.abs_f - refF);
+      if (dist < bestDist || (dist === bestDist && ev.abs_f >= best.abs_f)) {
+        best = ev;
+        bestDist = dist;
+      }
+    }
+    if (best.effect.type === 'dmg') {
+      return [
+        {
+          casterId: best.actor,
+          actionId: best.actionId,
+          enemyId: defaultEnemyId,
+          absF: best.abs_f,
+          subF: best.sub_f,
+          seq: best.seq,
+          maxPriority: hitTarget?.maxPriority ?? 20,
+          damageTagsOverride: best.effect.damage_tags,
+          defenseKindOverride: best.effect.defense_kind,
+          baseMultiplierOverride: best.effect.mult,
+        },
+      ];
+    }
+  }
+
+  // 4. チャートに該当ヒットがない場合は対象キャラの先頭ダメージスキルで指定フレーム試算
+  const fallbackCasterId = desiredCasterId ?? unitId;
+  const fallbackActionId = findFirstDamageActionForUnit(dataset, fallbackCasterId);
+  if (!fallbackActionId) return [];
+
+  return [
+    {
+      casterId: fallbackCasterId,
+      actionId: fallbackActionId,
+      enemyId: defaultEnemyId,
+      absF: hitTarget?.absF ?? 0,
+      subF: hitTarget?.subF ?? 0,
+      seq: hitTarget?.stepIndex,
+      maxPriority: hitTarget?.maxPriority,
+    },
+  ];
+}
+
+function summarizeLoadoutTraces(
+  loadoutIds: readonly string[],
+  breakdowns: readonly DamageBreakdown[],
+  dataset: GameDataset,
+  unitId: string,
+  otherAlliesCrimebrands: ReadonlySet<string>,
+  locale: Locale
+): { activeHighlights: string[]; inactiveReasons: string[]; roleTags: string[] } {
+  const roleTagSet = new Set<string>();
+  const modOwnerMap = new Map<string, Crimebrand>();
+
+  for (const cbId of loadoutIds) {
+    const cb = dataset.crimebrands[cbId];
+    if (!cb) continue;
+    for (const tag of resolveCrimebrandRoleTags(cb)) {
+      roleTagSet.add(tag);
+    }
+    for (const mod of cb.modifiers) {
+      modOwnerMap.set(mod.id, cb);
+    }
+  }
+
+  const totalHits = breakdowns.length;
+  interface ModSummary {
+    label: string;
+    activeHits: number;
+    rawValue: number;
+    inactiveReason?: string;
+    seenAny: boolean;
+  }
+  const byModId = new Map<string, ModSummary>();
+
+  for (const bd of breakdowns) {
+    for (const bucket of bd.buckets) {
+      for (const entry of bucket.entries) {
+        if (entry.sourceType !== 'crimebrand' || entry.sourceUnitId !== unitId) {
+          continue;
+        }
+        const modId = entry.modifierId ?? entry.label;
+        if (modOwnerMap.size > 0 && entry.modifierId && !modOwnerMap.has(entry.modifierId)) {
+          continue;
+        }
+        let rec = byModId.get(modId);
+        if (!rec) {
+          rec = {
+            label: entry.label,
+            activeHits: 0,
+            rawValue: entry.rawValue,
+            seenAny: true,
+          };
+          byModId.set(modId, rec);
+        }
+        if (entry.status === 'active') {
+          rec.activeHits += 1;
+          rec.rawValue = entry.rawValue;
+        } else if (!rec.inactiveReason && entry.reason) {
+          rec.inactiveReason = entry.reason;
+        }
+      }
+    }
+  }
+
+  const activeHighlights: string[] = [];
+  const inactiveReasons: string[] = [];
+
+  // 他味方が既に装着している unique_in_team 刻印を明示検知（順序に依らず重複無効を正確に説明）
+  const uniqueDupCbIds = new Set<string>();
+  for (const cbId of loadoutIds) {
+    const cb = dataset.crimebrands[cbId];
+    if (cb?.unique_in_team && otherAlliesCrimebrands.has(cbId)) {
+      uniqueDupCbIds.add(cbId);
+      const cbName = resolveLocalizedText(cb.name, locale, undefined, cb.id);
+      inactiveReasons.push(
+        translate(locale, 'engine.cbFinder.inactiveUniqueDup', { name: cbName })
+      );
+    }
+  }
+
+  for (const cbId of loadoutIds) {
+    const cb = dataset.crimebrands[cbId];
+    if (!cb || uniqueDupCbIds.has(cbId)) continue;
+    const cbName = resolveLocalizedText(cb.name, locale, undefined, cb.id);
+    const cbDefaultScope = cb.scope ?? 'self';
+
+    for (const mod of cb.modifiers) {
+      const rec = byModId.get(mod.id);
+      if (rec && rec.activeHits > 0) {
+        const pct = formatSignedPct(rec.rawValue);
+        if (totalHits > 1 && rec.activeHits < totalHits) {
+          activeHighlights.push(
+            translate(locale, 'engine.cbFinder.highlightHitRatio', {
+              label: rec.label,
+              pct,
+              active: rec.activeHits,
+              total: totalHits,
+            })
+          );
+        } else {
+          activeHighlights.push(
+            translate(locale, 'engine.cbFinder.highlightFull', {
+              label: rec.label,
+              pct,
+            })
+          );
+        }
+      } else if (rec && rec.inactiveReason) {
+        inactiveReasons.push(
+          translate(locale, 'engine.cbFinder.inactiveReason', {
+            label: rec.label,
+            reason: rec.inactiveReason,
+          })
+        );
+      } else if (totalHits > 0) {
+        // ブレイクダウンに登場しなかった理由（期限切れ on_enter や scope 対象外）を判定
+        const effectiveScope =
+          mod.scope === 'self' && cbDefaultScope !== 'self' ? cbDefaultScope : mod.scope;
+        if (cb.triggers.includes('on_enter')) {
+          inactiveReasons.push(
+            translate(locale, 'engine.cbFinder.inactiveExpiredOrUnfired', { name: cbName })
+          );
+        } else {
+          inactiveReasons.push(
+            translate(locale, 'engine.cbFinder.inactiveScopeMismatch', {
+              name: cbName,
+              scope: effectiveScope,
+            })
+          );
+        }
+      }
+    }
+  }
+
+  return {
+    activeHighlights: Array.from(new Set(activeHighlights)),
+    inactiveReasons: Array.from(new Set(inactiveReasons)),
+    roleTags: Array.from(roleTagSet),
+  };
+}
+
+function buildUtilityReferences(
+  dataset: GameDataset,
+  currentCrimebrandIds: readonly string[],
+  excludeCrimebrandIds: ReadonlySet<string>,
+  locale: Locale
+): CrimebrandUtilityReference[] {
+  const currentSet = new Set(currentCrimebrandIds);
+  const refs: Array<{ ref: CrimebrandUtilityReference; conflictCount: number; rarityRank: number }> = [];
+
+  for (const cb of Object.values(dataset.crimebrands)) {
+    if (excludeCrimebrandIds.has(cb.id) && !currentSet.has(cb.id)) {
+      continue;
+    }
+    const roleTags = resolveCrimebrandRoleTags(cb);
+    const hasUtilityTag = roleTags.some((t) => UTILITY_ROLE_TAGS.has(t));
+    if (!hasUtilityTag) continue;
+
+    const slots = normalizeCrimebrandSlots(cb.slots);
+    const targetMask = slotsToMask(slots);
+    const isCurrentlyEquipped = currentSet.has(cb.id);
+
+    const conflictingIds: string[] = [];
+    const keptIds: string[] = [];
+    for (const curId of currentCrimebrandIds) {
+      if (curId === cb.id) continue;
+      const curSpec = dataset.crimebrands[curId];
+      const curMask = slotsToMask(normalizeCrimebrandSlots(curSpec?.slots));
+      if ((curMask & targetMask) !== 0) {
+        conflictingIds.push(curId);
+      } else {
+        keptIds.push(curId);
+      }
+    }
+
+    const slotsText = formatSlotsRoman(slots);
+    let slotCompatibilityNote: string;
+    if (isCurrentlyEquipped) {
+      slotCompatibilityNote = translate(locale, 'engine.cbFinder.utilAlreadyEquipped');
+    } else if (conflictingIds.length === 0) {
+      slotCompatibilityNote = translate(locale, 'engine.cbFinder.utilFitsOpenSlots', {
+        slots: slotsText,
+      });
+    } else {
+      const others = conflictingIds
+        .map((id) => resolveLocalizedText(dataset.crimebrands[id]?.name, locale, undefined, id))
+        .join(', ');
+      slotCompatibilityNote = translate(locale, 'engine.cbFinder.utilSwapsCurrent', {
+        others,
+        slots: slotsText,
+      });
+    }
+
+    const suggestedLoadoutIds = isCurrentlyEquipped
+      ? [...currentCrimebrandIds]
+      : [...keptIds, cb.id];
+
+    const rarityRank = cb.rarity === 'S' ? 0 : cb.rarity === 'A' ? 1 : 2;
+    refs.push({
+      ref: {
+        crimebrandId: cb.id,
+        slots,
+        roleTags,
+        slotCompatibilityNote,
+        isCurrentlyEquipped,
+        suggestedLoadoutIds,
+      },
+      conflictCount: conflictingIds.length,
+      rarityRank,
+    });
+  }
+
+  refs.sort((a, b) => {
+    if (a.conflictCount !== b.conflictCount) return a.conflictCount - b.conflictCount;
+    if (a.rarityRank !== b.rarityRank) return a.rarityRank - b.rarityRank;
+    return a.ref.crimebrandId.localeCompare(b.ref.crimebrandId);
+  });
+
+  return refs.slice(0, MAX_UTILITY_REFERENCES).map((x) => x.ref);
+}
+
+// 最適刻印ファインダー本体：決定論的な多軸評価とランキング結果を返す純粋関数
+export function findOptimalCrimebrands(
+  options: CrimebrandFinderOptions
+): CrimebrandFinderResult {
+  const startMs = nowMs();
+  const locale: Locale = options.locale ?? DEFAULT_LOCALE;
+  const { dataset, roster, chart, unitId, mode, evaluationScope } = options;
+  const topN = Math.max(1, Math.floor(options.topN ?? DEFAULT_TOP_N));
+  const maxLoadouts = Math.max(1, Math.floor(options.maxLoadouts ?? DEFAULT_MAX_LOADOUTS));
+
+  const targetEntry = roster.entries.find((e) => e.convict_id === unitId);
+  const currentCrimebrandIds = targetEntry ? [...targetEntry.crimebrands] : [];
+
+  const effectiveTargetAllyId: string | null =
+    evaluationScope === 'target_ally'
+      ? (options.targetAllyId && roster.entries.some((e) => e.convict_id === options.targetAllyId)
+          ? options.targetAllyId
+          : (roster.entries.find((e) => e.convict_id !== unitId)?.convict_id ?? unitId))
+      : null;
+
+  const otherAlliesCrimebrands = new Set<string>();
+  for (const entry of roster.entries) {
+    if (entry.convict_id === unitId) continue;
+    for (const cbId of entry.crimebrands) {
+      otherAlliesCrimebrands.add(cbId);
+    }
+  }
+
+  const excludeCrimebrandIds = options.excludeOtherAlliesEquipped
+    ? otherAlliesCrimebrands
+    : new Set<string>();
+
+  // 1. 合法3枠組み合わせ生成（枝刈り＋現行装備必ず含有）
+  const gen = generateValidCrimebrandLoadouts(dataset.crimebrands, {
+    baselineIds: currentCrimebrandIds,
+    excludeCrimebrandIds,
+    maxLoadouts,
+    scorer: (cb) => scoreCrimebrandPotential(cb, evaluationScope),
+  });
+
+  // 2. 対象キャラ刻印を空にした中立タイムラインを 1 回だけ構築し、on_enter / requires.crimebrand 不要候補を高速評価
+  const neutralDataset = createSwappedDataset(dataset, roster, chart, unitId, []);
+  const neutralSim = buildTimeline(neutralDataset, chart.id, locale);
+  const hasCbRequires = unitHasCrimebrandRequires(dataset, unitId);
+
+  // 評価対象ヒット計画の事前解決
+  const singleHitSpecs =
+    mode === 'single_hit'
+      ? resolveSingleHitSpec(
+          neutralSim,
+          dataset,
+          unitId,
+          evaluationScope,
+          effectiveTargetAllyId,
+          options.hitTarget
+        )
+      : [];
+
+  // single_hit 用の中立スナップショットキャッシュ
+  const neutralSingleSnapshots = new Map<string, BattleSnapshot>();
+  for (const spec of singleHitSpecs) {
+    const snapKey = `${spec.absF}:${spec.subF}:${spec.maxPriority ?? 'end'}`;
+    if (!neutralSingleSnapshots.has(snapKey)) {
+      neutralSingleSnapshots.set(
+        snapKey,
+        getStateAt(
+          neutralSim,
+          spec.absF,
+          spec.subF,
+          spec.maxPriority !== undefined ? { maxPriority: spec.maxPriority, locale } : { locale }
+        )
+      );
+    }
+  }
+
+  // chart_total 用の中立ヒット＆スナップショット事前抽出（高速経路）
+  interface ChartHitEvalItem {
+    snapshot: BattleSnapshot;
+    casterId: string;
+    actionId: string;
+    targetEnemyId: string;
+    seq: number;
+    damageTags: readonly string[];
+    defenseKind?: Extract<EffectAtom, { type: 'dmg' }>['defense_kind'];
+    mult: number;
+  }
+
+  const neutralChartHits: ChartHitEvalItem[] = [];
+  if (mode === 'chart_total') {
+    const sortedEvents = [...neutralSim.events].sort(compareEventOrder);
+    const snapCache = new Map<string, BattleSnapshot>();
+    for (const ev of sortedEvents) {
+      if (ev.kind !== 'effect_hit' || ev.effect.type !== 'dmg') continue;
+      if (evaluationScope === 'self' && ev.actor !== unitId) continue;
+      if (evaluationScope === 'target_ally' && ev.actor !== effectiveTargetAllyId) continue;
+
+      const tKey = `${ev.abs_f}:${ev.sub_f}`;
+      let snap = snapCache.get(tKey);
+      if (!snap) {
+        snap = getStateAt(neutralSim, ev.abs_f, ev.sub_f, { maxPriority: 20, locale });
+        snapCache.set(tKey, snap);
+      }
+
+      for (const targetEnemyId of ev.targetEnemyIds) {
+        const enemySnap = snap.enemies[targetEnemyId];
+        if (!enemySnap || !enemySnap.appeared || !enemySnap.targetable || enemySnap.defeated) {
+          continue;
+        }
+        neutralChartHits.push({
+          snapshot: snap,
+          casterId: ev.actor,
+          actionId: ev.actionId,
+          targetEnemyId,
+          seq: ev.seq,
+          damageTags: ev.effect.damage_tags,
+          defenseKind: ev.effect.defense_kind,
+          mult: ev.effect.mult,
+        });
+      }
+    }
+  }
+
+  const evaluateLoadout = (
+    loadout: CrimebrandLoadout
+  ): { score: number; breakdowns: DamageBreakdown[]; hitCount: number } => {
+    const candDataset = createSwappedDataset(
+      dataset,
+      roster,
+      chart,
+      unitId,
+      loadout.crimebrandIds
+    );
+    const hasOnEnterCb = loadout.crimebrandIds.some((cbId) =>
+      Boolean(dataset.crimebrands[cbId]?.triggers.includes('on_enter'))
+    );
+    const needsRebuild = hasCbRequires || hasOnEnterCb;
+
+    if (mode === 'single_hit') {
+      if (singleHitSpecs.length === 0) {
+        return { score: 0, breakdowns: [], hitCount: 0 };
+      }
+      const simForEval = needsRebuild ? buildTimeline(candDataset, chart.id, locale) : neutralSim;
+      const breakdowns: DamageBreakdown[] = [];
+      let total = 0;
+
+      for (const spec of singleHitSpecs) {
+        const snapKey = `${spec.absF}:${spec.subF}:${spec.maxPriority ?? 'end'}`;
+        const snap = needsRebuild
+          ? getStateAt(
+              simForEval,
+              spec.absF,
+              spec.subF,
+              spec.maxPriority !== undefined ? { maxPriority: spec.maxPriority, locale } : { locale }
+            )
+          : neutralSingleSnapshots.get(snapKey)!;
+
+        const bd = evaluateDamageBreakdown(
+          snap,
+          candDataset.rules,
+          candDataset,
+          spec.casterId,
+          spec.actionId,
+          spec.enemyId,
+          {
+            seq: spec.seq,
+            damageTagsOverride: spec.damageTagsOverride,
+            defenseKindOverride: spec.defenseKindOverride,
+            baseMultiplierOverride: spec.baseMultiplierOverride,
+            locale,
+          }
+        );
+        breakdowns.push(bd);
+        total += bd.totalEffectiveMultiplier;
+      }
+
+      return { score: roundTo(total, 6), breakdowns, hitCount: breakdowns.length };
+    }
+
+    // mode === 'chart_total'
+    if (needsRebuild) {
+      const candSim = buildTimeline(candDataset, chart.id, locale);
+      const ledger = buildDamageLedger(candSim, candDataset.rules, candDataset, locale);
+      const filtered = ledger.hits.filter((h) => {
+        if (evaluationScope === 'self') return h.casterId === unitId;
+        if (evaluationScope === 'target_ally') return h.casterId === effectiveTargetAllyId;
+        return true;
+      });
+      const total = filtered.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
+      return {
+        score: roundTo(total, 6),
+        breakdowns: filtered.map((h) => h.breakdown),
+        hitCount: filtered.length,
+      };
+    }
+
+    let total = 0;
+    const breakdowns: DamageBreakdown[] = [];
+    for (const item of neutralChartHits) {
+      const bd = evaluateDamageBreakdown(
+        item.snapshot,
+        candDataset.rules,
+        candDataset,
+        item.casterId,
+        item.actionId,
+        item.targetEnemyId,
+        {
+          seq: item.seq,
+          damageTagsOverride: item.damageTags,
+          defenseKindOverride: item.defenseKind,
+          baseMultiplierOverride: item.mult,
+          locale,
+        }
+      );
+      breakdowns.push(bd);
+      total += bd.totalEffectiveMultiplier;
+    }
+
+    return { score: roundTo(total, 6), breakdowns, hitCount: breakdowns.length };
+  };
+
+  interface RawEvaluated {
+    loadout: CrimebrandLoadout;
+    score: number;
+    hitCount: number;
+    activeHighlights: string[];
+    inactiveReasons: string[];
+    roleTags: string[];
+  }
+
+  const evaluatedList: RawEvaluated[] = [];
+  let baselineEval: RawEvaluated | null = null;
+  let evaluatedHitCount = 0;
+
+  for (const loadout of gen.loadouts) {
+    const ev = evaluateLoadout(loadout);
+    if (ev.hitCount > evaluatedHitCount) {
+      evaluatedHitCount = ev.hitCount;
+    }
+    const summary = summarizeLoadoutTraces(
+      loadout.crimebrandIds,
+      ev.breakdowns,
+      dataset,
+      unitId,
+      otherAlliesCrimebrands,
+      locale
+    );
+    const item: RawEvaluated = {
+      loadout,
+      score: ev.score,
+      hitCount: ev.hitCount,
+      activeHighlights: summary.activeHighlights,
+      inactiveReasons: summary.inactiveReasons,
+      roleTags: summary.roleTags,
+    };
+    evaluatedList.push(item);
+    if (loadout.isBaseline) {
+      baselineEval = item;
+    }
+  }
+
+  // 万一 baseline が不正スロット等で loadouts に無かった場合の安全フォールバック
+  if (!baselineEval) {
+    const fallbackLoadout: CrimebrandLoadout = {
+      crimebrandIds: currentCrimebrandIds,
+      occupiedSlots: maskToSlots(
+        currentCrimebrandIds.reduce((m, id) => {
+          const cb = dataset.crimebrands[id];
+          return cb ? m | slotsToMask(normalizeCrimebrandSlots(cb.slots)) : m;
+        }, 0)
+      ),
+      key: [...currentCrimebrandIds].sort((a, b) => a.localeCompare(b)).join('\0'),
+      isBaseline: true,
+    };
+    const ev = evaluateLoadout(fallbackLoadout);
+    const summary = summarizeLoadoutTraces(
+      fallbackLoadout.crimebrandIds,
+      ev.breakdowns,
+      dataset,
+      unitId,
+      otherAlliesCrimebrands,
+      locale
+    );
+    baselineEval = {
+      loadout: fallbackLoadout,
+      score: ev.score,
+      hitCount: ev.hitCount,
+      activeHighlights: summary.activeHighlights,
+      inactiveReasons: summary.inactiveReasons,
+      roleTags: summary.roleTags,
+    };
+  }
+
+  const baselineScore = baselineEval.score;
+
+  // 決定論的ソート：スコア降順 → 現行装備優先 → スロット充足数降順 → ID 辞書順
+  evaluatedList.sort((a, b) => {
+    if (Math.abs(b.score - a.score) > 1e-9) {
+      return b.score - a.score;
+    }
+    if (a.loadout.isBaseline !== b.loadout.isBaseline) {
+      return a.loadout.isBaseline ? -1 : 1;
+    }
+    if (b.loadout.occupiedSlots.length !== a.loadout.occupiedSlots.length) {
+      return b.loadout.occupiedSlots.length - a.loadout.occupiedSlots.length;
+    }
+    return a.loadout.crimebrandIds.join(',').localeCompare(b.loadout.crimebrandIds.join(','));
+  });
+
+  const rankings: CrimebrandFinderCandidate[] = evaluatedList.slice(0, topN).map((item, idx) => {
+    const deltaScore = roundTo(item.score - baselineScore, 6);
+    const deltaPct =
+      baselineScore > 0 ? roundTo(((item.score - baselineScore) / baselineScore) * 100, 2) : null;
+    return {
+      rank: idx + 1,
+      crimebrandIds: [...item.loadout.crimebrandIds],
+      occupiedSlots: [...item.loadout.occupiedSlots],
+      score: item.score,
+      deltaScore,
+      deltaPct,
+      isCurrent: item.loadout.isBaseline,
+      activeHighlights: item.activeHighlights,
+      inactiveReasons: item.inactiveReasons,
+      roleTags: item.roleTags,
+    };
+  });
+
+  const utilityReferences = buildUtilityReferences(
+    dataset,
+    currentCrimebrandIds,
+    excludeCrimebrandIds,
+    locale
+  );
+
+  const elapsedMs = roundTo(Math.max(0, nowMs() - startMs), 2);
+
+  return {
+    unitId,
+    mode,
+    evaluationScope,
+    targetAllyId: effectiveTargetAllyId,
+    baseline: {
+      crimebrandIds: [...baselineEval.loadout.crimebrandIds],
+      occupiedSlots: [...baselineEval.loadout.occupiedSlots],
+      score: baselineScore,
+      activeHighlights: baselineEval.activeHighlights,
+      inactiveReasons: baselineEval.inactiveReasons,
+      roleTags: baselineEval.roleTags,
+    },
+    rankings,
+    utilityReferences,
+    meta: {
+      evaluatedLoadouts: gen.evaluatedCount,
+      totalLegalEstimate: gen.totalLegalEstimate,
+      wasPruned: gen.wasPruned,
+      elapsedMs,
+      evaluatedHitCount,
+    },
+  };
+}

@@ -32,6 +32,7 @@ import {
 import { BoardActionDock, getSkillCategoryTagKey } from './BoardActionDock.tsx';
 import {
   computeChiefPotestasHudLayout,
+  computeStandardEnergyHudLayout,
   formatHudNumber,
   getOverlimitBuffBadgeGeometry,
   OVERLIMIT_HUD_VIEWBOX_SIZE,
@@ -1537,6 +1538,26 @@ export function TacticalBoard({
                 strokeWidth="2"
               />
             </pattern>
+            <linearGradient id="boardEgBarReadyGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#38bdf8" />
+              <stop offset="70%" stopColor="#7dd3fc" />
+              <stop offset="100%" stopColor="#e0f2fe" />
+            </linearGradient>
+            <linearGradient id="boardEgBarMaxFullGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#f59e0b" />
+              <stop offset="55%" stopColor="#fde047" />
+              <stop offset="100%" stopColor="#fef9c3" />
+            </linearGradient>
+            <linearGradient id="boardChargeSparkGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor="#ffffff" />
+              <stop offset="55%" stopColor="#bae6fd" />
+              <stop offset="100%" stopColor="#38bdf8" />
+            </linearGradient>
+            <linearGradient id="boardChargeSparkFullGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor="#ffffff" />
+              <stop offset="50%" stopColor="#fef08a" />
+              <stop offset="100%" stopColor="#facc15" />
+            </linearGradient>
             <marker
               id="arrow-dmg"
               viewBox="0 0 10 10"
@@ -2530,11 +2551,11 @@ export function TacticalBoard({
                   max: formatHudNumber(bar.max),
                 })
               );
-              if (bar.maxCharges > 1) {
+              if (bar.maxCharges > 1 || bar.readyCharges > 1) {
                 allyTipLines.push(
                   t('board.allyHudEgChargesLine', {
-                    avail: bar.chargesAvailable,
-                    max: bar.maxCharges,
+                    avail: bar.readyCharges,
+                    max: Math.max(bar.maxCharges, bar.readyCharges),
                     cost: formatHudNumber(bar.chargeCost),
                   })
                 );
@@ -2765,7 +2786,7 @@ export function TacticalBoard({
                   {emblem}
                 </text>
 
-                {/* オンユニット常時リソース HUD（頭上中央 EG 横バー / 左隣サークル・スタックゲージ / 上側トークン・状態チップ） */}
+                {/* オンユニット常時リソース HUD（頭上中央 EG 1チャージ進捗横バー＋右側チャージ完了アイコン / 左隣サークル・スタックゲージ / 上側トークン・状態チップ） */}
                 {allyHud.hasAnyHud && (() => {
                   // 実機準拠の一貫した頭上視線位置（通常 EG / 固有リソース単独 / 両持ちで縦位置を完全統一）
                   const hudPlateY = cy - 35.5;
@@ -2775,15 +2796,23 @@ export function TacticalBoard({
                   const sg = allyHud.sideGauge;
                   const bar = allyHud.standardEnergyBar;
 
-                  const plateW =
-                    allyHud.layoutMode === 'bar_with_side'
-                      ? Math.min(CELL_SIZE + 2, 68)
-                      : allyHud.layoutMode === 'bar_only'
-                        ? Math.min(CELL_SIZE - 2, bar && bar.maxCharges > 1 ? 66 : 56)
-                        : allyHud.layoutMode === 'side_only' && sg
-                          ? Math.max(36, Math.min(58, sg.displayWidthHint + 16))
-                          : 0;
-                  const plateX = cx - plateW / 2;
+                  const barLayout = bar
+                    ? computeStandardEnergyHudLayout({
+                        cx,
+                        hudPlateY,
+                        hudPlateH,
+                        cellSize: CELL_SIZE,
+                        bar,
+                        sideGauge: sg,
+                      })
+                    : null;
+
+                  const plateW = barLayout
+                    ? barLayout.plateW
+                    : allyHud.layoutMode === 'side_only' && sg
+                      ? Math.max(36, Math.min(58, sg.displayWidthHint + 16))
+                      : 0;
+                  const plateX = barLayout ? barLayout.plateX : cx - plateW / 2;
 
                   const topBadgeY = Math.max(2, hudPlateY - 12.5);
                   const hasActionBadges = isResolvingHit || isCasting || ally.inputLockRemainingF > 0;
@@ -2935,44 +2964,66 @@ export function TacticalBoard({
                           width={plateW}
                           height={hudPlateH}
                           rx={3.8}
-                          fill="rgba(6, 10, 19, 0.92)"
+                          fill="rgba(6, 10, 19, 0.93)"
                           stroke={
                             allyHud.hasViolation
                               ? '#fb7185'
                               : allyHud.hasShortfall
                                 ? '#fbbf24'
-                                : bar?.isReady || sg?.isFull || sg?.isSpecialActive
-                                  ? 'rgba(253, 224, 71, 0.72)'
-                                  : 'rgba(148, 163, 184, 0.45)'
+                                : bar?.isMaxFull || sg?.isFull || sg?.isSpecialActive
+                                  ? 'rgba(253, 224, 71, 0.85)'
+                                  : bar?.isReady
+                                    ? 'rgba(125, 211, 252, 0.78)'
+                                    : 'rgba(148, 163, 184, 0.45)'
                           }
-                          strokeWidth={bar?.isReady || sg?.isFull ? 1.15 : 0.9}
+                          strokeWidth={bar?.isMaxFull || bar?.isReady || sg?.isFull ? 1.15 : 0.9}
                         />
                       )}
 
-                      {/* パターン A: 通常 EG 横バー（単体または左隣サブリソース併用） */}
-                      {bar && (() => {
-                        const sideReserveW = sg ? (sg.kind === 'circle' ? 14.5 : 22) : 0;
-                        const chargesReserveW = bar.chargesBadgeText ? 13.5 : 0;
-                        const barX = plateX + 3.5 + sideReserveW;
-                        const barW = Math.max(22, plateW - 7 - sideReserveW - chargesReserveW);
-                        const barH = 5.4;
-                        const barY = hasOverflowSub ? hudPlateY + 2.4 : hudPlateY + 3.8;
-                        const fillW = Math.max(0, barW * bar.fillRatio);
-                        const fillColor = bar.isFull
-                          ? '#fde047'
+                      {/* パターン A: 通常 EG 1チャージ単位進捗横バー＋右側チャージ完了スパークアイコン群 */}
+                      {bar && barLayout && (() => {
+                        const {
+                          sideCenterX,
+                          barX,
+                          barY,
+                          barW,
+                          barH,
+                          fillW,
+                          chargeIcons,
+                          compactTextPos,
+                          overflow,
+                        } = barLayout;
+                        const fillPaint = bar.isMaxFull
+                          ? 'url(#boardEgBarMaxFullGrad)'
                           : bar.isReady
-                            ? '#fbbf24'
+                            ? 'url(#boardEgBarReadyGrad)'
                             : '#38bdf8';
+                        const trackStroke = bar.isMaxFull
+                          ? 'rgba(253, 224, 71, 0.85)'
+                          : bar.isReady
+                            ? 'rgba(125, 211, 252, 0.72)'
+                            : 'rgba(148, 163, 184, 0.35)';
+                        const sparkFill = bar.isMaxFull
+                          ? 'url(#boardChargeSparkFullGrad)'
+                          : 'url(#boardChargeSparkGrad)';
+                        const sparkHalo = bar.isMaxFull
+                          ? 'rgba(253, 224, 71, 0.36)'
+                          : 'rgba(125, 211, 252, 0.32)';
+                        const barFillClass = bar.isMaxFull
+                          ? 'board-unit-eg-bar-fill is-max-full'
+                          : bar.isReady
+                            ? 'board-unit-eg-bar-fill is-ready'
+                            : 'board-unit-eg-bar-fill';
+                        const sparkClass = bar.isMaxFull
+                          ? 'board-unit-eg-spark is-max-full'
+                          : 'board-unit-eg-spark';
 
                         return (
                           <g>
                             {sg &&
-                              renderSideGaugeAt(
-                                plateX + 2.5 + sideReserveW / 2,
-                                hudCenterY,
-                                true
-                              )}
-                            {/* 横バートラック */}
+                              sideCenterX !== null &&
+                              renderSideGaugeAt(sideCenterX, hudCenterY, true)}
+                            {/* 横バートラック（1 チャージ単位ゲージ） */}
                             <rect
                               x={barX}
                               y={barY}
@@ -2980,73 +3031,121 @@ export function TacticalBoard({
                               height={barH}
                               rx={2}
                               fill="#0f172a"
-                              stroke="rgba(148, 163, 184, 0.35)"
-                              strokeWidth={0.65}
+                              stroke={trackStroke}
+                              strokeWidth={bar.isReady || bar.isMaxFull ? 0.85 : 0.65}
                             />
-                            {/* 横バー進捗 */}
+                            {/* 横バー進捗（1 チャージ分の端数進捗、上限満タン時は 100% 発光） */}
                             {fillW > 0.2 && (
-                              <rect
-                                x={barX}
-                                y={barY}
-                                width={fillW}
-                                height={barH}
-                                rx={2}
-                                fill={fillColor}
-                              />
-                            )}
-                            {/* 複数チャージ境界線（例: L.L. 2チャージ） */}
-                            {bar.segmentDividers.map((divRatio, idx) => (
-                              <line
-                                key={idx}
-                                x1={barX + barW * divRatio}
-                                y1={barY}
-                                x2={barX + barW * divRatio}
-                                y2={barY + barH}
-                                stroke="#060a13"
-                                strokeWidth={1.3}
-                              />
-                            ))}
-                            {/* 複数チャージ数バッジ（×N） */}
-                            {bar.chargesBadgeText && (
-                              <text
-                                x={plateX + plateW - 2.6}
-                                y={barY + barH - 0.1}
-                                textAnchor="end"
-                                fontSize="7.0"
-                                fontWeight="800"
-                                fill={bar.chargesAvailable > 0 ? '#fde047' : '#94a3b8'}
-                              >
-                                {bar.chargesBadgeText}
-                              </text>
-                            )}
-                            {/* 溢れ EG 貯蔵プール・サブバー＆極小残量 */}
-                            {bar.overflowPool && (
-                              <g>
+                              <g className={barFillClass}>
                                 <rect
                                   x={barX}
-                                  y={barY + barH + 1.8}
-                                  width={barW}
-                                  height={2.6}
+                                  y={barY}
+                                  width={fillW}
+                                  height={barH}
+                                  rx={2}
+                                  fill={fillPaint}
+                                />
+                                {(bar.isReady || bar.isMaxFull) && fillW > 3 && (
+                                  <rect
+                                    x={barX + 1}
+                                    y={barY + 0.65}
+                                    width={Math.max(1, fillW - 2)}
+                                    height={1.05}
+                                    rx={0.5}
+                                    fill="rgba(255, 255, 255, 0.62)"
+                                  />
+                                )}
+                              </g>
+                            )}
+                            {/* バー右側：チャージ完了スパークアイコン（1〜3 個個別点灯 / 4 個以上は 1 個＋×N 集約） */}
+                            {chargeIcons.map((icon, idx) => {
+                              const ix = icon.cx;
+                              const iy = icon.cy;
+                              const rx = icon.rx;
+                              const ry = icon.ry;
+                              const innerX = rx * 0.42;
+                              const innerY = ry * 0.34;
+                              const sparkPoints = [
+                                `${ix.toFixed(2)},${(iy - ry).toFixed(2)}`,
+                                `${(ix + innerX).toFixed(2)},${(iy - innerY).toFixed(2)}`,
+                                `${(ix + rx).toFixed(2)},${iy.toFixed(2)}`,
+                                `${(ix + innerX).toFixed(2)},${(iy + innerY).toFixed(2)}`,
+                                `${ix.toFixed(2)},${(iy + ry).toFixed(2)}`,
+                                `${(ix - innerX).toFixed(2)},${(iy + innerY).toFixed(2)}`,
+                                `${(ix - rx).toFixed(2)},${iy.toFixed(2)}`,
+                                `${(ix - innerX).toFixed(2)},${(iy - innerY).toFixed(2)}`,
+                              ].join(' ');
+                              return (
+                                <g key={idx} className={sparkClass}>
+                                  <circle
+                                    cx={ix}
+                                    cy={iy}
+                                    r={Math.max(rx, ry) + 0.35}
+                                    fill={sparkHalo}
+                                  />
+                                  <polygon
+                                    points={sparkPoints}
+                                    fill={sparkFill}
+                                    stroke="#020617"
+                                    strokeWidth={1.15}
+                                    strokeLinejoin="round"
+                                    paintOrder="stroke"
+                                  />
+                                  <circle
+                                    cx={ix}
+                                    cy={iy}
+                                    r={0.85}
+                                    fill="#ffffff"
+                                  />
+                                </g>
+                              );
+                            })}
+                            {/* 多チャージ（4 個以上）時のコンパクト集約ラベル（×N） */}
+                            {bar.chargeIconMode === 'compact' &&
+                              bar.compactChargeText &&
+                              compactTextPos && (
+                                <text
+                                  x={compactTextPos.x}
+                                  y={compactTextPos.y}
+                                  textAnchor="end"
+                                  fontSize="6.7"
+                                  fontWeight="800"
+                                  fill={bar.isMaxFull ? '#fef08a' : '#e0f2fe'}
+                                  stroke="#020617"
+                                  strokeWidth={1.3}
+                                  paintOrder="stroke"
+                                >
+                                  {bar.compactChargeText}
+                                </text>
+                              )}
+                            {/* 溢れ EG 貯蔵プール・サブバー＆残量（バー＆チャージアイコン直下へ安全分離） */}
+                            {bar.overflowPool && overflow && (
+                              <g>
+                                <rect
+                                  x={overflow.barX}
+                                  y={overflow.barY}
+                                  width={overflow.barW}
+                                  height={overflow.barH}
                                   rx={1.2}
                                   fill="#0f172a"
-                                  stroke="rgba(16, 185, 129, 0.35)"
+                                  stroke="rgba(16, 185, 129, 0.38)"
                                   strokeWidth={0.5}
                                 />
-                                {!bar.overflowPool.disabled && bar.overflowPool.ratio > 0 && (
+                                {!bar.overflowPool.disabled && overflow.fillW > 0.2 && (
                                   <rect
-                                    x={barX}
-                                    y={barY + barH + 1.8}
-                                    width={barW * bar.overflowPool.ratio}
-                                    height={2.6}
+                                    x={overflow.barX}
+                                    y={overflow.barY}
+                                    width={overflow.fillW}
+                                    height={overflow.barH}
                                     rx={1.2}
                                     fill="#34d399"
                                   />
                                 )}
                                 <text
-                                  x={plateX + plateW - 2.6}
-                                  y={barY + barH + 4.4}
+                                  x={overflow.textX}
+                                  y={overflow.textY}
                                   textAnchor="end"
-                                  fontSize="5.4"
+                                  fontSize="5.2"
                                   fontWeight="700"
                                   fill={bar.overflowPool.disabled ? '#fb7185' : '#6ee7b7'}
                                 >

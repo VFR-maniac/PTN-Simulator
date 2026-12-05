@@ -16,9 +16,12 @@ import {
   classifySideGaugeResource,
   computeChiefPotestasHudLayout,
   computeOverlimitArcGeometry,
+  computeStandardEnergyBarModel,
+  computeStandardEnergyHudLayout,
   doCircularAngleRangesOverlap,
   getOverlimitBuffBadgeGeometry,
   MAX_BOARD_HUD_TOP_BADGES,
+  MAX_INDIVIDUAL_CHARGE_ICONS,
   OVERLIMIT_ARC_END_ANGLE_DEG,
   OVERLIMIT_ARC_RADIUS,
   OVERLIMIT_ARC_START_ANGLE_DEG,
@@ -73,30 +76,189 @@ describe('Board on-unit HUD pure data-driven classification (src/ui/board_hud.ts
     expect(classifySideGaugeResource('overlimit')).toBeNull();
   });
 
-  it('builds standard single-charge EG bar and multi-charge + overflow pool bar accurately', () => {
-    const single = resolveAllyBoardHudModel({
+  it('builds 1-charge-unit progress bar and right-side charge-ready icons across single/multi-charge, float boundaries, and overflow pool', () => {
+    // 1. 単一チャージキャラ（cost=24, max_charges=1, cap=24）: 0% / 50% / 100%
+    const single0 = resolveAllyBoardHudModel({
       unitId: 'unit_std',
       unitResource: makeUnitResource({
         unitId: 'unit_std',
         resource: 'energy',
-        current: 20,
-        max: 20,
-        chargeCost: 20,
+        current: 0,
+        max: 24,
+        chargeCost: 24,
+        maxCharges: 1,
+        chargesAvailable: 0,
+      }),
+      locale: 'ja',
+    });
+    expect(single0.layoutMode).toBe('bar_only');
+    expect(single0.standardEnergyBar?.readyCharges).toBe(0);
+    expect(single0.standardEnergyBar?.barFillRatio).toBeCloseTo(0, 6);
+    expect(single0.standardEnergyBar?.isReady).toBe(false);
+    expect(single0.standardEnergyBar?.isMaxFull).toBe(false);
+    expect(single0.standardEnergyBar?.chargeIconMode).toBe('none');
+    expect(single0.standardEnergyBar?.chargeIconCount).toBe(0);
+    expect(single0.standardEnergyBar?.compactChargeText).toBeNull();
+
+    const single50 = resolveAllyBoardHudModel({
+      unitId: 'unit_std',
+      unitResource: makeUnitResource({
+        unitId: 'unit_std',
+        resource: 'energy',
+        current: 12,
+        max: 24,
+        chargeCost: 24,
+        maxCharges: 1,
+        chargesAvailable: 0,
+      }),
+      locale: 'ja',
+    });
+    expect(single50.standardEnergyBar?.readyCharges).toBe(0);
+    expect(single50.standardEnergyBar?.barFillRatio).toBeCloseTo(0.5, 6);
+    expect(single50.standardEnergyBar?.isReady).toBe(false);
+    expect(single50.standardEnergyBar?.isMaxFull).toBe(false);
+    expect(single50.standardEnergyBar?.chargeIconMode).toBe('none');
+    expect(single50.standardEnergyBar?.chargeIconCount).toBe(0);
+
+    const single100 = resolveAllyBoardHudModel({
+      unitId: 'unit_std',
+      unitResource: makeUnitResource({
+        unitId: 'unit_std',
+        resource: 'energy',
+        current: 24,
+        max: 24,
+        chargeCost: 24,
         maxCharges: 1,
         chargesAvailable: 1,
       }),
       locale: 'ja',
     });
+    expect(single100.layoutMode).toBe('bar_only');
+    expect(single100.standardEnergyBar?.readyCharges).toBe(1);
+    expect(single100.standardEnergyBar?.barFillRatio).toBeCloseTo(1, 6);
+    expect(single100.standardEnergyBar?.isReady).toBe(true);
+    expect(single100.standardEnergyBar?.isMaxFull).toBe(true);
+    expect(single100.standardEnergyBar?.chargeIconMode).toBe('icons');
+    expect(single100.standardEnergyBar?.chargeIconCount).toBe(1);
+    expect(single100.standardEnergyBar?.compactChargeText).toBeNull();
+    expect(single100.sideGauge).toBeNull();
 
-    expect(single.layoutMode).toBe('bar_only');
-    expect(single.standardEnergyBar).not.toBeNull();
-    expect(single.standardEnergyBar?.fillRatio).toBeCloseTo(1, 5);
-    expect(single.standardEnergyBar?.segmentDividers).toEqual([]);
-    expect(single.standardEnergyBar?.isReady).toBe(true);
-    expect(single.standardEnergyBar?.isFull).toBe(true);
-    expect(single.standardEnergyBar?.chargesBadgeText).toBeNull();
-    expect(single.sideGauge).toBeNull();
+    // 2. 2 チャージキャラ（レクイエム相当: cost=20, max_charges=2, cap=40）
+    //    0% / 50%(10) / 100%(20: 1チャージ丁度で barFillRatio=0, readyCharges=1) / 150%(30) / 200%(40: 満タンで barFillRatio=1, readyCharges=2)
+    const reqCases: Array<{
+      eg: number;
+      readyCharges: number;
+      barFillRatio: number;
+      isReady: boolean;
+      isMaxFull: boolean;
+      mode: 'none' | 'icons' | 'compact';
+      iconCount: number;
+    }> = [
+      { eg: 0, readyCharges: 0, barFillRatio: 0, isReady: false, isMaxFull: false, mode: 'none', iconCount: 0 },
+      { eg: 10, readyCharges: 0, barFillRatio: 0.5, isReady: false, isMaxFull: false, mode: 'none', iconCount: 0 },
+      { eg: 20, readyCharges: 1, barFillRatio: 0, isReady: true, isMaxFull: false, mode: 'icons', iconCount: 1 },
+      { eg: 30, readyCharges: 1, barFillRatio: 0.5, isReady: true, isMaxFull: false, mode: 'icons', iconCount: 1 },
+      { eg: 40, readyCharges: 2, barFillRatio: 1, isReady: true, isMaxFull: true, mode: 'icons', iconCount: 2 },
+    ];
+    for (const c of reqCases) {
+      const hud = resolveAllyBoardHudModel({
+        unitId: 'requiem',
+        unitResource: makeUnitResource({
+          unitId: 'requiem',
+          resource: 'energy',
+          current: c.eg,
+          max: 40,
+          chargeCost: 20,
+          maxCharges: 2,
+          chargesAvailable: c.readyCharges,
+        }),
+        locale: 'ja',
+      });
+      const bar = hud.standardEnergyBar!;
+      expect(bar.readyCharges).toBe(c.readyCharges);
+      expect(bar.barFillRatio).toBeCloseTo(c.barFillRatio, 6);
+      expect(bar.isReady).toBe(c.isReady);
+      expect(bar.isMaxFull).toBe(c.isMaxFull);
+      expect(bar.chargeIconMode).toBe(c.mode);
+      expect(bar.chargeIconCount).toBe(c.iconCount);
+      expect(bar.compactChargeText).toBeNull();
+    }
 
+    // 3. 浮動小数点境界（19.9999999 / 20.0 / 39.9999999）で切り捨て落ちおよび 1.0 ラップアラウンドが起きないこと
+    const nearFirst = computeStandardEnergyBarModel({
+      currentEnergy: 19.9999999,
+      maxEnergyCap: 40,
+      effectiveUltCost: 20,
+      maxCharges: 2,
+    });
+    expect(nearFirst.readyCharges).toBe(1);
+    expect(nearFirst.barFillRatio).toBe(0);
+    expect(nearFirst.isReady).toBe(true);
+    expect(nearFirst.isMaxFull).toBe(false);
+    expect(nearFirst.chargeIconCount).toBe(1);
+
+    const exactFirst = computeStandardEnergyBarModel({
+      currentEnergy: 20.0,
+      maxEnergyCap: 40,
+      effectiveUltCost: 20,
+      maxCharges: 2,
+    });
+    expect(exactFirst.readyCharges).toBe(1);
+    expect(exactFirst.barFillRatio).toBe(0);
+
+    const nearCap = computeStandardEnergyBarModel({
+      currentEnergy: 39.9999999,
+      maxEnergyCap: 40,
+      effectiveUltCost: 20,
+      maxCharges: 2,
+    });
+    expect(nearCap.readyCharges).toBe(2);
+    expect(nearCap.barFillRatio).toBe(1);
+    expect(nearCap.isMaxFull).toBe(true);
+    expect(nearCap.chargeIconCount).toBe(2);
+
+    // 4. 3 チャージ個別表示と 4 チャージ以上のコンパクト集約フォールバック（将来の消費減少バフによる超過にも対応）
+    expect(MAX_INDIVIDUAL_CHARGE_ICONS).toBe(3);
+    const threeCharges = computeStandardEnergyBarModel({
+      currentEnergy: 45,
+      maxEnergyCap: 60,
+      effectiveUltCost: 15,
+      maxCharges: 4,
+    });
+    expect(threeCharges.readyCharges).toBe(3);
+    expect(threeCharges.barFillRatio).toBeCloseTo(0, 6);
+    expect(threeCharges.chargeIconMode).toBe('icons');
+    expect(threeCharges.chargeIconCount).toBe(3);
+    expect(threeCharges.compactChargeText).toBeNull();
+
+    // 消費減少バフ等で effectiveUltCost が下がり maxEnergyCap / effectiveUltCost = 4 になったケース
+    const fourChargesCompact = computeStandardEnergyBarModel({
+      currentEnergy: 40,
+      maxEnergyCap: 40,
+      effectiveUltCost: 10,
+      maxCharges: 2,
+    });
+    expect(fourChargesCompact.readyCharges).toBe(4);
+    expect(fourChargesCompact.barFillRatio).toBe(1);
+    expect(fourChargesCompact.isMaxFull).toBe(true);
+    expect(fourChargesCompact.chargeIconMode).toBe('compact');
+    expect(fourChargesCompact.chargeIconCount).toBe(1);
+    expect(fourChargesCompact.compactChargeText).toBe('×4');
+
+    const fiveChargesCharging = computeStandardEnergyBarModel({
+      currentEnergy: 55,
+      maxEnergyCap: 60,
+      effectiveUltCost: 10,
+      maxCharges: 6,
+    });
+    expect(fiveChargesCharging.readyCharges).toBe(5);
+    expect(fiveChargesCharging.barFillRatio).toBeCloseTo(0.5, 6);
+    expect(fiveChargesCharging.isMaxFull).toBe(false);
+    expect(fiveChargesCharging.chargeIconMode).toBe('compact');
+    expect(fiveChargesCharging.chargeIconCount).toBe(1);
+    expect(fiveChargesCharging.compactChargeText).toBe('×5');
+
+    // 5. 2 チャージ＋溢れ EG 貯蔵プール（L.L. 相当: cost=24, cap=48, current=36 -> 150%）
     const multi = resolveAllyBoardHudModel({
       unitId: 'unit_multi',
       unitResource: makeUnitResource({
@@ -122,15 +284,17 @@ describe('Board on-unit HUD pure data-driven classification (src/ui/board_hud.ts
     });
 
     expect(multi.layoutMode).toBe('bar_only');
-    expect(multi.standardEnergyBar?.segmentDividers).toEqual([0.5]);
-    expect(multi.standardEnergyBar?.chargesBadgeText).toBe('×1');
+    expect(multi.standardEnergyBar?.readyCharges).toBe(1);
+    expect(multi.standardEnergyBar?.barFillRatio).toBeCloseTo(0.5, 6);
     expect(multi.standardEnergyBar?.isReady).toBe(true);
-    expect(multi.standardEnergyBar?.isFull).toBe(false);
+    expect(multi.standardEnergyBar?.isMaxFull).toBe(false);
+    expect(multi.standardEnergyBar?.chargeIconMode).toBe('icons');
+    expect(multi.standardEnergyBar?.chargeIconCount).toBe(1);
     expect(multi.standardEnergyBar?.overflowPool?.shortText).toBe('+3.2/8');
     expect(multi.standardEnergyBar?.overflowPool?.ratio).toBeCloseTo(0.4, 5);
     expect(multi.standardEnergyBar?.overflowPool?.disabled).toBe(false);
 
-    // 開幕召喚キャンセル時は溢れプールが停止表示となり警告トップバッジが立つ
+    // 6. 開幕召喚キャンセル時は溢れプールが停止表示となり警告トップバッジが立つ（満タン時はアイコン2個点灯＋バー100%）
     const cancelled = resolveAllyBoardHudModel({
       unitId: 'unit_multi',
       unitResource: makeUnitResource({
@@ -161,11 +325,97 @@ describe('Board on-unit HUD pure data-driven classification (src/ui/board_hud.ts
       locale: 'ja',
     });
 
-    expect(cancelled.standardEnergyBar?.chargesBadgeText).toBe('×2');
-    expect(cancelled.standardEnergyBar?.isFull).toBe(true);
+    expect(cancelled.standardEnergyBar?.readyCharges).toBe(2);
+    expect(cancelled.standardEnergyBar?.barFillRatio).toBeCloseTo(1, 6);
+    expect(cancelled.standardEnergyBar?.isMaxFull).toBe(true);
+    expect(cancelled.standardEnergyBar?.chargeIconMode).toBe('icons');
+    expect(cancelled.standardEnergyBar?.chargeIconCount).toBe(2);
     expect(cancelled.standardEnergyBar?.overflowPool?.disabled).toBe(true);
     expect(cancelled.standardEnergyBar?.overflowPool?.shortText).toBe('停止');
     expect(cancelled.topBadges.some((b) => b.kind === 'summon_cancelled')).toBe(true);
+  });
+
+  it('keeps on-unit EG bar, right-side charge icons, side gauge, and L.L. overflow sub-bar inside 1 tile without overlap', () => {
+    const cx = 140;
+    const cy = 120;
+    const hudPlateY = cy - 35.5;
+
+    // 0 / 1 / 2 / 3 / 4 チャージ（溢れプール有無・左隣サブリソース有無を網羅検証）
+    const scenarios = [
+      { current: 10, max: 40, cost: 20, maxCharges: 2, withOverflow: false, withSide: false },
+      { current: 20, max: 40, cost: 20, maxCharges: 2, withOverflow: false, withSide: false },
+      { current: 40, max: 40, cost: 20, maxCharges: 2, withOverflow: true, withSide: false },
+      { current: 60, max: 60, cost: 20, maxCharges: 3, withOverflow: false, withSide: false },
+      { current: 60, max: 60, cost: 15, maxCharges: 4, withOverflow: true, withSide: false },
+      { current: 60, max: 60, cost: 20, maxCharges: 3, withOverflow: false, withSide: true },
+      { current: 80, max: 80, cost: 10, maxCharges: 8, withOverflow: false, withSide: true },
+    ];
+
+    for (const sc of scenarios) {
+      const bar = computeStandardEnergyBarModel({
+        currentEnergy: sc.current,
+        maxEnergyCap: sc.max,
+        effectiveUltCost: sc.cost,
+        maxCharges: sc.maxCharges,
+        overflowPool: sc.withOverflow
+          ? { stored: 4.5, maxStorage: 8, ratio: 4.5 / 8, disabled: false, shortText: '+4.5/8' }
+          : null,
+      });
+      const sideGauge = sc.withSide
+        ? {
+            kind: 'stack' as const,
+            resourceType: 'co_pupil',
+            current: 90,
+            max: 90,
+            ratio: 1,
+            isFull: true,
+            isSpecialActive: false,
+            valueText: '90',
+            symbol: '❖',
+            color: '#2dd4bf',
+            glowColor: '#ccfbf1',
+            displayWidthHint: 29,
+          }
+        : null;
+      const hudPlateH = sc.withOverflow ? 15.5 : 13.5;
+      const layout = computeStandardEnergyHudLayout({
+        cx,
+        hudPlateY,
+        hudPlateH,
+        cellSize: BOARD_CELL_SIZE,
+        bar,
+        sideGauge,
+      });
+
+      // 1 マス幅（BOARD_CELL_SIZE = 74）から絶対にはみ出さないこと
+      expect(layout.plateW).toBeLessThanOrEqual(BOARD_CELL_SIZE - 2);
+      expect(layout.barW).toBeGreaterThanOrEqual(18);
+      expect(layout.barX).toBeGreaterThan(layout.plateX);
+
+      // チャージアイコン群はバー右端より右、かつプレート右端の内側に収まり、アイコン同士も非重複
+      const barRight = layout.barX + layout.barW;
+      const plateRight = layout.plateX + layout.plateW;
+      for (let i = 0; i < layout.chargeIcons.length; i += 1) {
+        const icon = layout.chargeIcons[i]!;
+        expect(icon.cx - icon.rx).toBeGreaterThan(barRight);
+        expect(icon.cx + icon.rx).toBeLessThanOrEqual(plateRight);
+        if (i > 0) {
+          const prev = layout.chargeIcons[i - 1]!;
+          expect(icon.cx - icon.rx).toBeGreaterThan(prev.cx + prev.rx);
+        }
+      }
+
+      // 溢れ EG 貯蔵プール行はメインバーおよび右側チャージアイコン下端より明確に下へ分離
+      if (sc.withOverflow) {
+        expect(layout.overflow).not.toBeNull();
+        const ov = layout.overflow!;
+        expect(ov.barY).toBeGreaterThan(layout.barY + layout.barH);
+        for (const icon of layout.chargeIcons) {
+          expect(ov.barY).toBeGreaterThan(icon.cy + icon.ry);
+        }
+        expect(ov.barY + ov.barH).toBeLessThan(hudPlateY + hudPlateH);
+      }
+    }
   });
 
   it('unifies m_value and inspiration as circle gauges and supports stack resources up to 90', () => {

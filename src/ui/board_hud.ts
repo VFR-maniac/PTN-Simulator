@@ -17,6 +17,10 @@ import {
 } from '../schema/index.ts';
 
 export const MAX_BOARD_HUD_TOP_BADGES = 2;
+/** 個別チャージ完了アイコンをバー右側へ横並び表示する最大数（これを超過時はコンパクト集約表示へ切替） */
+export const MAX_INDIVIDUAL_CHARGE_ICONS = 3;
+/** 浮動小数点演算誤差（例: 19.9999999）による満タン直前切り捨て落ちを防ぐ許容イプシロン */
+export const ENERGY_CHARGE_EPSILON = 1e-6;
 
 /**
  * 局長権能【限界突破】外周オーバーレイ SVG の座標・角度定数（SVG 標準の時計回り度数法: 3時=0°, 6時=90°, 9時=180°, 12時=270°）。
@@ -124,6 +128,8 @@ export interface SecondaryResourceVisualInput {
   isSpecialActive?: boolean;
 }
 
+export type ChargeIndicatorMode = 'none' | 'icons' | 'compact';
+
 export interface StandardEnergyOverflowPoolModel {
   stored: number;
   maxStorage: number;
@@ -137,17 +143,20 @@ export interface StandardEnergyBarModel {
   max: number;
   chargeCost: number;
   maxCharges: number;
-  chargesAvailable: number;
-  /** 全体ゲージ比率 0..1 */
-  fillRatio: number;
-  /** チャージ境界線位置（0..1、maxCharges=2 なら [0.5]） */
-  segmentDividers: number[];
-  /** 少なくとも 1 チャージ発動可能（満タン発光） */
+  /** 発動可能チャージ数（Math.floor((current + 1e-6) / effectiveUltCost)） */
+  readyCharges: number;
+  /** 1 チャージ単位の進捗率 0..1（最大上限到達時は 1） */
+  barFillRatio: number;
+  /** 少なくとも 1 チャージ発動可能 */
   isReady: boolean;
-  /** 最大チャージ数まで完全満タン */
-  isFull: boolean;
-  /** 複数チャージ時の表示ラベル（例: '×2'、単一チャージ時は null） */
-  chargesBadgeText: string | null;
+  /** 最大エネルギー上限に到達して完全満タン */
+  isMaxFull: boolean;
+  /** バー右側のチャージ完了アイコン表示モード（0: none / 1..3: icons / >=4: compact） */
+  chargeIconMode: ChargeIndicatorMode;
+  /** 描画する個別スパークアイコン数（none: 0 / icons: 1..3 / compact: 1） */
+  chargeIconCount: number;
+  /** 多チャージ集約表示テキスト（readyCharges >= 4 時のみ '×N'、それ以外は null） */
+  compactChargeText: string | null;
   /** 数値の簡潔表記（例: '20/20', '36/48'） */
   valueText: string;
   /** 毎秒自然回復レート（0 = 攻撃回復型など自然回復停止） */
@@ -158,6 +167,46 @@ export interface StandardEnergyBarModel {
   isAttackRegenOnly: boolean;
   /** 溢れ EG 貯蔵プール（overflow_energy_collector 所持時） */
   overflowPool: StandardEnergyOverflowPoolModel | null;
+}
+
+export interface StandardEnergyBarLayoutIcon {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+}
+
+export interface StandardEnergyOverflowLayout {
+  barX: number;
+  barY: number;
+  barW: number;
+  barH: number;
+  fillW: number;
+  textX: number;
+  textY: number;
+}
+
+export interface StandardEnergyHudLayoutInput {
+  cx: number;
+  hudPlateY: number;
+  hudPlateH: number;
+  cellSize: number;
+  bar: StandardEnergyBarModel;
+  sideGauge: SideGaugeModel | null;
+}
+
+export interface StandardEnergyHudLayout {
+  plateX: number;
+  plateW: number;
+  sideCenterX: number | null;
+  barX: number;
+  barY: number;
+  barW: number;
+  barH: number;
+  fillW: number;
+  chargeIcons: StandardEnergyBarLayoutIcon[];
+  compactTextPos: { x: number; y: number } | null;
+  overflow: StandardEnergyOverflowLayout | null;
 }
 
 export interface SideGaugeModel {
@@ -840,6 +889,212 @@ function collectAllyTopBadges(input: ResolveAllyBoardHudInput, locale: Locale): 
   return badges.slice(0, MAX_BOARD_HUD_TOP_BADGES);
 }
 
+export interface ComputeStandardEnergyBarInput {
+  currentEnergy: number;
+  maxEnergyCap: number;
+  effectiveUltCost: number;
+  maxCharges?: number;
+  passiveEnergyRegenPerSec?: number;
+  energyGainOnNormalAttack?: number;
+  overflowPool?: StandardEnergyOverflowPoolModel | null;
+}
+
+/**
+ * 実機準拠の「1 チャージ単位進捗バー ＋ バー右側のチャージ完了アイコン点灯」モデルを純粋算出する。
+ *
+ * 浮動小数点エッジケース防止:
+ * `currentEnergy = 19.9999999`, `effectiveUltCost = 20` のように満タン直前の誤差で `readyCharges = 1`
+ * と判定された直後に `currentEnergy % effectiveUltCost` を用いると `19.9999999 / 20 ≈ 1.0` へ
+ * ラップアラウンドしてしまうため、確定済み `readyCharges` 分を差し引いた
+ * `Math.max(0, safeCurrent - readyCharges * chargeCost) / chargeCost` で端数進捗を算出する。
+ */
+export function computeStandardEnergyBarModel(
+  input: ComputeStandardEnergyBarInput
+): StandardEnergyBarModel {
+  const safeMax = Math.max(0, Number.isFinite(input.maxEnergyCap) ? input.maxEnergyCap : 0);
+  const safeCurrent = Math.max(
+    0,
+    Number.isFinite(input.currentEnergy) ? input.currentEnergy : 0
+  );
+  const maxCharges = Math.max(1, Math.floor(input.maxCharges ?? 1));
+  const chargeCost =
+    Number.isFinite(input.effectiveUltCost) && input.effectiveUltCost > 0
+      ? input.effectiveUltCost
+      : safeMax > 0
+        ? safeMax / maxCharges
+        : 0;
+
+  // 将来の消費減少バフ等で maxEnergyCap / effectiveUltCost が maxCharges を上回る場合も自然に追従する
+  const readyCharges =
+    chargeCost > 0
+      ? Math.max(0, Math.floor((safeCurrent + ENERGY_CHARGE_EPSILON) / chargeCost))
+      : 0;
+
+  const isMaxFull = safeMax > 0 && safeCurrent >= safeMax - ENERGY_CHARGE_EPSILON;
+  const isReady = readyCharges >= 1;
+
+  let barFillRatio: number;
+  if (isMaxFull) {
+    barFillRatio = 1;
+  } else if (chargeCost > 0) {
+    const remainder = Math.max(0, safeCurrent - readyCharges * chargeCost);
+    barFillRatio = clamp01(remainder / chargeCost);
+  } else {
+    barFillRatio = safeMax > 0 ? clamp01(safeCurrent / safeMax) : 0;
+  }
+
+  let chargeIconMode: ChargeIndicatorMode;
+  let chargeIconCount: number;
+  let compactChargeText: string | null;
+  if (readyCharges <= 0) {
+    chargeIconMode = 'none';
+    chargeIconCount = 0;
+    compactChargeText = null;
+  } else if (readyCharges <= MAX_INDIVIDUAL_CHARGE_ICONS) {
+    chargeIconMode = 'icons';
+    chargeIconCount = readyCharges;
+    compactChargeText = null;
+  } else {
+    chargeIconMode = 'compact';
+    chargeIconCount = 1;
+    compactChargeText = `×${readyCharges}`;
+  }
+
+  const passiveEnergyRegenPerSec = input.passiveEnergyRegenPerSec ?? 1;
+  const energyGainOnNormalAttack = input.energyGainOnNormalAttack ?? 0;
+
+  return {
+    current: safeCurrent,
+    max: safeMax,
+    chargeCost,
+    maxCharges,
+    readyCharges,
+    barFillRatio,
+    isReady,
+    isMaxFull,
+    chargeIconMode,
+    chargeIconCount,
+    compactChargeText,
+    valueText: `${formatHudNumber(safeCurrent)}/${formatHudNumber(safeMax)}`,
+    passiveEnergyRegenPerSec,
+    energyGainOnNormalAttack,
+    isAttackRegenOnly: passiveEnergyRegenPerSec === 0,
+    overflowPool: input.overflowPool ?? null,
+  };
+}
+
+/**
+ * 2D 盤面 1 マス内（幅 `<= cellSize - 2`）に通常 EG 横バー・右側チャージ完了アイコン群・
+ * 左隣固有サブリソース・直下溢れ EG 貯蔵プールを重なりゼロで収める SVG 座標レイアウトを純粋算出する。
+ */
+export function computeStandardEnergyHudLayout(
+  input: StandardEnergyHudLayoutInput
+): StandardEnergyHudLayout {
+  const { cx, hudPlateY, hudPlateH, cellSize, bar, sideGauge } = input;
+  const hasSide = Boolean(sideGauge);
+  const hasOverflow = Boolean(bar.overflowPool);
+  const maxPlateW = Math.max(44, cellSize - 2);
+
+  const sideReserveW = sideGauge ? (sideGauge.kind === 'circle' ? 14.0 : 21.5) : 0;
+  const padX = hasSide ? 3.0 : 3.5;
+
+  // 右側チャージアイコン群の寸法（左隣サブリソース併用時はややコンパクトにしてバー幅を確保）
+  const iconRx = hasSide ? 2.6 : 2.95;
+  const iconRy = hasOverflow ? 3.15 : hasSide ? 3.2 : 3.65;
+  const iconGapFromBar = hasSide ? 2.2 : 2.6;
+  const iconStep = hasSide ? 5.8 : 6.6;
+
+  let chargeReserveW = 0;
+  if (bar.chargeIconMode === 'icons' && bar.chargeIconCount > 0) {
+    chargeReserveW = iconGapFromBar + iconRx * 2 + (bar.chargeIconCount - 1) * iconStep;
+  } else if (bar.chargeIconMode === 'compact' && bar.compactChargeText) {
+    const compactTextW = Math.max(10.5, bar.compactChargeText.length * 4.9 + 1.5);
+    chargeReserveW = iconGapFromBar + iconRx * 2 + 1.4 + compactTextW;
+  }
+
+  let plateW: number;
+  if (hasSide) {
+    plateW = Math.min(maxPlateW, 72);
+  } else if (bar.chargeIconMode === 'none') {
+    plateW = Math.min(maxPlateW, 54);
+  } else if (bar.chargeIconMode === 'icons') {
+    const desired = 50 + chargeReserveW;
+    plateW = Math.min(maxPlateW, Math.round(desired));
+  } else {
+    plateW = Math.min(maxPlateW, 70);
+  }
+
+  const plateX = cx - plateW / 2;
+  const sideCenterX = hasSide ? plateX + 2.2 + sideReserveW / 2 : null;
+
+  const barX = plateX + padX + sideReserveW;
+  const barW = Math.max(18, plateW - padX * 2 - sideReserveW - chargeReserveW);
+  const barH = hasOverflow ? 4.8 : 5.4;
+  const barY = hasOverflow ? hudPlateY + 2.0 : hudPlateY + (hudPlateH - barH) / 2;
+  const barCenterY = barY + barH / 2;
+  const fillW = Math.max(0, barW * bar.barFillRatio);
+
+  const chargeIcons: StandardEnergyBarLayoutIcon[] = [];
+  let compactTextPos: { x: number; y: number } | null = null;
+  if (bar.chargeIconMode === 'icons' && bar.chargeIconCount > 0) {
+    const firstIconCx = barX + barW + iconGapFromBar + iconRx;
+    for (let i = 0; i < bar.chargeIconCount; i += 1) {
+      chargeIcons.push({
+        cx: firstIconCx + i * iconStep,
+        cy: barCenterY,
+        rx: iconRx,
+        ry: iconRy,
+      });
+    }
+  } else if (bar.chargeIconMode === 'compact' && bar.compactChargeText) {
+    const firstIconCx = barX + barW + iconGapFromBar + iconRx;
+    chargeIcons.push({
+      cx: firstIconCx,
+      cy: barCenterY,
+      rx: iconRx,
+      ry: iconRy,
+    });
+    compactTextPos = {
+      x: plateX + plateW - padX + 0.5,
+      y: barCenterY + 2.4,
+    };
+  }
+
+  // 溢れ EG 貯蔵プールはメインバー＋右側アイコン群の直下へ完全垂直分離して配置する
+  let overflow: StandardEnergyOverflowLayout | null = null;
+  if (bar.overflowPool) {
+    const subBarY = hudPlateY + 9.2;
+    const subBarH = 2.6;
+    const textReserveW = 19;
+    const availW = plateW - padX * 2 - sideReserveW;
+    const subBarW = Math.max(16, availW - textReserveW);
+    const subFillW = bar.overflowPool.disabled ? 0 : Math.max(0, subBarW * bar.overflowPool.ratio);
+    overflow = {
+      barX,
+      barY: subBarY,
+      barW: subBarW,
+      barH: subBarH,
+      fillW: subFillW,
+      textX: plateX + plateW - padX + 0.4,
+      textY: subBarY + 3.2,
+    };
+  }
+
+  return {
+    plateX,
+    plateW,
+    sideCenterX,
+    barX,
+    barY,
+    barW,
+    barH,
+    fillW,
+    chargeIcons,
+    compactTextPos,
+    overflow,
+  };
+}
+
 /**
  * 2D 盤面上の味方コマ頭上へ常時描画するリソース HUD モデルを純粋算出する。
  */
@@ -854,17 +1109,8 @@ export function resolveAllyBoardHudModel(input: ResolveAllyBoardHudInput): AllyB
   let standardEnergyBar: StandardEnergyBarModel | null = null;
   if (isStandardEgUnit && unitResource && unitResource.max > 0) {
     const maxCharges = Math.max(1, unitResource.maxCharges || 1);
-    const chargeCost = unitResource.chargeCost > 0 ? unitResource.chargeCost : unitResource.max / maxCharges;
-    const fillRatio = clamp01(unitResource.current / unitResource.max);
-    const segmentDividers: number[] = [];
-    if (maxCharges > 1) {
-      for (let i = 1; i < maxCharges; i += 1) {
-        segmentDividers.push(i / maxCharges);
-      }
-    }
-    const chargesAvailable = Math.max(0, Math.min(maxCharges, unitResource.chargesAvailable));
-    const isReady = chargesAvailable >= 1 || unitResource.current + 1e-6 >= chargeCost;
-    const isFull = unitResource.current + 1e-6 >= unitResource.max;
+    const chargeCost =
+      unitResource.chargeCost > 0 ? unitResource.chargeCost : unitResource.max / maxCharges;
 
     let overflowPool: StandardEnergyOverflowPoolModel | null = null;
     if (unitResource.overflowCollector) {
@@ -884,27 +1130,15 @@ export function resolveAllyBoardHudModel(input: ResolveAllyBoardHudInput): AllyB
       };
     }
 
-    const passiveRegenPerSec = unitResource.passiveEnergyRegenPerSec ?? 1;
-    const energyGainOnNormalAttack = unitResource.energyGainOnNormalAttack ?? 0;
-    const isAttackRegenOnly = passiveRegenPerSec === 0;
-
-    standardEnergyBar = {
-      current: unitResource.current,
-      max: unitResource.max,
-      chargeCost,
+    standardEnergyBar = computeStandardEnergyBarModel({
+      currentEnergy: unitResource.current,
+      maxEnergyCap: unitResource.max,
+      effectiveUltCost: chargeCost,
       maxCharges,
-      chargesAvailable,
-      fillRatio,
-      segmentDividers,
-      isReady,
-      isFull,
-      chargesBadgeText: maxCharges > 1 ? `×${chargesAvailable}` : null,
-      valueText: `${formatHudNumber(unitResource.current)}/${formatHudNumber(unitResource.max)}`,
-      passiveEnergyRegenPerSec: passiveRegenPerSec,
-      energyGainOnNormalAttack,
-      isAttackRegenOnly,
+      passiveEnergyRegenPerSec: unitResource.passiveEnergyRegenPerSec ?? 1,
+      energyGainOnNormalAttack: unitResource.energyGainOnNormalAttack ?? 0,
       overflowPool,
-    };
+    });
   }
 
   const hasSpecialFormBuff = Boolean(

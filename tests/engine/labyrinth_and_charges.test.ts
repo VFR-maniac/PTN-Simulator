@@ -383,7 +383,7 @@ describe('Labyrinth (B-Rank Umbra), Attack-Regen Energy, Core-Break Recharge, an
     expect(noTrigger.res.gainEvents.filter((e) => e.kind === 'core_break_refund')).toHaveLength(0);
     expect(getResourceSnapshotAt(noTrigger.res, 32).units.labyrinth?.current).toBe(0);
 
-    // 盤面 HUD モデル・ResourceStripSummary 連動検証
+    // 盤面 HUD モデル・ResourceStripSummary 連動検証（1チャージ単位進捗バー＋右側チャージ完了アイコン）
     const hudLab = resolveAllyBoardHudModel({
       unitId: 'labyrinth',
       convict: s0Double.ds.convicts.labyrinth,
@@ -391,8 +391,12 @@ describe('Labyrinth (B-Rank Umbra), Attack-Regen Energy, Core-Break Recharge, an
       locale: 'ja',
     });
     expect(hudLab.standardEnergyBar?.maxCharges).toBe(2);
-    expect(hudLab.standardEnergyBar?.segmentDividers).toEqual([0.5]);
-    expect(hudLab.standardEnergyBar?.chargesBadgeText).toBe('×2');
+    expect(hudLab.standardEnergyBar?.readyCharges).toBe(2);
+    expect(hudLab.standardEnergyBar?.barFillRatio).toBeCloseTo(1, 5);
+    expect(hudLab.standardEnergyBar?.isMaxFull).toBe(true);
+    expect(hudLab.standardEnergyBar?.chargeIconMode).toBe('icons');
+    expect(hudLab.standardEnergyBar?.chargeIconCount).toBe(2);
+    expect(hudLab.standardEnergyBar?.compactChargeText).toBeNull();
     expect(hudLab.standardEnergyBar?.isAttackRegenOnly).toBe(true);
     expect(hudLab.standardEnergyBar?.energyGainOnNormalAttack).toBe(1);
     const stripSummary = resolveResourceStripSummary(s0Double32);
@@ -424,7 +428,7 @@ describe('Labyrinth (B-Rank Umbra), Attack-Regen Energy, Core-Break Recharge, an
     expect(p1Entry?.rawValue).toBeCloseTo(0.144, 4);
   });
 
-  it('verifies Requiem (max_charges=2, cap 40), Falulu (S0-S2: 1 charge cap 24 vs S3-S5: 2 charges cap 48), board HUD dividers, and data-driven S4 +18 opening energy regression', () => {
+  it('verifies Requiem (max_charges=2, cap 40), Falulu (S0-S2: 1 charge cap 24 vs S3-S5: 2 charges cap 48), board HUD charge icons, and data-driven S4 +18 opening energy regression', () => {
     // 1. レクイエム無凸 (S0): max_charges=2, chargeCost=20, max=40
     const dsReqFal = loadClonedSampleDataset();
     dsReqFal.charts.yakuzo_requiem6_sample!.commands = [];
@@ -465,15 +469,18 @@ describe('Labyrinth (B-Rank Umbra), Attack-Regen Energy, Core-Break Recharge, an
     expect(snapLow0.units.yao?.current).toBe(0);
     expect(snapLow0.units.jichuan?.current).toBe(0);
 
-    // 盤面 HUD 分割線検証（レクイエム 2分割 / ファルル2枷 1分割）
+    // 盤面 HUD チャージ完了アイコン検証（レクイエム 2個点灯満タン / ファルル2枷 1個点灯満タン）
     const hudReq = resolveAllyBoardHudModel({
       unitId: 'requiem',
       convict: dsReqFal.convicts.requiem,
       unitResource: snapLow600.units.requiem,
       locale: 'ja',
     });
-    expect(hudReq.standardEnergyBar?.segmentDividers).toEqual([0.5]);
-    expect(hudReq.standardEnergyBar?.chargesBadgeText).toBe('×2');
+    expect(hudReq.standardEnergyBar?.readyCharges).toBe(2);
+    expect(hudReq.standardEnergyBar?.barFillRatio).toBeCloseTo(1, 5);
+    expect(hudReq.standardEnergyBar?.isMaxFull).toBe(true);
+    expect(hudReq.standardEnergyBar?.chargeIconMode).toBe('icons');
+    expect(hudReq.standardEnergyBar?.chargeIconCount).toBe(2);
 
     const hudFalS2 = resolveAllyBoardHudModel({
       unitId: 'falulu',
@@ -481,8 +488,11 @@ describe('Labyrinth (B-Rank Umbra), Attack-Regen Energy, Core-Break Recharge, an
       unitResource: snapLow600.units.falulu,
       locale: 'ja',
     });
-    expect(hudFalS2.standardEnergyBar?.segmentDividers).toEqual([]);
-    expect(hudFalS2.standardEnergyBar?.chargesBadgeText).toBeNull();
+    expect(hudFalS2.standardEnergyBar?.readyCharges).toBe(1);
+    expect(hudFalS2.standardEnergyBar?.barFillRatio).toBeCloseTo(1, 5);
+    expect(hudFalS2.standardEnergyBar?.isMaxFull).toBe(true);
+    expect(hudFalS2.standardEnergyBar?.chargeIconMode).toBe('icons');
+    expect(hudFalS2.standardEnergyBar?.chargeIconCount).toBe(1);
 
     // 2. ファルル 3 枷＋S4 開幕 +18 完全データ駆動回帰（requiem / falulu / yao / jichuan）
     reqEntry.shackle = 4;
@@ -522,8 +532,11 @@ describe('Labyrinth (B-Rank Umbra), Attack-Regen Energy, Core-Break Recharge, an
       unitResource: snapHigh600.units.falulu,
       locale: 'ja',
     });
-    expect(hudFalS4.standardEnergyBar?.segmentDividers).toEqual([0.5]);
-    expect(hudFalS4.standardEnergyBar?.chargesBadgeText).toBe('×2');
+    expect(hudFalS4.standardEnergyBar?.readyCharges).toBe(2);
+    expect(hudFalS4.standardEnergyBar?.barFillRatio).toBeCloseTo(1, 5);
+    expect(hudFalS4.standardEnergyBar?.isMaxFull).toBe(true);
+    expect(hudFalS4.standardEnergyBar?.chargeIconMode).toBe('icons');
+    expect(hudFalS4.standardEnergyBar?.chargeIconCount).toBe(2);
 
     // 3. ハードコード撤廃確認：4枷開幕 +18 を持たないキャラ（labyrinth / emp）は S4 でも開幕 0（emp は消費 -3 のみ）
     const dsNonBonus = buildLabTestDataset({

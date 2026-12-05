@@ -5,6 +5,7 @@ import type { BattleSnapshot, SimulationTimeline } from '../engine/index.ts';
 import type { ChartFile, GameDataset, GridPos, RosterFile } from '../schema/index.ts';
 import {
   addCommand,
+  canPickTileForCommand,
   castSkillOnBoard,
   commitChartEdit,
   createChartEditorState,
@@ -624,16 +625,22 @@ export function useChartEditor({
   }, []);
 
   // 盤面クリックによる座標 (x, y) ピックアップ反映（右ペイン [盤面でマス指定] 用）
+  // 味方移動コマンドの場合は blocked / ally_blocked / spawn / chief タイルへの指定を拒否する
   const handlePickTile = useCallback(
     (pos: GridPos) => {
       const cur = activeEditorStateRef.current;
+      const { sim } = runtimeRef.current;
       const targetCmdId = selectedCommandId ?? cur?.draftChart.commands[0]?.id ?? null;
-      if (targetCmdId) {
+      if (targetCmdId && cur) {
+        const targetCmd = cur.draftChart.commands.find((c) => c.id === targetCmdId) ?? null;
+        if (sim && !canPickTileForCommand(sim.stage, sim.dataset, targetCmd, pos)) {
+          return;
+        }
         handleUpdateCommand(targetCmdId, { target_pos: pos });
       }
       setIsPickingTile(false);
     },
-    [selectedCommandId, handleUpdateCommand]
+    [selectedCommandId, handleUpdateCommand, runtimeRef]
   );
 
   // YAML クリップボードコピー ＆ ファイル保存（ObjectURL は即時解放）

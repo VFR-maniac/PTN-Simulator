@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { describe, expect, it } from 'vitest';
+import { loadBundledDataset } from '../../src/data/loader.ts';
 import {
   buildTimeline,
   evaluateDamageBreakdown,
@@ -275,5 +276,119 @@ describe('Tactical timeline linter (lint.ts)', () => {
         .find((b) => b.bucketId === 'dmg_up')
         ?.entries.filter((e) => e.modifierId === 'cb_rift_abyss_mdmg' && e.status === 'active') ?? [];
     expect(dmgUpEntries).toHaveLength(1);
+  });
+
+  it('detects ALLY_ON_BLOCKED_TILE for initial positions, move destinations (including 2-unit swaps), and chief overlap', () => {
+    const ds = loadClonedSampleDataset();
+    const stage = ds.stages.black_abyss_yakuzo!;
+    stage.grid.blocked_tiles = [
+      { x: 1, y: 1 },
+      { x: 0, y: 2 }, // chief_pos と重複
+    ];
+    stage.grid.ally_blocked_tiles = [{ x: 2, y: 3 }];
+
+    // 初期配置: requiem を rock (1,1)、falulu を ally_blocked (2,3) へ配置
+    ds.charts.yakuzo_sample.initial_positions.requiem = { x: 1, y: 1 };
+    ds.charts.yakuzo_sample.initial_positions.falulu = { x: 2, y: 3 };
+    // 移動コマンド: 2人スワップ相当で requiem -> (2,3) [ally_blocked]、falulu -> (1,1) [blocked]
+    ds.charts.yakuzo_sample.commands.push(
+      {
+        id: 'move_swap_a',
+        input_f: 30,
+        sub_f: 0,
+        actor: 'requiem',
+        action_id: 'move',
+        purpose: 'reposition',
+        target_pos: { x: 2, y: 3 },
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'move_swap_b',
+        input_f: 30,
+        sub_f: 1,
+        actor: 'falulu',
+        action_id: 'move',
+        purpose: 'reposition',
+        target_pos: { x: 1, y: 1 },
+        depends_on: [],
+        tier: 'core',
+      }
+    );
+
+    const sim = buildTimeline(ds, 'yakuzo_sample', 'ja');
+    const diags = lintTimeline(sim, 'ja').filter((d) => d.code === 'ALLY_ON_BLOCKED_TILE');
+
+    // 局長重複 (1) + 初期配置2名 (2) + スワップ移動双方 (2) = 計 5 件を漏れなく error 検出
+    expect(diags).toHaveLength(5);
+    expect(diags.every((d) => d.severity === 'error')).toBe(true);
+    expect(diags.some((d) => d.actor === 'chief' && d.abs_f === 0)).toBe(true);
+    expect(diags.some((d) => d.actor === 'requiem' && d.commandId === '' && d.abs_f === 0)).toBe(
+      true
+    );
+    expect(diags.some((d) => d.actor === 'falulu' && d.commandId === '' && d.abs_f === 0)).toBe(
+      true
+    );
+    expect(diags.some((d) => d.actor === 'requiem' && d.commandId === 'move_swap_a')).toBe(true);
+    expect(diags.some((d) => d.actor === 'falulu' && d.commandId === 'move_swap_b')).toBe(true);
+  });
+
+  it('detects ENEMY_ON_BLOCKED_TILE on rock tiles (spawn, footprint, and path) while allowing enemies on ally_blocked tiles', () => {
+    const ds = loadClonedSampleDataset();
+    const stage = ds.stages.black_abyss_yakuzo!;
+
+    // 1. ally_blocked 上に敵が出現・滞在・通過しても ENEMY_ON_BLOCKED_TILE は 0 件
+    stage.grid.blocked_tiles = [];
+    stage.grid.ally_blocked_tiles = [
+      { x: 7, y: 2 },
+      { x: 6, y: 2 },
+      { x: 5, y: 1 },
+    ];
+    const simAllyBlockedOnly = buildTimeline(ds, 'yakuzo_sample', 'ja');
+    const diagsAllyBlockedOnly = lintTimeline(simAllyBlockedOnly, 'ja').filter(
+      (d) => d.code === 'ENEMY_ON_BLOCKED_TILE'
+    );
+    expect(diagsAllyBlockedOnly).toHaveLength(0);
+
+    // 2. blocked_tiles（岩）が敵の出現位置・巨大ボスフットプリント・移動経路上にある場合は error 検出
+    const dsBlocked = loadClonedSampleDataset();
+    const stageBlocked = dsBlocked.stages.black_abyss_yakuzo!;
+    // boss_yakuzo は (4,0) 4x5 (x=4..7, y=0..4) のため (5,0) でフットプリント重複
+    // mob_1 は (7,2) -> (6,2) 移動のため、経路を (7,2) -> (3,2) に伸ばし中間岩 (5,2) 通過も検証
+    stageBlocked.grid.blocked_tiles = [
+      { x: 5, y: 0 },
+      { x: 5, y: 2 },
+    ];
+    const mob = stageBlocked.enemies.find((e) => e.instance_id === 'mob_1')!;
+    mob.path = [
+      { f: 45, pos: { x: 7, y: 2 } },
+      { f: 105, pos: { x: 3, y: 2 } },
+    ];
+    const simBlocked = buildTimeline(dsBlocked, 'yakuzo_sample', 'en');
+    const enemyDiags = lintTimeline(simBlocked, 'en').filter(
+      (d) => d.code === 'ENEMY_ON_BLOCKED_TILE'
+    );
+    expect(enemyDiags.length).toBeGreaterThanOrEqual(2);
+    expect(enemyDiags.every((d) => d.severity === 'error')).toBe(true);
+    expect(enemyDiags.some((d) => d.targetId === 'boss_yakuzo' && d.message.includes('(5, 0)'))).toBe(
+      true
+    );
+    expect(enemyDiags.some((d) => d.targetId === 'mob_1' && d.message.includes('(5, 2)'))).toBe(
+      true
+    );
+  });
+
+  it('produces zero ALLY_ON_BLOCKED_TILE / ENEMY_ON_BLOCKED_TILE false positives across all bundled public charts', () => {
+    const loaded = loadBundledDataset();
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) throw new Error('Expected valid bundled dataset');
+
+    for (const chartId of ['yakuzo_requiem6_sample', 'starter6_sample', 'waves_sample']) {
+      const sim = buildTimeline(loaded.data, chartId, 'ja');
+      const tileDiags = lintTimeline(sim, 'ja').filter(
+        (d) => d.code === 'ALLY_ON_BLOCKED_TILE' || d.code === 'ENEMY_ON_BLOCKED_TILE'
+      );
+      expect(tileDiags).toEqual([]);
+    }
   });
 });

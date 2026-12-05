@@ -26,14 +26,17 @@ import {
   translate,
   type Locale,
 } from '../i18n/index.ts';
-import type {
-  ChartCommand,
-  EnemyInstance,
-  GameDataset,
-  GridPos,
-  ModifierSpec,
-  RosterFile,
-  Tendency,
+import {
+  getBoardTileType,
+  type BoardTileType,
+  type ChartCommand,
+  type EnemyInstance,
+  type GameDataset,
+  type GridPos,
+  type ModifierSpec,
+  type RosterFile,
+  type Stage,
+  type Tendency,
 } from '../schema/index.ts';
 import type {
   AllyBadgeStackInput,
@@ -3825,4 +3828,115 @@ export function getActorActionOptions(
     category: 'move',
   });
   return options;
+}
+
+export interface BoardTileVisualMeta {
+  tileType: BoardTileType;
+  isBlocked: boolean;
+  isAllyBlocked: boolean;
+  isSpawn: boolean;
+  isChief: boolean;
+  fill: string;
+  stroke: string;
+  strokeWidth: number;
+  strokeDasharray?: string;
+  badgeKind: 'blocked' | 'ally_blocked' | 'none';
+}
+
+export interface StageTileAttributeSummary {
+  blockedCount: number;
+  allyBlockedCount: number;
+  hasAnyRestrictedTiles: boolean;
+}
+
+// 盤面タイルの視覚描画メタデータ（完全侵入不可［岩］／味方侵入不可［敵専用］／出怪口／局長マス）を
+// getBoardTileType 単一ソースから決定論的に導出する純粋ヘルパ
+export function resolveBoardTileVisualMeta(
+  stage: Pick<Stage, 'grid'>,
+  x: number,
+  y: number
+): BoardTileVisualMeta {
+  const tileType = getBoardTileType(stage, x, y);
+  const isBlocked = tileType === 'blocked';
+  const isAllyBlocked = tileType === 'ally_blocked';
+  const isSpawn = (stage.grid.spawn_tiles ?? []).some((t) => t.x === x && t.y === y);
+  const isChief = stage.grid.chief_pos?.x === x && stage.grid.chief_pos?.y === y;
+
+  if (isBlocked) {
+    return {
+      tileType,
+      isBlocked: true,
+      isAllyBlocked: false,
+      isSpawn,
+      isChief,
+      fill: 'url(#blockedHatch)',
+      stroke: '#64748b',
+      strokeWidth: 1.5,
+      badgeKind: 'blocked',
+    };
+  }
+  if (isAllyBlocked) {
+    return {
+      tileType,
+      isBlocked: false,
+      isAllyBlocked: true,
+      isSpawn,
+      isChief,
+      fill: 'url(#allyBlockedHatch)',
+      stroke: '#db2777',
+      strokeWidth: 1.4,
+      strokeDasharray: '5 3',
+      badgeKind: 'ally_blocked',
+    };
+  }
+  if (isSpawn) {
+    return {
+      tileType,
+      isBlocked: false,
+      isAllyBlocked: false,
+      isSpawn: true,
+      isChief,
+      fill: '#25141c',
+      stroke: '#7f293c',
+      strokeWidth: 1.2,
+      badgeKind: 'none',
+    };
+  }
+  if (isChief) {
+    return {
+      tileType,
+      isBlocked: false,
+      isAllyBlocked: false,
+      isSpawn: false,
+      isChief: true,
+      fill: '#211f14',
+      stroke: '#8a7228',
+      strokeWidth: 1.2,
+      badgeKind: 'none',
+    };
+  }
+  return {
+    tileType,
+    isBlocked: false,
+    isAllyBlocked: false,
+    isSpawn: false,
+    isChief: false,
+    fill: '#131a29',
+    stroke: '#253149',
+    strokeWidth: 1.2,
+    badgeKind: 'none',
+  };
+}
+
+// ステージ盤面上の制限タイル設定数を集計する純粋ヘルパ（盤面フッタ凡例の表示判定用）
+export function summarizeStageTileAttributes(
+  stage: Pick<Stage, 'grid'>
+): StageTileAttributeSummary {
+  const blockedCount = (stage.grid.blocked_tiles ?? []).length;
+  const allyBlockedCount = (stage.grid.ally_blocked_tiles ?? []).length;
+  return {
+    blockedCount,
+    allyBlockedCount,
+    hasAnyRestrictedTiles: blockedCount > 0 || allyBlockedCount > 0,
+  };
 }

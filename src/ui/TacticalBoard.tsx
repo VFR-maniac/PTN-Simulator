@@ -26,6 +26,7 @@ import { BoardActionDock, getSkillCategoryTagKey } from './BoardActionDock.tsx';
 import {
   canMoveUnitToTile,
   inspectActionTargeting,
+  isAllyMoveCommand,
   resolveBoardOccupantAtTile,
 } from './chart_editor.ts';
 import { useTooltip } from './TooltipLayer.tsx';
@@ -63,6 +64,8 @@ import {
   makeCompactActionName,
   resolveActionLabel,
   resolveActorName,
+  resolveBoardTileVisualMeta,
+  summarizeStageTileAttributes,
 } from './view_helpers.ts';
 
 export interface TacticalBoardProps {
@@ -82,6 +85,7 @@ export interface TacticalBoardProps {
   onHoverCommand: (commandId: string | null) => void;
   // GUI 編集用: 盤面クリックによる座標 (x, y) ピックアップモード
   isPickingTile?: boolean;
+  pickingIsAllyMove?: boolean;
   pickingTargetLabel?: string;
   pickedPos?: GridPos | null;
   onPickTile?: (pos: GridPos) => void;
@@ -210,6 +214,7 @@ export function TacticalBoard({
   onHoverSource,
   onHoverCommand,
   isPickingTile = false,
+  pickingIsAllyMove = false,
   pickingTargetLabel,
   pickedPos = null,
   onPickTile,
@@ -267,7 +272,8 @@ export function TacticalBoard({
 
   const formatMarkShort = (tag: string): string =>
     resolveMarkLabel(tag, locale, sim.dataset.rules.mark_labels);
-  const { cols, rows, blocked_tiles, spawn_tiles, chief_pos } = sim.stage.grid;
+  const { cols, rows, chief_pos } = sim.stage.grid;
+  const tileAttrSummary = summarizeStageTileAttributes(sim.stage);
   const svgW = PAD_X * 2 + cols * CELL_SIZE;
   const svgH = PAD_TOP + rows * CELL_SIZE + PAD_BOTTOM;
 
@@ -655,9 +661,6 @@ export function TacticalBoard({
     activePopupSkills.length,
     showPotestasOrb,
   ]);
-
-  const blockedSet = new Set(blocked_tiles.map((t) => `${t.x},${t.y}`));
-  const spawnSet = new Set(spawn_tiles.map((t) => `${t.x},${t.y}`));
 
   // 現在フレームのアクター状態（新規発動 casting / 遅延着弾 resolving_hit / 重複 both）を純粋算出で明確分離
   const actorActivities = getBoardActorActivitiesAt(snapshot, causalIndex);
@@ -1375,7 +1378,25 @@ export function TacticalBoard({
               patternTransform="rotate(45 0 0)"
               patternUnits="userSpaceOnUse"
             >
-              <line x1="0" y1="0" x2="0" y2="10" stroke="#334155" strokeWidth="3" />
+              <rect width="10" height="10" fill="#172031" />
+              <line x1="0" y1="0" x2="0" y2="10" stroke="#475569" strokeWidth="2.8" />
+            </pattern>
+            <pattern
+              id="allyBlockedHatch"
+              width="10"
+              height="10"
+              patternTransform="rotate(-45 0 0)"
+              patternUnits="userSpaceOnUse"
+            >
+              <rect width="10" height="10" fill="#211424" />
+              <line
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="10"
+                stroke="rgba(219, 39, 119, 0.34)"
+                strokeWidth="2.2"
+              />
             </pattern>
             <pattern
               id="giantBossFloorHatch"
@@ -1450,41 +1471,47 @@ export function TacticalBoard({
             </marker>
           </defs>
 
-          {/* 1. グリッド背景（通行不可・出怪口・局長マスを区別） */}
+          {/* 1. グリッド背景（完全侵入不可［岩］・味方侵入不可［敵専用］・出怪口・局長マスを区別） */}
           {Array.from({ length: rows }).map((_, y) =>
             Array.from({ length: cols }).map((__, x) => {
               const key = `${x},${y}`;
-              const isBlocked = blockedSet.has(key);
-              const isSpawn = spawnSet.has(key);
-              const isChief = chief_pos?.x === x && chief_pos?.y === y;
+              const tileMeta = resolveBoardTileVisualMeta(sim.stage, x, y);
+              const { isBlocked, isAllyBlocked, isSpawn, isChief } = tileMeta;
               const isHitTile = hitTileSet.has(key);
               const rx = PAD_X + x * CELL_SIZE;
               const ry = PAD_TOP + y * CELL_SIZE;
-
-              let fill = '#131a29';
-              let stroke = '#253149';
-              if (isBlocked) {
-                fill = 'url(#blockedHatch)';
-                stroke = '#334155';
-              } else if (isSpawn) {
-                fill = '#25141c';
-                stroke = '#7f293c';
-              } else if (isChief) {
-                fill = '#211f14';
-                stroke = '#8a7228';
-              }
+              const tileTooltipBind = isBlocked
+                ? tooltip.bind(
+                    {
+                      title: t('board.blockedTileTipTitle', { x, y }),
+                      lines: [t('board.blockedTileTipDesc')],
+                      accent: 'amber',
+                    },
+                    { includeFocus: false }
+                  )
+                : isAllyBlocked
+                  ? tooltip.bind(
+                      {
+                        title: t('board.allyBlockedTileTipTitle', { x, y }),
+                        lines: [t('board.allyBlockedTileTipDesc')],
+                        accent: 'violet',
+                      },
+                      { includeFocus: false }
+                    )
+                  : {};
 
               return (
-                <g key={key} onClick={onClearSelection}>
+                <g key={key} onClick={onClearSelection} {...tileTooltipBind}>
                   <rect
                     x={rx + 2}
                     y={ry + 2}
                     width={CELL_SIZE - 4}
                     height={CELL_SIZE - 4}
                     rx={6}
-                    fill={fill}
-                    stroke={stroke}
-                    strokeWidth={1.2}
+                    fill={tileMeta.fill}
+                    stroke={tileMeta.stroke}
+                    strokeWidth={tileMeta.strokeWidth}
+                    strokeDasharray={tileMeta.strokeDasharray}
                   />
                   {isHitTile && (
                     <rect
@@ -1502,7 +1529,7 @@ export function TacticalBoard({
                     x={rx + 7}
                     y={ry + 14}
                     fontSize="9"
-                    fill="#52627f"
+                    fill={isBlocked ? '#94a3b8' : isAllyBlocked ? '#f9a8d4' : '#52627f'}
                     fontFamily="Consolas, monospace"
                   >
                     {x},{y}
@@ -1520,16 +1547,66 @@ export function TacticalBoard({
                     </text>
                   )}
                   {isBlocked && (
-                    <text
-                      x={rx + CELL_SIZE / 2}
-                      y={ry + CELL_SIZE / 2 + 4}
-                      textAnchor="middle"
-                      fontSize="11"
-                      fontWeight="700"
-                      fill="#64748b"
-                    >
-                      {t('board.blockedTile')}
-                    </text>
+                    <g style={{ pointerEvents: 'none' }}>
+                      {/* 岩・障害物（完全侵入不可）の幾何学アイコン＋コンパクトラベル */}
+                      <polygon
+                        points={`${rx + CELL_SIZE / 2 - 12},${ry + CELL_SIZE / 2 + 5} ${rx + CELL_SIZE / 2 - 8},${ry + CELL_SIZE / 2 - 7} ${rx + CELL_SIZE / 2 + 1},${ry + CELL_SIZE / 2 - 11} ${rx + CELL_SIZE / 2 + 11},${ry + CELL_SIZE / 2 - 4} ${rx + CELL_SIZE / 2 + 13},${ry + CELL_SIZE / 2 + 5}`}
+                        fill="rgba(71, 85, 105, 0.72)"
+                        stroke="#94a3b8"
+                        strokeWidth={1.4}
+                        strokeLinejoin="round"
+                      />
+                      <line
+                        x1={rx + CELL_SIZE / 2 - 3}
+                        y1={ry + CELL_SIZE / 2 - 6}
+                        x2={rx + CELL_SIZE / 2 + 4}
+                        y2={ry + CELL_SIZE / 2 + 1}
+                        stroke="#cbd5e1"
+                        strokeWidth={1.1}
+                        opacity={0.75}
+                      />
+                      <text
+                        x={rx + CELL_SIZE / 2}
+                        y={ry + CELL_SIZE / 2 + 19}
+                        textAnchor="middle"
+                        fontSize="9.5"
+                        fontWeight="700"
+                        fill="#cbd5e1"
+                      >
+                        {t('board.blockedTile')}
+                      </text>
+                    </g>
+                  )}
+                  {isAllyBlocked && (
+                    <g style={{ pointerEvents: 'none' }}>
+                      {/* 味方侵入不可（敵専用レーン・穴）の立入禁止アイコン＋コンパクトラベル */}
+                      <circle
+                        cx={rx + CELL_SIZE / 2}
+                        cy={ry + CELL_SIZE / 2 - 3}
+                        r={9}
+                        fill="rgba(219, 39, 119, 0.14)"
+                        stroke="#f472b6"
+                        strokeWidth={1.5}
+                      />
+                      <line
+                        x1={rx + CELL_SIZE / 2 - 6}
+                        y1={ry + CELL_SIZE / 2 + 3}
+                        x2={rx + CELL_SIZE / 2 + 6}
+                        y2={ry + CELL_SIZE / 2 - 9}
+                        stroke="#f472b6"
+                        strokeWidth={1.6}
+                      />
+                      <text
+                        x={rx + CELL_SIZE / 2}
+                        y={ry + CELL_SIZE / 2 + (isSpawn ? 14 : 18)}
+                        textAnchor="middle"
+                        fontSize="9"
+                        fontWeight="700"
+                        fill="#f9a8d4"
+                      >
+                        {t('board.allyBlockedTile')}
+                      </text>
+                    </g>
                   )}
                   {isChief && (
                     <g>
@@ -3233,7 +3310,7 @@ export function TacticalBoard({
             </g>
           )}
 
-          {/* 8. 座標ピックアップ待機オーバーレイ（敵・味方・力場の上からも 1 クリックで任意マス指定可能） */}
+          {/* 8. 座標ピックアップ待機オーバーレイ（敵・味方・力場の上からも 1 クリックで任意マス指定可能。味方移動コマンド時は侵入不可マスをガード） */}
           {isPickingTile && (
             <g
               className="board-tile-picker-layer"
@@ -3245,21 +3322,31 @@ export function TacticalBoard({
                   const ry = PAD_TOP + y * CELL_SIZE;
                   const isHovered = hoveredPickTile?.x === x && hoveredPickTile?.y === y;
                   const isCurrentPicked = pickedPos?.x === x && pickedPos?.y === y;
+                  const isMoveBlocked = pickingIsAllyMove && !canMoveUnitToTile(sim.stage, { x, y });
                   return (
                     <g
                       key={`pick-${x}-${y}`}
-                      style={{ cursor: 'crosshair' }}
+                      style={{ cursor: isMoveBlocked ? 'not-allowed' : 'crosshair' }}
                       onMouseEnter={() => setHoveredPickTile({ x, y })}
                       onClick={(e) => {
                         e.stopPropagation();
+                        if (isMoveBlocked) {
+                          return;
+                        }
                         setHoveredPickTile(null);
                         onPickTile?.({ x, y });
                       }}
                       {...tooltip.bind(
-                        {
-                          title: t('board.pickTileTip', { x, y }),
-                          accent: 'amber',
-                        },
+                        isMoveBlocked
+                          ? {
+                              title: t('board.pickTileBlockedTip', { x, y }),
+                              lines: [t('board.pickTileBlockedDesc')],
+                              accent: 'dmg',
+                            }
+                          : {
+                              title: t('board.pickTileTip', { x, y }),
+                              accent: 'amber',
+                            },
                         { stopPropagation: true, includeFocus: false }
                       )}
                     >
@@ -3270,21 +3357,29 @@ export function TacticalBoard({
                         height={CELL_SIZE - 4}
                         rx={6}
                         fill={
-                          isHovered
-                            ? 'rgba(56, 189, 248, 0.34)'
-                            : isCurrentPicked
-                              ? 'rgba(251, 191, 36, 0.22)'
-                              : 'rgba(15, 23, 42, 0.14)'
+                          isMoveBlocked
+                            ? isHovered
+                              ? 'rgba(244, 63, 94, 0.28)'
+                              : 'rgba(15, 23, 42, 0.42)'
+                            : isHovered
+                              ? 'rgba(56, 189, 248, 0.34)'
+                              : isCurrentPicked
+                                ? 'rgba(251, 191, 36, 0.22)'
+                                : 'rgba(15, 23, 42, 0.14)'
                         }
                         stroke={
-                          isHovered
-                            ? '#38bdf8'
-                            : isCurrentPicked
-                              ? '#fbbf24'
-                              : 'rgba(148, 163, 184, 0.32)'
+                          isMoveBlocked
+                            ? isHovered
+                              ? '#fb7185'
+                              : 'rgba(244, 63, 94, 0.5)'
+                            : isHovered
+                              ? '#38bdf8'
+                              : isCurrentPicked
+                                ? '#fbbf24'
+                                : 'rgba(148, 163, 184, 0.32)'
                         }
                         strokeWidth={isHovered ? 2.4 : isCurrentPicked ? 2 : 1}
-                        strokeDasharray={isHovered ? undefined : '4 3'}
+                        strokeDasharray={isMoveBlocked ? '4 3' : isHovered ? undefined : '4 3'}
                       />
                       {(isHovered || isCurrentPicked) && (
                         <g style={{ pointerEvents: 'none' }}>
@@ -3295,7 +3390,7 @@ export function TacticalBoard({
                             height={20}
                             rx={5}
                             fill="rgba(11, 14, 21, 0.92)"
-                            stroke={isHovered ? '#38bdf8' : '#fbbf24'}
+                            stroke={isMoveBlocked ? '#fb7185' : isHovered ? '#38bdf8' : '#fbbf24'}
                             strokeWidth={1.3}
                           />
                           <text
@@ -3305,9 +3400,9 @@ export function TacticalBoard({
                             fontSize="11"
                             fontWeight="700"
                             fontFamily="Consolas, monospace"
-                            fill={isHovered ? '#e0f2fe' : '#fde68a'}
+                            fill={isMoveBlocked ? '#fda4af' : isHovered ? '#e0f2fe' : '#fde68a'}
                           >
-                            {x},{y}
+                            {isMoveBlocked ? '✕' : `${x},${y}`}
                           </text>
                         </g>
                       )}
@@ -3318,70 +3413,100 @@ export function TacticalBoard({
             </g>
           )}
 
-          {/* 8.5. スキル／局長権能 ターゲティング待機クリック層（味方・敵コマ上を含め 1 タップ即発動） */}
+          {/* 8.5. スキル／局長権能 ターゲティング待機クリック層（スキル対象は敵が ally_blocked 上に居ても指定可、味方移動アクションのみガード） */}
           {!isPickingTile && targetingAction && (
             <g
               className="board-tile-picker-layer"
               onMouseLeave={() => setHoveredTargetTile(null)}
             >
-              {Array.from({ length: rows }).map((_, y) =>
-                Array.from({ length: cols }).map((__, x) => {
-                  const rx = PAD_X + x * CELL_SIZE;
-                  const ry = PAD_TOP + y * CELL_SIZE;
-                  const isHovered = hoveredTargetTile?.x === x && hoveredTargetTile?.y === y;
-                  const allyOnTile = Object.values(snapshot.allies).find(
-                    (a) => a.pos.x === x && a.pos.y === y
-                  );
-                  const enemyOnTile = Object.values(snapshot.enemies).find(
-                    (en) =>
-                      en.appeared &&
-                      !en.defeated &&
-                      en.footprint.some((ft) => ft.x === x && ft.y === y)
-                  );
-                  const unitLabel = activePreviewTargeting?.isAllyTargeted
-                    ? allyOnTile?.name
-                    : enemyOnTile?.name;
+              {(() => {
+                const targetingIsAllyMove = isAllyMoveCommand(sim.dataset, {
+                  actor: targetingAction.actorId,
+                  action_id: targetingAction.actionId,
+                });
+                return Array.from({ length: rows }).map((_, y) =>
+                  Array.from({ length: cols }).map((__, x) => {
+                    const rx = PAD_X + x * CELL_SIZE;
+                    const ry = PAD_TOP + y * CELL_SIZE;
+                    const isHovered = hoveredTargetTile?.x === x && hoveredTargetTile?.y === y;
+                    const isMoveBlocked =
+                      targetingIsAllyMove && !canMoveUnitToTile(sim.stage, { x, y });
+                    const allyOnTile = Object.values(snapshot.allies).find(
+                      (a) => a.pos.x === x && a.pos.y === y
+                    );
+                    const enemyOnTile = Object.values(snapshot.enemies).find(
+                      (en) =>
+                        en.appeared &&
+                        !en.defeated &&
+                        en.footprint.some((ft) => ft.x === x && ft.y === y)
+                    );
+                    const unitLabel = activePreviewTargeting?.isAllyTargeted
+                      ? allyOnTile?.name
+                      : enemyOnTile?.name;
 
-                  return (
-                    <g
-                      key={`target-${x}-${y}`}
-                      style={{ cursor: 'crosshair' }}
-                      onMouseEnter={() => setHoveredTargetTile({ x, y })}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setHoveredTargetTile(null);
-                        onExecuteTargetingAtTile?.({ x, y });
-                      }}
-                      {...tooltip.bind(
-                        {
-                          title: unitLabel
-                            ? t('board.targetingTileUnitTip', { name: unitLabel, x, y })
-                            : t('board.targetingTileTip', { x, y }),
-                          accent: targetingAction.actorId === 'chief' ? 'amber' : 'cyan',
-                        },
-                        { stopPropagation: true, includeFocus: false }
-                      )}
-                    >
-                      <rect
-                        x={rx + 2}
-                        y={ry + 2}
-                        width={CELL_SIZE - 4}
-                        height={CELL_SIZE - 4}
-                        rx={6}
-                        fill={isHovered ? 'rgba(255, 255, 255, 0.04)' : 'transparent'}
-                        stroke={
-                          isHovered
-                            ? targetingAction.actorId === 'chief'
-                              ? '#fde047'
-                              : '#38bdf8'
-                            : 'rgba(148, 163, 184, 0.16)'
-                        }
-                        strokeWidth={isHovered ? 2 : 0.8}
-                      />
-                    </g>
-                  );
-                })
-              )}
+                    return (
+                      <g
+                        key={`target-${x}-${y}`}
+                        style={{ cursor: isMoveBlocked ? 'not-allowed' : 'crosshair' }}
+                        onMouseEnter={() => setHoveredTargetTile({ x, y })}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (isMoveBlocked) {
+                            return;
+                          }
+                          setHoveredTargetTile(null);
+                          onExecuteTargetingAtTile?.({ x, y });
+                        }}
+                        {...tooltip.bind(
+                          isMoveBlocked
+                            ? {
+                                title: t('board.pickTileBlockedTip', { x, y }),
+                                lines: [t('board.pickTileBlockedDesc')],
+                                accent: 'dmg',
+                              }
+                            : {
+                                title: unitLabel
+                                  ? t('board.targetingTileUnitTip', { name: unitLabel, x, y })
+                                  : t('board.targetingTileTip', { x, y }),
+                                accent: targetingAction.actorId === 'chief' ? 'amber' : 'cyan',
+                              },
+                          { stopPropagation: true, includeFocus: false }
+                        )}
+                      >
+                        <rect
+                          x={rx + 2}
+                          y={ry + 2}
+                          width={CELL_SIZE - 4}
+                          height={CELL_SIZE - 4}
+                          rx={6}
+                          fill={
+                            isMoveBlocked
+                              ? isHovered
+                                ? 'rgba(244, 63, 94, 0.24)'
+                                : 'rgba(15, 23, 42, 0.34)'
+                              : isHovered
+                                ? 'rgba(255, 255, 255, 0.04)'
+                                : 'transparent'
+                          }
+                          stroke={
+                            isMoveBlocked
+                              ? isHovered
+                                ? '#fb7185'
+                                : 'rgba(244, 63, 94, 0.45)'
+                              : isHovered
+                                ? targetingAction.actorId === 'chief'
+                                  ? '#fde047'
+                                  : '#38bdf8'
+                                : 'rgba(148, 163, 184, 0.16)'
+                          }
+                          strokeWidth={isHovered ? 2 : 0.8}
+                          strokeDasharray={isMoveBlocked ? '4 3' : undefined}
+                        />
+                      </g>
+                    );
+                  })
+                );
+              })()}
             </g>
           )}
         </svg>
@@ -3652,6 +3777,38 @@ export function TacticalBoard({
             <span className="legend-dot" style={{ background: '#fb7185' }} />
             {t('board.legendDmgFlash')}
           </span>
+          {tileAttrSummary.blockedCount > 0 && (
+            <span
+              className="legend-item"
+              {...tooltip.bind(
+                {
+                  title: t('board.legendBlocked'),
+                  lines: [t('board.blockedTileTipDesc')],
+                  accent: 'amber',
+                },
+                { includeFocus: false }
+              )}
+            >
+              <span className="legend-dot legend-swatch-blocked" />
+              {t('board.legendBlocked')}
+            </span>
+          )}
+          {tileAttrSummary.allyBlockedCount > 0 && (
+            <span
+              className="legend-item"
+              {...tooltip.bind(
+                {
+                  title: t('board.legendAllyBlocked'),
+                  lines: [t('board.allyBlockedTileTipDesc')],
+                  accent: 'violet',
+                },
+                { includeFocus: false }
+              )}
+            >
+              <span className="legend-dot legend-swatch-ally-blocked" />
+              {t('board.legendAllyBlocked')}
+            </span>
+          )}
         </div>
         <span
           className="board-footer-hint"

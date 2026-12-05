@@ -29,7 +29,8 @@ export type SafetyIssueCode =
   | 'OUT_OF_BOUNDS'
   | 'CIRCULAR_DEPENDENCY'
   | 'CHIEF_DISABLED'
-  | 'CRIMEBRAND_SLOT_CONFLICT';
+  | 'CRIMEBRAND_SLOT_CONFLICT'
+  | 'TILE_CONFLICT';
 
 export interface SafetyValidationIssue {
   code: SafetyIssueCode;
@@ -541,6 +542,7 @@ export function validateDatasetIntegrity(
     const source = sources.stages?.[stageId] ?? `stage:${stageId}`;
     const { cols, rows } = stage.grid;
 
+    const seenBlocked = new Set<string>();
     stage.grid.blocked_tiles.forEach((pos, idx) => {
       if (!isTileInBounds(pos, cols, rows)) {
         issues.push({
@@ -549,6 +551,59 @@ export function validateDatasetIntegrity(
           path: `grid.blocked_tiles[${idx}]`,
           message: translate(locale, 'safety.outOfBoundsTile', { x: pos.x, y: pos.y, cols, rows }),
         });
+      }
+      const key = `${pos.x},${pos.y}`;
+      if (seenBlocked.has(key)) {
+        issues.push({
+          code: 'TILE_CONFLICT',
+          source,
+          path: `grid.blocked_tiles[${idx}]`,
+          message: translate(locale, 'safety.duplicateBlockedTile', {
+            stageId: stage.id,
+            x: pos.x,
+            y: pos.y,
+          }),
+        });
+      } else {
+        seenBlocked.add(key);
+      }
+    });
+
+    const seenAllyBlocked = new Set<string>();
+    (stage.grid.ally_blocked_tiles ?? []).forEach((pos, idx) => {
+      if (!isTileInBounds(pos, cols, rows)) {
+        issues.push({
+          code: 'OUT_OF_BOUNDS',
+          source,
+          path: `grid.ally_blocked_tiles[${idx}]`,
+          message: translate(locale, 'safety.outOfBoundsTile', { x: pos.x, y: pos.y, cols, rows }),
+        });
+      }
+      const key = `${pos.x},${pos.y}`;
+      if (seenBlocked.has(key)) {
+        issues.push({
+          code: 'TILE_CONFLICT',
+          source,
+          path: `grid.ally_blocked_tiles[${idx}]`,
+          message: translate(locale, 'safety.conflictingTileType', {
+            stageId: stage.id,
+            x: pos.x,
+            y: pos.y,
+          }),
+        });
+      } else if (seenAllyBlocked.has(key)) {
+        issues.push({
+          code: 'TILE_CONFLICT',
+          source,
+          path: `grid.ally_blocked_tiles[${idx}]`,
+          message: translate(locale, 'safety.duplicateAllyBlockedTile', {
+            stageId: stage.id,
+            x: pos.x,
+            y: pos.y,
+          }),
+        });
+      } else {
+        seenAllyBlocked.add(key);
       }
     });
 
@@ -563,18 +618,31 @@ export function validateDatasetIntegrity(
       }
     });
 
-    if (stage.grid.chief_pos && !isTileInBounds(stage.grid.chief_pos, cols, rows)) {
-      issues.push({
-        code: 'OUT_OF_BOUNDS',
-        source,
-        path: 'grid.chief_pos',
-        message: translate(locale, 'safety.outOfBoundsChief', {
-          x: stage.grid.chief_pos.x,
-          y: stage.grid.chief_pos.y,
-          cols,
-          rows,
-        }),
-      });
+    if (stage.grid.chief_pos) {
+      if (!isTileInBounds(stage.grid.chief_pos, cols, rows)) {
+        issues.push({
+          code: 'OUT_OF_BOUNDS',
+          source,
+          path: 'grid.chief_pos',
+          message: translate(locale, 'safety.outOfBoundsChief', {
+            x: stage.grid.chief_pos.x,
+            y: stage.grid.chief_pos.y,
+            cols,
+            rows,
+          }),
+        });
+      } else if (seenBlocked.has(`${stage.grid.chief_pos.x},${stage.grid.chief_pos.y}`)) {
+        issues.push({
+          code: 'TILE_CONFLICT',
+          source,
+          path: 'grid.chief_pos',
+          message: translate(locale, 'safety.chiefOnBlockedTile', {
+            stageId: stage.id,
+            x: stage.grid.chief_pos.x,
+            y: stage.grid.chief_pos.y,
+          }),
+        });
+      }
     }
 
     const stageModifierIds = new Set<string>();

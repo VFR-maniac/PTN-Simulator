@@ -352,4 +352,32 @@ entries:
       )
     ).toBe(true);
   });
+
+  it('rejects ally_blocked_tiles out-of-bounds, duplicate/conflicting tile coordinates, and chief_pos overlapping blocked_tiles', () => {
+    const dataset = cloneValidDataset();
+    const stage = dataset.stages.black_abyss_yakuzo!;
+    stage.grid.blocked_tiles = [
+      { x: 2, y: 1 },
+      { x: 2, y: 1 },
+      { x: 0, y: 2 }, // chief_pos と重複
+    ];
+    stage.grid.ally_blocked_tiles = [
+      { x: 2, y: 1 }, // blocked_tiles と矛盾
+      { x: 8, y: 0 }, // 盤面範囲外
+    ];
+
+    const issues = validateDatasetIntegrity(dataset, {}, 'ja');
+    expect(
+      issues.some((i) => i.code === 'TILE_CONFLICT' && i.path === 'grid.blocked_tiles[1]')
+    ).toBe(true);
+    expect(
+      issues.some((i) => i.code === 'TILE_CONFLICT' && i.path === 'grid.ally_blocked_tiles[0]')
+    ).toBe(true);
+    expect(
+      issues.some((i) => i.code === 'OUT_OF_BOUNDS' && i.path === 'grid.ally_blocked_tiles[1]')
+    ).toBe(true);
+    expect(
+      issues.some((i) => i.code === 'TILE_CONFLICT' && i.path === 'grid.chief_pos')
+    ).toBe(true);
+  });
 });

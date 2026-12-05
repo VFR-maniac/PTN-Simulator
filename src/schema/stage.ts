@@ -10,6 +10,7 @@ import {
   PendingVerificationListSchema,
   StatGradeSchema,
   type FootprintDims,
+  type GridPos,
   type GridSize,
 } from './common.ts';
 
@@ -117,13 +118,93 @@ export const EnemyInstanceSchema = z.object({
   notes: LocalizedTextSchema.optional(),
 });
 
-export const StageGridSchema = z.object({
-  cols: z.number().int().min(1),
-  rows: z.number().int().min(1),
-  blocked_tiles: z.array(GridPosSchema).default([]),
-  spawn_tiles: z.array(GridPosSchema).default([]),
-  chief_pos: GridPosSchema.optional(),
-});
+// 盤面タイルの通行属性（未指定マスは既定 'normal'）
+// - 'normal': 敵味方ともに配置・侵入可
+// - 'blocked': 完全侵入不可（岩・柱・壁など。敵味方ともに配置・侵入不可）
+// - 'ally_blocked': 味方侵入不可（敵湧き口・穴・敵専用レーンなど。味方は配置・移動不可、敵は配置・通過可）
+export const BoardTileTypeSchema = z.enum(['normal', 'blocked', 'ally_blocked']);
+export type BoardTileType = z.infer<typeof BoardTileTypeSchema>;
+
+export const StageGridSchema = z
+  .object({
+    cols: z.number().int().min(1),
+    rows: z.number().int().min(1),
+    blocked_tiles: z.array(GridPosSchema).default([]),
+    ally_blocked_tiles: z.array(GridPosSchema).default([]),
+    spawn_tiles: z.array(GridPosSchema).default([]),
+    chief_pos: GridPosSchema.optional(),
+  })
+  .superRefine((grid, ctx) => {
+    const { cols, rows } = grid;
+    const isInBounds = (pos: GridPos): boolean =>
+      pos.x >= 0 && pos.x < cols && pos.y >= 0 && pos.y < rows;
+
+    const seenBlocked = new Set<string>();
+    grid.blocked_tiles.forEach((pos, idx) => {
+      if (!isInBounds(pos)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['blocked_tiles', idx],
+          message: `Tile (${pos.x}, ${pos.y}) is outside ${cols}x${rows} grid`,
+        });
+      }
+      const key = `${pos.x},${pos.y}`;
+      if (seenBlocked.has(key)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['blocked_tiles', idx],
+          message: `Duplicate tile (${pos.x}, ${pos.y}) in blocked_tiles`,
+        });
+      } else {
+        seenBlocked.add(key);
+      }
+    });
+
+    const seenAllyBlocked = new Set<string>();
+    grid.ally_blocked_tiles.forEach((pos, idx) => {
+      if (!isInBounds(pos)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['ally_blocked_tiles', idx],
+          message: `Tile (${pos.x}, ${pos.y}) is outside ${cols}x${rows} grid`,
+        });
+      }
+      const key = `${pos.x},${pos.y}`;
+      if (seenBlocked.has(key)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['ally_blocked_tiles', idx],
+          message: `Conflicting tile (${pos.x}, ${pos.y}): listed in both blocked_tiles and ally_blocked_tiles`,
+        });
+      } else if (seenAllyBlocked.has(key)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['ally_blocked_tiles', idx],
+          message: `Duplicate tile (${pos.x}, ${pos.y}) in ally_blocked_tiles`,
+        });
+      } else {
+        seenAllyBlocked.add(key);
+      }
+    });
+
+    grid.spawn_tiles.forEach((pos, idx) => {
+      if (!isInBounds(pos)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['spawn_tiles', idx],
+          message: `Spawn tile (${pos.x}, ${pos.y}) is outside ${cols}x${rows} grid`,
+        });
+      }
+    });
+
+    if (grid.chief_pos && !isInBounds(grid.chief_pos)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['chief_pos'],
+        message: `Chief position (${grid.chief_pos.x}, ${grid.chief_pos.y}) is outside ${cols}x${rows} grid`,
+      });
+    }
+  });
 
 export const StageSchema = z.object({
   id: z.string().min(1),
@@ -162,4 +243,63 @@ export function resolveEnemyFootprintDims(enemy: {
     w: Math.max(1, Number(wStr) || 1),
     h: Math.max(1, Number(hStr) || 1),
   };
+}
+
+// 単一ソース: 座標 (x, y) がステージ盤面内の有効整数マスかを判定する
+export function isStageTileInBounds(
+  stage: Pick<Stage, 'grid'>,
+  x: number,
+  y: number
+): boolean {
+  return (
+    Number.isInteger(x) &&
+    Number.isInteger(y) &&
+    x >= 0 &&
+    x < stage.grid.cols &&
+    y >= 0 &&
+    y < stage.grid.rows
+  );
+}
+
+// 単一ソース: ステージ盤面上の座標 (x, y) のタイル属性（'normal' | 'blocked' | 'ally_blocked'）を返す
+// 既存ステージやテスト用の部分オブジェクトで ally_blocked_tiles が省略された場合も安全に 'normal' 扱いとする
+export function getBoardTileType(
+  stage: Pick<Stage, 'grid'>,
+  x: number,
+  y: number
+): BoardTileType {
+  const blocked = stage.grid.blocked_tiles ?? [];
+  if (blocked.some((t) => t.x === x && t.y === y)) {
+    return 'blocked';
+  }
+  const allyBlocked = stage.grid.ally_blocked_tiles ?? [];
+  if (allyBlocked.some((t) => t.x === x && t.y === y)) {
+    return 'ally_blocked';
+  }
+  return 'normal';
+}
+
+// 単一ソース: 味方ユニットが座標 (x, y) に配置・侵入可能か判定する（'normal' のみ可）
+export function canAllyOccupyTile(
+  stage: Pick<Stage, 'grid'>,
+  x: number,
+  y: number
+): boolean {
+  if (!isStageTileInBounds(stage, x, y)) {
+    return false;
+  }
+  return getBoardTileType(stage, x, y) === 'normal';
+}
+
+// 単一ソース: 敵ユニットが座標 (x, y) に出現・占有・通過可能か判定する
+// 'ally_blocked'（敵湧き口・穴・敵専用レーン）は敵にとって侵入可能、'blocked'（岩・壁）のみ不可
+export function canEnemyOccupyTile(
+  stage: Pick<Stage, 'grid'>,
+  x: number,
+  y: number
+): boolean {
+  if (!isStageTileInBounds(stage, x, y)) {
+    return false;
+  }
+  return getBoardTileType(stage, x, y) !== 'blocked';
 }

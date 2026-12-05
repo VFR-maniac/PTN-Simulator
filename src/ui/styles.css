@@ -529,6 +529,28 @@ input {
   flex-shrink: 0;
 }
 
+.legend-swatch-blocked {
+  background: repeating-linear-gradient(
+    45deg,
+    #172031 0,
+    #172031 2px,
+    #475569 2px,
+    #475569 4px
+  );
+  border: 1px solid #94a3b8;
+}
+
+.legend-swatch-ally-blocked {
+  background: repeating-linear-gradient(
+    -45deg,
+    #211424 0,
+    #211424 2px,
+    rgba(219, 39, 119, 0.55) 2px,
+    rgba(219, 39, 119, 0.55) 4px
+  );
+  border: 1px dashed #f472b6;
+}
+
 /* 右ペイン：タブ切替インスペクタ（5タブ・日英両言語・--ui-scale 130% でも2段崩れしないコンパクト設計） */
 .tab-bar {
   display: flex;

@@ -10,6 +10,7 @@ import {
   addCommand,
   areChartsEqual,
   canMoveUnitToTile,
+  canPickTileForCommand,
   castSkillOnBoard,
   commitChartEdit,
   createChartEditorState,
@@ -845,5 +846,58 @@ describe('Chart editor state & Undo/Redo invariants (src/ui/chart_editor.ts)', (
     const st0F = getStateAt(sim0F, 0);
     expect(st0F.allies.falulu?.pos).toEqual({ x: 3, y: 2 });
     expect(st0F.allies.requiem?.pos).toEqual({ x: 4, y: 1 });
+  });
+
+  it('guards ally move destinations on blocked and ally_blocked tiles while allowing skill targeting on ally_blocked tiles', () => {
+    const dataset = loadClonedSampleDataset();
+    const baseStage = dataset.stages.black_abyss_yakuzo!;
+    const stageWithTiles = {
+      ...baseStage,
+      grid: {
+        ...baseStage.grid,
+        blocked_tiles: [{ x: 1, y: 1 }],
+        ally_blocked_tiles: [{ x: 6, y: 2 }],
+      },
+    };
+    const baseChart = dataset.charts.yakuzo_sample!;
+
+    // 1. canMoveUnitToTile は blocked と ally_blocked の双方を拒否し、通常マスは許可
+    expect(canMoveUnitToTile(stageWithTiles, { x: 1, y: 1 })).toBe(false);
+    expect(canMoveUnitToTile(stageWithTiles, { x: 6, y: 2 })).toBe(false);
+    expect(canMoveUnitToTile(stageWithTiles, { x: 3, y: 2 })).toBe(true);
+
+    // 2. moveUnitOnBoard は blocked / ally_blocked への移動を無変更で抑止する
+    const rejectedBlocked = moveUnitOnBoard(baseChart, stageWithTiles, 'requiem', { x: 1, y: 1 }, {
+      absF: 30,
+      maxFrame: 2250,
+      dataset,
+    });
+    expect(rejectedBlocked.changed).toBe(false);
+    expect(rejectedBlocked.chart).toBe(baseChart);
+
+    const rejectedAllyBlocked = moveUnitOnBoard(
+      baseChart,
+      stageWithTiles,
+      'requiem',
+      { x: 6, y: 2 },
+      { absF: 30, maxFrame: 2250, dataset }
+    );
+    expect(rejectedAllyBlocked.changed).toBe(false);
+    expect(rejectedAllyBlocked.chart).toBe(baseChart);
+
+    // 3. canPickTileForCommand: 移動コマンドでは blocked / ally_blocked を拒否
+    const moveCmd = { actor: 'requiem', action_id: 'move' };
+    expect(canPickTileForCommand(stageWithTiles, dataset, moveCmd, { x: 1, y: 1 })).toBe(false);
+    expect(canPickTileForCommand(stageWithTiles, dataset, moveCmd, { x: 6, y: 2 })).toBe(false);
+    expect(canPickTileForCommand(stageWithTiles, dataset, moveCmd, { x: 2, y: 2 })).toBe(true);
+
+    // 4. canPickTileForCommand: スキル／局長権能の対象マス指定では ally_blocked（敵が存在しうるマス）も許可
+    const skillCmd = { actor: 'requiem', action_id: 'req_ult4' };
+    const potestasCmd = { actor: 'chief', action_id: 'empower' };
+    expect(canPickTileForCommand(stageWithTiles, dataset, skillCmd, { x: 6, y: 2 })).toBe(true);
+    expect(canPickTileForCommand(stageWithTiles, dataset, skillCmd, { x: 1, y: 1 })).toBe(true);
+    expect(canPickTileForCommand(stageWithTiles, dataset, potestasCmd, { x: 6, y: 2 })).toBe(true);
+    // ただし盤面範囲外はスキルであっても拒否
+    expect(canPickTileForCommand(stageWithTiles, dataset, skillCmd, { x: 8, y: 0 })).toBe(false);
   });
 });

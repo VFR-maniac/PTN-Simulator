@@ -3,14 +3,16 @@
 import yaml from 'js-yaml';
 import type { BattleSnapshot } from '../engine/index.ts';
 import type { Locale } from '../i18n/index.ts';
-import type {
-  ActionSpec,
-  ChartCommand,
-  ChartFile,
-  GameDataset,
-  GridPos,
-  LocalizedText,
-  Stage,
+import {
+  canAllyOccupyTile,
+  isStageTileInBounds,
+  type ActionSpec,
+  type ChartCommand,
+  type ChartFile,
+  type GameDataset,
+  type GridPos,
+  type LocalizedText,
+  type Stage,
 } from '../schema/index.ts';
 
 // React / DOM に一切依存しない純粋 TypeScript のチャート編集コントローラ。
@@ -715,23 +717,53 @@ export interface CastSkillOnBoardResult {
   command: ChartCommand;
 }
 
-// 盤面範囲外・通行不可マス (blocked_tiles)・出怪口 (spawn_tiles)・局長マス (chief_pos) への配置・移動を拒否する純粋ガード
+// 盤面範囲外・通行不可マス (blocked_tiles / ally_blocked_tiles)・出怪口 (spawn_tiles)・局長マス (chief_pos)
+// への味方配置・移動を拒否する純粋ガード（タイル属性判定は canAllyOccupyTile 単一ソースへ委譲）
 export function canMoveUnitToTile(stage: Stage, pos: GridPos): boolean {
-  if (!Number.isInteger(pos.x) || !Number.isInteger(pos.y)) {
+  if (!canAllyOccupyTile(stage, pos.x, pos.y)) {
     return false;
   }
-  const { cols, rows, blocked_tiles, spawn_tiles, chief_pos } = stage.grid;
-  if (pos.x < 0 || pos.x >= cols || pos.y < 0 || pos.y >= rows) {
-    return false;
-  }
-  if (blocked_tiles.some((t) => t.x === pos.x && t.y === pos.y)) {
-    return false;
-  }
+  const { spawn_tiles, chief_pos } = stage.grid;
   if (spawn_tiles.some((t) => t.x === pos.x && t.y === pos.y)) {
     return false;
   }
   if (chief_pos && chief_pos.x === pos.x && chief_pos.y === pos.y) {
     return false;
+  }
+  return true;
+}
+
+// コマンドが味方ユニットの移動アクション（move または category === 'move'）か判定する純粋ヘルパ
+export function isAllyMoveCommand(
+  dataset: GameDataset | undefined,
+  command: Pick<ChartCommand, 'actor' | 'action_id'> | null | undefined
+): boolean {
+  if (!command || command.actor === 'chief') {
+    return false;
+  }
+  if (command.action_id === 'move') {
+    return true;
+  }
+  const action = dataset?.convicts[command.actor]?.actions.find(
+    (a) => a.id === command.action_id
+  );
+  return action?.category === 'move';
+}
+
+// GUI 編集時の盤面マス指定（[盤面でマス指定] 等）における選択可否ガード
+// 味方移動コマンドのみ blocked / ally_blocked / spawn / chief タイルを抑止し、
+// スキル・局長権能の対象マス指定は敵が ally_blocked 上に居るケースを妨げないよう盤面内すべてを許可する
+export function canPickTileForCommand(
+  stage: Stage,
+  dataset: GameDataset | undefined,
+  command: Pick<ChartCommand, 'actor' | 'action_id'> | null | undefined,
+  pos: GridPos
+): boolean {
+  if (!isStageTileInBounds(stage, pos.x, pos.y)) {
+    return false;
+  }
+  if (isAllyMoveCommand(dataset, command)) {
+    return canMoveUnitToTile(stage, pos);
   }
   return true;
 }

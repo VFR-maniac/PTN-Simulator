@@ -69,6 +69,7 @@ import type {
   UiScale,
   UploadedYamlFile,
 } from './ui/types.ts';
+import { isAllyMoveCommand } from './ui/chart_editor.ts';
 import {
   useChartEditor,
   type ChartEditorRuntimeContext,
@@ -1157,6 +1158,7 @@ export function App() {
         locale
       )}」 (${selectedCommandForEdit.id})`
     : undefined;
+  const pickingIsAllyMove = isAllyMoveCommand(sim.dataset, selectedCommandForEdit);
 
   return (
     <TooltipProvider>
@@ -1379,6 +1381,7 @@ export function App() {
             onHoverSource={setHoveredSourceUnitId}
             onHoverCommand={setHoveredCommandId}
             isPickingTile={editor.isPickingTile}
+            pickingIsAllyMove={pickingIsAllyMove}
             pickingTargetLabel={pickingTargetLabel}
             pickedPos={selectedCommandForEdit?.target_pos ?? null}
             onPickTile={editor.handlePickTile}

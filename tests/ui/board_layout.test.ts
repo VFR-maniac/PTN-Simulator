@@ -18,7 +18,9 @@ import {
   loadUiScale,
   normalizeUiScale,
   rectsOverlap,
+  resolveBoardTileVisualMeta,
   saveUiScale,
+  summarizeStageTileAttributes,
   UI_SCALE_PRESETS,
   UI_SCALE_STORAGE_KEY,
   type StorageLike,
@@ -421,5 +423,78 @@ describe('Board unit skill popup positioning (computeBoardUnitPopupPosition)', (
         potestasOrbRect
       )
     ).toBe(false);
+  });
+});
+
+describe('Board tile visual metadata & restriction summary (view_helpers.ts)', () => {
+  it('distinguishes normal, blocked (rock), ally_blocked, spawn, and chief tiles deterministically', () => {
+    const stageLike = {
+      grid: {
+        cols: 8,
+        rows: 5,
+        blocked_tiles: [{ x: 1, y: 1 }],
+        ally_blocked_tiles: [
+          { x: 6, y: 2 },
+          { x: 7, y: 2 },
+        ],
+        spawn_tiles: [{ x: 7, y: 2 }],
+        chief_pos: { x: 0, y: 2 },
+      },
+    };
+
+    const normalMeta = resolveBoardTileVisualMeta(stageLike, 3, 2);
+    expect(normalMeta.tileType).toBe('normal');
+    expect(normalMeta.badgeKind).toBe('none');
+    expect(normalMeta.strokeDasharray).toBeUndefined();
+
+    const blockedMeta = resolveBoardTileVisualMeta(stageLike, 1, 1);
+    expect(blockedMeta.tileType).toBe('blocked');
+    expect(blockedMeta.isBlocked).toBe(true);
+    expect(blockedMeta.isAllyBlocked).toBe(false);
+    expect(blockedMeta.fill).toBe('url(#blockedHatch)');
+    expect(blockedMeta.badgeKind).toBe('blocked');
+    expect(blockedMeta.strokeDasharray).toBeUndefined();
+
+    const allyBlockedMeta = resolveBoardTileVisualMeta(stageLike, 6, 2);
+    expect(allyBlockedMeta.tileType).toBe('ally_blocked');
+    expect(allyBlockedMeta.isBlocked).toBe(false);
+    expect(allyBlockedMeta.isAllyBlocked).toBe(true);
+    expect(allyBlockedMeta.fill).toBe('url(#allyBlockedHatch)');
+    expect(allyBlockedMeta.strokeDasharray).toBeDefined();
+    expect(allyBlockedMeta.badgeKind).toBe('ally_blocked');
+    // blocked と ally_blocked は視覚的に明確に異なるスタイルを持つこと
+    expect(allyBlockedMeta.fill).not.toBe(blockedMeta.fill);
+    expect(allyBlockedMeta.stroke).not.toBe(blockedMeta.stroke);
+
+    // spawn_tiles と ally_blocked_tiles が同一マスで併用されても双方のフラグを保持
+    const spawnAllyBlocked = resolveBoardTileVisualMeta(stageLike, 7, 2);
+    expect(spawnAllyBlocked.isAllyBlocked).toBe(true);
+    expect(spawnAllyBlocked.isSpawn).toBe(true);
+
+    const chiefMeta = resolveBoardTileVisualMeta(stageLike, 0, 2);
+    expect(chiefMeta.tileType).toBe('normal');
+    expect(chiefMeta.isChief).toBe(true);
+
+    const summary = summarizeStageTileAttributes(stageLike);
+    expect(summary).toEqual({
+      blockedCount: 1,
+      allyBlockedCount: 2,
+      hasAnyRestrictedTiles: true,
+    });
+
+    const emptySummary = summarizeStageTileAttributes({
+      grid: {
+        cols: 8,
+        rows: 5,
+        blocked_tiles: [],
+        ally_blocked_tiles: [],
+        spawn_tiles: [{ x: 7, y: 2 }],
+      },
+    });
+    expect(emptySummary).toEqual({
+      blockedCount: 0,
+      allyBlockedCount: 0,
+      hasAnyRestrictedTiles: false,
+    });
   });
 });

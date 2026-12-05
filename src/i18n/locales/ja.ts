@@ -177,7 +177,8 @@ export const jaMessages = {
   'board.selectHint': 'コマをクリックで詳細＆供給ライン表示',
   'board.clearSelection': '選択解除',
   'board.spawnTile': '出怪口',
-  'board.blockedTile': '不可',
+  'board.blockedTile': '岩・不可',
+  'board.allyBlockedTile': '味方不可',
   'board.chiefLabel': '局長',
   'board.fieldTitle': '力場「{label}」',
   'board.fieldSource': '発生源: {actor}',
@@ -1491,6 +1492,27 @@ export const jaMessages = {
   'timeline.pinBadgeDot': 'DoT',
   'timeline.dotHitLabel': 'DoT #{tick} {val}',
   'timeline.dotTickInfo': '［周期DoT: {mark} #{tick}］',
+
+  // Board tile attributes (完全侵入不可［岩］ / 味方侵入不可［敵専用］)
+  'safety.duplicateBlockedTile': "ステージ '{stageId}' の blocked_tiles に重複座標 ({x}, {y}) が指定されています。",
+  'safety.duplicateAllyBlockedTile': "ステージ '{stageId}' の ally_blocked_tiles に重複座標 ({x}, {y}) が指定されています。",
+  'safety.conflictingTileType': "ステージ '{stageId}' の座標 ({x}, {y}) が blocked_tiles と ally_blocked_tiles の双方に矛盾指定されています。",
+  'safety.chiefOnBlockedTile': "ステージ '{stageId}' の局長マス ({x}, {y}) が完全侵入不可タイル（blocked_tiles）と重なっています。",
+  'engine.lint.tileType.blocked': '完全侵入不可（岩）',
+  'engine.lint.tileType.allyBlocked': '味方侵入不可',
+  'engine.lint.allyInitialOnBlockedTile': "味方 '{actor}' の初期配置 ({x}, {y}) が {tileType} タイル上にあるため配置できません。",
+  'engine.lint.allyMoveOnBlockedTile': "味方 '{actor}' の移動先 ({x}, {y}) が {tileType} タイル上にあるため侵入できません。",
+  'engine.lint.chiefOnBlockedTile': '局長マス ({x}, {y}) が完全侵入不可（岩）タイルと重なっています。',
+  'engine.lint.enemySpawnOnBlockedTile': "敵 '{enemy}' の出現位置 ({x}, {y}) の占有マスが完全侵入不可（岩）タイル ({tiles}) と重なっています。",
+  'engine.lint.enemyPathOnBlockedTile': "敵 '{enemy}' の移動経路 ({x}, {y}) の占有マスが完全侵入不可（岩）タイル ({tiles}) と重なっています。",
+  'board.blockedTileTipTitle': '岩・完全侵入不可 ({x}, {y})',
+  'board.blockedTileTipDesc': '岩・障害物タイル：敵味方ともに配置・侵入不可',
+  'board.allyBlockedTileTipTitle': '味方侵入不可 ({x}, {y})',
+  'board.allyBlockedTileTipDesc': '敵湧き口・穴・敵専用レーン：味方は配置・移動不可、敵のみ配置・通過可',
+  'board.legendBlocked': '岩（不可）',
+  'board.legendAllyBlocked': '味方不可',
+  'board.pickTileBlockedTip': '移動不可マス ({x}, {y})',
+  'board.pickTileBlockedDesc': 'このマスには味方を配置・移動できません（岩・味方侵入不可・出怪口・局長マス）',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

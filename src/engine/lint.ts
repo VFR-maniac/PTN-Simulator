@@ -8,8 +8,13 @@ import {
 } from '../i18n/index.ts';
 import { getFootprintTiles } from '../safety/safety_guard.ts';
 import {
+  canAllyOccupyTile,
+  canEnemyOccupyTile,
+  getBoardTileType,
+  isStageTileInBounds,
   resolveRosterUnitOwnerId,
   type ActionSpec,
+  type BoardTileType,
   type GridPos,
   type ModifierSpec,
 } from '../schema/index.ts';
@@ -44,7 +49,9 @@ export type LintCode =
   | 'ACTION_MAX_USES_EXCEEDED'
   | 'ACTION_ON_COOLDOWN'
   | 'CHIEF_ENERGY_INSUFFICIENT'
-  | 'UNIT_RESOURCE_INSUFFICIENT';
+  | 'UNIT_RESOURCE_INSUFFICIENT'
+  | 'ALLY_ON_BLOCKED_TILE'
+  | 'ENEMY_ON_BLOCKED_TILE';
 
 export interface LintDiagnostic {
   abs_f: number;
@@ -246,7 +253,17 @@ function resolveResourceLabel(
   }
 }
 
-// 展開済みタイムラインおよび状態遷移から全16種の戦術リント診断を検出する
+function formatBoardTileTypeLabel(tileType: BoardTileType, locale: Locale): string {
+  if (tileType === 'blocked') {
+    return translate(locale, 'engine.lint.tileType.blocked');
+  }
+  if (tileType === 'ally_blocked') {
+    return translate(locale, 'engine.lint.tileType.allyBlocked');
+  }
+  return tileType;
+}
+
+// 展開済みタイムラインおよび状態遷移から全18種の戦術リント診断を検出する
 export function lintTimeline(
   sim: SimulationTimeline,
   locale: Locale = DEFAULT_LOCALE
@@ -356,6 +373,232 @@ export function lintTimeline(
           earliestF: wave.theoreticalEarliestClearF,
         }),
       });
+    }
+  }
+
+  // 0c. 盤面タイル属性（blocked / ally_blocked）に基づく配置・移動・敵経路検証
+  // 単一ソースヘルパ (getBoardTileType / canAllyOccupyTile / canEnemyOccupyTile) を参照し二重判定を防ぐ
+  const chiefPos = sim.stage.grid.chief_pos;
+  if (
+    chiefPos &&
+    isStageTileInBounds(sim.stage, chiefPos.x, chiefPos.y) &&
+    getBoardTileType(sim.stage, chiefPos.x, chiefPos.y) === 'blocked'
+  ) {
+    diagnostics.push({
+      abs_f: 0,
+      sub_f: 0,
+      severity: 'error',
+      code: 'ALLY_ON_BLOCKED_TILE',
+      commandId: '',
+      actor: 'chief',
+      message: translate(locale, 'engine.lint.chiefOnBlockedTile', {
+        x: chiefPos.x,
+        y: chiefPos.y,
+      }),
+    });
+  }
+
+  for (const [unitId, pos] of Object.entries(sim.chart.initial_positions)) {
+    if (isStageTileInBounds(sim.stage, pos.x, pos.y) && !canAllyOccupyTile(sim.stage, pos.x, pos.y)) {
+      const tileType = getBoardTileType(sim.stage, pos.x, pos.y);
+      const actorName = resolveLocalizedText(
+        sim.dataset.convicts[unitId]?.name,
+        locale,
+        undefined,
+        unitId
+      );
+      diagnostics.push({
+        abs_f: 0,
+        sub_f: 0,
+        severity: 'error',
+        code: 'ALLY_ON_BLOCKED_TILE',
+        commandId: '',
+        actor: unitId,
+        message: translate(locale, 'engine.lint.allyInitialOnBlockedTile', {
+          actor: actorName,
+          x: pos.x,
+          y: pos.y,
+          tileType: formatBoardTileTypeLabel(tileType, locale),
+        }),
+      });
+    }
+  }
+
+  // 味方移動コマンド（2人スワップ移動の双方を含む）の移動先タイル検証
+  // sim.events では command_input が unit_move より先に並ぶため、unit_move を先に評価し
+  // 同一 commandId の二重報告を確実に防止する
+  const reportedAllyMoveTileCmds = new Set<string>();
+  for (const ev of sim.events) {
+    if (ev.kind !== 'unit_move' || reportedAllyMoveTileCmds.has(ev.commandId)) {
+      continue;
+    }
+    reportedAllyMoveTileCmds.add(ev.commandId);
+    if (
+      isStageTileInBounds(sim.stage, ev.toPos.x, ev.toPos.y) &&
+      !canAllyOccupyTile(sim.stage, ev.toPos.x, ev.toPos.y)
+    ) {
+      const tileType = getBoardTileType(sim.stage, ev.toPos.x, ev.toPos.y);
+      const actorName = resolveLocalizedText(
+        sim.dataset.convicts[ev.actor]?.name,
+        locale,
+        undefined,
+        ev.actor
+      );
+      diagnostics.push({
+        abs_f: ev.abs_f,
+        sub_f: ev.sub_f,
+        severity: 'error',
+        code: 'ALLY_ON_BLOCKED_TILE',
+        commandId: ev.commandId,
+        actor: ev.actor,
+        actionId: 'move',
+        message: translate(locale, 'engine.lint.allyMoveOnBlockedTile', {
+          actor: actorName,
+          x: ev.toPos.x,
+          y: ev.toPos.y,
+          tileType: formatBoardTileTypeLabel(tileType, locale),
+        }),
+      });
+    }
+  }
+  for (const ev of sim.events) {
+    if (
+      ev.kind !== 'command_input' ||
+      ev.actionCategory !== 'move' ||
+      ev.command.actor === 'chief' ||
+      !ev.command.target_pos ||
+      reportedAllyMoveTileCmds.has(ev.command.id)
+    ) {
+      continue;
+    }
+    reportedAllyMoveTileCmds.add(ev.command.id);
+    const dest = ev.command.target_pos;
+    if (
+      isStageTileInBounds(sim.stage, dest.x, dest.y) &&
+      !canAllyOccupyTile(sim.stage, dest.x, dest.y)
+    ) {
+      const tileType = getBoardTileType(sim.stage, dest.x, dest.y);
+      const actorName = resolveLocalizedText(
+        sim.dataset.convicts[ev.command.actor]?.name,
+        locale,
+        undefined,
+        ev.command.actor
+      );
+      diagnostics.push({
+        abs_f: ev.abs_f,
+        sub_f: ev.sub_f,
+        severity: 'error',
+        code: 'ALLY_ON_BLOCKED_TILE',
+        commandId: ev.command.id,
+        actor: ev.command.actor,
+        actionId: ev.command.action_id,
+        message: translate(locale, 'engine.lint.allyMoveOnBlockedTile', {
+          actor: actorName,
+          x: dest.x,
+          y: dest.y,
+          tileType: formatBoardTileTypeLabel(tileType, locale),
+        }),
+      });
+    }
+  }
+
+  // 敵ユニットの初期配置・フットプリント占有マス・移動先が 'blocked' タイルと重なるか検証
+  // （'ally_blocked' 上の敵配置・通過は canEnemyOccupyTile === true のため正常許容）
+  if ((sim.stage.grid.blocked_tiles ?? []).length > 0) {
+    for (const re of sim.waveResolution.enemies) {
+      const enemyName = resolveLocalizedText(re.enemy.name, locale, undefined, re.instanceId);
+      const collectBlockedOverlap = (basePos: GridPos): GridPos[] =>
+        getFootprintTiles(basePos, re.enemy.size, re.enemy.footprint).filter(
+          (tile) =>
+            isStageTileInBounds(sim.stage, tile.x, tile.y) &&
+            !canEnemyOccupyTile(sim.stage, tile.x, tile.y)
+        );
+      const formatTileList = (tiles: readonly GridPos[]): string =>
+        tiles.map((t) => `(${t.x}, ${t.y})`).join(', ');
+
+      const checkedEnemyFrames = new Set<string>();
+      const spawnBlocked = collectBlockedOverlap(re.enemy.spawn.pos);
+      checkedEnemyFrames.add(`${re.appearF}:${re.enemy.spawn.pos.x},${re.enemy.spawn.pos.y}`);
+      if (spawnBlocked.length > 0) {
+        diagnostics.push({
+          abs_f: re.appearF,
+          sub_f: 0,
+          severity: 'error',
+          code: 'ENEMY_ON_BLOCKED_TILE',
+          commandId: '',
+          targetId: re.instanceId,
+          message: translate(locale, 'engine.lint.enemySpawnOnBlockedTile', {
+            enemy: enemyName,
+            x: re.enemy.spawn.pos.x,
+            y: re.enemy.spawn.pos.y,
+            tiles: formatTileList(spawnBlocked),
+          }),
+        });
+      }
+
+      const sortedPath = [...re.path].sort((a, b) => a.f - b.f);
+      for (const kf of sortedPath) {
+        const key = `${kf.f}:${kf.pos.x},${kf.pos.y}`;
+        if (checkedEnemyFrames.has(key)) continue;
+        checkedEnemyFrames.add(key);
+        const kfBlocked = collectBlockedOverlap(kf.pos);
+        if (kfBlocked.length > 0) {
+          diagnostics.push({
+            abs_f: kf.f,
+            sub_f: 0,
+            severity: 'error',
+            code: 'ENEMY_ON_BLOCKED_TILE',
+            commandId: '',
+            targetId: re.instanceId,
+            message: translate(locale, 'engine.lint.enemyPathOnBlockedTile', {
+              enemy: enemyName,
+              x: kf.pos.x,
+              y: kf.pos.y,
+              tiles: formatTileList(kfBlocked),
+            }),
+          });
+        }
+      }
+
+      // キーフレーム間の線形移動で完全侵入不可マスを通過するケースも検知
+      for (let i = 0; i < sortedPath.length - 1; i += 1) {
+        const k0 = sortedPath[i]!;
+        const k1 = sortedPath[i + 1]!;
+        if (k1.f <= k0.f) continue;
+        const dx = k1.pos.x - k0.pos.x;
+        const dy = k1.pos.y - k0.pos.y;
+        if (dx === 0 && dy === 0) continue;
+        const steps = Math.max(Math.abs(dx), Math.abs(dy)) * 2;
+        const seenSegPos = new Set<string>([
+          `${k0.pos.x},${k0.pos.y}`,
+          `${k1.pos.x},${k1.pos.y}`,
+        ]);
+        for (let step = 1; step < steps; step += 1) {
+          const t = step / steps;
+          const midPos = toGridPos({ x: k0.pos.x + dx * t, y: k0.pos.y + dy * t });
+          const posKey = `${midPos.x},${midPos.y}`;
+          if (seenSegPos.has(posKey)) continue;
+          seenSegPos.add(posKey);
+          const midBlocked = collectBlockedOverlap(midPos);
+          if (midBlocked.length > 0) {
+            const atF = Math.round(k0.f + (k1.f - k0.f) * t);
+            diagnostics.push({
+              abs_f: atF,
+              sub_f: 0,
+              severity: 'error',
+              code: 'ENEMY_ON_BLOCKED_TILE',
+              commandId: '',
+              targetId: re.instanceId,
+              message: translate(locale, 'engine.lint.enemyPathOnBlockedTile', {
+                enemy: enemyName,
+                x: midPos.x,
+                y: midPos.y,
+                tiles: formatTileList(midBlocked),
+              }),
+            });
+          }
+        }
+      }
     }
   }
 

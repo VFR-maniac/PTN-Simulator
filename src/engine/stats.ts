@@ -17,6 +17,7 @@ import {
   type DefenseKind,
   type RosterEntry,
 } from '../schema/index.ts';
+import { getReforgeCumulativeStatBonuses } from './reforge.ts';
 import { roundTo } from './time.ts';
 
 /** 眼目の鍵（コンビクト充溢）0〜3 段階の緑値パーセンテージ加算テーブル */
@@ -85,6 +86,11 @@ export interface ConvictEffectiveBaseStats {
   complianceBonus: ResolvedComplianceBonus;
   /** 服従度による白値 ATK 加算（後方互換ショートカット＝complianceBonus.atk） */
   complianceAtkBonus: number;
+  /** 再構築段階（0 = OFF / 1..4） */
+  reforgeStage: number;
+  /** 再構築深化による白値 4 ステータス累計加算（HP / ATK / DEF / MDF） */
+  reforgeBonus: StatQuad;
+  /** 再構築深化による白値 ATK 加算（後方互換ショートカット＝reforgeBonus.atk） */
   reforgeAtkBonus: number;
   /** 編成に入力されている眼目の鍵段階 (0..3) */
   requestedOverflowLevel: OverflowLevel;
@@ -268,24 +274,35 @@ export function resolveConvictEffectiveBaseStats(
 
   const complianceBonus = resolveComplianceBonus(convict, rosterEntry);
   const complianceAtkBonus = complianceBonus.atk;
-  const reforgeAtkBonus = Math.max(
+  const reforgeStage =
+    convict.reforge && rosterEntry?.reforge?.stage && rosterEntry.reforge.stage > 0
+      ? rosterEntry.reforge.stage
+      : 0;
+  const structuredReforgeBonus = getReforgeCumulativeStatBonuses(convict, rosterEntry);
+  const legacyReforgeAtkBonus = Math.max(
     0,
     Number.isFinite(rosterEntry?.reforge_atk_bonus) ? (rosterEntry?.reforge_atk_bonus ?? 0) : 0
   );
+  // 構造化再構築（stage > 0）が有効な場合は段階累計 4 ステ加算を優先し、OFF 時のみ旧 reforge_atk_bonus を後方互換フォールバック適用
+  const reforgeBonus: StatQuad =
+    reforgeStage > 0
+      ? structuredReforgeBonus
+      : { hp: 0, atk: legacyReforgeAtkBonus, def: 0, mdf: 0 };
+  const reforgeAtkBonus = reforgeBonus.atk;
 
-  // 白値（base）：stat_override が明示された場合は優先、通常は Lv補間 + 服従度4ステ + 再構築ATK（充溢は絶対に混ぜない）
+  // 白値（base）：stat_override が明示された場合は優先、通常は Lv補間 + 服従度4ステ + 再構築4ステ（充溢は絶対に混ぜない）
   const preSwapBaseAtk =
     typeof rosterEntry?.stat_override?.atk === 'number' &&
     Number.isFinite(rosterEntry.stat_override.atk)
       ? rosterEntry.stat_override.atk
-      : roundTo(rawLevel.atk + complianceBonus.atk + reforgeAtkBonus, 4);
+      : roundTo(rawLevel.atk + complianceBonus.atk + reforgeBonus.atk, 4);
   const baseHp =
     typeof rosterEntry?.stat_override?.hp === 'number' &&
     Number.isFinite(rosterEntry.stat_override.hp)
       ? rosterEntry.stat_override.hp
-      : roundTo(rawLevel.hp + complianceBonus.hp, 4);
-  const preSwapBaseDef = roundTo(rawLevel.def + complianceBonus.def, 4);
-  const preSwapBaseMdf = roundTo(rawLevel.mdf + complianceBonus.mdf, 4);
+      : roundTo(rawLevel.hp + complianceBonus.hp + reforgeBonus.hp, 4);
+  const preSwapBaseDef = roundTo(rawLevel.def + complianceBonus.def + reforgeBonus.def, 4);
+  const preSwapBaseMdf = roundTo(rawLevel.mdf + complianceBonus.mdf + reforgeBonus.mdf, 4);
 
   const swapKind = options?.swapWhiteStats ?? null;
   let baseAtk = preSwapBaseAtk;
@@ -323,6 +340,8 @@ export function resolveConvictEffectiveBaseStats(
     base,
     complianceBonus,
     complianceAtkBonus,
+    reforgeStage,
+    reforgeBonus,
     reforgeAtkBonus,
     requestedOverflowLevel,
     overflowLevel,

@@ -44,6 +44,11 @@ import {
   referencesLastMovedAlly,
   referencesTargetCoreState,
 } from './expr.ts';
+import {
+  getReforgeActionDmgBonus,
+  getReforgeActionTargetMarkFilter,
+  resolveUnitReforge,
+} from './reforge.ts';
 import type { AllySnapshot, BattleSnapshot, EnemySnapshot } from './state.ts';
 import {
   collectEquippedCrimebrandSlotStats,
@@ -1557,6 +1562,21 @@ export function evaluateDamageBreakdown(
   const targetMarkStacks: Record<string, number> = enemySnap
     ? Object.fromEntries(Object.entries(enemySnap.marks).map(([k, v]) => [k, v.stacks]))
     : {};
+  const targetDebuffStacks: Record<string, number> = {};
+  const targetDebuffIds: string[] = [];
+  if (enemySnap && enemySnap.debuffs.length > 0) {
+    for (const d of enemySnap.debuffs) {
+      const mid = d.modifier.id;
+      const prev = targetDebuffStacks[mid];
+      if (prev === undefined) {
+        targetDebuffIds.push(mid);
+        targetDebuffStacks[mid] = d.stacks;
+      } else if (d.stacks > prev) {
+        targetDebuffStacks[mid] = d.stacks;
+      }
+    }
+  }
+  const casterKillCount = state.defeatedCountByUnit?.[casterId] ?? 0;
   // 最終ティックがマーク失効フレーム（mark_expire pri=9）と一致した場合でも、当該 DoT ティック自身の
   // マーク参照・スタック連動式が 0 落ちしないよう当該マークのみ評価コンテキストへ保持する
   if (periodicDot && !currentMarks.includes(periodicDot.sourceMark)) {
@@ -1654,14 +1674,20 @@ export function evaluateDamageBreakdown(
       id: targetEnemyId,
       instance_id: targetEnemyId,
       classification: enemySnap?.classification ?? null,
+      is_elite: enemySnap?.isElite ?? false,
+      is_boss: enemySnap?.classification === 'boss',
       stat_grades: enemySnap?.statGrades ?? {},
       stats: enemySnap?.stats ?? { hp: null, def: null, mdf: null },
+      has_core: enemySnap?.hasCore ?? false,
+      max_cores: enemySnap?.maxCores ?? 0,
       core_state: enemySnap?.coreState ?? 'none',
       current_cores: enemySnap?.currentCores ?? 0,
       pos: enemySnap ? enemySnap.gridPos : null,
       footprint: enemySnap ? enemySnap.footprint : [],
       marks: currentMarks,
       mark_stacks: targetMarkStacks,
+      debuffs: targetDebuffIds,
+      debuff_stacks: targetDebuffStacks,
     },
     event: {
       damage_tags: expandedTags,
@@ -1671,6 +1697,7 @@ export function evaluateDamageBreakdown(
       dot_tick_index: periodicDot?.tickIndex ?? 0,
     },
     battle: battleExprCtx,
+    caster_kill_count: casterKillCount,
     caster_is_last_moved: state.lastMovedAllyId !== null && casterId === state.lastMovedAllyId,
     caster_unique_profession: casterUniqueProfession,
   };
@@ -1834,6 +1861,33 @@ export function evaluateDamageBreakdown(
   const resolvedStats = resolveConvictEffectiveBaseStats(caster, rosterEntry, {
     swapWhiteStats: casterSwapKind,
   });
+
+  // 再構築 action_patches の dmg_bonus（および任意の enable_target_mark_filter）を dmg_up バケットへ反映
+  if (caster?.reforge && rosterEntry?.reforge && rosterEntry.reforge.stage > 0 && evaluatedByBucket.has('dmg_up')) {
+    const casterReforge = resolveUnitReforge(caster, rosterEntry);
+    const reforgeActionDmgBonus = getReforgeActionDmgBonus(actionId, casterReforge);
+    if (reforgeActionDmgBonus !== 0) {
+      const reqMark = getReforgeActionTargetMarkFilter(actionId, casterReforge);
+      const markSatisfied = !reqMark || currentMarks.includes(reqMark);
+      const patchLabel = translate(locale, 'engine.bd.reforgeActionPatchLabel', {
+        action: resolveLocalizedText(action?.name, locale, undefined, actionId),
+      });
+      evaluatedByBucket.get('dmg_up')?.push({
+        bucketId: 'dmg_up',
+        trace: {
+          sourceUnitId: casterId,
+          sourceType: 'convict',
+          label: patchLabel,
+          rawValue: reforgeActionDmgBonus,
+          status: markSatisfied ? 'active' : 'inactive_condition',
+          reason: markSatisfied
+            ? undefined
+            : translate(locale, 'engine.bd.condMissingMarks', { marks: `'${reqMark}'` }),
+          modifierId: `__reforge_action_patch__:${actionId}`,
+        },
+      });
+    }
+  }
   if (resolvedStats && resolvedStats.overflowBonusPct > 0 && evaluatedByBucket.has('atk_pct')) {
     // 重要仕様：コンビクト充溢（眼目の鍵）は白値ではなく緑値（atk_pct 乗区）へ加算・希釈する
     const overflowLabel = translate(locale, 'engine.bd.overflowAtkLabel', {
@@ -2173,6 +2227,40 @@ export function evaluateDamageBreakdown(
     } else {
       const resolvedVal = resolveModifierValue(cand.modifier, sourceRosterEntry, sourceConvict);
       let v = resolvedVal * cand.stacks;
+      if (cand.modifier.scale_by_target_debuff_stacks !== undefined) {
+        const stacksOnTarget = targetDebuffStacks[cand.modifier.scale_by_target_debuff_stacks] ?? 0;
+        v *= stacksOnTarget;
+      }
+      if (cand.modifier.scale_by_target_mark_stacks !== undefined) {
+        const stacksOnTarget = targetMarkStacks[cand.modifier.scale_by_target_mark_stacks] ?? 0;
+        v *= stacksOnTarget;
+      }
+      if (cand.modifier.scale_by_marked_enemy_count !== undefined) {
+        const spec = cand.modifier.scale_by_marked_enemy_count;
+        let matchedCount = 0;
+        for (const eSnap of Object.values(state.enemies)) {
+          if (!eSnap.appeared || eSnap.defeated) continue;
+          const hasIt =
+            spec.kind === 'mark'
+              ? Boolean(eSnap.marks[spec.id])
+              : eSnap.debuffs.some((d) => d.modifier.id === spec.id && d.stacks > 0);
+          if (hasIt) {
+            matchedCount += 1;
+          }
+        }
+        if (spec.max_count !== undefined) {
+          matchedCount = Math.min(matchedCount, spec.max_count);
+        }
+        v *= matchedCount;
+      }
+      if (cand.modifier.decay_per_unit_kill !== undefined) {
+        const decay = cand.modifier.decay_per_unit_kill;
+        const kills =
+          decay.scope === 'team_kills'
+            ? state.defeatedEnemyCount
+            : (state.defeatedCountByUnit?.[cand.sourceUnitId] ?? 0);
+        v = Math.max(decay.min_value ?? 0, v - kills * decay.step);
+      }
       if (cand.modifier.amplifiers && cand.modifier.amplifiers.length > 0) {
         v *= resolveModifierAmplifierMultiplier(
           cand.modifier,
@@ -2269,6 +2357,35 @@ export function evaluateDamageBreakdown(
       }
     }
 
+    // 宣言的アクション ID フィルタ（例: 【フォーカス】限定バフ・独立乗算・特殊【フォーカス】限定バフ）
+    if (
+      cand.modifier.action_ids !== undefined &&
+      cand.modifier.action_ids.length > 0 &&
+      !cand.modifier.action_ids.includes(actionId)
+    ) {
+      bucketList.push({
+        bucketId: cand.modifier.bucket,
+        maxGroup: cand.modifier.max_group,
+        combineOverride: cand.modifier.combine_override,
+        candidate: cand,
+        trace: {
+          sourceUnitId: cand.sourceUnitId,
+          sourceType: cand.sourceType,
+          label: resolvedModLabel,
+          rawValue,
+          status: 'inactive_condition',
+          reason:
+            options.skipDependencies && cand.sourceType !== 'crimebrand'
+              ? undefined
+              : translate(locale, 'engine.bd.condFailed', {
+                  cond: `action.id in [${cand.modifier.action_ids.join(', ')}]`,
+                }),
+          modifierId: cand.modifier.id,
+        },
+      });
+      continue;
+    }
+
     // 宣言的ターゲットマーク保持条件（例: 3 枷『諫言』target_has_mark: 'weakspot'）
     if (cand.modifier.target_has_mark !== undefined) {
       const reqTag = cand.modifier.target_has_mark;
@@ -2296,6 +2413,100 @@ export function evaluateDamageBreakdown(
         });
         continue;
       }
+    }
+
+    // 宣言的ターゲットデバフ保持／層数しきい値／敵属性／所持敵数スケーリング条件
+    let declarativeFailReason: string | undefined;
+    let declarativeCondExpr: string | undefined;
+    if (
+      cand.modifier.target_has_debuff !== undefined &&
+      !targetDebuffIds.includes(cand.modifier.target_has_debuff)
+    ) {
+      declarativeCondExpr = `'${cand.modifier.target_has_debuff}' in target.debuffs`;
+      declarativeFailReason = translate(locale, 'engine.bd.condFailed', {
+        cond: declarativeCondExpr,
+      });
+    } else if (cand.modifier.target_debuff_min_stacks !== undefined) {
+      const req = cand.modifier.target_debuff_min_stacks;
+      const curStacks = targetDebuffStacks[req.id] ?? 0;
+      if (curStacks < req.min_stacks) {
+        declarativeCondExpr = `target.debuff_stacks.${req.id} >= ${req.min_stacks}`;
+        declarativeFailReason = translate(locale, 'engine.bd.condFailed', {
+          cond: `${req.id} (${curStacks}/${req.min_stacks})`,
+        });
+      }
+    } else if (cand.modifier.target_mark_min_stacks !== undefined) {
+      const req = cand.modifier.target_mark_min_stacks;
+      const curStacks = targetMarkStacks[req.tag] ?? 0;
+      if (curStacks < req.min_stacks) {
+        declarativeCondExpr = `target.mark_stacks.${req.tag} >= ${req.min_stacks}`;
+        declarativeFailReason = translate(locale, 'engine.bd.condFailed', {
+          cond: `${req.tag} (${curStacks}/${req.min_stacks})`,
+        });
+      }
+    } else if (
+      cand.modifier.scale_by_target_debuff_stacks !== undefined &&
+      (targetDebuffStacks[cand.modifier.scale_by_target_debuff_stacks] ?? 0) <= 0
+    ) {
+      declarativeCondExpr = `target.debuff_stacks.${cand.modifier.scale_by_target_debuff_stacks} > 0`;
+      declarativeFailReason = translate(locale, 'engine.bd.condFailed', {
+        cond: declarativeCondExpr,
+      });
+    } else if (
+      cand.modifier.scale_by_target_mark_stacks !== undefined &&
+      (targetMarkStacks[cand.modifier.scale_by_target_mark_stacks] ?? 0) <= 0
+    ) {
+      declarativeCondExpr = `target.mark_stacks.${cand.modifier.scale_by_target_mark_stacks} > 0`;
+      declarativeFailReason = translate(locale, 'engine.bd.condFailed', {
+        cond: declarativeCondExpr,
+      });
+    } else if (cand.modifier.scale_by_marked_enemy_count !== undefined && rawValue === 0) {
+      const spec = cand.modifier.scale_by_marked_enemy_count;
+      declarativeCondExpr = `marked_enemies(${spec.id}) > 0`;
+      declarativeFailReason = translate(locale, 'engine.bd.condFailed', {
+        cond: declarativeCondExpr,
+      });
+    } else if (cand.modifier.target_require_no_core && (enemySnap?.maxCores ?? 0) !== 0) {
+      declarativeCondExpr = 'target.max_cores == 0';
+      declarativeFailReason = translate(locale, 'engine.bd.condFailed', {
+        cond: declarativeCondExpr,
+      });
+    } else if (cand.modifier.target_require_elite && !enemySnap?.isElite) {
+      declarativeCondExpr = 'target.is_elite == true';
+      declarativeFailReason = translate(locale, 'engine.bd.condFailed', {
+        cond: declarativeCondExpr,
+      });
+    } else if (
+      cand.modifier.target_classifications !== undefined &&
+      cand.modifier.target_classifications.length > 0 &&
+      (!enemySnap || !cand.modifier.target_classifications.includes(enemySnap.classification))
+    ) {
+      declarativeCondExpr = `target.classification in [${cand.modifier.target_classifications.join(', ')}]`;
+      declarativeFailReason = translate(locale, 'engine.bd.condFailed', {
+        cond: declarativeCondExpr,
+      });
+    }
+    if (declarativeFailReason !== undefined) {
+      bucketList.push({
+        bucketId: cand.modifier.bucket,
+        maxGroup: cand.modifier.max_group,
+        combineOverride: cand.modifier.combine_override,
+        candidate: cand,
+        trace: {
+          sourceUnitId: cand.sourceUnitId,
+          sourceType: cand.sourceType,
+          label: resolvedModLabel,
+          rawValue,
+          status: 'inactive_condition',
+          reason:
+            options.skipDependencies && cand.sourceType !== 'crimebrand'
+              ? undefined
+              : declarativeFailReason,
+          conditionExpr: declarativeCondExpr,
+          modifierId: cand.modifier.id,
+        },
+      });
+      continue;
     }
 
     // 条件式評価（まず実チャート状態で評価し、未達かつ発動仮定 ON の対象キャラ刻印のみ許可フラグで再評価）
@@ -3113,9 +3324,12 @@ export function evaluateDamageBreakdown(
         : resolvedStats.whiteStatSwapped && casterSwapKind === 'atk_def'
           ? resolvedStats.complianceBonus.def
           : resolvedStats.complianceBonus.atk;
-    const effectiveReforgeAtkBonus = resolvedStats.whiteStatSwapped
-      ? 0
-      : resolvedStats.reforgeAtkBonus;
+    const effectiveReforgeAtkBonus =
+      resolvedStats.whiteStatSwapped && casterSwapKind === 'atk_mdf'
+        ? resolvedStats.reforgeBonus.mdf
+        : resolvedStats.whiteStatSwapped && casterSwapKind === 'atk_def'
+          ? resolvedStats.reforgeBonus.def
+          : resolvedStats.reforgeBonus.atk;
 
     statContext = {
       level: resolvedStats.level,
@@ -3125,6 +3339,8 @@ export function evaluateDamageBreakdown(
       complianceAtkBonus: effectiveComplianceAtkBonus,
       compliancePct: resolvedStats.complianceBonus.pct,
       reforgeAtkBonus: effectiveReforgeAtkBonus,
+      reforgeStage: resolvedStats.reforgeStage,
+      reforgeStatBonus: { ...resolvedStats.reforgeBonus },
       baseAtk: resolvedStats.base.atk,
       atkPctUp,
       atkPctDown,

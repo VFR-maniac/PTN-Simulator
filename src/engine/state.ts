@@ -8,6 +8,7 @@ import {
 } from '../i18n/index.ts';
 import { getFootprintTiles } from '../safety/safety_guard.ts';
 import {
+  resolveEffectiveStackMax,
   resolveEnemyFootprintDims,
   type ActionSpec,
   type CrimebrandTriggerEvent,
@@ -19,6 +20,7 @@ import {
   type ModifierSourceType,
   type ModifierSpec,
 } from '../schema/index.ts';
+import { resolveUnitReforge } from './reforge.ts';
 import { compareTimePoint } from './time.ts';
 import {
   checkRequires,
@@ -210,6 +212,7 @@ export interface EnemySnapshot {
   instanceId: string;
   name: string;
   classification: EnemyInstance['classification'];
+  isElite: boolean;
   size: GridSize;
   footprintDims: FootprintDims;
   allowAllyOverlap: boolean;
@@ -222,6 +225,7 @@ export interface EnemySnapshot {
   gridPos: GridPos;
   footprint: GridPos[];
   hasCore: boolean;
+  maxCores: number;
   coreState: 'none' | 'hidden' | 'exposed' | 'broken';
   currentCores: number;
   maxExposedCores: number;
@@ -265,6 +269,8 @@ export interface BattleSnapshot {
   potestasCastCount: number;
   ultCastCountByUnit: Record<string, number>;
   defeatedEnemyCount: number;
+  /** ユニット別の累計敵撃破数（明示 enemy_defeat_killers または撃破直前の最終ダメージ付与者ベース） */
+  defeatedCountByUnit: Record<string, number>;
   teamProfessionCount: number;
   expiredBuffs: ExpiredBuffRecord[];
   /** 単一移動トークンの現在所持者マップ（key = `${sourceUnitId}:${tokenId}`, value = bearerUnitId | null） */
@@ -340,11 +346,12 @@ function upsertBuff(
     stateMarkerId?: string;
     isMarkerPromoted?: boolean;
     isMarkerDrainTrigger?: boolean;
+    sourceShackle?: number;
   }
 ): void {
   const key = makeBuffStateKey(sourceUnitId, modifier.id, meta?.uniqueGroupKey);
   const existing = map.get(key);
-  const maxStacks = modifier.stack?.max ?? 1;
+  const maxStacks = resolveEffectiveStackMax(modifier.stack, meta?.sourceShackle ?? 0);
   const addStacks = modifier.stack?.add_stacks ?? 1;
   if (!existing) {
     map.set(key, {
@@ -471,7 +478,9 @@ export function getStateAt(
   }
 
   const allyStates = new Map<string, MutableAllyState>();
+  const rosterShackleById = new Map<string, number>();
   for (const entry of sim.roster.entries) {
+    rosterShackleById.set(entry.convict_id, entry.shackle);
     const convict = sim.dataset.convicts[entry.convict_id];
     const initPos = sim.chart.initial_positions[entry.convict_id] ?? { x: 0, y: 0 };
     const activePassives: ModifierSpec[] = [];
@@ -479,7 +488,11 @@ export function getStateAt(
     const suppressedMods = suppressedModsByUnit.get(entry.convict_id);
 
     if (convict) {
-      for (const passive of convict.passives) {
+      const combinedPassives =
+        convict.reforge && entry.reforge && entry.reforge.stage > 0
+          ? [...convict.passives, ...resolveUnitReforge(convict, entry).modifiers]
+          : convict.passives;
+      for (const passive of combinedPassives) {
         if (suppressedMods?.has(passive.id)) {
           inactivePassives.push({
             modifier: passive,
@@ -567,6 +580,8 @@ export function getStateAt(
   const mobileTokenBearers: Record<string, string | null> = {};
   const chiefOverlimitBuffs = new Map<string, ActiveBuffInstance>();
   let defeatedEnemyCount = 0;
+  const defeatedCountByUnit: Record<string, number> = {};
+  const lastDamagerByEnemy = new Map<string, string>();
   const ultCastCountByUnit: Record<string, number> = {};
   const uniqueProfessions = new Set<string>();
   for (const entry of sim.roster.entries) {
@@ -644,6 +659,7 @@ export function getStateAt(
       stateMarkerId: ev.stateMarkerId,
       isMarkerPromoted: ev.isMarkerPromoted,
       isMarkerDrainTrigger: ev.isMarkerDrainTrigger,
+      sourceShackle: rosterShackleById.get(ev.sourceUnitId) ?? 0,
     };
     if (ev.mobileTokenId && !ev.isTokenLinger && ev.targetUnitIds.length > 0) {
       mobileTokenBearers[`${ev.sourceUnitId}:${ev.mobileTokenId}`] = ev.targetUnitIds[0]!;
@@ -715,6 +731,11 @@ export function getStateAt(
 
       case 'enemy_defeat': {
         defeatedEnemyCount += 1;
+        const killerUnitId =
+          sim.chart.enemy_defeat_killers?.[ev.enemyId] ?? lastDamagerByEnemy.get(ev.enemyId);
+        if (killerUnitId) {
+          defeatedCountByUnit[killerUnitId] = (defeatedCountByUnit[killerUnitId] ?? 0) + 1;
+        }
         const enemy = enemyStates.get(ev.enemyId);
         if (enemy) {
           enemy.defeated = true;
@@ -1132,7 +1153,13 @@ export function getStateAt(
           seq: ev.seq,
         };
 
-        if (eff.type === 'core') {
+        if (eff.type === 'dmg') {
+          if (ev.actor !== 'chief') {
+            for (const eid of ev.hitEnemyIds ?? ev.targetEnemyIds) {
+              lastDamagerByEnemy.set(eid, ev.actor);
+            }
+          }
+        } else if (eff.type === 'core') {
           for (const enemyId of ev.targetEnemyIds) {
             const enemy = enemyStates.get(enemyId);
             if (!enemy || !isEnemyAliveAndTargetable(enemy, ev.abs_f) || enemy.coreState !== 'exposed') {
@@ -1186,17 +1213,21 @@ export function getStateAt(
           const sourceType: ModifierSourceType =
             mod.source_type ??
             (ev.actor === 'chief' ? 'chief' : ev.actionCategory === 'ecb' ? 'ecb' : 'convict');
+          const sourceShackle = rosterShackleById.get(ev.actor) ?? 0;
           const duration = mod.duration_f;
           const expiresAtF =
-            duration !== undefined && duration < PERMANENT_DURATION_F ? ev.abs_f + duration : null;
+            mod.permanent_min_shackle !== undefined && sourceShackle >= mod.permanent_min_shackle
+              ? null
+              : duration !== undefined && duration < PERMANENT_DURATION_F
+                ? ev.abs_f + duration
+                : null;
 
           // stat_transfer バフ（例: 曜『災祭』の飲み込み対象味方 / L.L.『友好関係』の術者自身）の参照元をスナップショット
-          let transferMeta:
-            | {
-                transferTargetUnitId?: string;
-                snapshotWhiteStatSwapped?: 'atk_mdf' | 'atk_def' | null;
-              }
-            | undefined;
+          let transferMeta: {
+            transferTargetUnitId?: string;
+            snapshotWhiteStatSwapped?: 'atk_mdf' | 'atk_def' | null;
+            sourceShackle?: number;
+          } = { sourceShackle };
           const resolvedTransferRef =
             mod.stat_transfer?.source === 'caster' ? ev.actor : ev.targetUnit;
           if (mod.stat_transfer && resolvedTransferRef && allyStates.has(resolvedTransferRef)) {
@@ -1211,6 +1242,7 @@ export function getStateAt(
               }
             }
             transferMeta = {
+              sourceShackle,
               transferTargetUnitId: resolvedTransferRef,
               snapshotWhiteStatSwapped: swappedKind,
             };
@@ -1306,14 +1338,32 @@ export function getStateAt(
           } else if (mod.scope === 'all_enemies') {
             for (const enemy of enemyStates.values()) {
               if (isEnemyAliveAndTargetable(enemy, ev.abs_f)) {
-                upsertBuff(enemy.debuffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
+                upsertBuff(
+                  enemy.debuffs,
+                  ev.actor,
+                  sourceType,
+                  mod,
+                  ev.abs_f,
+                  expiresAtF,
+                  hitProv,
+                  transferMeta
+                );
               }
             }
           } else {
             for (const enemyId of ev.targetEnemyIds) {
               const enemy = enemyStates.get(enemyId);
               if (enemy && isEnemyAliveAndTargetable(enemy, ev.abs_f)) {
-                upsertBuff(enemy.debuffs, ev.actor, sourceType, mod, ev.abs_f, expiresAtF, hitProv);
+                upsertBuff(
+                  enemy.debuffs,
+                  ev.actor,
+                  sourceType,
+                  mod,
+                  ev.abs_f,
+                  expiresAtF,
+                  hitProv,
+                  transferMeta
+                );
               }
             }
           }
@@ -1464,10 +1514,23 @@ export function getStateAt(
         ? Math.max(0, st.summonMeta.expiresAtF - absF)
         : null;
 
+    const maxCores = st.spec.core_spec.has_core
+      ? Math.max(
+          st.spec.core_spec.initial_cores,
+          ...st.spec.core_spec.expose_events.map((e) => e.count),
+          1
+        )
+      : 0;
+    const isElite =
+      st.spec.is_elite !== undefined
+        ? st.spec.is_elite
+        : st.spec.classification === 'elite';
+
     enemies[id] = {
       instanceId: st.spec.instance_id,
       name: resolveLocalizedText(st.spec.name, locale, undefined, st.spec.instance_id),
       classification: st.spec.classification,
+      isElite,
       size: st.spec.size,
       footprintDims,
       allowAllyOverlap: Boolean(st.spec.allow_ally_overlap),
@@ -1480,6 +1543,7 @@ export function getStateAt(
       gridPos,
       footprint,
       hasCore: st.spec.core_spec.has_core,
+      maxCores,
       coreState: isDefeated ? (st.spec.core_spec.has_core ? 'hidden' : 'none') : st.coreState,
       currentCores: isDefeated ? 0 : st.currentCores,
       maxExposedCores: st.maxExposedCores,
@@ -1558,6 +1622,7 @@ export function getStateAt(
     potestasCastCount,
     ultCastCountByUnit,
     defeatedEnemyCount,
+    defeatedCountByUnit,
     teamProfessionCount,
     expiredBuffs,
     mobileTokenBearers,

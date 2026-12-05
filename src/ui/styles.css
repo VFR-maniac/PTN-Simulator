@@ -7747,5 +7747,190 @@ input {
   margin: 0;
 }
 
+/* ============================================================================
+   汎用再構築（Reforge）編成パネル（--ui-scale 100/115/130% 比例対応）
+   ============================================================================ */
+
+.roster-reforge-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(22, 30, 52, 0.9) 0%, rgba(15, 23, 42, 0.94) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.36);
+}
+
+.roster-reforge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.roster-reforge-title {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: #bae6fd;
+  letter-spacing: 0.02em;
+}
+
+.roster-reforge-head-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.roster-reforge-cost-badge {
+  background: rgba(14, 116, 144, 0.28);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.roster-reforge-cost-badge.is-over {
+  background: rgba(185, 28, 28, 0.32);
+  border-color: rgba(248, 113, 113, 0.75);
+  color: #fecaca;
+}
+
+.roster-reforge-white-meta {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: #cbd5e1;
+}
+
+.roster-reforge-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.roster-reforge-stage-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.roster-reforge-jump-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.82rem;
+  color: #e2e8f0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.roster-reforge-stages-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding-top: 0.25rem;
+  border-top: 1px dashed rgba(148, 163, 184, 0.24);
+}
+
+.roster-reforge-stage-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+}
+
+.roster-reforge-stage-block.is-locked {
+  opacity: 0.52;
+}
+
+.roster-reforge-stage-heading {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #94a3b8;
+  letter-spacing: 0.02em;
+}
+
+.roster-reforge-anchor-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.roster-reforge-anchor-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.24rem 0.48rem;
+  border-radius: 6px;
+  border: 1px solid rgba(100, 116, 139, 0.5);
+  background: rgba(30, 41, 59, 0.78);
+  color: #e2e8f0;
+  font-size: 0.8rem;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.roster-reforge-anchor-btn:hover:not(:disabled) {
+  border-color: rgba(56, 189, 248, 0.8);
+  background: rgba(30, 58, 95, 0.72);
+}
+
+.roster-reforge-anchor-btn.is-selected {
+  border-color: rgba(52, 211, 153, 0.85);
+  background: rgba(6, 95, 70, 0.38);
+  color: #ecfdf5;
+}
+
+.roster-reforge-anchor-btn.is-exclusive:not(.is-selected) {
+  border-style: dashed;
+}
+
+.roster-reforge-anchor-btn.is-disabled,
+.roster-reforge-anchor-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.roster-reforge-anchor-cost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.15rem;
+  padding: 0.04rem 0.26rem;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.38);
+  color: #7dd3fc;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.roster-reforge-anchor-btn.is-selected .roster-reforge-anchor-cost {
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.65);
+}
+
+.roster-reforge-anchor-name {
+  white-space: nowrap;
+}
+
+.roster-reforge-excl-tag {
+  padding: 0.02rem 0.26rem;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+  font-size: 0.7rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+
 
 

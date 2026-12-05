@@ -158,9 +158,15 @@ export function CommandEditorPane({
   const selectedActionOptions = useMemo(
     () =>
       selectedCommand
-        ? getActorActionOptions(sim.dataset, selectedCommand.actor, locale)
+        ? getActorActionOptions(
+            sim.dataset,
+            selectedCommand.actor,
+            locale,
+            sim.roster,
+            selectedCommand.action_id
+          )
         : [],
-    [sim.dataset, selectedCommand, locale]
+    [sim.dataset, sim.roster, selectedCommand, locale]
   );
 
   const clampX = (val: number): number => Math.max(0, Math.min(cols - 1, Math.round(val)));
@@ -598,7 +604,12 @@ export function CommandEditorPane({
                     value={selectedCommand.actor}
                     onChange={(e) => {
                       const nextActor = e.target.value;
-                      const nextActions = getActorActionOptions(sim.dataset, nextActor, locale);
+                      const nextActions = getActorActionOptions(
+                        sim.dataset,
+                        nextActor,
+                        locale,
+                        sim.roster
+                      );
                       const keepAction = nextActions.some(
                         (a) => a.id === selectedCommand.action_id
                       );

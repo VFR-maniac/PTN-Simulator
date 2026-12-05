@@ -5,6 +5,7 @@ import { getFootprintTiles } from '../safety/safety_guard.ts';
 import {
   getStructuredCrimebrandTriggers,
   resolveActionCostResource,
+  resolveEffectiveStackMax,
   resolveEffectiveStateMarkerMaxBearers,
   type ActionSpec,
   type AreaShackleOverride,
@@ -23,6 +24,7 @@ import {
   type GridPos,
   type GroundDropSpawnSpec,
   type LocalizedText,
+  type MarkConsumeFollowUpAttackSpec,
   type MarkConsumeReactionSpec,
   type MobileTokenSpec,
   type ModifierSourceType,
@@ -39,6 +41,12 @@ import {
   type StateMarkerSpec,
   type Timing,
 } from '../schema/index.ts';
+import {
+  isActionLockedByReforge,
+  resolvePatchedActionArea,
+  resolveUnitReforge,
+  type ResolvedUnitReforge,
+} from './reforge.ts';
 import {
   hasHpTrackerMechanics,
   simulateBattleHpAndOverflow,
@@ -536,6 +544,30 @@ export function checkRequires(
         node: requires.reconstruction_node,
       }),
     };
+  }
+  if (requires.min_reforge_stage !== undefined) {
+    const currentStage = rosterEntry.reforge?.stage ?? 0;
+    if (currentStage < requires.min_reforge_stage) {
+      return {
+        satisfied: false,
+        reason: translate(locale, 'engine.req.minReforgeStage', {
+          required: requires.min_reforge_stage,
+          current: currentStage,
+        }),
+      };
+    }
+  }
+  if (requires.reforge_anchor_id !== undefined) {
+    const currentStage = rosterEntry.reforge?.stage ?? 0;
+    const selected = rosterEntry.reforge?.selected_anchor_ids ?? [];
+    if (currentStage <= 0 || !selected.includes(requires.reforge_anchor_id)) {
+      return {
+        satisfied: false,
+        reason: translate(locale, 'engine.req.reforgeAnchor', {
+          anchor: requires.reforge_anchor_id,
+        }),
+      };
+    }
   }
   if (
     requires.crimebrand !== undefined &&
@@ -1582,6 +1614,17 @@ function buildTimelineSinglePass(
   }
 
   // 3. 味方位置を追跡しながらコマンドと各ステップの着弾効果を展開
+  const resolvedReforgeByUnit = new Map<string, ResolvedUnitReforge>();
+  for (const rEntry of roster.entries) {
+    resolvedReforgeByUnit.set(
+      rEntry.convict_id,
+      resolveUnitReforge(dataset.convicts[rEntry.convict_id], rEntry)
+    );
+  }
+  const normalAttackReplaceWindows = new Map<
+    string,
+    Array<{ startF: number; endF: number; replacementActionId: string }>
+  >();
   const allyPosMap = new Map<string, GridPos>();
   for (const [unitId, pos] of Object.entries(chart.initial_positions)) {
     allyPosMap.set(unitId, { x: pos.x, y: pos.y });
@@ -1652,16 +1695,56 @@ function buildTimelineSinglePass(
       continue;
     }
 
-    const action = getActionForCommand(dataset, cmd);
-    if (!action) {
+    const rawAction = getActionForCommand(dataset, cmd);
+    if (!rawAction) {
       continue;
     }
 
     const rosterEntry = cmd.actor === 'chief' ? undefined : rosterMap.get(cmd.actor);
-    const ecbLocked = action.category === 'ecb' && rosterEntry !== undefined && rosterEntry.ecb_level <= 0;
-    const actionReq: RequiresCheckResult = ecbLocked
-      ? { satisfied: false, reason: translate(locale, 'engine.req.ecbLocked') }
-      : checkRequires(action.requires, rosterEntry, locale);
+    const actorConvict = cmd.actor === 'chief' ? undefined : dataset.convicts[cmd.actor];
+    const actorReforge = cmd.actor === 'chief' ? undefined : resolvedReforgeByUnit.get(cmd.actor);
+
+    // 特定バフ継続中の通常攻撃変身置換（例: ビアンカ必殺『焦点』中の通常『露光』→【フォーカス】自動切替）
+    let action: ActionSpec = rawAction;
+    let effectiveActionId = cmd.action_id;
+    if (cmd.actor !== 'chief' && rawAction.category === 'normal' && actorConvict) {
+      const replaceWindows = normalAttackReplaceWindows.get(cmd.actor);
+      if (replaceWindows && replaceWindows.length > 0) {
+        const activeWin = replaceWindows.find(
+          (w) => cmd.input_f >= w.startF && cmd.input_f < w.endF
+        );
+        if (activeWin) {
+          const replaced = actorConvict.actions.find((a) => a.id === activeWin.replacementActionId);
+          if (replaced) {
+            action = replaced;
+            effectiveActionId = replaced.id;
+          }
+        }
+      }
+    }
+
+    const reforgeLock =
+      cmd.actor !== 'chief'
+        ? isActionLockedByReforge(actorConvict, rosterEntry, effectiveActionId)
+        : { locked: false, requiredAnchorIds: [] };
+    const isReforgeUnlockableAction = Boolean(
+      actorReforge?.allUnlockableActionIds.has(effectiveActionId)
+    );
+    const ecbLocked =
+      !isReforgeUnlockableAction &&
+      action.category === 'ecb' &&
+      rosterEntry !== undefined &&
+      rosterEntry.ecb_level <= 0;
+    const actionReq: RequiresCheckResult = reforgeLock.locked
+      ? {
+          satisfied: false,
+          reason: translate(locale, 'engine.req.reforgeActionLocked', {
+            action: effectiveActionId,
+          }),
+        }
+      : ecbLocked
+        ? { satisfied: false, reason: translate(locale, 'engine.req.ecbLocked') }
+        : checkRequires(action.requires, rosterEntry, locale);
 
     if (!actionReq.satisfied) {
       pendingQueue.push({
@@ -1959,13 +2042,44 @@ function buildTimelineSinglePass(
     const firstStep = eligibleSteps[0];
     const firstBaseHitF = firstStep ? resolveStepHitF(firstStep.timing) : castBaseF;
 
+    // 通常攻撃変身バフ（replace_normal_attack_action_id）の有効区間を記録
+    if (cmd.actor !== 'chief') {
+      const sourceShackle = rosterEntry?.shackle ?? 0;
+      for (const step of eligibleSteps) {
+        const stepHitF = resolveStepHitF(step.timing);
+        for (const eff of step.effects) {
+          if (
+            eff.type === 'buff' &&
+            eff.modifier.replace_normal_attack_action_id &&
+            (eff.modifier.scope === 'self' || eff.modifier.scope === 'ally')
+          ) {
+            const isPerm =
+              (eff.modifier.permanent_min_shackle !== undefined &&
+                sourceShackle >= eff.modifier.permanent_min_shackle) ||
+              eff.modifier.duration_f === undefined ||
+              eff.modifier.duration_f >= PERMANENT_DURATION_F;
+            const endF = isPerm
+              ? Number.POSITIVE_INFINITY
+              : stepHitF + (eff.modifier.duration_f ?? 0);
+            const list = normalAttackReplaceWindows.get(cmd.actor) ?? [];
+            list.push({
+              startF: stepHitF,
+              endF,
+              replacementActionId: eff.modifier.replace_normal_attack_action_id,
+            });
+            normalAttackReplaceWindows.set(cmd.actor, list);
+          }
+        }
+      }
+    }
+
     for (const step of eligibleSteps) {
       const stepReq = checkRequires(step.requires, rosterEntry, locale);
       if (!stepReq.satisfied) {
         skippedSteps.push({
           commandId: cmd.id,
           actor: cmd.actor,
-          actionId: cmd.action_id,
+          actionId: effectiveActionId,
           seq: step.seq,
           reason: stepReq.reason ?? translate(locale, 'engine.req.stepFallback'),
         });
@@ -1979,10 +2093,12 @@ function buildTimelineSinglePass(
           ? Math.max(0, cmd.override_hit_f + (rawHitF - firstBaseHitF))
           : rawHitF;
       const hitSubF = hitF === cmd.input_f ? cmd.sub_f : 0;
-      const effectiveStepArea = resolveEffectiveArea(
+      const effectiveStepArea = resolvePatchedActionArea(
+        effectiveActionId,
         step.area,
         step.area_shackle_overrides,
-        rosterEntry?.shackle ?? 0
+        rosterEntry?.shackle ?? 0,
+        actorReforge
       );
 
       // snapshot_mode: on_cast_tile の場合は発動フレームの生存敵占有マスをロックする
@@ -2005,13 +2121,36 @@ function buildTimelineSinglePass(
         affectedTiles = getAreaTiles(effectiveStepArea, targetPos, stage.grid.cols, stage.grid.rows);
       }
 
-      const targetEnemyIds = resolveTargetEnemyIds(
+      let targetEnemyIds = resolveTargetEnemyIds(
         waveResolution,
         effectiveStepArea,
         affectedTiles,
         cmd.target_unit,
         hitF
       );
+      // highest_max_hp_in_area: 範囲内（指定マス等）の最大 HP 最高敵 1 体のみを決定論的に選択
+      if (step.target_selector === 'highest_max_hp_in_area' && targetEnemyIds.length > 1) {
+        const classRank: Record<EnemyInstance['classification'], number> = {
+          boss: 3,
+          elite: 2,
+          normal: 1,
+          summon: 0,
+        };
+        const sortedTargets = [...targetEnemyIds].sort((a, b) => {
+          const ea = waveResolution.enemyById[a]?.enemy;
+          const eb = waveResolution.enemyById[b]?.enemy;
+          const hpA = ea?.stats.hp ?? -1;
+          const hpB = eb?.stats.hp ?? -1;
+          if (hpA !== hpB) return hpB - hpA;
+          const rankA = ea ? classRank[ea.classification] : -1;
+          const rankB = eb ? classRank[eb.classification] : -1;
+          if (rankA !== rankB) return rankB - rankA;
+          if (cmd.target_unit === a) return -1;
+          if (cmd.target_unit === b) return 1;
+          return a.localeCompare(b);
+        });
+        targetEnemyIds = sortedTargets[0] ? [sortedTargets[0]] : [];
+      }
 
       // ステップ内効果を pri 昇順（同 pri は定義順）に展開
       const sortedEffects = step.effects
@@ -2067,7 +2206,7 @@ function buildTimelineSinglePass(
           kind: 'effect_hit',
           commandId: cmd.id,
           actor: cmd.actor,
-          actionId: cmd.action_id,
+          actionId: effectiveActionId,
           actionCategory: action.category,
           castAbsF: cmd.input_f,
           castSubF: cmd.sub_f,
@@ -2326,10 +2465,37 @@ function buildTimelineSinglePass(
   const liveAllyBuffStacks = new Map<string, LiveAllyBuffStackEntry>();
   const periodicMarkConsumers = new Map<string, PeriodicMarkConsumerRuntime>();
   const markConsumeReactionsByTag = new Map<string, RegisteredMarkConsumeReaction[]>();
+  const markApplyReactionsByTag = new Map<string, RegisteredMarkConsumeReaction[]>();
   const allMarkConsumeReactions: RegisteredMarkConsumeReaction[] = [];
   const reactionTotalConsumes = new Map<string, number>();
   const reactionTriggersByFrame = new Map<string, number>();
+  const reactionTriggerFrames = new Map<string, number[]>();
   const inProgressReactions = new Set<string>();
+
+  const registerMarkReaction = (
+    rEntry: RosterEntry,
+    rx: MarkConsumeReactionSpec,
+    keyPrefix = ''
+  ): void => {
+    if (!checkRequires(rx.requires, rEntry).satisfied) return;
+    const reg: RegisteredMarkConsumeReaction = {
+      key: `${rEntry.convict_id}:${keyPrefix}${rx.id}`,
+      ownerUnitId: rEntry.convict_id,
+      rosterEntry: rEntry,
+      spec: rx,
+    };
+    allMarkConsumeReactions.push(reg);
+    if (rx.trigger_on === 'consume' || rx.trigger_on === 'apply_or_consume') {
+      const list = markConsumeReactionsByTag.get(rx.mark_tag) ?? [];
+      list.push(reg);
+      markConsumeReactionsByTag.set(rx.mark_tag, list);
+    }
+    if (rx.trigger_on === 'apply' || rx.trigger_on === 'apply_or_consume') {
+      const list = markApplyReactionsByTag.get(rx.mark_tag) ?? [];
+      list.push(reg);
+      markApplyReactionsByTag.set(rx.mark_tag, list);
+    }
+  };
 
   for (const rEntry of roster.entries) {
     const convict = dataset.convicts[rEntry.convict_id];
@@ -2347,17 +2513,11 @@ function buildTimelineSinglePass(
       });
     }
     for (const rx of convict.on_mark_consumed ?? []) {
-      if (!checkRequires(rx.requires, rEntry).satisfied) continue;
-      const reg: RegisteredMarkConsumeReaction = {
-        key: `${rEntry.convict_id}:${rx.id}`,
-        ownerUnitId: rEntry.convict_id,
-        rosterEntry: rEntry,
-        spec: rx,
-      };
-      allMarkConsumeReactions.push(reg);
-      const list = markConsumeReactionsByTag.get(rx.mark_tag) ?? [];
-      list.push(reg);
-      markConsumeReactionsByTag.set(rx.mark_tag, list);
+      registerMarkReaction(rEntry, rx);
+    }
+    const unitReforge = resolvedReforgeByUnit.get(rEntry.convict_id);
+    for (const rx of unitReforge?.onMarkReactions ?? []) {
+      registerMarkReaction(rEntry, rx, 'reforge:');
     }
   }
 
@@ -2370,6 +2530,18 @@ function buildTimelineSinglePass(
     return st?.bearers[0];
   };
 
+  const resolveBuffExpiresAtF = (
+    mod: ModifierSpec,
+    absF: number,
+    sourceShackle: number
+  ): number | null => {
+    if (mod.permanent_min_shackle !== undefined && sourceShackle >= mod.permanent_min_shackle) {
+      return null;
+    }
+    const dur = mod.duration_f;
+    return dur !== undefined && dur < PERMANENT_DURATION_F ? absF + dur : null;
+  };
+
   const trackAllyBuffApply = (
     targetUnitId: string,
     sourceUnitId: string,
@@ -2377,7 +2549,8 @@ function buildTimelineSinglePass(
     expiresAtF: number | null
   ): void => {
     const key = `${targetUnitId}:${sourceUnitId}:${mod.id}`;
-    const maxStacks = mod.stack?.max ?? 1;
+    const sourceShackle = rosterMap.get(sourceUnitId)?.shackle ?? 0;
+    const maxStacks = resolveEffectiveStackMax(mod.stack, sourceShackle);
     const addStacks = mod.stack?.add_stacks ?? 1;
     const prev = liveAllyBuffStacks.get(key);
     let nextStacks: number;
@@ -2785,9 +2958,9 @@ function buildTimelineSinglePass(
     return result;
   };
 
-  const executeMarkReactionFollowUp = (
+  const executeFollowUpSpec = (
     ownerUnitId: string,
-    reaction: MarkConsumeReactionSpec,
+    fu: MarkConsumeFollowUpAttackSpec,
     absF: number,
     subF: number,
     priority: number,
@@ -2800,9 +2973,9 @@ function buildTimelineSinglePass(
       originSummonInstanceId?: string;
     }
   ): void => {
-    const fu = reaction.follow_up;
-    if (!fu) return;
     const ownerEntry = rosterMap.get(ownerUnitId);
+    const ownerConvict = dataset.convicts[ownerUnitId];
+    const ownerReforge = resolvedReforgeByUnit.get(ownerUnitId);
     const shackle = ownerEntry?.shackle ?? 0;
 
     let originPos: GridPos | null = null;
@@ -2831,15 +3004,59 @@ function buildTimelineSinglePass(
     }
     if (!originPos) return;
 
-    const effectiveArea = resolveEffectiveArea(fu.area, fu.area_shackle_overrides, shackle);
+    const effectiveArea = resolvePatchedActionArea(
+      fu.action_id,
+      fu.area,
+      fu.area_shackle_overrides,
+      shackle,
+      ownerReforge
+    );
     const affectedTiles = getAreaTiles(effectiveArea, originPos, stage.grid.cols, stage.grid.rows);
     const targetEnemyIds = resolveEnemiesInTilesAt(affectedTiles, absF, true);
-    const resolvedMult = resolveSkillSlotLevelMult(
-      fu.damage.mult,
-      fu.damage.level_multipliers,
-      fu.damage.skill_slot,
-      ownerEntry
-    );
+
+    // scale_of_action_id + scale_ratio_by_ecb_level による元アクション倍率の係数継承
+    let resolvedMult: number;
+    if (fu.scale_of_action_id && ownerConvict) {
+      const baseAction = ownerConvict.actions.find((a) => a.id === fu.scale_of_action_id);
+      let baseDmgMult = fu.damage.mult;
+      if (baseAction) {
+        for (const step of baseAction.events) {
+          const dmgEff = step.effects.find(
+            (e): e is Extract<EffectAtom, { type: 'dmg' }> => e.type === 'dmg'
+          );
+          if (dmgEff) {
+            baseDmgMult = resolveSkillSlotLevelMult(
+              dmgEff.mult,
+              dmgEff.level_multipliers,
+              dmgEff.skill_slot,
+              ownerEntry
+            );
+            break;
+          }
+        }
+      }
+      let ratio = fu.scale_ratio ?? 1;
+      if (fu.scale_ratio_by_ecb_level && fu.scale_ratio_by_ecb_level.length > 0) {
+        const ecbLv = ownerEntry?.ecb_level ?? 0;
+        if (ecbLv <= 0) {
+          ratio = 0;
+        } else {
+          const idx = Math.max(
+            0,
+            Math.min(fu.scale_ratio_by_ecb_level.length - 1, Math.round(ecbLv) - 1)
+          );
+          ratio = fu.scale_ratio_by_ecb_level[idx] ?? ratio;
+        }
+      }
+      resolvedMult = Math.round(baseDmgMult * ratio * 1_000_000) / 1_000_000;
+    } else {
+      resolvedMult = resolveSkillSlotLevelMult(
+        fu.damage.mult,
+        fu.damage.level_multipliers,
+        fu.damage.skill_slot,
+        ownerEntry
+      );
+    }
     const casterPos = liveAllyPosMap.get(ownerUnitId) ?? originPos;
 
     insertSorted({
@@ -2861,8 +3078,8 @@ function buildTimelineSinglePass(
         type: 'dmg',
         pri: priority,
         mult: resolvedMult,
-        skill_slot: fu.damage.skill_slot,
-        level_multipliers: fu.damage.level_multipliers,
+        skill_slot: fu.scale_of_action_id ? undefined : fu.damage.skill_slot,
+        level_multipliers: fu.scale_of_action_id ? undefined : fu.damage.level_multipliers,
         defense_kind: fu.damage.defense_kind,
         damage_tags: [...fu.damage.damage_tags],
         crit_mode: fu.damage.can_crit ? 'allowed' : 'requires_enable',
@@ -2923,8 +3140,7 @@ function buildTimelineSinglePass(
                 ? { values_by_level: pd.modifier.values_by_level.map((v) => v * valMult) }
                 : {}),
             };
-      const dur = scaledMod.duration_f;
-      const expF = dur !== undefined && dur < PERMANENT_DURATION_F ? absF + dur : null;
+      const expF = resolveBuffExpiresAtF(scaledMod, absF, shackle);
       if (targetEnemyIds.length > 0) {
         insertSorted({
           id: allocId('followup_debuff'),
@@ -2944,6 +3160,276 @@ function buildTimelineSinglePass(
           priority: priority + 1,
           seqOrder: allocSeq(),
         });
+      }
+    }
+  };
+
+  const executeMarkReactionFollowUp = (
+    ownerUnitId: string,
+    reaction: MarkConsumeReactionSpec,
+    absF: number,
+    subF: number,
+    priority: number,
+    meta: {
+      commandId: string;
+      triggerActionId: string;
+      castAbsF: number;
+      castSubF: number;
+      consumedEnemyId?: string;
+      originSummonInstanceId?: string;
+    }
+  ): void => {
+    if (!reaction.follow_up) return;
+    executeFollowUpSpec(ownerUnitId, reaction.follow_up, absF, subF, priority, meta);
+  };
+
+  const fireMarkReactions = (
+    triggerEvent: 'consume' | 'apply',
+    enemyId: string,
+    tag: string,
+    actorUnitId: string,
+    absF: number,
+    subF: number,
+    priority: number,
+    commandId?: string,
+    actionId?: string
+  ): void => {
+    const reactions =
+      triggerEvent === 'consume'
+        ? markConsumeReactionsByTag.get(tag)
+        : markApplyReactionsByTag.get(tag);
+    if (!reactions || reactions.length === 0) return;
+
+    const fpsWindow = dataset.rules.fps;
+    for (const reg of reactions) {
+      const rx = reg.spec;
+      // 同一フレーム無限再帰防止ガード
+      if (inProgressReactions.has(reg.key)) continue;
+      const frameGuardKey = `${absF}:${subF}:${reg.key}`;
+      const frameCount = reactionTriggersByFrame.get(frameGuardKey) ?? 0;
+      if (frameCount >= rx.max_triggers_per_frame) continue;
+
+      // 15fps 決定論的スライディング窓による秒間最大発火回数制限（直近 15F 未満の発火回数 < max_triggers_per_sec）
+      if (rx.max_triggers_per_sec !== undefined) {
+        const history = reactionTriggerFrames.get(reg.key);
+        if (history && history.length > 0) {
+          let recentCount = 0;
+          for (let i = history.length - 1; i >= 0; i -= 1) {
+            const prevF = history[i]!;
+            if (absF - prevF < fpsWindow) {
+              recentCount += 1;
+            } else {
+              break;
+            }
+          }
+          if (recentCount >= rx.max_triggers_per_sec) continue;
+        }
+      }
+
+      if (rx.trigger_action_ids && rx.trigger_action_ids.length > 0) {
+        if (!actionId || !rx.trigger_action_ids.includes(actionId)) continue;
+      }
+
+      // consumer_filter チェック
+      if (rx.consumer_filter === 'caster' && actorUnitId !== reg.ownerUnitId) {
+        continue;
+      }
+      if (rx.consumer_filter === 'state_marker_bearer') {
+        const expectedBearer = resolveStateMarkerPrimaryBearer(
+          reg.ownerUnitId,
+          rx.consumer_state_marker_id
+        );
+        if (!expectedBearer || actorUnitId !== expectedBearer) continue;
+      }
+
+      // 必須召喚物チェック
+      let matchedSummon: ActiveEnemySummonRuntime | undefined;
+      if (rx.require_active_summon_id) {
+        matchedSummon = Array.from(activeSummons.values()).find(
+          (s) => s.sourceUnitId === reg.ownerUnitId && s.summonId === rx.require_active_summon_id
+        );
+        if (!matchedSummon) continue;
+      }
+
+      // スタックバフ消費チェック
+      let stackHolderId: string | undefined;
+      let stackEntry: LiveAllyBuffStackEntry | undefined;
+      let reachedZero = false;
+      if (rx.consume_stack_buff_id) {
+        stackHolderId =
+          rx.consumer_state_marker_id !== undefined
+            ? resolveStateMarkerPrimaryBearer(reg.ownerUnitId, rx.consumer_state_marker_id)
+            : actorUnitId;
+        if (!stackHolderId) continue;
+        stackEntry = getLiveAllyBuffStackEntry(
+          stackHolderId,
+          rx.consume_stack_buff_id,
+          absF,
+          reg.ownerUnitId
+        );
+        if (!stackEntry || stackEntry.stacks <= 0) continue;
+      }
+
+      inProgressReactions.add(reg.key);
+      reactionTriggersByFrame.set(frameGuardKey, frameCount + 1);
+      if (rx.max_triggers_per_sec !== undefined) {
+        const history = reactionTriggerFrames.get(reg.key) ?? [];
+        history.push(absF);
+        reactionTriggerFrames.set(reg.key, history);
+      }
+      try {
+        if (stackEntry && stackHolderId && rx.consume_stack_buff_id) {
+          const consumedAmt = Math.min(stackEntry.stacks, rx.consume_stack_amount);
+          stackEntry.stacks = Math.max(0, stackEntry.stacks - consumedAmt);
+          const remaining = stackEntry.stacks;
+          reachedZero = remaining === 0;
+          finalEvents.push({
+            id: allocId('stack_consume'),
+            kind: 'buff_stack_consume',
+            sourceUnitId: stackEntry.sourceUnitId,
+            modifierId: stackEntry.modifierId,
+            targetUnitId: stackHolderId,
+            amount: consumedAmt,
+            remainingStacks: remaining,
+            triggerMarkTag: tag,
+            triggerEnemyId: enemyId,
+            abs_f: absF,
+            sub_f: subF,
+            priority: priority,
+            seqOrder: allocSeq(),
+          });
+          if (reachedZero) {
+            liveAllyBuffStacks.delete(
+              `${stackHolderId}:${stackEntry.sourceUnitId}:${stackEntry.modifierId}`
+            );
+            insertSorted({
+              id: allocId('stack_zero_exp'),
+              kind: 'buff_expire',
+              sourceUnitId: stackEntry.sourceUnitId,
+              modifierId: stackEntry.modifierId,
+              targetUnitId: stackHolderId,
+              isEnemyDebuff: false,
+              force: true,
+              abs_f: absF,
+              sub_f: subF,
+              priority: priority + 3,
+              seqOrder: allocSeq(),
+            });
+          }
+        }
+
+        const prevTotal = reactionTotalConsumes.get(reg.key) ?? 0;
+        const nextTotal = prevTotal + 1;
+        reactionTotalConsumes.set(reg.key, nextTotal);
+        const ownerShackle = reg.rosterEntry.shackle ?? 0;
+
+        // 消費／付与ごとの永続／時限スタックバフ付与
+        for (const buffSpec of rx.on_consume_buffs ?? []) {
+          if (!checkRequires(buffSpec.modifier.requires, reg.rosterEntry).satisfied) continue;
+          let targetIds: string[];
+          if (buffSpec.target === 'caster') {
+            targetIds = [reg.ownerUnitId];
+          } else if (buffSpec.target === 'team') {
+            targetIds = roster.entries.map((r) => r.convict_id);
+          } else {
+            const bId = resolveStateMarkerPrimaryBearer(
+              reg.ownerUnitId,
+              buffSpec.target_state_marker_id ?? rx.consumer_state_marker_id
+            );
+            targetIds = bId ? [bId] : [];
+          }
+          if (targetIds.length === 0) continue;
+          const expF = resolveBuffExpiresAtF(buffSpec.modifier, absF, ownerShackle);
+          insertSorted({
+            id: allocId('rx_buff'),
+            kind: 'buff_apply',
+            commandId,
+            actionId: actionId ?? rx.id,
+            castAbsF: absF,
+            castSubF: subF,
+            sourceUnitId: reg.ownerUnitId,
+            sourceType: buffSpec.modifier.source_type ?? 'convict',
+            targetScope: buffSpec.target === 'team' ? 'team' : 'ally',
+            targetUnitIds: targetIds,
+            modifier: buffSpec.modifier,
+            expiresAtF: expF,
+            abs_f: absF,
+            sub_f: subF,
+            priority: priority,
+            seqOrder: allocSeq(),
+          });
+        }
+
+        // N スタック消費ごとの EG 供給
+        for (const egSpec of rx.every_n_consumes_energy ?? []) {
+          if (!checkRequires(egSpec.requires, reg.rosterEntry).satisfied) continue;
+          if (nextTotal % egSpec.every_n !== 0) continue;
+          const targetSet = new Set<string>();
+          for (const t of egSpec.targets) {
+            if (t === 'caster') {
+              targetSet.add(reg.ownerUnitId);
+            } else {
+              const bId = resolveStateMarkerPrimaryBearer(
+                reg.ownerUnitId,
+                egSpec.target_state_marker_id ?? rx.consumer_state_marker_id
+              );
+              if (bId) targetSet.add(bId);
+            }
+          }
+          const targetUnitIds = Array.from(targetSet);
+          if (targetUnitIds.length > 0) {
+            insertSorted({
+              id: allocId('rx_eg'),
+              kind: 'energy_gain',
+              sourceUnitId: reg.ownerUnitId,
+              sourceType: 'convict',
+              commandId,
+              actionId: actionId ?? rx.id,
+              castAbsF: absF,
+              castSubF: subF,
+              targetUnitIds,
+              amount: egSpec.amount,
+              label: egSpec.label,
+              abs_f: absF,
+              sub_f: subF,
+              priority: priority,
+              seqOrder: allocSeq(),
+            });
+          }
+        }
+
+        // 追撃アクション発火（例: 【護衛行動】、ビアンカ専属『裁決の眼』特殊【フォーカス】）
+        if (rx.follow_up) {
+          executeMarkReactionFollowUp(reg.ownerUnitId, rx, absF, subF, priority + 1, {
+            commandId: commandId ?? `rx_${rx.id}_${absF}`,
+            triggerActionId: actionId ?? rx.id,
+            castAbsF: absF,
+            castSubF: subF,
+            consumedEnemyId: enemyId,
+            originSummonInstanceId: matchedSummon?.instanceId,
+          });
+        }
+
+        // スタック 0 到達時の召喚物即消滅（追撃ヒット・マーク再付与後の pri + 3 で消滅）
+        if (reachedZero && rx.despawn_summon_id_on_zero) {
+          const toDespawn = Array.from(activeSummons.values()).filter(
+            (s) =>
+              s.sourceUnitId === reg.ownerUnitId && s.summonId === rx.despawn_summon_id_on_zero
+          );
+          for (const sum of toDespawn) {
+            insertSorted({
+              kind: '__enemy_summon_expire',
+              summonInstanceId: sum.instanceId,
+              reason: 'stack_zero',
+              abs_f: absF,
+              sub_f: subF,
+              priority: priority + 3,
+              seqOrder: allocSeq(),
+            });
+          }
+        }
+      } finally {
+        inProgressReactions.delete(reg.key);
       }
     }
   };
@@ -2989,215 +3475,17 @@ function buildTimelineSinglePass(
       seqOrder: allocSeq(),
     });
 
-    // on_mark_consumed リアクション発火（同一フレーム無限再帰防止ガード付き）
-    const reactions = markConsumeReactionsByTag.get(tag);
-    if (!reactions || reactions.length === 0) return true;
-
-    for (const reg of reactions) {
-      const rx = reg.spec;
-      if (inProgressReactions.has(reg.key)) continue;
-      const frameGuardKey = `${absF}:${subF}:${reg.key}`;
-      const frameCount = reactionTriggersByFrame.get(frameGuardKey) ?? 0;
-      if (frameCount >= rx.max_triggers_per_frame) continue;
-
-      // consumer_filter チェック
-      if (rx.consumer_filter === 'caster' && consumerUnitId !== reg.ownerUnitId) {
-        continue;
-      }
-      if (rx.consumer_filter === 'state_marker_bearer') {
-        const expectedBearer = resolveStateMarkerPrimaryBearer(
-          reg.ownerUnitId,
-          rx.consumer_state_marker_id
-        );
-        if (!expectedBearer || consumerUnitId !== expectedBearer) continue;
-      }
-
-      // 必須召喚物チェック
-      let matchedSummon: ActiveEnemySummonRuntime | undefined;
-      if (rx.require_active_summon_id) {
-        matchedSummon = Array.from(activeSummons.values()).find(
-          (s) => s.sourceUnitId === reg.ownerUnitId && s.summonId === rx.require_active_summon_id
-        );
-        if (!matchedSummon) continue;
-      }
-
-      // スタックバフ消費チェック
-      let stackHolderId: string | undefined;
-      let stackEntry: LiveAllyBuffStackEntry | undefined;
-      let reachedZero = false;
-      if (rx.consume_stack_buff_id) {
-        stackHolderId =
-          rx.consumer_state_marker_id !== undefined
-            ? resolveStateMarkerPrimaryBearer(reg.ownerUnitId, rx.consumer_state_marker_id)
-            : consumerUnitId;
-        if (!stackHolderId) continue;
-        stackEntry = getLiveAllyBuffStackEntry(
-          stackHolderId,
-          rx.consume_stack_buff_id,
-          absF,
-          reg.ownerUnitId
-        );
-        if (!stackEntry || stackEntry.stacks <= 0) continue;
-      }
-
-      inProgressReactions.add(reg.key);
-      reactionTriggersByFrame.set(frameGuardKey, frameCount + 1);
-      try {
-        if (stackEntry && stackHolderId && rx.consume_stack_buff_id) {
-          const consumedAmt = Math.min(stackEntry.stacks, rx.consume_stack_amount);
-          stackEntry.stacks = Math.max(0, stackEntry.stacks - consumedAmt);
-          const remaining = stackEntry.stacks;
-          reachedZero = remaining === 0;
-          finalEvents.push({
-            id: allocId('stack_consume'),
-            kind: 'buff_stack_consume',
-            sourceUnitId: stackEntry.sourceUnitId,
-            modifierId: stackEntry.modifierId,
-            targetUnitId: stackHolderId,
-            amount: consumedAmt,
-            remainingStacks: remaining,
-            triggerMarkTag: tag,
-            triggerEnemyId: enemyId,
-            abs_f: absF,
-            sub_f: subF,
-            priority: priority,
-            seqOrder: allocSeq(),
-          });
-          if (reachedZero) {
-            liveAllyBuffStacks.delete(
-              `${stackHolderId}:${stackEntry.sourceUnitId}:${stackEntry.modifierId}`
-            );
-            insertSorted({
-              id: allocId('stack_zero_exp'),
-              kind: 'buff_expire',
-              sourceUnitId: stackEntry.sourceUnitId,
-              modifierId: stackEntry.modifierId,
-              targetUnitId: stackHolderId,
-              isEnemyDebuff: false,
-              force: true,
-              abs_f: absF,
-              sub_f: subF,
-              priority: priority + 3,
-              seqOrder: allocSeq(),
-            });
-          }
-        }
-
-        const prevTotal = reactionTotalConsumes.get(reg.key) ?? 0;
-        const nextTotal = prevTotal + 1;
-        reactionTotalConsumes.set(reg.key, nextTotal);
-
-        // 消費ごとの永続／時限スタックバフ付与（例: P1 クリ率 +0.3%->+0.6% 最大 24 層）
-        for (const buffSpec of rx.on_consume_buffs ?? []) {
-          if (!checkRequires(buffSpec.modifier.requires, reg.rosterEntry).satisfied) continue;
-          let targetIds: string[];
-          if (buffSpec.target === 'caster') {
-            targetIds = [reg.ownerUnitId];
-          } else if (buffSpec.target === 'team') {
-            targetIds = roster.entries.map((r) => r.convict_id);
-          } else {
-            const bId = resolveStateMarkerPrimaryBearer(
-              reg.ownerUnitId,
-              buffSpec.target_state_marker_id ?? rx.consumer_state_marker_id
-            );
-            targetIds = bId ? [bId] : [];
-          }
-          if (targetIds.length === 0) continue;
-          const dur = buffSpec.modifier.duration_f;
-          const expF = dur !== undefined && dur < PERMANENT_DURATION_F ? absF + dur : null;
-          insertSorted({
-            id: allocId('rx_buff'),
-            kind: 'buff_apply',
-            commandId,
-            actionId: actionId ?? rx.id,
-            castAbsF: absF,
-            castSubF: subF,
-            sourceUnitId: reg.ownerUnitId,
-            sourceType: buffSpec.modifier.source_type ?? 'convict',
-            targetScope: buffSpec.target === 'team' ? 'team' : 'ally',
-            targetUnitIds: targetIds,
-            modifier: buffSpec.modifier,
-            expiresAtF: expF,
-            abs_f: absF,
-            sub_f: subF,
-            priority: priority,
-            seqOrder: allocSeq(),
-          });
-        }
-
-        // N スタック消費ごとの EG 供給（例: 4 枷『互恵』2 消費ごとに術者 & 護衛者へ +1 EG）
-        for (const egSpec of rx.every_n_consumes_energy ?? []) {
-          if (!checkRequires(egSpec.requires, reg.rosterEntry).satisfied) continue;
-          if (nextTotal % egSpec.every_n !== 0) continue;
-          const targetSet = new Set<string>();
-          for (const t of egSpec.targets) {
-            if (t === 'caster') {
-              targetSet.add(reg.ownerUnitId);
-            } else {
-              const bId = resolveStateMarkerPrimaryBearer(
-                reg.ownerUnitId,
-                egSpec.target_state_marker_id ?? rx.consumer_state_marker_id
-              );
-              if (bId) targetSet.add(bId);
-            }
-          }
-          const targetUnitIds = Array.from(targetSet);
-          if (targetUnitIds.length > 0) {
-            insertSorted({
-              id: allocId('rx_eg'),
-              kind: 'energy_gain',
-              sourceUnitId: reg.ownerUnitId,
-              sourceType: 'convict',
-              commandId,
-              actionId: actionId ?? rx.id,
-              castAbsF: absF,
-              castSubF: subF,
-              targetUnitIds,
-              amount: egSpec.amount,
-              label: egSpec.label,
-              abs_f: absF,
-              sub_f: subF,
-              priority: priority,
-              seqOrder: allocSeq(),
-            });
-          }
-        }
-
-        // 追撃アクション発火（例: 【護衛行動】）
-        if (rx.follow_up) {
-          executeMarkReactionFollowUp(reg.ownerUnitId, rx, absF, subF, priority + 1, {
-            commandId: commandId ?? `rx_${rx.id}_${absF}`,
-            triggerActionId: actionId ?? rx.id,
-            castAbsF: absF,
-            castSubF: subF,
-            consumedEnemyId: enemyId,
-            originSummonInstanceId: matchedSummon?.instanceId,
-          });
-        }
-
-        // スタック 0 到達時の召喚物即消滅（追撃ヒット・マーク再付与後の pri + 3 で消滅）
-        if (reachedZero && rx.despawn_summon_id_on_zero) {
-          const toDespawn = Array.from(activeSummons.values()).filter(
-            (s) =>
-              s.sourceUnitId === reg.ownerUnitId && s.summonId === rx.despawn_summon_id_on_zero
-          );
-          for (const sum of toDespawn) {
-            insertSorted({
-              kind: '__enemy_summon_expire',
-              summonInstanceId: sum.instanceId,
-              reason: 'stack_zero',
-              abs_f: absF,
-              sub_f: subF,
-              priority: priority + 3,
-              seqOrder: allocSeq(),
-            });
-          }
-        }
-      } finally {
-        inProgressReactions.delete(reg.key);
-      }
-    }
-
+    fireMarkReactions(
+      'consume',
+      enemyId,
+      tag,
+      consumerUnitId,
+      absF,
+      subF,
+      priority,
+      commandId,
+      actionId
+    );
     return true;
   };
 
@@ -3882,6 +4170,17 @@ function buildTimelineSinglePass(
       const consumerId =
         resolveStateMarkerPrimaryBearer(pcRt.ownerUnitId, spec.consumer_state_marker_id) ??
         pcRt.ownerUnitId;
+      if (spec.required_self_buff_id) {
+        const selfBuff = getLiveAllyBuffStackEntry(
+          pcRt.ownerUnitId,
+          spec.required_self_buff_id,
+          ev.abs_f,
+          pcRt.ownerUnitId
+        );
+        if (!selfBuff || selfBuff.stacks <= 0) {
+          continue;
+        }
+      }
       if (spec.required_stack_buff_id) {
         const stackEntry = getLiveAllyBuffStackEntry(
           consumerId,
@@ -3894,12 +4193,27 @@ function buildTimelineSinglePass(
         }
       }
 
+      let allowedEnemyIdSet: Set<string> | null = null;
+      if (spec.area) {
+        const ownerPos = liveAllyPosMap.get(pcRt.ownerUnitId) ?? { x: 0, y: 0 };
+        const effectiveArea = resolvePatchedActionArea(
+          spec.area_patch_action_id ?? spec.id,
+          spec.area,
+          undefined,
+          pcRt.rosterEntry.shackle ?? 0,
+          resolvedReforgeByUnit.get(pcRt.ownerUnitId)
+        );
+        const areaTiles = getAreaTiles(effectiveArea, ownerPos, stage.grid.cols, stage.grid.rows);
+        allowedEnemyIdSet = new Set(resolveEnemiesInTilesAt(areaTiles, ev.abs_f, true));
+      }
+
       let targetEnemyId: string | undefined;
       if (spec.target_summon_id) {
         const activeSum = Array.from(activeSummons.values()).find((s) => {
           if (s.sourceUnitId !== pcRt.ownerUnitId || s.summonId !== spec.target_summon_id) {
             return false;
           }
+          if (allowedEnemyIdSet && !allowedEnemyIdSet.has(s.instanceId)) return false;
           const eRt = enemyRuntime.get(s.instanceId);
           return Boolean(eRt && !eRt.defeated && eRt.targetable && eRt.markExpiry.has(spec.mark_tag));
         });
@@ -3908,6 +4222,7 @@ function buildTimelineSinglePass(
       if (!targetEnemyId && (!spec.target_summon_id || spec.fallback_any_marked_enemy)) {
         for (const [eid, eRt] of enemyRuntime.entries()) {
           if (eRt.defeated || !eRt.targetable) continue;
+          if (allowedEnemyIdSet && !allowedEnemyIdSet.has(eid)) continue;
           if (!eRt.markExpiry.has(spec.mark_tag)) continue;
           targetEnemyId = eid;
           break;
@@ -3915,7 +4230,7 @@ function buildTimelineSinglePass(
       }
 
       if (targetEnemyId) {
-        executeMarkConsume(
+        const consumed = executeMarkConsume(
           targetEnemyId,
           spec.mark_tag,
           consumerId,
@@ -3928,9 +4243,25 @@ function buildTimelineSinglePass(
           undefined,
           spec.id
         );
+        if (consumed && spec.on_consume_follow_up) {
+          executeFollowUpSpec(
+            pcRt.ownerUnitId,
+            spec.on_consume_follow_up,
+            ev.abs_f,
+            ev.sub_f,
+            ev.priority + 1,
+            {
+              commandId: `pc_${spec.id}_${ev.abs_f}`,
+              triggerActionId: spec.id,
+              castAbsF: ev.abs_f,
+              castSubF: ev.sub_f,
+              consumedEnemyId: targetEnemyId,
+            }
+          );
+        }
       }
 
-      // 次回ティックの継続条件確認（召喚物が生存中かつ必要スタック残存中のみ次ティックを予約）
+      // 次回ティックの継続条件確認（召喚物・必要スタック・必要自身バフが残存中のみ次ティックを予約）
       const stillHasSummon =
         !spec.target_summon_id ||
         Array.from(activeSummons.values()).some(
@@ -3946,7 +4277,17 @@ function buildTimelineSinglePass(
             pcRt.ownerUnitId
           )
         );
-      if (stillHasSummon && stillHasStacks) {
+      const stillHasSelfBuff =
+        !spec.required_self_buff_id ||
+        Boolean(
+          getLiveAllyBuffStackEntry(
+            pcRt.ownerUnitId,
+            spec.required_self_buff_id,
+            ev.abs_f,
+            pcRt.ownerUnitId
+          )
+        );
+      if (stillHasSummon && stillHasStacks && stillHasSelfBuff) {
         schedulePeriodicMarkConsumerTick(pcRt, ev.tickIndex + 1);
       }
       continue;
@@ -4329,6 +4670,21 @@ function buildTimelineSinglePass(
             rt.markExpiry.set(eff.tag, null);
           }
 
+          // 味方全体のマーク付与リアクション発火（trigger_on: 'apply' | 'apply_or_consume'、秒間レート制限＆無限再帰防止ガード付き）
+          if (ev.actor !== 'chief') {
+            fireMarkReactions(
+              'apply',
+              enemyId,
+              eff.tag,
+              ev.actor,
+              ev.abs_f,
+              ev.sub_f,
+              ev.priority,
+              ev.commandId,
+              ev.actionId
+            );
+          }
+
           // 汎用周期 DoT（Periodic DoT）セッションの起動または更新
           if (matchingDots && matchingDots.length > 0) {
             for (const reg of matchingDots) {
@@ -4402,9 +4758,8 @@ function buildTimelineSinglePass(
         }
       } else if (eff.type === 'buff') {
         const mod = eff.modifier;
-        const duration = mod.duration_f;
-        const expiresAtF =
-          duration !== undefined && duration < PERMANENT_DURATION_F ? ev.abs_f + duration : null;
+        const sourceShackle = rosterMap.get(ev.actor)?.shackle ?? 0;
+        const expiresAtF = resolveBuffExpiresAtF(mod, ev.abs_f, sourceShackle);
         const isEnemyDebuff =
           mod.scope === 'enemy' || mod.scope === 'all_enemies' || mod.scope === 'target';
         let targets: string[];
@@ -4434,6 +4789,20 @@ function buildTimelineSinglePass(
         if (!isEnemyDebuff) {
           for (const targetId of targets) {
             trackAllyBuffApply(targetId, ev.actor, mod, expiresAtF);
+          }
+          // 必殺バフ等の自身バフ付与を起点とする周期的マーク自動消去（periodic_mark_consumers）タイマーを起動
+          for (const pcRt of periodicMarkConsumers.values()) {
+            if (pcRt.ownerUnitId !== ev.actor) continue;
+            if (pcRt.spec.target_summon_id) continue;
+            const matchesAction = Boolean(pcRt.spec.trigger_action_ids?.includes(ev.actionId));
+            const matchesSelfBuff =
+              pcRt.spec.required_self_buff_id !== undefined &&
+              pcRt.spec.required_self_buff_id === mod.id &&
+              targets.includes(ev.actor);
+            if (!matchesAction && !matchesSelfBuff) continue;
+            pcRt.sessionSeq += 1;
+            pcRt.startF = ev.abs_f;
+            schedulePeriodicMarkConsumerTick(pcRt, 1);
           }
         }
         if (expiresAtF !== null) {

@@ -243,6 +243,8 @@ export const RequiresSchema = z
     max_shackle: z.number().int().min(0).max(5).optional(),
     min_ecb_level: z.number().int().min(0).max(3).optional(),
     reconstruction_node: z.string().optional(),
+    reforge_anchor_id: z.string().min(1).optional(),
+    min_reforge_stage: z.number().int().min(1).max(4).optional(),
     crimebrand: z.string().optional(),
   })
   .optional();
@@ -282,6 +284,8 @@ export const ModifierAmplifierSpecSchema = z.object({
 
 export const StackSpecSchema = z.object({
   max: z.number().int().min(1),
+  // 枷段階に応じたスタック上限の増減（例: ビアンカ 1 枷で【ズーム】上限 +5 → 計 15 層）
+  max_shackle_modifiers: z.array(ShackleDeltaModifierSchema).optional(),
   refresh_on_add: z.boolean().default(true),
   duration_bonus_per_stack_f: z.number().int().optional(),
   // 1回の付与で加算するスタック数（未指定時は 1。例: 局長権能『限界突破』の既定消費3点＝3層）
@@ -309,6 +313,52 @@ export const ModifierSpecSchema = z.object({
   condition: z.string().optional(),
   // 攻撃対象が指定マーク（例: 'weakspot'）を保持しているときのみ有効となる宣言的条件
   target_has_mark: z.string().min(1).optional(),
+  // 特定アクション ID 群のダメージ計算時のみ有効となる宣言的フィルタ
+  action_ids: z.array(z.string().min(1)).optional(),
+  // 攻撃対象が指定デバフ ID を保持しているときのみ有効となる宣言的条件
+  target_has_debuff: z.string().min(1).optional(),
+  // 攻撃対象の指定デバフ／マーク層数が min_stacks 以上の場合のみ有効となる宣言的条件
+  target_debuff_min_stacks: z
+    .object({
+      id: z.string().min(1),
+      min_stacks: z.number().int().min(1),
+    })
+    .optional(),
+  target_mark_min_stacks: z
+    .object({
+      tag: z.string().min(1),
+      min_stacks: z.number().int().min(1),
+    })
+    .optional(),
+  // 攻撃対象の指定デバフ／マーク現在層数を係数へ乗算スケーリング（0 層時は未発動）
+  scale_by_target_debuff_stacks: z.string().min(1).optional(),
+  scale_by_target_mark_stacks: z.string().min(1).optional(),
+  // 盤面上の生存敵のうち指定マーク／デバフ所持敵の体数を係数へ乗算（任意上限付き）
+  scale_by_marked_enemy_count: z
+    .object({
+      kind: z.enum(['mark', 'debuff']),
+      id: z.string().min(1),
+      max_count: z.number().int().min(1).optional(),
+    })
+    .optional(),
+  // 対象敵の属性条件（コアなし敵限定 / エリート敵限定 / 種別リスト）
+  target_require_no_core: z.boolean().optional(),
+  target_require_elite: z.boolean().optional(),
+  target_classifications: z.array(z.enum(['normal', 'elite', 'boss', 'summon'])).optional(),
+  // ユニット自身（またはチーム）の累計敵撃破数 1 体ごとに加算値を減衰（下限 min_value、既定 0）
+  decay_per_unit_kill: z
+    .object({
+      step: z.number().min(0),
+      min_value: z.number().default(0),
+      scope: z.enum(['caster_kills', 'team_kills']).default('caster_kills'),
+    })
+    .optional(),
+  // このバフ継続中、対象ユニットの自然 EG 回復のみ停止する（外部供給は通常通り受取、再構築パッチで解除可）
+  pause_passive_energy_regen: z.boolean().optional(),
+  // このバフ継続中、対象ユニットの通常攻撃コマンドを指定アクション ID へ自動変身置換する
+  replace_normal_attack_action_id: z.string().min(1).optional(),
+  // 指定枷以上で持続時間を戦闘終了まで永続化する
+  permanent_min_shackle: z.number().int().min(1).max(5).optional(),
   // ステータス変換型バフ用（例: 発動時スナップショットまたは動的ATK変換）
   stat_transfer: StatTransferSchema.optional(),
   // 白値入替バフ用（例: 離塵【破禁】の基礎ATK⇔基礎MDF白値入替）
@@ -503,6 +553,8 @@ export const ActionEventStepSchema = z.object({
   timing: TimingSchema,
   area: EffectAreaSchema.default('tile'),
   area_shackle_overrides: z.array(AreaShackleOverrideSchema).optional(),
+  // 範囲内対象敵の選択方式（既定: 範囲内全敵 / highest_max_hp_in_area: 最大 HP 最高の敵 1 体）
+  target_selector: z.enum(['all_in_area', 'highest_max_hp_in_area']).optional(),
   effects: z.array(EffectAtomSchema),
   requires: RequiresSchema,
   confidence: ConfidenceSchema,
@@ -546,6 +598,8 @@ export const ActionSpecSchema = z.object({
   // アクションの使用回数上限・クールタイム（15fps 整数フレーム）
   max_uses: z.number().int().min(1).optional(),
   cooldown_f: z.number().int().min(0).optional(),
+  // このアクション由来バフ継続中に自然 EG 回復を停止する（再構築 action_patches で解除可能）
+  pause_passive_energy_regen: z.boolean().optional(),
   events: z.array(ActionEventStepSchema).default([]),
   requires: RequiresSchema,
   notes: LocalizedTextSchema.optional(),
@@ -666,6 +720,7 @@ export type PendingVerificationScope = z.infer<typeof PendingVerificationScopeSc
 export type PendingVerification = z.infer<typeof PendingVerificationSchema>;
 export type CostResource = z.infer<typeof CostResourceSchema>;
 export type ModifierSourceType = z.infer<typeof ModifierSourceTypeSchema>;
+export type EffectArea = z.infer<typeof EffectAreaSchema>;
 export type Timing = z.infer<typeof TimingSchema>;
 export type Requires = z.infer<typeof RequiresSchema>;
 export type ShackleDeltaModifier = z.infer<typeof ShackleDeltaModifierSchema>;

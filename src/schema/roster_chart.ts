@@ -3,6 +3,29 @@
 import { z } from 'zod';
 import { GridPosSchema, LocalizedTextSchema } from './common.ts';
 
+export const RosterReforgeStageSchema = z.union([
+  z.literal(0),
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(4),
+]);
+
+export const RosterReforgeJumpStageSchema = z.union([
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(4),
+]);
+
+// 編成側・汎用再構築（Reforge）設定（stage: 0 または未指定時は再構築 OFF・既存 YAML 100% 互換）
+export const RosterReforgeConfigSchema = z.object({
+  stage: RosterReforgeStageSchema.default(0),
+  jump_unlocked: z.boolean().optional(),
+  jump_stages: z.array(RosterReforgeJumpStageSchema).optional(),
+  selected_anchor_ids: z.array(z.string().min(1)).default([]),
+});
+
 export const RosterEntrySchema = z.object({
   convict_id: z.string().min(1),
   // 在庫プール識別子（未指定または 'self' = 自前局長、'assist:<unitId>' 等 = 他局長の助戦枠）
@@ -30,6 +53,8 @@ export const RosterEntrySchema = z.object({
     ])
     .default([10, 10, 10, 10]),
   reconstructions: z.array(z.string().min(1)).default([]),
+  // 汎用再構築（Reforge）編成設定（段階 0..4・ジャンプ解放・選択アンカー ID 群）
+  reforge: RosterReforgeConfigSchema.optional(),
   crimebrands: z.array(z.string().min(1)).default([]),
   stat_override: z
     .object({
@@ -87,10 +112,14 @@ export const ChartFileSchema = z.object({
   duration_f: z.number().int().min(1).optional(),
   // HP 未解析でも実戦の撃破退場・湧き早めを検証するための絶対フレーム宣言（任意）
   enemy_defeats: z.record(z.string().min(1), z.number().int().min(0)).optional(),
+  // 任意：敵撃破時の撃破者ユニット ID 明示（未指定時は直前の最終ダメージ付与者を自動帰属）
+  enemy_defeat_killers: z.record(z.string().min(1), z.string().min(1)).optional(),
   wave_clears: z.record(z.string().min(1), z.number().int().min(0)).optional(),
   commands: z.array(ChartCommandSchema),
 });
 
+export type RosterReforgeStage = z.infer<typeof RosterReforgeStageSchema>;
+export type RosterReforgeConfig = z.infer<typeof RosterReforgeConfigSchema>;
 export type RosterEntry = z.infer<typeof RosterEntrySchema>;
 export type RosterFile = z.infer<typeof RosterFileSchema>;
 export type ChartCommand = z.infer<typeof ChartCommandSchema>;

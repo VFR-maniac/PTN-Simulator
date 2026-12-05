@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { useMemo, type PointerEvent as ReactPointerEvent } from 'react';
-import type { SimulationTimeline } from '../engine/index.ts';
+import { isActionLockedByReforge, type SimulationTimeline } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
 import type { ActionSpec } from '../schema/index.ts';
 import { inspectActionTargeting } from './chart_editor.ts';
@@ -74,10 +74,17 @@ export function BoardActionDock({
   );
 
   const activeConvict = activeEditorActorId ? sim.dataset.convicts[activeEditorActorId] : undefined;
+  const activeRosterEntry = activeEditorActorId
+    ? sim.roster.entries.find((e) => e.convict_id === activeEditorActorId)
+    : undefined;
   const activeSkills = useMemo(() => {
     if (!activeConvict) return [];
-    return activeConvict.actions.filter((action) => action.category !== 'move');
-  }, [activeConvict]);
+    return activeConvict.actions.filter(
+      (action) =>
+        action.category !== 'move' &&
+        !isActionLockedByReforge(activeConvict, activeRosterEntry, action.id).locked
+    );
+  }, [activeConvict, activeRosterEntry]);
 
   const activeActorName = activeEditorActorId
     ? resolveActorName(sim.dataset, activeEditorActorId, locale)

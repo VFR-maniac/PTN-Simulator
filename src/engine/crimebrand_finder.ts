@@ -1169,6 +1169,9 @@ function convictHasCasterCritDmgTransfer(convict: Convict | undefined): boolean 
   if (!result && convict.passives.some(checkMod)) {
     result = true;
   }
+  if (!result && convict.reforge?.anchors.some((a) => a.modifiers.some(checkMod))) {
+    result = true;
+  }
   if (!result) {
     for (const act of convict.actions) {
       for (const step of act.events) {
@@ -1213,6 +1216,9 @@ function convictHasCasterAtkTransferOrCap(convict: Convict | undefined): boolean
         break;
       }
     }
+  }
+  if (!result && convict.reforge?.anchors.some((a) => a.modifiers.some(checkMod))) {
+    result = true;
   }
   casterAtkTransferCache.set(convict, result);
   return result;

@@ -20,6 +20,11 @@ import {
 } from '../schema/index.ts';
 import { evaluateCondition, extractReferencedTargetMarks } from './expr.ts';
 import { buildBattleExprContext, buildUnitExprContext } from './breakdown.ts';
+import {
+  getAllReforgeUnlockableActionIds,
+  isActionLockedByReforge,
+  validateUnitReforge,
+} from './reforge.ts';
 import { analyzeBattleResources } from './resources.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareTimePoint, formatRemainingTime } from './time.ts';
@@ -54,7 +59,10 @@ export type LintCode =
   | 'ENEMY_ON_BLOCKED_TILE'
   | 'OPENING_SUMMON_CANCELLED'
   | 'CAST_CANCELLED_BY_MOVE'
-  | 'SUMMON_ON_ALLY_TILE';
+  | 'SUMMON_ON_ALLY_TILE'
+  | 'REFORGE_CONFIG_INVALID'
+  | 'REFORGE_COST_EXCEEDED'
+  | 'REFORGE_ACTION_LOCKED';
 
 export interface LintDiagnostic {
   abs_f: number;
@@ -616,7 +624,9 @@ export function lintTimeline(
     // (0) 専属刻印未開放（ecb_level === 0）での専属アクション発動警告
     if (ev.actionCategory === 'ecb' && cmd.actor !== 'chief') {
       const rosterEntry = sim.roster.entries.find((e) => e.convict_id === cmd.actor);
-      if (rosterEntry && rosterEntry.ecb_level <= 0) {
+      const actorConvict = sim.dataset.convicts[cmd.actor];
+      const isReforgeUnlockable = getAllReforgeUnlockableActionIds(actorConvict).has(cmd.action_id);
+      if (rosterEntry && rosterEntry.ecb_level <= 0 && !isReforgeUnlockable) {
         diagnostics.push({
           abs_f: cmd.input_f,
           sub_f: cmd.sub_f,
@@ -1285,6 +1295,93 @@ export function lintTimeline(
         occupant: occupantLabel,
       }),
     });
+  }
+
+  // 7. 汎用再構築（Reforge）設定の整合性・コスト上限・未解放アクション使用チェック
+  for (const rEntry of sim.roster.entries) {
+    const convict = sim.dataset.convicts[rEntry.convict_id];
+    const actorLabel = resolveActorLabel(rEntry.convict_id);
+    const rIssues = validateUnitReforge(convict, rEntry);
+    for (const rIssue of rIssues) {
+      if (rIssue.code === 'REFORGE_COST_EXCEEDED') {
+        diagnostics.push({
+          abs_f: 0,
+          sub_f: 0,
+          severity: 'error',
+          code: 'REFORGE_COST_EXCEEDED',
+          commandId: `roster:${rEntry.convict_id}:reforge`,
+          actor: rEntry.convict_id,
+          message: translate(locale, 'engine.lint.reforgeCostExceeded', {
+            actor: actorLabel,
+            usedCost: rIssue.usedCost ?? 0,
+            maxCost: rIssue.maxCost ?? 0,
+          }),
+        });
+      } else {
+        let msgKey:
+          | 'engine.lint.reforgeUnsupported'
+          | 'engine.lint.reforgeUnknownAnchor'
+          | 'engine.lint.reforgeDuplicateAnchor'
+          | 'engine.lint.reforgeAnchorStageLocked'
+          | 'engine.lint.reforgeExclusiveConflict';
+        switch (rIssue.code) {
+          case 'REFORGE_UNSUPPORTED':
+            msgKey = 'engine.lint.reforgeUnsupported';
+            break;
+          case 'REFORGE_UNKNOWN_ANCHOR':
+            msgKey = 'engine.lint.reforgeUnknownAnchor';
+            break;
+          case 'REFORGE_DUPLICATE_ANCHOR':
+            msgKey = 'engine.lint.reforgeDuplicateAnchor';
+            break;
+          case 'REFORGE_ANCHOR_STAGE_LOCKED':
+            msgKey = 'engine.lint.reforgeAnchorStageLocked';
+            break;
+          case 'REFORGE_EXCLUSIVE_GROUP_CONFLICT':
+            msgKey = 'engine.lint.reforgeExclusiveConflict';
+            break;
+        }
+        diagnostics.push({
+          abs_f: 0,
+          sub_f: 0,
+          severity: 'error',
+          code: 'REFORGE_CONFIG_INVALID',
+          commandId: `roster:${rEntry.convict_id}:reforge`,
+          actor: rEntry.convict_id,
+          targetId: rIssue.anchorId,
+          message: translate(locale, msgKey, {
+            actor: actorLabel,
+            anchorId: rIssue.anchorId ?? '',
+            requiredStage: rIssue.requiredStage ?? 1,
+            currentStage: rIssue.currentStage ?? 0,
+            group: rIssue.exclusiveGroup ?? '',
+          }),
+        });
+      }
+    }
+  }
+
+  for (const cmd of sim.chart.commands) {
+    if (cmd.actor === 'chief' || cmd.action_id === 'move') continue;
+    const convict = sim.dataset.convicts[cmd.actor];
+    const rEntry = sim.roster.entries.find((e) => e.convict_id === cmd.actor);
+    const lockInfo = isActionLockedByReforge(convict, rEntry, cmd.action_id);
+    if (lockInfo.locked) {
+      diagnostics.push({
+        abs_f: cmd.input_f,
+        sub_f: cmd.sub_f,
+        severity: 'error',
+        code: 'REFORGE_ACTION_LOCKED',
+        commandId: cmd.id,
+        actor: cmd.actor,
+        actionId: cmd.action_id,
+        message: translate(locale, 'engine.lint.reforgeActionLocked', {
+          actor: resolveActorLabel(cmd.actor),
+          action: resolveActionName(cmd.actor, cmd.action_id),
+          anchors: lockInfo.requiredAnchorIds.join(', '),
+        }),
+      });
+    }
   }
 
   diagnostics.sort((a, b) => {

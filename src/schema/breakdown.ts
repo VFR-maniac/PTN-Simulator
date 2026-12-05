@@ -107,7 +107,16 @@ export interface DamageStatContext {
   compliancePct?: number | null;
   /** 再構築深化による白値基礎 ATK 加算 */
   reforgeAtkBonus: number;
-  /** 純粋白値: rawLevel + complianceBonus + reforgeAtkBonus（白値入替時は入替後白値、充溢は含めない） */
+  /** 再構築段階（0 = OFF / 1..4） */
+  reforgeStage?: number;
+  /** 再構築深化による白値 4 ステータス累計加算（HP / ATK / DEF / MDF） */
+  reforgeStatBonus?: {
+    hp: number;
+    atk: number;
+    def: number;
+    mdf: number;
+  };
+  /** 純粋白値: rawLevel + complianceBonus + reforgeStatBonus（白値入替時は入替後白値、充溢は含めない） */
   baseAtk: number;
   /** 緑値合計: スキル・枷・刻印セット効果・刻印部位 slot_stats・コンビクト充溢 overflowBonusPct の ATK% 合計 */
   atkPctUp: number;

@@ -24,6 +24,8 @@ buckets:
   # クリティカル専用バケット（effectiveMultiplier へ単純乗算せず、ヒット単位の動的クリティカル評価基盤へ接続）
   - { id: crit_rate, label: { ja: クリティカル率, en: Crit Rate }, combine: sum, applies_to_multiplier: false, value_unit: pct }
   - { id: crit_dmg, label: { ja: クリティカルダメージ, en: Crit DMG }, combine: sum, applies_to_multiplier: false, value_unit: pct }
+  # 攻撃速度専用バケット（乗区倍率へは非干渉・ステータス／再構築ノード内訳可視化用）
+  - { id: atk_speed, label: { ja: 攻撃速度, en: ATK Speed }, combine: sum, applies_to_multiplier: false, value_unit: pct }
 
 mark_labels:
   freeze_mark: { ja: 凍結, en: Freeze }

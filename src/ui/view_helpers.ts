@@ -7,6 +7,7 @@ import {
   formatElapsedTime,
   formatFrameLabel,
   formatRemainingTime,
+  isActionLockedByReforge,
   referencesLastMovedAlly,
   resolveWaveDisplayName,
   type BattleSnapshot,
@@ -3918,10 +3919,13 @@ export interface ActorActionOption {
 }
 
 // 編集エディタ向け：指定アクター（コンビクトまたは 'chief'）が実行可能なアクション一覧を返す
+// roster が渡された場合は未解放の再構築限定アクション（unlock_action_ids）を候補から除外する（keepActionId は選択維持のため保持）
 export function getActorActionOptions(
   dataset: GameDataset,
   actorId: string,
-  locale: Locale = DEFAULT_LOCALE
+  locale: Locale = DEFAULT_LOCALE,
+  roster?: RosterFile,
+  keepActionId?: string
 ): ActorActionOption[] {
   if (actorId === 'chief') {
     return Object.values(dataset.chiefPotestas).map((pot) => ({
@@ -3934,7 +3938,14 @@ export function getActorActionOptions(
   if (!convict) {
     return [];
   }
-  const options: ActorActionOption[] = convict.actions.map((action) => ({
+  const rosterEntry = roster?.entries.find((e) => e.convict_id === actorId);
+  const visibleActions = roster
+    ? convict.actions.filter((action) => {
+        if (keepActionId && action.id === keepActionId) return true;
+        return !isActionLockedByReforge(convict, rosterEntry, action.id).locked;
+      })
+    : convict.actions;
+  const options: ActorActionOption[] = visibleActions.map((action) => ({
     id: action.id,
     label: resolveLocalizedText(action.name, locale, undefined, action.id),
     category: action.category,

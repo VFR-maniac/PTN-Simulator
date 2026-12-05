@@ -258,27 +258,19 @@ export const StateMarkerSpecSchema = z.object({
   requires: RequiresSchema,
 });
 
-// 周期的マーク自動消去定義（例: 【護衛】保持中 2.5秒=37.5F ごとに【平和の彫像】上の【破綻】を自動消去）
-export const PeriodicMarkConsumerSpecSchema = z.object({
-  id: z.string().min(1),
-  mark_tag: z.string().min(1),
-  interval_frames: z.number().positive(),
-  consumer_state_marker_id: z.string().min(1).optional(),
-  required_stack_buff_id: z.string().min(1).optional(),
-  target_summon_id: z.string().min(1).optional(),
-  fallback_any_marked_enemy: z.boolean().default(false),
-  requires: RequiresSchema,
-});
-
-// マーク消去リアクション時の追撃攻撃・マーク再付与・一時デバフ定義（例: 【護衛行動】＋P2追加被物理ダメ）
+// マーク消去／付与リアクション時の追撃攻撃・マーク再付与・一時デバフ定義（例: 【護衛行動】、ビアンカ専属『裁決の眼』特殊【フォーカス】）
 export const MarkConsumeFollowUpAttackSpecSchema = z.object({
   action_id: z.string().min(1),
   origin: z.enum(['summon', 'consumed_enemy', 'caster']).default('summon'),
   origin_summon_id: z.string().min(1).optional(),
   area: EffectAreaSchema.default('grid_3x3'),
   area_shackle_overrides: z.array(AreaShackleOverrideSchema).optional(),
+  // 元アクションのダメージ倍率をスキル Lv 連動で継承し、専属 Lv 等で係数掛けする汎用指定
+  scale_of_action_id: z.string().min(1).optional(),
+  scale_ratio: z.number().min(0).optional(),
+  scale_ratio_by_ecb_level: z.array(z.number().min(0)).min(1).max(3).optional(),
   damage: z.object({
-    mult: z.number(),
+    mult: z.number().default(0),
     skill_slot: SkillSlotSchema.optional(),
     level_multipliers: z.array(z.number()).min(1).max(10).optional(),
     defense_kind: DefenseKindSchema.default('physical'),
@@ -311,12 +303,38 @@ export const MarkConsumeFollowUpAttackSpecSchema = z.object({
     .optional(),
 });
 
-// 任意のマーク消去イベント（mark_consume）に連動して発火する汎用リアクション定義
+// 周期的マーク自動消去定義（例: 【護衛】保持中 2.5秒=37.5F ごと、または必殺継続中 1.5秒=22.5F ごとの自動消去）
+export const PeriodicMarkConsumerSpecSchema = z.object({
+  id: z.string().min(1),
+  mark_tag: z.string().min(1),
+  interval_frames: z.number().positive(),
+  consumer_state_marker_id: z.string().min(1).optional(),
+  required_stack_buff_id: z.string().min(1).optional(),
+  // 術者自身の特定バフ継続中のみ稼働させる条件（例: 必殺継続中の自動消去）
+  required_self_buff_id: z.string().min(1).optional(),
+  // 召喚ではなく特定アクション発動時にタイマーを起動する指定
+  trigger_action_ids: z.array(z.string().min(1)).optional(),
+  // 消去対象の探索範囲（指定時は術者座標基準のこの範囲内のマーク敵のみ対象）
+  area: EffectAreaSchema.optional(),
+  // 再構築 action_patches.area_override を参照するアクション ID（例: 世論の場・選択で global 化）
+  area_patch_action_id: z.string().min(1).optional(),
+  target_summon_id: z.string().min(1).optional(),
+  fallback_any_marked_enemy: z.boolean().default(false),
+  // 消去成功時に直接発火する追撃攻撃（例: ビアンカ P1 追加【フォーカス】）
+  on_consume_follow_up: MarkConsumeFollowUpAttackSpecSchema.optional(),
+  requires: RequiresSchema,
+});
+
+// 任意のマーク消去／付与イベントに連動して発火する汎用リアクション定義
 export const MarkConsumeReactionSpecSchema = z.object({
   id: z.string().min(1),
   mark_tag: z.string().min(1),
+  // 発火契機（既定 'consume' = 消去時のみ、'apply' = 付与時のみ、'apply_or_consume' = 付与・消去双方）
+  trigger_on: z.enum(['consume', 'apply', 'apply_or_consume']).default('consume'),
   consumer_filter: z.enum(['any', 'caster', 'state_marker_bearer']).default('any'),
   consumer_state_marker_id: z.string().min(1).optional(),
+  // 任意：特定の起動元アクション／周期コンシューマ ID からのみ発火するフィルタ
+  trigger_action_ids: z.array(z.string().min(1)).optional(),
   consume_stack_buff_id: z.string().min(1).optional(),
   consume_stack_amount: z.number().int().min(1).default(1),
   despawn_summon_id_on_zero: z.string().min(1).optional(),
@@ -346,8 +364,85 @@ export const MarkConsumeReactionSpecSchema = z.object({
   initial_trigger_action_ids: z.array(z.string().min(1)).optional(),
   initial_trigger_consumes_stack: z.boolean().default(false),
   max_triggers_per_frame: z.number().int().min(1).default(12),
+  // 1 秒（15F）あたりの最大発火回数制限（決定論的スライディング窓：直近 15F 未満の発火回数 < 上限）
+  max_triggers_per_sec: z.number().int().min(1).optional(),
   requires: RequiresSchema,
 });
+
+// 汎用再構築（Reforge）マスタ定義スキーマ（段階 Ⅰ〜Ⅳ・コスト上限・白値加算・排他アンカー・宣言的アクションパッチ）
+export const ReforgeStageNumberSchema = z.union([
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(4),
+]);
+
+export const ReforgeStatBonusesSchema = z.object({
+  hp: z.number().min(0).optional(),
+  atk: z.number().min(0).optional(),
+  def: z.number().min(0).optional(),
+  mdf: z.number().min(0).optional(),
+});
+
+export const ReforgeStageSpecSchema = z.object({
+  stage: ReforgeStageNumberSchema,
+  base_cost_cap: z.number().int().min(0),
+  jump_cost_bonus: z.number().int().min(0).optional(),
+  stat_bonuses: ReforgeStatBonusesSchema.default({}),
+});
+
+export const ReforgeActionPatchSchema = z.object({
+  target_action_id: z.string().min(1),
+  area_override: EffectAreaSchema.optional(),
+  allow_passive_energy_regen_during_buff: z.boolean().optional(),
+  dmg_bonus: z.number().optional(),
+  enable_target_mark_filter: z.string().min(1).optional(),
+});
+
+export const ReforgeAnchorSpecSchema = z.object({
+  id: z.string().min(1),
+  name: LocalizedTextSchema,
+  summary: LocalizedTextSchema.optional(),
+  min_stage: ReforgeStageNumberSchema,
+  cost: z.number().int().min(0),
+  exclusive_group: z.string().min(1).optional(),
+  modifiers: z.array(ModifierSpecSchema).default([]),
+  action_patches: z.array(ReforgeActionPatchSchema).default([]),
+  unlock_action_ids: z.array(z.string().min(1)).default([]),
+  on_mark_reactions: z.array(MarkConsumeReactionSpecSchema).optional(),
+});
+
+export const ReforgeSpecSchema = z
+  .object({
+    stages: z.array(ReforgeStageSpecSchema).min(1).max(4),
+    // ジャンプ解放時のコスト加算方式（既定 stage_only: 到達段階の jump_cost_bonus を加算 / cumulative: 到達段階まで累計加算）
+    jump_bonus_mode: z.enum(['stage_only', 'cumulative']).default('stage_only'),
+    anchors: z.array(ReforgeAnchorSpecSchema).default([]),
+  })
+  .superRefine((reforge, ctx) => {
+    const seenStages = new Set<number>();
+    reforge.stages.forEach((st, idx) => {
+      if (seenStages.has(st.stage)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['stages', idx, 'stage'],
+          message: `Duplicate reforge stage '${st.stage}'`,
+        });
+      }
+      seenStages.add(st.stage);
+    });
+    const seenAnchors = new Set<string>();
+    reforge.anchors.forEach((an, idx) => {
+      if (seenAnchors.has(an.id)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['anchors', idx, 'id'],
+          message: `Duplicate reforge anchor id '${an.id}'`,
+        });
+      }
+      seenAnchors.add(an.id);
+    });
+  });
 
 // 開幕召喚ロック窓仕様（cancel_until_f 以前の移動コマンドで開幕召喚が消滅する実機仕様の汎用表現）
 export const OpeningSummonGuardSpecSchema = z.object({
@@ -418,6 +513,7 @@ export const ConvictSchema = z.object({
   code: ConvictCodeSchema.optional(),
   rarity: RaritySchema.default('S'),
   tendency: TendencySchema,
+  damage_type: DefenseKindSchema.optional(),
   combat_tags: z.array(z.string().min(1)).default([]),
   ult_resource: UltResourceSchema.optional(),
   secondary_resources: z.array(SecondaryResourceSchema).optional(),
@@ -461,6 +557,7 @@ export const ConvictSchema = z.object({
   periodic_dots: z.array(PeriodicDotSpecSchema).default([]),
   listeners: z.array(ListenerSpecSchema).default([]),
   reconstructions: z.array(ReconstructionPatchSchema).default([]),
+  reforge: ReforgeSpecSchema.optional(),
   pending_verifications: PendingVerificationListSchema.optional(),
 }).superRefine((convict, ctx) => {
   const seenDotIds = new Set<string>();
@@ -559,6 +656,12 @@ export type StateMarkerSpec = z.infer<typeof StateMarkerSpecSchema>;
 export type PeriodicMarkConsumerSpec = z.infer<typeof PeriodicMarkConsumerSpecSchema>;
 export type MarkConsumeFollowUpAttackSpec = z.infer<typeof MarkConsumeFollowUpAttackSpecSchema>;
 export type MarkConsumeReactionSpec = z.infer<typeof MarkConsumeReactionSpecSchema>;
+export type ReforgeStageNumber = z.infer<typeof ReforgeStageNumberSchema>;
+export type ReforgeStatBonuses = z.infer<typeof ReforgeStatBonusesSchema>;
+export type ReforgeStageSpec = z.infer<typeof ReforgeStageSpecSchema>;
+export type ReforgeActionPatch = z.infer<typeof ReforgeActionPatchSchema>;
+export type ReforgeAnchorSpec = z.infer<typeof ReforgeAnchorSpecSchema>;
+export type ReforgeSpec = z.infer<typeof ReforgeSpecSchema>;
 export type OpeningSummonGuardSpec = z.infer<typeof OpeningSummonGuardSpecSchema>;
 export type UltEnergyRefundTriggerAction = z.infer<typeof UltEnergyRefundTriggerActionSchema>;
 export type UltEnergyRefundActivationRegen = z.infer<typeof UltEnergyRefundActivationRegenSchema>;
@@ -580,6 +683,21 @@ export function resolvePassiveEnergyRegenPerSec(
     return rate;
   }
   return 1;
+}
+
+// 編成の枷段階に応じたバフ／デバフのスタック上限を単一ソース解決する純粋ヘルパ
+export function resolveEffectiveStackMax(
+  stack: { max: number; max_shackle_modifiers?: readonly { min_shackle: number; delta: number }[] } | undefined,
+  shackle = 0
+): number {
+  if (!stack) return 1;
+  let delta = 0;
+  for (const mod of stack.max_shackle_modifiers ?? []) {
+    if (shackle >= mod.min_shackle) {
+      delta += mod.delta;
+    }
+  }
+  return Math.max(1, Math.round(stack.max + delta));
 }
 
 // 編成の枷段階に応じた状態マーカーの同時保持上限を解決する純粋ヘルパ

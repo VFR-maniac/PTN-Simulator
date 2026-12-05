@@ -1,0 +1,994 @@
+// Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
+
+import { describe, expect, it } from 'vitest';
+import { loadBundledDataset } from '../../src/data/loader.ts';
+import {
+  analyzeBattleResources,
+  buildDamageLedger,
+  buildTimeline,
+  evaluateDamageBreakdown,
+  findOptimalCrimebrands,
+  getResourceSnapshotAt,
+  getStateAt,
+  lintTimeline,
+  resolveConvictEffectiveBaseStats,
+  resolveUnitReforge,
+  summarizeEnemyDamageAt,
+  validateUnitReforge,
+} from '../../src/engine/index.ts';
+import { parseAndValidateYaml, validateDatasetIntegrity } from '../../src/safety/safety_guard.ts';
+import {
+  formatConvictCode,
+  RosterFileSchema,
+  type ChartFile,
+  type GameDataset,
+  type RosterEntry,
+  type RosterFile,
+  type Stage,
+} from '../../src/schema/index.ts';
+import {
+  serializeRosterToYaml,
+  setRosterUnitReforgeStage,
+  toggleRosterUnitReforgeAnchor,
+  toggleRosterUnitReforgeJump,
+} from '../../src/ui/roster_editor.ts';
+import { getActorActionOptions } from '../../src/ui/view_helpers.ts';
+
+function loadClonedDataset(): GameDataset {
+  const loaded = loadBundledDataset();
+  if (!loaded.ok) {
+    throw new Error(`Bundled dataset failed: ${JSON.stringify(loaded.issues)}`);
+  }
+  return structuredClone(loaded.data);
+}
+
+interface BiancaTestScenarioOptions {
+  biancaShackle?: number;
+  biancaEcb?: number;
+  biancaSkills?: [number, number, number, number];
+  biancaReforge?: RosterEntry['reforge'];
+  biancaCrimebrands?: string[];
+  includeMargaret?: boolean;
+  margaretShackle?: number;
+  margaretEcb?: number;
+  margaretPos?: { x: number; y: number };
+  biancaPos?: { x: number; y: number };
+  enemies?: Stage['enemies'];
+  commands?: ChartFile['commands'];
+  enemyDefeats?: ChartFile['enemy_defeats'];
+  enemyDefeatKillers?: ChartFile['enemy_defeat_killers'];
+  durationF?: number;
+}
+
+function buildBiancaScenario(opts: BiancaTestScenarioOptions = {}): {
+  dataset: GameDataset;
+  chartId: string;
+  rosterId: string;
+  stageId: string;
+} {
+  const dataset = loadClonedDataset();
+  const stageId = 'stage_bianca_test';
+  const rosterId = 'roster_bianca_test';
+  const chartId = 'chart_bianca_test';
+
+  const enemies: Stage['enemies'] = opts.enemies ?? [
+    {
+      instance_id: 'boss_1',
+      name: { ja: 'テストボス', en: 'Test Boss' },
+      classification: 'boss',
+      size: '1x1',
+      allow_ally_overlap: false,
+      stats: { hp: 100000, def: 200, mdf: 200 },
+      spawn: { pos: { x: 4, y: 2 }, appear_f: 0, targetable_f: 0 },
+      core_spec: {
+        has_core: true,
+        initial_state: 'exposed',
+        initial_cores: 2,
+        break_duration_f: 150,
+        expose_events: [],
+      },
+      path: [],
+    },
+  ];
+
+  dataset.stages[stageId] = {
+    id: stageId,
+    name: { ja: 'ビアンカ検証ステージ', en: 'Bianca Test Stage' },
+    grid: {
+      cols: 8,
+      rows: 5,
+      blocked_tiles: [],
+      ally_blocked_tiles: [],
+      spawn_tiles: [],
+      chief_pos: { x: 0, y: 2 },
+    },
+    time_limit_f: 1800,
+    chief_enabled: true,
+    stage_modifiers: [],
+    enemies,
+  };
+
+  const entries: RosterEntry[] = [
+    {
+      convict_id: 'bianca',
+      level: 90,
+      shackle: opts.biancaShackle ?? 0,
+      ecb_level: opts.biancaEcb ?? 1,
+      skills: opts.biancaSkills ?? [10, 10, 10, 10],
+      reconstructions: [],
+      crimebrands: opts.biancaCrimebrands ?? [],
+      ...(opts.biancaReforge ? { reforge: opts.biancaReforge } : {}),
+    },
+  ];
+
+  const initialPositions: Record<string, { x: number; y: number }> = {
+    bianca: opts.biancaPos ?? { x: 3, y: 2 },
+  };
+
+  if (opts.includeMargaret) {
+    entries.push({
+      convict_id: 'margaret',
+      level: 90,
+      shackle: opts.margaretShackle ?? 0,
+      ecb_level: opts.margaretEcb ?? 1,
+      skills: [10, 10, 10, 10],
+      reconstructions: [],
+      crimebrands: [],
+    });
+    // マルガリータ正面 (x+1, y) にビアンカを配置して開幕【護衛者】化させる
+    initialPositions.margaret = opts.margaretPos ?? {
+      x: (initialPositions.bianca!.x > 0 ? initialPositions.bianca!.x - 1 : 0),
+      y: initialPositions.bianca!.y,
+    };
+  }
+
+  dataset.rosters[rosterId] = {
+    id: rosterId,
+    name: { ja: 'ビアンカ検証編成', en: 'Bianca Test Roster' },
+    chief_potestas: 'empower',
+    entries,
+  };
+
+  dataset.charts[chartId] = {
+    id: chartId,
+    name: { ja: 'ビアンカ検証チャート', en: 'Bianca Test Chart' },
+    stage_id: stageId,
+    roster_id: rosterId,
+    selected_buffs: [],
+    selected_modules: [],
+    initial_positions: initialPositions,
+    lint_config: { min_global_input_gap_f: 0 },
+    duration_f: opts.durationF ?? 600,
+    enemy_defeats: opts.enemyDefeats,
+    enemy_defeat_killers: opts.enemyDefeatKillers,
+    commands: opts.commands ?? [],
+  };
+
+  return { dataset, chartId, rosterId, stageId };
+}
+
+describe('Generic Reforge I/F, S-Rank Reticle Bianca, and Margaret x Bianca Weakspot Chains', () => {
+  it('validates generic Reforge white-stat accumulation, cost caps/jump, safety_guard & lint rejection, and crimebrand_finder integration', () => {
+    const ds = loadClonedDataset();
+    expect(Object.keys(ds.convicts)).toHaveLength(20);
+    const bianca = ds.convicts.bianca!;
+    expect(bianca).toBeDefined();
+    expect(formatConvictCode(bianca.code)).toBe('MBCC-S-301');
+    expect(bianca.rarity).toBe('S');
+    expect(bianca.tendency).toBe('reticle');
+    expect(bianca.damage_type).toBe('physical');
+    expect(bianca.reforge?.stages).toHaveLength(4);
+    expect(bianca.reforge?.anchors).toHaveLength(14);
+    expect((bianca.pending_verifications ?? []).length).toBeGreaterThanOrEqual(6);
+
+    // 段階 0 -> 1 -> 2 -> 3 -> 4 の白値累積加算（HP +250/段階, ATK +25/段階 -> 段階Ⅳ +1000 HP, +100 ATK）
+    const baseEntry: RosterEntry = {
+      convict_id: 'bianca',
+      level: 90,
+      shackle: 0,
+      ecb_level: 1,
+      skills: [10, 10, 10, 10],
+      reconstructions: [],
+      crimebrands: [],
+    };
+    const statsOff = resolveConvictEffectiveBaseStats(bianca, baseEntry)!;
+    expect(statsOff.base.hp).toBe(3963);
+    expect(statsOff.base.atk).toBe(696 + 32); // Lv90 696 + 服従度 32 = 728
+    expect(statsOff.complianceBonus.atk).toBe(32);
+    expect(statsOff.reforgeStage).toBe(0);
+    expect(statsOff.reforgeBonus).toEqual({ hp: 0, atk: 0, def: 0, mdf: 0 });
+
+    const statsStage1 = resolveConvictEffectiveBaseStats(bianca, {
+      ...baseEntry,
+      reforge: { stage: 1, selected_anchor_ids: [] },
+    })!;
+    expect(statsStage1.base.hp).toBe(3963 + 250);
+    expect(statsStage1.base.atk).toBe(728 + 25);
+
+    const statsStage4 = resolveConvictEffectiveBaseStats(bianca, {
+      ...baseEntry,
+      reforge: { stage: 4, selected_anchor_ids: [] },
+    })!;
+    expect(statsStage4.base.hp).toBe(3963 + 1000);
+    expect(statsStage4.base.atk).toBe(728 + 100);
+    expect(statsStage4.reforgeStage).toBe(4);
+    expect(statsStage4.reforgeBonus).toEqual({ hp: 1000, atk: 100, def: 0, mdf: 0 });
+
+    // コスト上限とジャンプ解放（段階Ⅲ: 12 -> 14、段階Ⅳ: 16 -> 19）
+    expect(resolveUnitReforge(bianca, { ...baseEntry, reforge: { stage: 3, selected_anchor_ids: [] } }).maxCost).toBe(12);
+    expect(
+      resolveUnitReforge(bianca, {
+        ...baseEntry,
+        reforge: { stage: 3, jump_unlocked: true, selected_anchor_ids: [] },
+      }).maxCost
+    ).toBe(14);
+    expect(resolveUnitReforge(bianca, { ...baseEntry, reforge: { stage: 4, selected_anchor_ids: [] } }).maxCost).toBe(16);
+    expect(
+      resolveUnitReforge(bianca, {
+        ...baseEntry,
+        reforge: { stage: 4, jump_unlocked: true, selected_anchor_ids: [] },
+      }).maxCost
+    ).toBe(19);
+
+    // 違反検出（未対応キャラ・未知アンカー・min_stage違反・排他グループ重複・コスト超過・未解放アクション使用）
+    const unsupportedIssues = validateUnitReforge(ds.convicts.requiem, {
+      ...baseEntry,
+      convict_id: 'requiem',
+      reforge: { stage: 1, selected_anchor_ids: [] },
+    });
+    expect(unsupportedIssues.map((i) => i.code)).toContain('REFORGE_UNSUPPORTED');
+
+    const badReforgeScenario = buildBiancaScenario({
+      biancaReforge: {
+        stage: 2,
+        selected_anchor_ids: [
+          'nonexistent_anchor',
+          'bianca_s3_dmg_up', // min_stage: 3 > stage 2
+          'bianca_s2_shutter_burst',
+          'bianca_s2_relentless_pursuit', // exclusive_group: stage2_choice conflict
+          'bianca_s1_spiral_of_silence', // +3
+          'bianca_s1_closeup_reforge', // +3 -> total 5 + 3 + 3 = 11 > cap 8
+        ],
+      },
+      commands: [
+        {
+          id: 'cmd_locked_hot_topic',
+          input_f: 30,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_reforge_hot_topic',
+          purpose: 'action',
+          target_pos: { x: 4, y: 2 },
+          depends_on: [],
+          tier: 'core',
+        },
+      ],
+    });
+    const integrityIssues = validateDatasetIntegrity(badReforgeScenario.dataset, {}, 'en');
+    expect(integrityIssues.length).toBeGreaterThan(0);
+    const codes = integrityIssues.map((i) => i.code);
+    expect(codes).toContain('REFORGE_UNKNOWN_ANCHOR');
+    expect(codes).toContain('REFORGE_ANCHOR_STAGE_LOCKED');
+    expect(codes).toContain('REFORGE_EXCLUSIVE_GROUP_CONFLICT');
+    expect(codes).toContain('REFORGE_COST_EXCEEDED');
+    expect(codes).toContain('REFORGE_ACTION_LOCKED');
+
+    const badSim = buildTimeline(badReforgeScenario.dataset, badReforgeScenario.chartId, 'ja');
+    const badLintCodes = lintTimeline(badSim, 'ja').map((d) => d.code);
+    expect(badLintCodes).toContain('REFORGE_CONFIG_INVALID');
+    expect(badLintCodes).toContain('REFORGE_COST_EXCEEDED');
+    expect(badLintCodes).toContain('REFORGE_ACTION_LOCKED');
+
+    // Crimebrand Finder での再構築 ON / OFF スコア差分反映（キャッシュ衝突ゼロ・高速応答）
+    const offScenario = buildBiancaScenario({
+      biancaShackle: 4,
+      biancaEcb: 1,
+      commands: [
+        {
+          id: 'cmd_ult',
+          input_f: 150,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_ult',
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+        {
+          id: 'cmd_n1',
+          input_f: 165,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_normal',
+          purpose: 'action',
+          target_unit: 'boss_1',
+          depends_on: ['cmd_ult'],
+          tier: 'core',
+        },
+      ],
+    });
+    const onScenario = buildBiancaScenario({
+      biancaShackle: 4,
+      biancaEcb: 1,
+      biancaReforge: {
+        stage: 4,
+        selected_anchor_ids: ['bianca_s1_crit_rate', 'bianca_s1_crit_dmg', 'bianca_s2_atk'],
+      },
+      commands: offScenario.dataset.charts[offScenario.chartId]!.commands,
+    });
+
+    const t0 = performance.now();
+    const resOff = findOptimalCrimebrands({
+      dataset: offScenario.dataset,
+      roster: offScenario.dataset.rosters[offScenario.rosterId]!,
+      chart: offScenario.dataset.charts[offScenario.chartId]!,
+      unitId: 'bianca',
+      mode: 'chart_total',
+      evaluationScope: 'self',
+      scoreMetric: 'estimated_damage',
+      critMode: 'expected',
+      topN: 5,
+    });
+    const resOn = findOptimalCrimebrands({
+      dataset: onScenario.dataset,
+      roster: onScenario.dataset.rosters[onScenario.rosterId]!,
+      chart: onScenario.dataset.charts[onScenario.chartId]!,
+      unitId: 'bianca',
+      mode: 'chart_total',
+      evaluationScope: 'self',
+      scoreMetric: 'estimated_damage',
+      critMode: 'expected',
+      topN: 5,
+    });
+    const elapsed = performance.now() - t0;
+
+    expect(resOn.baseline.score).toBeGreaterThan(resOff.baseline.score);
+    expect(resOn.rankings[0]!.score).toBeGreaterThan(resOff.rankings[0]!.score);
+    expect(elapsed).toBeLessThan(1000);
+  });
+
+  it('verifies Bianca base kit: S4 +15 opening EG, Ult Focus transform & passive EG pause (accepts external EG), P1 1.5s auto Weakspot consume, P2 Zoom 10 vs S1 15 permanent, and S3 flat Phys Pen max +120', () => {
+    // 1) 4枷開幕 EG +15・必殺『焦点』(24 EG)中の自然 EG 回復停止 vs 外部供給受取・通常→【フォーカス】変身
+    const scen = buildBiancaScenario({
+      biancaShackle: 4,
+      biancaEcb: 0, // 専属 OFF で純粋に必殺・P1・P2・3枷のみ検証
+      commands: [
+        // 0F 開幕 EG 15 -> 9s(135F) 自然回復 +9 で 24 EG 到達 -> 150F で必殺発動
+        {
+          id: 'cmd_ult',
+          input_f: 150,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_ult',
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+        // 165F で通常『露光』入力 -> 必殺継続中(150..330F)のため自動で【フォーカス】へ変身
+        {
+          id: 'cmd_transformed_normal',
+          input_f: 165,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_normal',
+          purpose: 'action',
+          target_pos: { x: 4, y: 2 },
+          depends_on: ['cmd_ult'],
+          tier: 'core',
+        },
+        // 210F で局長権能『能力付与』(外部 EG +10) -> 自然回復停止中でも外部供給は受取可能
+        {
+          id: 'cmd_empower',
+          input_f: 210,
+          sub_f: 0,
+          actor: 'chief',
+          action_id: 'empower',
+          purpose: 'action',
+          target_unit: 'bianca',
+          depends_on: [],
+          tier: 'core',
+        },
+      ],
+      durationF: 450,
+    });
+
+    const sim = buildTimeline(scen.dataset, scen.chartId, 'ja');
+    const resources = analyzeBattleResources(sim);
+
+    // 開幕 EG +15 検証
+    const res0 = getResourceSnapshotAt(resources, 0);
+    expect(res0.units.bianca!.current).toBeCloseTo(15, 2);
+
+    // 150F で 24 消費し 0 へ。200F まで自然回復停止のため 0 のまま
+    const res200 = getResourceSnapshotAt(resources, 200);
+    expect(res200.units.bianca!.current).toBeCloseTo(0, 2);
+
+    // 210F 能力付与（+3F 着弾 = 213F）で外部 EG +10 を受取、その後 330F まで自然回復停止のため 10 のまま
+    const res300 = getResourceSnapshotAt(resources, 300);
+    expect(res300.units.bianca!.current).toBeCloseTo(10, 2);
+
+    // 330F で必殺終了 -> 360F(2秒経過) で自然回復再開し 12.0 へ
+    const res360 = getResourceSnapshotAt(resources, 360);
+    expect(res360.units.bianca!.current).toBeCloseTo(12, 2);
+
+    // 通常コマンドが自動で bianca_focus へ変身し、P2【ズーム】を付与していること
+    const focusHits = sim.events.filter(
+      (e): e is Extract<typeof e, { kind: 'effect_hit' }> =>
+        e.kind === 'effect_hit' &&
+        e.actor === 'bianca' &&
+        e.actionId === 'bianca_focus' &&
+        e.effect.type === 'dmg'
+    );
+    expect(focusHits.length).toBeGreaterThanOrEqual(1);
+    const stAfterHit = getStateAt(sim, 175);
+    expect(stAfterHit.enemies.boss_1!.debuffs.find((d) => d.modifier.id === 'bianca_p2_zoom')?.stacks).toBe(1);
+
+    // 2) S0【ズーム】10層上限＆150F失効 vs S1【ズーム】15層上限＆永続化
+    const focusCmds: ChartFile['commands'] = Array.from({ length: 16 }, (_, idx) => ({
+      id: `cmd_f_${idx}`,
+      input_f: 10 + idx * 5,
+      sub_f: 0,
+      actor: 'bianca',
+      action_id: 'bianca_focus',
+      purpose: 'action' as const,
+      target_pos: { x: 4, y: 2 },
+      depends_on: [],
+      tier: 'core' as const,
+    }));
+
+    const s0ZoomScen = buildBiancaScenario({
+      biancaShackle: 0,
+      biancaEcb: 0,
+      commands: focusCmds,
+      durationF: 400,
+    });
+    const s0Sim = buildTimeline(s0ZoomScen.dataset, s0ZoomScen.chartId, 'ja');
+    // 最後の着弾: 10 + 15*5 + 3 = 88F -> 直後は上限 10 層、+150F = 238F 経過後の 250F で失効
+    const s0StMid = getStateAt(s0Sim, 95);
+    expect(s0StMid.enemies.boss_1!.debuffs.find((d) => d.modifier.id === 'bianca_p2_zoom')?.stacks).toBe(10);
+    const s0Bd = evaluateDamageBreakdown(s0StMid, s0ZoomScen.dataset.rules, s0ZoomScen.dataset, 'bianca', 'bianca_focus', 'boss_1');
+    const s0ZoomEntry = s0Bd.buckets
+      .find((b) => b.bucketId === 'dmg_taken_up')
+      ?.entries.find((e) => e.modifierId === 'bianca_p2_zoom');
+    expect(s0ZoomEntry?.status).toBe('active');
+    expect(s0ZoomEntry?.rawValue).toBeCloseTo(0.9, 4); // 10層 × 9% = +90%
+
+    const s0StLate = getStateAt(s0Sim, 260);
+    expect(s0StLate.enemies.boss_1!.debuffs.find((d) => d.modifier.id === 'bianca_p2_zoom')).toBeUndefined();
+
+    const s1ZoomScen = buildBiancaScenario({
+      biancaShackle: 1,
+      biancaEcb: 0,
+      commands: focusCmds,
+      durationF: 400,
+    });
+    const s1Sim = buildTimeline(s1ZoomScen.dataset, s1ZoomScen.chartId, 'ja');
+    // 1枷：15層上限かつ 260F でも永続残存（15層 × 9% = +135%）
+    const s1StLate = getStateAt(s1Sim, 260);
+    expect(s1StLate.enemies.boss_1!.debuffs.find((d) => d.modifier.id === 'bianca_p2_zoom')?.stacks).toBe(15);
+    const s1Bd = evaluateDamageBreakdown(s1StLate, s1ZoomScen.dataset.rules, s1ZoomScen.dataset, 'bianca', 'bianca_focus', 'boss_1');
+    const s1ZoomEntry = s1Bd.buckets
+      .find((b) => b.bucketId === 'dmg_taken_up')
+      ?.entries.find((e) => e.modifierId === 'bianca_p2_zoom');
+    expect(s1ZoomEntry?.rawValue).toBeCloseTo(1.35, 4);
+  });
+
+  it('reproduces Margaret x Bianca Weakspot Pythagoras chain, 3/sec (15F) rate limit, infinite-recursion guard, S3 +120 flat pen, and Statue ignore_in_score ledger accuracy', () => {
+    const scen = buildBiancaScenario({
+      biancaShackle: 4,
+      biancaEcb: 3, // Lv3 特殊フォーカス倍率 = 300% * 50% = 150%
+      includeMargaret: true,
+      margaretShackle: 5, // 開幕 EG +20 -> 150F で必殺『最後通牒』(30 EG) 発動可
+      margaretEcb: 1,
+      biancaPos: { x: 3, y: 2 },
+      margaretPos: { x: 2, y: 2 }, // 正面 (3,2) のビアンカが開幕【護衛者】化
+      enemies: [
+        {
+          instance_id: 'boss_main',
+          name: { ja: 'メインボス', en: 'Main Boss' },
+          classification: 'boss',
+          size: '1x1',
+          allow_ally_overlap: false,
+          stats: { hp: 200000, def: 200, mdf: 200 },
+          spawn: { pos: { x: 4, y: 2 }, appear_f: 0, targetable_f: 0 },
+          core_spec: {
+            has_core: true,
+            initial_state: 'exposed',
+            initial_cores: 2,
+            break_duration_f: 150,
+            expose_events: [],
+          },
+          path: [],
+        },
+        {
+          instance_id: 'far_elite',
+          name: { ja: '遠隔エリート', en: 'Far Elite' },
+          classification: 'elite',
+          size: '1x1',
+          allow_ally_overlap: false,
+          stats: { hp: 50000, def: 150, mdf: 150 },
+          spawn: { pos: { x: 7, y: 0 }, appear_f: 0, targetable_f: 0 },
+          core_spec: { has_core: false, initial_state: 'none', initial_cores: 0, break_duration_f: 150, expose_events: [] },
+          path: [],
+        },
+      ],
+      commands: [
+        // 150F: マルガリータ必殺『最後通牒』(+5F 召喚完了=155F: 彫像召喚 + 【破綻】付与 + 初回【護衛行動】)
+        {
+          id: 'cmd_marg_ult',
+          input_f: 150,
+          sub_f: 0,
+          actor: 'margaret',
+          action_id: 'margaret_ult',
+          purpose: 'action',
+          target_pos: { x: 4, y: 2 },
+          depends_on: [],
+          tier: 'core',
+        },
+        // 160F: ビアンカ必殺『焦点』 -> 1.5s(22.5F)ごとに範囲内敵の【破綻】自動消去＆追加【フォーカス】
+        {
+          id: 'cmd_bianca_ult',
+          input_f: 160,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_ult',
+          purpose: 'action',
+          depends_on: ['cmd_marg_ult'],
+          tier: 'core',
+        },
+      ],
+      durationF: 450,
+    });
+
+    const sim = buildTimeline(scen.dataset, scen.chartId, 'ja');
+
+    // 1. マルガリータの【護衛者】がビアンカであること
+    const st0 = getStateAt(sim, 0);
+    expect(st0.stateMarkerBearers['margaret:protector']).toEqual(['bianca']);
+
+    // 2. ビアンカ P1（22.5F 周期）およびマルガリータ特性（37.5F 周期）により【破綻】消去が発生し、
+    //    【護衛行動】とビアンカ専属『裁決の眼』特殊【フォーカス】が連鎖発火していること
+    const markConsumes = sim.events.filter((e) => e.kind === 'mark_consume' && e.tag === 'weakspot');
+    expect(markConsumes.length).toBeGreaterThanOrEqual(6);
+
+    const p1ExtraFocusHits = sim.events.filter(
+      (e): e is Extract<typeof e, { kind: 'effect_hit' }> =>
+        e.kind === 'effect_hit' &&
+        e.actor === 'bianca' &&
+        e.actionId === 'bianca_focus' &&
+        e.effect.type === 'dmg'
+    );
+    expect(p1ExtraFocusHits.length).toBeGreaterThanOrEqual(4);
+
+    const specialFocusHits = sim.events.filter(
+      (e): e is Extract<typeof e, { kind: 'effect_hit' }> =>
+        e.kind === 'effect_hit' &&
+        e.actor === 'bianca' &&
+        e.actionId === 'bianca_ecb_special_focus' &&
+        e.effect.type === 'dmg'
+    );
+    expect(specialFocusHits.length).toBeGreaterThanOrEqual(5);
+
+    // 専属 Lv3 倍率継承（3.00 * 0.50 = 1.50）・通常扱い can_crit: true・戦場全体（遠隔 far_elite にも命中）
+    for (const hit of specialFocusHits) {
+      expect(hit.effect.type === 'dmg' ? hit.effect.mult : 0).toBeCloseTo(1.5, 4);
+      expect(hit.effect.type === 'dmg' ? hit.effect.can_crit : false).toBe(true);
+      expect(hit.targetEnemyIds).toContain('boss_main');
+      expect(hit.targetEnemyIds).toContain('far_elite');
+    }
+
+    // 3. 1 秒（15F）あたり最大 3 回レート制限（どの 15F スライディング窓 [t, t+14] 内でも発火 <= 3 回）
+    const triggerFrames = specialFocusHits.map((h) => h.abs_f);
+    for (const f of triggerFrames) {
+      const countInWindow = triggerFrames.filter((t) => t >= f && t < f + 15).length;
+      expect(countInWindow).toBeLessThanOrEqual(3);
+    }
+
+    // 4. 3枷物理貫通が【破綻】消去連鎖で最大 5 層 (+120 点) に到達していること
+    const stMid = getStateAt(sim, 310);
+    const penBuff = stMid.allies.bianca!.activeBuffs.find(
+      (b) => b.modifier.id === 'bianca_s3_phys_pen_flat'
+    );
+    expect(penBuff?.stacks).toBe(5);
+    const bdMid = evaluateDamageBreakdown(
+      stMid,
+      scen.dataset.rules,
+      scen.dataset,
+      'bianca',
+      'bianca_ecb_special_focus',
+      'boss_main'
+    );
+    expect(bdMid.statContext?.penetrationFlat).toBeCloseTo(120, 2);
+
+    // 5. 【平和の彫像】への特殊フォーカス命中自体は ignore_in_score で台帳集計から除外され、ボス本体は正確に計上されること
+    const ledger = buildDamageLedger(sim, sim.dataset.rules, sim.dataset, 'ja');
+    const statueHits = ledger.hits.filter((h) => h.targetEnemyId.startsWith('statue_of_peace#'));
+    expect(statueHits.length).toBeGreaterThan(0);
+    expect(statueHits.every((h) => h.excludedFromScore && h.damageRouting === 'ignore_in_score')).toBe(true);
+    // ビアンカ専属特殊【フォーカス】自身も彫像へ命中しつつ ignore_in_score 除外され、ボス本体へは計上されること
+    const biancaStatueHits = statueHits.filter(
+      (h) => h.casterId === 'bianca' && h.actionId === 'bianca_ecb_special_focus'
+    );
+    expect(biancaStatueHits.length).toBeGreaterThan(0);
+    const biancaBossSpecialHits = ledger.hits.filter(
+      (h) =>
+        h.casterId === 'bianca' &&
+        h.actionId === 'bianca_ecb_special_focus' &&
+        h.targetEnemyId === 'boss_main' &&
+        !h.excludedFromScore
+    );
+    expect(biancaBossSpecialHits.length).toBeGreaterThanOrEqual(5);
+
+    const summaryAtEnd = summarizeEnemyDamageAt(ledger, 450);
+    const bossSummary = summaryAtEnd.byEnemy.boss_main;
+    expect(bossSummary).toBeDefined();
+    expect(bossSummary!.hitCount).toBeGreaterThanOrEqual(5);
+    expect(bossSummary!.totalEffectiveMultiplier).toBeGreaterThan(10);
+    const statueId = statueHits[0]!.targetEnemyId;
+    const statueSummary = summaryAtEnd.byEnemy[statueId];
+    expect(statueSummary?.totalEffectiveMultiplier ?? 0).toBe(0);
+    expect(statueSummary?.estimatedDamage ?? 0).toBe(0);
+  });
+
+  it('verifies all major Bianca Reforge Stage I-IV nodes (Shutter Burst, Close-Up >=10, Spiral of Silence, Relentless Pursuit, Coreless/Elite, Forbidden Fruit, Hot Topic 1.25x, Public Opinion vs Exclusive Interview kill decay)', () => {
+    // A) 段階Ⅱ『シャッター連写・選択』：必殺継続中も自然 EG 回復が止まらないこと
+    const shutterScen = buildBiancaScenario({
+      biancaShackle: 4,
+      biancaEcb: 0,
+      biancaReforge: {
+        stage: 2,
+        selected_anchor_ids: ['bianca_s2_shutter_burst'],
+      },
+      commands: [
+        {
+          id: 'cmd_ult',
+          input_f: 150,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_ult',
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+      ],
+      durationF: 360,
+    });
+    const shutterSim = buildTimeline(shutterScen.dataset, shutterScen.chartId, 'ja');
+    const shutterRes = analyzeBattleResources(shutterSim);
+    // 150F で 24 消費 -> 0 -> 180F(2秒経過) で自然回復 +2.0 へ
+    expect(getResourceSnapshotAt(shutterRes, 180).units.bianca!.current).toBeCloseTo(2.0, 2);
+    // 330F(12秒経過) で自然回復 +12.0 へ
+    expect(getResourceSnapshotAt(shutterRes, 330).units.bianca!.current).toBeCloseTo(12.0, 2);
+
+    // B) 段階Ⅰ『クローズアップ』(10層被物理+20%)・『沈黙の螺旋』(ズーム敵数×+5%)・段階Ⅱ『連続追及』(ズーム層×+2%被通常)・
+    //    段階Ⅲ『ダメージアップ』(コアなし+15%)・『首狩り』(エリート+15%)・『真実の禁断の果実』(コスト0・最大+25%)・
+    //    段階Ⅳ『ホットトピック追跡』(最大HP最高敵1体へ【焦点】225F・全フォーカス独立1.25x)・『世論の場・選択』(戦場全体化)
+    const tenFocusCmds: ChartFile['commands'] = Array.from({ length: 10 }, (_, idx) => ({
+      id: `cmd_f_${idx}`,
+      input_f: 20 + idx * 5,
+      sub_f: 0,
+      actor: 'bianca',
+      action_id: 'bianca_focus',
+      purpose: 'action' as const,
+      target_pos: { x: 3, y: 2 },
+      depends_on: [],
+      tier: 'core' as const,
+    }));
+    const fullReforgeScen = buildBiancaScenario({
+      biancaShackle: 1,
+      biancaEcb: 1,
+      biancaReforge: {
+        stage: 4,
+        jump_unlocked: true,
+        selected_anchor_ids: [
+          'bianca_s1_closeup_reforge', // 3
+          'bianca_s1_spiral_of_silence', // 3
+          'bianca_s2_relentless_pursuit', // 5
+          'bianca_s3_forbidden_fruit', // 0
+          'bianca_s4_hot_topic', // 5
+          'bianca_s4_public_opinion', // 3 -> total 19 == cap 19 (16 + jump 3)
+        ],
+      },
+      enemies: [
+        {
+          instance_id: 'boss_hi',
+          name: { ja: '高HPボス', en: 'High-HP Boss' },
+          classification: 'boss',
+          size: '1x1',
+          allow_ally_overlap: false,
+          stats: { hp: 300000, def: 100, mdf: 100 },
+          spawn: { pos: { x: 4, y: 2 }, appear_f: 0, targetable_f: 0 },
+          core_spec: { has_core: true, initial_state: 'exposed', initial_cores: 2, break_duration_f: 150, expose_events: [] },
+          path: [],
+        },
+        {
+          instance_id: 'mob_same_tile',
+          name: { ja: '同マス雑魚', en: 'Same-Tile Mob' },
+          classification: 'normal',
+          size: '1x1',
+          allow_ally_overlap: false,
+          stats: { hp: 10000, def: 100, mdf: 100 },
+          spawn: { pos: { x: 4, y: 2 }, appear_f: 0, targetable_f: 0 },
+          core_spec: { has_core: false, initial_state: 'none', initial_cores: 0, break_duration_f: 150, expose_events: [] },
+          path: [],
+        },
+        {
+          instance_id: 'far_elite',
+          name: { ja: '遠隔エリート', en: 'Far Elite' },
+          classification: 'elite',
+          size: '1x1',
+          allow_ally_overlap: false,
+          stats: { hp: 40000, def: 100, mdf: 100 },
+          spawn: { pos: { x: 7, y: 0 }, appear_f: 0, targetable_f: 0 },
+          core_spec: { has_core: false, initial_state: 'none', initial_cores: 0, break_duration_f: 150, expose_events: [] },
+          path: [],
+        },
+      ],
+      commands: [
+        ...tenFocusCmds,
+        {
+          id: 'cmd_hot_topic',
+          input_f: 80,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_reforge_hot_topic',
+          purpose: 'action',
+          target_pos: { x: 4, y: 2 }, // boss_hi(300k) と mob_same_tile(10k) が同マス -> boss_hi のみ付与
+          depends_on: [],
+          tier: 'core',
+        },
+      ],
+      durationF: 400,
+    });
+
+    const fullSim = buildTimeline(fullReforgeScen.dataset, fullReforgeScen.chartId, 'ja');
+    // 9層時点（9発目着弾 = 20+8*5+3 = 63F -> 65F）ではクローズアップ・再構築(>=10層)は未発動
+    const st9 = getStateAt(fullSim, 65);
+    const bd9 = evaluateDamageBreakdown(st9, fullReforgeScen.dataset.rules, fullReforgeScen.dataset, 'bianca', 'bianca_focus', 'boss_hi');
+    const closeupAt9 = bd9.buckets
+      .find((b) => b.bucketId === 'dmg_taken_up')
+      ?.entries.find((e) => e.modifierId === 'bianca_rf_s1_closeup');
+    expect(closeupAt9?.status).toBe('inactive_condition');
+
+    // 10層到達＋ホットトピック追跡後（90F）
+    const st10 = getStateAt(fullSim, 90);
+    // 世論の場・選択により遠隔の far_elite にも【ズーム】10層が入っている（戦場全体化）
+    expect(st10.enemies.far_elite!.debuffs.find((d) => d.modifier.id === 'bianca_p2_zoom')?.stacks).toBe(10);
+    // ホットトピック追跡【焦点】は同マスの最大HP最高敵 boss_hi のみ付与され mob_same_tile には非付与
+    expect(st10.enemies.boss_hi!.debuffs.some((d) => d.modifier.id === 'bianca_hot_topic_focus')).toBe(true);
+    expect(st10.enemies.mob_same_tile!.debuffs.some((d) => d.modifier.id === 'bianca_hot_topic_focus')).toBe(false);
+
+    const bdFocus = evaluateDamageBreakdown(st10, fullReforgeScen.dataset.rules, fullReforgeScen.dataset, 'bianca', 'bianca_focus', 'boss_hi');
+    // クローズアップ・再構築(+20%) 発動
+    expect(
+      bdFocus.buckets.find((b) => b.bucketId === 'dmg_taken_up')?.entries.find((e) => e.modifierId === 'bianca_rf_s1_closeup')?.rawValue
+    ).toBeCloseTo(0.2, 4);
+    // 連続追及・選択（10層 × 2% = +20%）発動
+    expect(
+      bdFocus.buckets.find((b) => b.bucketId === 'dmg_taken_up')?.entries.find((e) => e.modifierId === 'bianca_rf_s2_relentless_pursuit')?.rawValue
+    ).toBeCloseTo(0.2, 4);
+    // 沈黙の螺旋（3体所持 × 5% = +15%）発動
+    expect(
+      bdFocus.buckets.find((b) => b.bucketId === 'dmg_up')?.entries.find((e) => e.modifierId === 'bianca_rf_s1_spiral_of_silence')?.rawValue
+    ).toBeCloseTo(0.15, 4);
+    // ホットトピック追跡【焦点】独立乗算 1.25x が bianca_focus へ発動
+    expect(bdFocus.buckets.find((b) => b.bucketId === 'independent_mul')?.effectiveValue).toBeCloseTo(1.25, 4);
+
+    // 同じ対象でも通常『露光』(bianca_normal) には【焦点】1.25x が掛からないこと
+    const bdNormal = evaluateDamageBreakdown(st10, fullReforgeScen.dataset.rules, fullReforgeScen.dataset, 'bianca', 'bianca_normal', 'boss_hi');
+    expect(bdNormal.buckets.find((b) => b.bucketId === 'independent_mul')?.effectiveValue).toBeCloseTo(1.0, 4);
+
+    // C) 段階Ⅲ『ダメージアップ』(コアなし敵) / 『首狩り』(エリート敵) / 段階Ⅳ『独占インタビュー』(撃破数減衰)
+    const interviewScen = buildBiancaScenario({
+      biancaShackle: 0,
+      biancaEcb: 1,
+      biancaReforge: {
+        stage: 4,
+        selected_anchor_ids: [
+          'bianca_s3_dmg_up', // 2
+          'bianca_s3_headhunter', // 2
+          'bianca_s3_forbidden_fruit', // 0
+          'bianca_s4_exclusive_interview', // 3
+        ],
+      },
+      enemies: [
+        {
+          instance_id: 'elite_coreless',
+          name: { ja: 'コアなしエリート', en: 'Coreless Elite' },
+          classification: 'elite',
+          size: '1x1',
+          allow_ally_overlap: false,
+          stats: { hp: 50000, def: 100, mdf: 100 },
+          spawn: { pos: { x: 4, y: 2 }, appear_f: 0, targetable_f: 0 },
+          core_spec: { has_core: false, initial_state: 'none', initial_cores: 0, break_duration_f: 150, expose_events: [] },
+          path: [],
+        },
+        {
+          instance_id: 'mob_1',
+          name: { ja: '撃破雑魚1', en: 'Mob 1' },
+          classification: 'normal',
+          size: '1x1',
+          allow_ally_overlap: false,
+          stats: { hp: 1000, def: 50, mdf: 50 },
+          spawn: { pos: { x: 4, y: 1 }, appear_f: 0, targetable_f: 0 },
+          core_spec: { has_core: false, initial_state: 'none', initial_cores: 0, break_duration_f: 150, expose_events: [] },
+          path: [],
+        },
+        {
+          instance_id: 'mob_2',
+          name: { ja: '撃破雑魚2', en: 'Mob 2' },
+          classification: 'normal',
+          size: '1x1',
+          allow_ally_overlap: false,
+          stats: { hp: 1000, def: 50, mdf: 50 },
+          spawn: { pos: { x: 4, y: 3 }, appear_f: 0, targetable_f: 0 },
+          core_spec: { has_core: false, initial_state: 'none', initial_cores: 0, break_duration_f: 150, expose_events: [] },
+          path: [],
+        },
+      ],
+      commands: [
+        {
+          id: 'cmd_focus_kill',
+          input_f: 10,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_focus',
+          purpose: 'action',
+          target_pos: { x: 4, y: 2 },
+          depends_on: [],
+          tier: 'core',
+        },
+      ],
+      enemyDefeats: { mob_1: 20, mob_2: 40 },
+      durationF: 100,
+    });
+
+    const intSim = buildTimeline(interviewScen.dataset, interviewScen.chartId, 'ja');
+    // 0撃破時(15F): 独占インタビュー +25.0%、コアなし+15%・エリート+15% 両方発動
+    const st0Kills = getStateAt(intSim, 15);
+    const bd0Kills = evaluateDamageBreakdown(
+      st0Kills,
+      interviewScen.dataset.rules,
+      interviewScen.dataset,
+      'bianca',
+      'bianca_ecb_special_focus',
+      'elite_coreless'
+    );
+    const dmgEntries0 = bd0Kills.buckets.find((b) => b.bucketId === 'dmg_up')!.entries;
+    expect(dmgEntries0.find((e) => e.modifierId === 'bianca_rf_s3_no_core_dmg')?.status).toBe('active');
+    expect(dmgEntries0.find((e) => e.modifierId === 'bianca_rf_s3_elite_dmg')?.status).toBe('active');
+    expect(dmgEntries0.find((e) => e.modifierId === 'bianca_rf_s4_exclusive_interview')?.rawValue).toBeCloseTo(0.25, 4);
+
+    // ビアンカが 2 体撃破後(50F): +25.0% - 2 * 0.5% = +24.0%
+    const st2Kills = getStateAt(intSim, 50);
+    expect(st2Kills.defeatedCountByUnit.bianca).toBe(2);
+    const bd2Kills = evaluateDamageBreakdown(
+      st2Kills,
+      interviewScen.dataset.rules,
+      interviewScen.dataset,
+      'bianca',
+      'bianca_ecb_special_focus',
+      'elite_coreless'
+    );
+    expect(
+      bd2Kills.buckets
+        .find((b) => b.bucketId === 'dmg_up')!
+        .entries.find((e) => e.modifierId === 'bianca_rf_s4_exclusive_interview')?.rawValue
+    ).toBeCloseTo(0.24, 4);
+
+    // D) 段階Ⅲ『ビアンカ・真実の禁断の果実』（コスト0・【破綻】消去で通常ダメ+5%最大5層=+25%）
+    const fruitScen = buildBiancaScenario({
+      biancaShackle: 4,
+      biancaEcb: 1,
+      includeMargaret: true,
+      margaretShackle: 5,
+      biancaReforge: {
+        stage: 3,
+        selected_anchor_ids: ['bianca_s3_forbidden_fruit'],
+      },
+      commands: [
+        {
+          id: 'cmd_m_ult',
+          input_f: 150,
+          sub_f: 0,
+          actor: 'margaret',
+          action_id: 'margaret_ult',
+          purpose: 'action',
+          target_pos: { x: 4, y: 2 },
+          depends_on: [],
+          tier: 'core',
+        },
+        {
+          id: 'cmd_b_ult',
+          input_f: 160,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_ult',
+          purpose: 'action',
+          depends_on: ['cmd_m_ult'],
+          tier: 'core',
+        },
+      ],
+      durationF: 400,
+    });
+    const fruitSim = buildTimeline(fruitScen.dataset, fruitScen.chartId, 'ja');
+    const stFruit = getStateAt(fruitSim, 350);
+    const fruitBuff = stFruit.allies.bianca!.activeBuffs.find(
+      (b) => b.modifier.id === 'bianca_rf_s3_forbidden_fruit_buff'
+    );
+    expect(fruitBuff?.stacks).toBe(5);
+    const bdFruit = evaluateDamageBreakdown(
+      stFruit,
+      fruitScen.dataset.rules,
+      fruitScen.dataset,
+      'bianca',
+      'bianca_focus',
+      'boss_1'
+    );
+    expect(
+      bdFruit.buckets
+        .find((b) => b.bucketId === 'dmg_up')!
+        .entries.find((e) => e.modifierId === 'bianca_rf_s3_forbidden_fruit_buff')?.rawValue
+    ).toBeCloseTo(0.25, 4);
+  });
+
+  it('verifies Reforge Roster UI controller (exclusive auto-switch, cost cap guard, stage prune), YAML round-trip, and action unlock filtering', () => {
+    const { dataset, rosterId } = buildBiancaScenario();
+    let roster: RosterFile = dataset.rosters[rosterId]!;
+
+    // 初期状態（Reforge OFF）：ホットトピック追跡は編集アクション候補から隠蔽される
+    const actionsOff = getActorActionOptions(dataset, 'bianca', 'ja', roster);
+    expect(actionsOff.some((a) => a.id === 'bianca_reforge_hot_topic')).toBe(false);
+
+    // 段階 4 へ設定・排他グループ自動切替検証
+    roster = setRosterUnitReforgeStage(roster, 'bianca', 4, dataset.convicts);
+    const pick1 = toggleRosterUnitReforgeAnchor(roster, 'bianca', 'bianca_s2_shutter_burst', dataset.convicts);
+    expect(pick1.changed).toBe(true);
+    expect(pick1.reason).toBe('selected');
+    roster = pick1.roster;
+
+    // 同一排他グループ（stage2_choice）の連続追及をクリック -> 自動切替
+    const pick2 = toggleRosterUnitReforgeAnchor(roster, 'bianca', 'bianca_s2_relentless_pursuit', dataset.convicts);
+    expect(pick2.changed).toBe(true);
+    expect(pick2.reason).toBe('switched_exclusive');
+    expect(pick2.replacedAnchorId).toBe('bianca_s2_shutter_burst');
+    roster = pick2.roster;
+    expect(roster.entries[0]!.reforge?.selected_anchor_ids).toEqual(['bianca_s2_relentless_pursuit']);
+
+    // ホットトピック追跡選択 -> 編集アクション候補へ出現
+    const pickHot = toggleRosterUnitReforgeAnchor(roster, 'bianca', 'bianca_s4_hot_topic', dataset.convicts);
+    expect(pickHot.changed).toBe(true);
+    roster = pickHot.roster;
+    const actionsOn = getActorActionOptions(dataset, 'bianca', 'ja', roster);
+    expect(actionsOn.some((a) => a.id === 'bianca_reforge_hot_topic')).toBe(true);
+
+    // コスト上限（16）超過防止検証：現在 5 + 5 = 10、+3(世論の場) = 13、+3(沈黙) = 16 -> さらに +3(クローズアップ) は拒否
+    roster = toggleRosterUnitReforgeAnchor(roster, 'bianca', 'bianca_s4_public_opinion', dataset.convicts).roster;
+    roster = toggleRosterUnitReforgeAnchor(roster, 'bianca', 'bianca_s1_spiral_of_silence', dataset.convicts).roster;
+    const overPick = toggleRosterUnitReforgeAnchor(roster, 'bianca', 'bianca_s1_closeup_reforge', dataset.convicts);
+    expect(overPick.changed).toBe(false);
+    expect(overPick.reason).toBe('cost_exceeded');
+
+    // ジャンプ解放 ON -> 上限 19 へ拡大し +3(クローズアップ) が選択可能に
+    roster = toggleRosterUnitReforgeJump(roster, 'bianca', true, dataset.convicts);
+    const afterJumpPick = toggleRosterUnitReforgeAnchor(roster, 'bianca', 'bianca_s1_closeup_reforge', dataset.convicts);
+    expect(afterJumpPick.changed).toBe(true);
+    roster = afterJumpPick.roster;
+
+    // Roster YAML エクスポート／インポート 100% ラウンドトリップ
+    const yamlText = serializeRosterToYaml(roster, dataset.convicts);
+    const parsed = parseAndValidateYaml(yamlText, RosterFileSchema, { source: 'test_bianca_roster.yaml' });
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.data.entries[0]!.reforge).toEqual(roster.entries[0]!.reforge);
+    }
+
+    // 段階を 4 -> 1 へ引き下げると min_stage > 1 のアンカーとジャンプが安全剪定される
+    roster = setRosterUnitReforgeStage(roster, 'bianca', 1, dataset.convicts);
+    expect(roster.entries[0]!.reforge?.stage).toBe(1);
+    expect(roster.entries[0]!.reforge?.jump_unlocked).toBeUndefined();
+    const resolvedAfterPrune = resolveUnitReforge(dataset.convicts.bianca, roster.entries[0]);
+    expect(resolvedAfterPrune.usedCost).toBeLessThanOrEqual(4);
+    expect(resolvedAfterPrune.issues).toHaveLength(0);
+  });
+});

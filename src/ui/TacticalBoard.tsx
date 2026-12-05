@@ -13,6 +13,7 @@ import {
   formatRemainingTime,
   getAreaTiles,
   getCurrentWaveAt,
+  isActionLockedByReforge,
   resolveWaveDisplayName,
   type BattleSnapshot,
   type DamageSummaryAtTime,
@@ -645,10 +646,17 @@ export function TacticalBoard({
   );
 
   const activeConvict = activeEditorActorId ? sim.dataset.convicts[activeEditorActorId] : undefined;
+  const activeRosterEntry = activeEditorActorId
+    ? sim.roster.entries.find((e) => e.convict_id === activeEditorActorId)
+    : undefined;
   const activePopupSkills = useMemo(() => {
     if (!activeConvict) return [];
-    return activeConvict.actions.filter((action) => action.category !== 'move');
-  }, [activeConvict]);
+    return activeConvict.actions.filter(
+      (action) =>
+        action.category !== 'move' &&
+        !isActionLockedByReforge(activeConvict, activeRosterEntry, action.id).locked
+    );
+  }, [activeConvict, activeRosterEntry]);
 
   const activePopupAlly = activeEditorActorId ? snapshot.allies[activeEditorActorId] : undefined;
   const shouldShowUnitSkillPopup = Boolean(

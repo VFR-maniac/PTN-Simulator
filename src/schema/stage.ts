@@ -77,6 +77,8 @@ export const EnemyInstanceSchema = z.object({
   instance_id: z.string().min(1),
   name: LocalizedTextSchema,
   classification: z.enum(['normal', 'elite', 'boss', 'summon']),
+  // エリート敵判定の明示オーバーライド（未指定時は classification === 'elite' を使用）
+  is_elite: z.boolean().optional(),
   size: GridSizeSchema,
   // 任意フットプリント寸法（指定時は size より優先して占有マス WxH を決定）
   footprint: FootprintDimsSchema.optional(),

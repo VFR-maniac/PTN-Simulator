@@ -21,7 +21,7 @@ import {
 import { canMoveUnitToTile, moveUnitOnBoard } from '../../src/ui/chart_editor.ts';
 import { loadDatasetWithLegacyFixtures } from '../fixtures/legacy_dataset.ts';
 
-const EXISTING_S_CONVICT_IDS = ['requiem', 'falulu', 'jichuan', 'lichen', 'celine', 'yao', 'll', 'jelena', 'margaret'] as const;
+const EXISTING_S_CONVICT_IDS = ['requiem', 'falulu', 'jichuan', 'lichen', 'celine', 'yao', 'll', 'jelena', 'margaret', 'bianca'] as const;
 const STARTER_9_CONVICT_IDS = [
   'hella',
   'hecate',
@@ -40,8 +40,8 @@ const EXPECTED_CONVICT_IDS = [
   ...GENERAL_B_CONVICT_IDS,
 ] as const;
 
-describe('Convicts catalog (19 units), starter6 sample, 4x5 Yakuzo overlap, and public presets', () => {
-  it('validates all 19 bundled convicts through ConvictSchema and safety_guard with consistent base_stats, rarity growth, and 2-axis resources', () => {
+describe('Convicts catalog (20 units), starter6 sample, 4x5 Yakuzo overlap, and public presets', () => {
+  it('validates all 20 bundled convicts through ConvictSchema and safety_guard with consistent base_stats, rarity growth, and 2-axis resources', () => {
     const loaded = loadBundledDataset();
     expect(loaded.ok).toBe(true);
     if (!loaded.ok) {
@@ -50,8 +50,8 @@ describe('Convicts catalog (19 units), starter6 sample, 4x5 Yakuzo overlap, and 
 
     const { data } = loaded;
     const convictIds = Object.keys(data.convicts);
-    expect(convictIds).toHaveLength(19);
-    expect(new Set(convictIds).size).toBe(19);
+    expect(convictIds).toHaveLength(20);
+    expect(new Set(convictIds).size).toBe(20);
 
     for (const id of EXPECTED_CONVICT_IDS) {
       const convict = data.convicts[id];

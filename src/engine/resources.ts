@@ -24,6 +24,11 @@ import {
   type Stage,
   type UltEnergyRefundSpec,
 } from '../schema/index.ts';
+import {
+  allowsPassiveEnergyRegenDuringBuff,
+  resolveUnitReforge,
+  type ResolvedUnitReforge,
+} from './reforge.ts';
 import { resolveConvictEffectiveBaseStats } from './stats.ts';
 import type { OpeningSummonCancellation, SimulationTimeline, TimelineEvent } from './timeline.ts';
 
@@ -340,7 +345,11 @@ function resolveActionCooldownF(
   return 0;
 }
 
-function matchesEntryRequires(requires: Requires, entry: RosterEntry | undefined): boolean {
+function matchesEntryRequires(
+  requires: Requires,
+  entry: RosterEntry | undefined,
+  resolvedReforge?: ResolvedUnitReforge
+): boolean {
   if (!requires) return true;
   if (!entry) return false;
   if (requires.min_shackle !== undefined && entry.shackle < requires.min_shackle) {
@@ -354,6 +363,20 @@ function matchesEntryRequires(requires: Requires, entry: RosterEntry | undefined
   }
   if (requires.crimebrand !== undefined && !entry.crimebrands.includes(requires.crimebrand)) {
     return false;
+  }
+  if (requires.min_reforge_stage !== undefined) {
+    const stage = resolvedReforge ? resolvedReforge.stage : (entry.reforge?.stage ?? 0);
+    if (stage < requires.min_reforge_stage) {
+      return false;
+    }
+  }
+  if (requires.reforge_anchor_id !== undefined) {
+    const hasAnchor = resolvedReforge
+      ? resolvedReforge.selectedAnchorIdSet.has(requires.reforge_anchor_id)
+      : Boolean(entry.reforge?.selected_anchor_ids?.includes(requires.reforge_anchor_id));
+    if (!hasAnchor) {
+      return false;
+    }
   }
   return true;
 }
@@ -810,9 +833,15 @@ export function computeBattleResources(
   const ultRefundStates: UltEnergyRefundRuntimeState[] = [];
   const ultRefundByBearer = new Map<string, UltEnergyRefundRuntimeState>();
   const coreBreakRefundEntries: Array<{ unitId: string; spec: CoreBreakEnergyRefundSpec }> = [];
+  const resolvedReforgeByUnit = new Map<string, ResolvedUnitReforge>();
+  const passiveRegenPauseWindowsByUnit = new Map<
+    string,
+    Array<{ startF: number; endF: number; actionId: string }>
+  >();
 
   for (const entry of roster.entries) {
     const uid = entry.convict_id;
+    resolvedReforgeByUnit.set(uid, resolveUnitReforge(timeline.dataset.convicts[uid], entry));
     rosterById.set(uid, entry);
     unitOrder.push(uid);
     const convict = master.convicts[uid];
@@ -1394,11 +1423,16 @@ export function computeBattleResources(
 
       // (a) キャラ別自然回復・書籍周期回復
       // passiveEnergyRegenPerSec === 0 の攻撃回復型（例: ラビリンス）は回能速度バフ下でも 0 * rate = 0 を維持
+      // バフ継続中の自然 EG 回復停止ウィンドウ（pause_passive_energy_regen）中は自然回復のみスキップ（外部供給は通常通り受取）
       for (const uid of unitOrder) {
         const meta = unitMeta[uid]!;
         const regenMult = frameRegenMult.get(uid) ?? 1;
         if (meta.usesStandardEg) {
-          if (meta.passiveEnergyRegenPerSec > 0) {
+          const pauseWindows = passiveRegenPauseWindowsByUnit.get(uid);
+          const isPassivePaused =
+            pauseWindows !== undefined &&
+            pauseWindows.some((w) => f > w.startF && f <= w.endF);
+          if (meta.passiveEnergyRegenPerSec > 0 && !isPassivePaused) {
             addStandardEnergy(uid, (meta.passiveEnergyRegenPerSec / fps) * regenMult, {
               frame: f,
               collectOverflow: true,
@@ -1772,6 +1806,31 @@ export function computeBattleResources(
               arrayBonusActive.set(key, true);
             } else if (item.spec.deactivated_by_actions?.includes(cmd.action_id)) {
               arrayBonusActive.set(key, false);
+            }
+          }
+
+          // (3.5) バフ継続中の自然 EG 回復停止ウィンドウ登録（再構築 action_patches.allow_passive_energy_regen_during_buff で解除可）
+          const actorReforge = resolvedReforgeByUnit.get(cmd.actor);
+          if (!allowsPassiveEnergyRegenDuringBuff(action.id, actorReforge)) {
+            const castDelayF = action.cast_delay_frames ?? 0;
+            for (const step of action.events) {
+              const stepOffsetF = step.timing.mode === 'fixed' ? step.timing.offset_f : 0;
+              const startF = cmd.input_f + castDelayF + stepOffsetF;
+              for (const eff of step.effects) {
+                if (
+                  eff.type === 'buff' &&
+                  (eff.modifier.pause_passive_energy_regen === true ||
+                    action.pause_passive_energy_regen === true) &&
+                  (eff.modifier.scope === 'self' || eff.modifier.scope === 'ally')
+                ) {
+                  const dur = eff.modifier.duration_f;
+                  const endF =
+                    dur !== undefined && dur < 9999 ? startF + dur : Number.POSITIVE_INFINITY;
+                  const windows = passiveRegenPauseWindowsByUnit.get(cmd.actor) ?? [];
+                  windows.push({ startF, endF, actionId: action.id });
+                  passiveRegenPauseWindowsByUnit.set(cmd.actor, windows);
+                }
+              }
             }
           }
 

@@ -4,6 +4,10 @@ import yaml from 'js-yaml';
 import type { z } from 'zod';
 import { translate, type Locale } from '../i18n/index.ts';
 import {
+  isActionLockedByReforge,
+  validateUnitReforge,
+} from '../engine/reforge.ts';
+import {
   getStructuredCrimebrandTriggers,
   type ChartCommand,
   type Convict,
@@ -30,7 +34,13 @@ export type SafetyIssueCode =
   | 'CIRCULAR_DEPENDENCY'
   | 'CHIEF_DISABLED'
   | 'CRIMEBRAND_SLOT_CONFLICT'
-  | 'TILE_CONFLICT';
+  | 'TILE_CONFLICT'
+  | 'REFORGE_UNSUPPORTED'
+  | 'REFORGE_UNKNOWN_ANCHOR'
+  | 'REFORGE_ANCHOR_STAGE_LOCKED'
+  | 'REFORGE_EXCLUSIVE_GROUP_CONFLICT'
+  | 'REFORGE_COST_EXCEEDED'
+  | 'REFORGE_ACTION_LOCKED';
 
 export interface SafetyValidationIssue {
   code: SafetyIssueCode;
@@ -345,6 +355,14 @@ function collectConvictModifiers(convict: Convict): Array<{ path: string; mod: M
       });
     }
   });
+  (convict.periodic_mark_consumers ?? []).forEach((pc, pcIdx) => {
+    (pc.on_consume_follow_up?.post_debuffs ?? []).forEach((pd, pdIdx) => {
+      collected.push({
+        path: `periodic_mark_consumers[${pcIdx}].on_consume_follow_up.post_debuffs[${pdIdx}].modifier`,
+        mod: pd.modifier,
+      });
+    });
+  });
   (convict.on_mark_consumed ?? []).forEach((rx, rxIdx) => {
     (rx.on_consume_buffs ?? []).forEach((entry, bIdx) => {
       collected.push({
@@ -356,6 +374,28 @@ function collectConvictModifiers(convict: Convict): Array<{ path: string; mod: M
       collected.push({
         path: `on_mark_consumed[${rxIdx}].follow_up.post_debuffs[${pdIdx}].modifier`,
         mod: pd.modifier,
+      });
+    });
+  });
+  (convict.reforge?.anchors ?? []).forEach((anchor, aIdx) => {
+    anchor.modifiers.forEach((mod, mIdx) => {
+      collected.push({
+        path: `reforge.anchors[${aIdx}].modifiers[${mIdx}]`,
+        mod,
+      });
+    });
+    (anchor.on_mark_reactions ?? []).forEach((rx, rxIdx) => {
+      (rx.on_consume_buffs ?? []).forEach((entry, bIdx) => {
+        collected.push({
+          path: `reforge.anchors[${aIdx}].on_mark_reactions[${rxIdx}].on_consume_buffs[${bIdx}].modifier`,
+          mod: entry.modifier,
+        });
+      });
+      (rx.follow_up?.post_debuffs ?? []).forEach((pd, pdIdx) => {
+        collected.push({
+          path: `reforge.anchors[${aIdx}].on_mark_reactions[${rxIdx}].follow_up.post_debuffs[${pdIdx}].modifier`,
+          mod: pd.modifier,
+        });
       });
     });
   });
@@ -923,6 +963,82 @@ export function validateDatasetIntegrity(
         }
       });
 
+      // 汎用再構築（Reforge）の段階・アンカー・排他グループ・コスト上限検証
+      const reforgeIssues = validateUnitReforge(convict, entry);
+      for (const rIssue of reforgeIssues) {
+        switch (rIssue.code) {
+          case 'REFORGE_UNSUPPORTED':
+            issues.push({
+              code: 'REFORGE_UNSUPPORTED',
+              source,
+              path: `entries[${idx}].reforge`,
+              message: translate(locale, 'safety.reforgeUnsupported', {
+                convictId: entry.convict_id,
+              }),
+            });
+            break;
+          case 'REFORGE_UNKNOWN_ANCHOR':
+            issues.push({
+              code: 'REFORGE_UNKNOWN_ANCHOR',
+              source,
+              path: `entries[${idx}].reforge.selected_anchor_ids`,
+              message: translate(locale, 'safety.reforgeUnknownAnchor', {
+                convictId: entry.convict_id,
+                anchorId: rIssue.anchorId ?? '',
+              }),
+            });
+            break;
+          case 'REFORGE_DUPLICATE_ANCHOR':
+            issues.push({
+              code: 'DUPLICATE_ID',
+              source,
+              path: `entries[${idx}].reforge.selected_anchor_ids`,
+              message: translate(locale, 'safety.reforgeDuplicateAnchor', {
+                convictId: entry.convict_id,
+                anchorId: rIssue.anchorId ?? '',
+              }),
+            });
+            break;
+          case 'REFORGE_ANCHOR_STAGE_LOCKED':
+            issues.push({
+              code: 'REFORGE_ANCHOR_STAGE_LOCKED',
+              source,
+              path: `entries[${idx}].reforge.selected_anchor_ids`,
+              message: translate(locale, 'safety.reforgeAnchorStageLocked', {
+                convictId: entry.convict_id,
+                anchorId: rIssue.anchorId ?? '',
+                requiredStage: rIssue.requiredStage ?? 1,
+                currentStage: rIssue.currentStage ?? 0,
+              }),
+            });
+            break;
+          case 'REFORGE_EXCLUSIVE_GROUP_CONFLICT':
+            issues.push({
+              code: 'REFORGE_EXCLUSIVE_GROUP_CONFLICT',
+              source,
+              path: `entries[${idx}].reforge.selected_anchor_ids`,
+              message: translate(locale, 'safety.reforgeExclusiveConflict', {
+                convictId: entry.convict_id,
+                anchorId: rIssue.anchorId ?? '',
+                group: rIssue.exclusiveGroup ?? '',
+              }),
+            });
+            break;
+          case 'REFORGE_COST_EXCEEDED':
+            issues.push({
+              code: 'REFORGE_COST_EXCEEDED',
+              source,
+              path: `entries[${idx}].reforge.selected_anchor_ids`,
+              message: translate(locale, 'safety.reforgeCostExceeded', {
+                convictId: entry.convict_id,
+                usedCost: rIssue.usedCost ?? 0,
+                maxCost: rIssue.maxCost ?? 0,
+              }),
+            });
+            break;
+        }
+      }
+
       const seenCrimebrands = new Set<string>();
       const occupiedSlots = new Map<number, string>();
       entry.crimebrands.forEach((cbId, cIdx) => {
@@ -1185,6 +1301,21 @@ export function validateDatasetIntegrity(
                   actor: cmd.actor,
                 }),
               });
+            } else if (roster) {
+              const rEntry = roster.entries.find((e) => e.convict_id === cmd.actor);
+              const lockInfo = isActionLockedByReforge(convict, rEntry, cmd.action_id);
+              if (lockInfo.locked) {
+                issues.push({
+                  code: 'REFORGE_ACTION_LOCKED',
+                  source,
+                  path: `commands[${idx}].action_id`,
+                  message: translate(locale, 'safety.reforgeActionLocked', {
+                    actionId: cmd.action_id,
+                    actor: cmd.actor,
+                    anchors: lockInfo.requiredAnchorIds.join(', '),
+                  }),
+                });
+              }
             }
           }
         }

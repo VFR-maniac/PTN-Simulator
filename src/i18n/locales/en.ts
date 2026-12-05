@@ -1850,4 +1850,52 @@ export const enMessages: Record<MessageKey, string> = {
     'Cast at {castF}F ({delayF}F delay) was cancelled by moving at {movedF}F; summon, hits, and initial trigger did not fire.',
   'formula.routingIgnoreBadge': 'Nullified / Score Excluded',
   'formula.routingTransferBadge': 'Linked -> {target}',
+
+  // Generic Reforge I/F, validation, and Roster UI (v0.37.0)
+  'engine.req.minReforgeStage': 'Requires Reforge Stage {required} (current: {current})',
+  'engine.req.reforgeAnchor': "Reforge anchor '{anchor}' not selected",
+  'engine.req.reforgeActionLocked': "Reforge-exclusive action '{action}' is locked",
+  'engine.bd.reforgeActionPatchLabel': 'Reforge Patch ({action})',
+  'safety.reforgeUnsupported': "Convict '{convictId}' does not support Reforge, but a reforge config was provided.",
+  'safety.reforgeUnknownAnchor': "Convict '{convictId}' references unknown Reforge anchor '{anchorId}'.",
+  'safety.reforgeDuplicateAnchor': "Convict '{convictId}' has duplicate Reforge anchor '{anchorId}'.",
+  'safety.reforgeAnchorStageLocked':
+    "Reforge anchor '{anchorId}' on '{convictId}' requires Stage {requiredStage} (current: Stage {currentStage}).",
+  'safety.reforgeExclusiveConflict':
+    "Reforge anchor '{anchorId}' on '{convictId}' conflicts within exclusive group '{group}'.",
+  'safety.reforgeCostExceeded':
+    "Reforge total cost ({usedCost}) on '{convictId}' exceeds effective cap ({maxCost}).",
+  'safety.reforgeActionLocked':
+    "Action '{actionId}' for '{actor}' requires unlocking Reforge anchor(s): {anchors}.",
+  'engine.lint.reforgeUnsupported': '{actor} does not support Reforge, but a reforge config is set.',
+  'engine.lint.reforgeUnknownAnchor': "{actor} references an unknown Reforge anchor '{anchorId}'.",
+  'engine.lint.reforgeDuplicateAnchor': "{actor} has a duplicate Reforge anchor '{anchorId}'.",
+  'engine.lint.reforgeAnchorStageLocked':
+    "{actor}'s Reforge anchor '{anchorId}' requires Stage {requiredStage} (current: Stage {currentStage}).",
+  'engine.lint.reforgeExclusiveConflict':
+    "{actor}'s Reforge anchor '{anchorId}' conflicts inside exclusive group '{group}'.",
+  'engine.lint.reforgeCostExceeded':
+    "{actor}'s Reforge cost ({usedCost}) exceeds the cap ({maxCost}).",
+  'engine.lint.reforgeActionLocked':
+    '{actor}\'s "{action}" cannot be used without selecting Reforge anchor(s): {anchors}.',
+  'roster.reforgePanelTitle': 'Reforge',
+  'roster.reforgeStageLabel': 'Stage',
+  'roster.reforgeStageOff': 'OFF',
+  'roster.reforgeStageRoman1': 'I',
+  'roster.reforgeStageRoman2': 'II',
+  'roster.reforgeStageRoman3': 'III',
+  'roster.reforgeStageRoman4': 'IV',
+  'roster.reforgeJumpLabel': 'Jump Bonus',
+  'roster.reforgeJumpTipTitle': 'Reforge Jump Cost Bonus',
+  'roster.reforgeJumpTipLine': 'Adds the jump cost cap bonus available at the reached Reforge stage.',
+  'roster.reforgeCostBadge': 'Cost {used} / {max}',
+  'roster.reforgeCostRemaining': 'Left {rem}',
+  'roster.reforgeWhiteStatsSummary': 'Reforge Base: HP +{hp} / ATK +{atk}',
+  'roster.reforgeExclusiveBadge': 'Choice',
+  'roster.reforgeAnchorLockedHint': 'Unlocks at Stage {stage}',
+  'roster.reforgeAnchorCostOverHint': 'Cost exceeded (needs {cost} / left {rem})',
+  'roster.reforgeAnchorTipCost': 'Cost: {cost} (Min Stage: {stage})',
+  'roster.reforgeAnchorTipExclusive': 'Exclusive group ({group}): max 1 selected; clicking auto-switches',
+  'roster.reforgeAnchorTipUnlocks': 'Unlocks action: {actions}',
+  'roster.reforgeStageGroupTitle': 'Stage {stage}',
 };

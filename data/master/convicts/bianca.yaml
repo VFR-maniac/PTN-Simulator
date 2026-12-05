@@ -1,0 +1,736 @@
+id: bianca
+name: { ja: "ビアンカ", en: "Bianca" }
+code: "MBCC-S-301"
+rarity: S
+tendency: reticle
+damage_type: physical
+combat_tags: [dps, weakspot, physical, crit, aoe, reforge]
+ult_resource: energy
+max_energy: 24
+max_charges: 1
+profile:
+  height_cm: null
+  gender: female
+base_stats:
+  lv1: { hp: 922, atk: 162, def: 52, mdf: 53 }
+  lv90: { hp: 3963, atk: 696, def: 223, mdf: 227 }
+  attack_speed: 1.00
+  block: 1
+base_stats_lv90:
+  hp: 3963
+  atk: 696
+  def: 223
+  mdf: 227
+  block: 1
+  max_energy: 24
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, atk: 6 }
+  - { pct: 20, atk: 6 }
+  - { pct: 30, atk: 6 }
+  - { pct: 40, atk: 7 }
+  - { pct: 50, atk: 7 }
+frame_accuracy: provisional
+frame_notes:
+  ja: "必殺『焦点』持続 180F(12s)・P1 1.5s(22.5F端数繰越)自動【破綻】消去・P2【ズーム】150F(1枷永続)・専属『裁決の眼』1秒(15F)最大3回レート制限・再構築段階Ⅰ〜Ⅳ全14アンカーを収録。専属Lv2/Lv3倍率・必殺中攻撃間隔・基本射程形状・ジャンプ合算方式・レート窓方式・【ズーム】乗区帰属は pending_verifications へ登録済み。"
+  en: "Includes Ult 'Focus' 180F (12s), P1 1.5s (22.5F carry-over) auto [Weakspot] consume, P2 [Zoom] 150F (permanent at S1), ECB 'Eye of Judgment' max 3/sec (15F) rate limit, and all 14 Reforge Stage I-IV anchors. ECB Lv2/Lv3 ratios, Ult Focus attack cadence, base range grid, jump cost mode, rate-limit window mode, and [Zoom] bucket placement are tracked in pending_verifications."
+description:
+  ja: "【破綻】付与／消去連鎖で戦場全体を殲滅する S 級レチクル主砲（再構築Ⅰ〜Ⅳ対応）。必殺『焦点』(180F・自然EG回復停止)で通常攻撃が範囲物理【フォーカス】(通常扱い・クリ可)へ変化し、P1 が 1.5 秒ごとに【破綻】を自動消去して追加【フォーカス】を発動。専属『裁決の眼』は味方全体の【破綻】付与・消去に連動して戦場全体特殊【フォーカス】(1秒最大3回)を連打する。"
+  en: "S-rank Reticle main carry for [Weakspot] apply/consume chains with full Reforge Stage I-IV support. Ult 'Focus' (180F, pauses passive EG regen) transforms Normal Attack into AoE physical [Focus] (normal attack, crittable) while P1 auto-consumes [Weakspot] every 1.5s for extra [Focus]. ECB 'Eye of Judgment' fires battlefield-wide Special [Focus] (up to 3/sec) whenever any ally applies or consumes [Weakspot]."
+notes:
+  ja: "特性：与ダメ+5%、コアブレイク中の敵へ追加+5%。狂瞳深化：【破綻】所持敵への与ダメ+20%。通常『露光』：単体物理 90%→180%。必殺『焦点』：消費24・持続180F(12s)・期間中通常が【フォーカス】へ変化し自然EG回復停止(再構築『シャッター連写』で解除)。【フォーカス】：範囲内全敵へ物理 150%→300%(通常扱い・クリ可)＋P2【ズーム】付与。P1『#タグを追記する』：常時ATK+6%→+12%、必殺中 1.5秒(22.5F)ごとに範囲内敵の【破綻】1消去＆追加【フォーカス】。P2『クローズアップ』：命中敵へ【ズーム】付与(150F・最大10層、1枷で15層＆永続化)、1層ごと『露光』・【フォーカス】被ダメ+4.5%→+9%。枷：1枷【ズーム】+5層＆永続 / 2枷ATK+5% / 3枷【破綻】消去ごと物理貫通+24点(75F・最大5層=+120) / 4枷開幕EG+15 / 5枷ATK+5%。専属『裁決の眼』：【フォーカス】与ダメ+10%/+15%/+20%、味方の【破綻】付与・消去ごとに戦場全体特殊【フォーカス】(30%/40%/50%・1秒最大3回)。再構築：段階Ⅰ〜Ⅳ累計 HP+1000 / ATK+100・全14アンカー。"
+  en: "Trait: +5% DMG, +5% extra vs core-broken enemies. Deepen: +20% DMG vs [Weakspot]. Normal 'Exposure': 90%->180% single-target physical. Ult 'Focus': 24 EG, 180F (12s), transforms Normal into [Focus] and pauses passive EG regen (overridden by Reforge 'Shutter Burst'). [Focus]: 150%->300% AoE physical (normal attack, crittable) + applies P2 [Zoom]. P1 '#AddTag': permanent +6%->+12% ATK; during Ult consumes 1 [Weakspot] every 1.5s (22.5F) to fire extra [Focus]. P2 'Close-Up': applies [Zoom] (150F, max 10; 15 & permanent at S1), +4.5%->+9% DMG taken from Exposure/[Focus] per stack. Shackles: S1 +5 [Zoom] cap & permanent; S2 +5% ATK; S3 +24 flat Phys Pen per [Weakspot] consumed (75F, max 5 = +120); S4 +15 opening EG; S5 +5% ATK. ECB 'Eye of Judgment': +10%/15%/20% [Focus] DMG; triggers global Special [Focus] (30%/40%/50%, max 3/s) on ally [Weakspot] apply/consume. Reforge: Stage I-IV total +1000 HP, +100 ATK, 14 anchors."
+
+ecb:
+  name: { ja: "裁決の眼", en: "Eye of Judgment" }
+  uses_per_battle: 0
+  effects_by_level:
+    1: { focus_dmg_bonus: 0.10, special_focus_ratio: 0.30 }
+    2: { focus_dmg_bonus: 0.15, special_focus_ratio: 0.40 }
+    3: { focus_dmg_bonus: 0.20, special_focus_ratio: 0.50 }
+
+opening_resource_bonuses:
+  - id: bianca_s4_opening_energy
+    label: { ja: "4枷（開幕自身EG+15）", en: "S4 (Opening Self EG +15)" }
+    resource: energy
+    amount: 15
+    requires: { min_shackle: 4 }
+
+periodic_mark_consumers:
+  - id: bianca_p1_auto_weakspot
+    mark_tag: weakspot
+    interval_frames: 22.5
+    required_self_buff_id: bianca_ult_focus_state
+    trigger_action_ids: [bianca_ult]
+    area: grid_3x3
+    area_patch_action_id: bianca_focus
+    fallback_any_marked_enemy: false
+    on_consume_follow_up:
+      action_id: bianca_focus
+      origin: caster
+      area: grid_3x3
+      damage:
+        mult: 3.00
+        skill_slot: ult
+        level_multipliers: [1.50, 1.667, 1.833, 2.00, 2.167, 2.333, 2.50, 2.667, 2.833, 3.00]
+        defense_kind: physical
+        damage_tags: [normal, physical]
+        action_category: normal
+        can_crit: true
+      post_debuffs:
+        - modifier:
+            id: bianca_p2_zoom
+            label: { ja: "P2【ズーム】（露光・フォーカス被ダメUP）", en: "P2 [Zoom] (Exposure/Focus DMG Taken Up)" }
+            source_type: convict
+            scope: enemy
+            bucket: dmg_taken_up
+            skill_slot: passive2
+            value: 0.09
+            values_by_level: [0.045, 0.05, 0.055, 0.06, 0.065, 0.07, 0.075, 0.08, 0.085, 0.09]
+            action_ids: [bianca_normal, bianca_focus, bianca_ecb_special_focus]
+            duration_f: 150
+            permanent_min_shackle: 1
+            stack:
+              max: 10
+              max_shackle_modifiers:
+                - { min_shackle: 1, delta: 5 }
+              refresh_on_add: true
+            description:
+              ja: "【フォーカス】命中敵へ付与（150F・最大10層、1枷で15層＆戦闘終了まで永続化）。1層ごとに『露光』・【フォーカス】被ダメ +4.5%→+9%。"
+              en: "Applied on [Focus] hit (150F, max 10 stacks; 15 stacks & permanent at S1). +4.5% to +9% DMG taken from Exposure/[Focus] per stack."
+
+on_mark_consumed:
+  - id: bianca_s3_weakspot_pen_reaction
+    mark_tag: weakspot
+    trigger_on: consume
+    consumer_filter: any
+    max_triggers_per_frame: 12
+    requires: { min_shackle: 3 }
+    on_consume_buffs:
+      - target: caster
+        modifier:
+          id: bianca_s3_phys_pen_flat
+          label: { ja: "3枷（【破綻】消去・物理固定貫通+24/層・最大5層）", en: "S3 ([Weakspot] Consumed Flat Phys Pen +24/stack, max 5)" }
+          source_type: convict
+          scope: self
+          bucket: def_pen_flat
+          value: 24
+          duration_f: 75
+          stack: { max: 5, refresh_on_add: true }
+          description:
+            ja: "3枷：【破綻】マーク消去ごとに物理貫通 +24 点（75F・最大 5 層＝+120 点）。"
+            en: "S3: Gains +24 flat Physical Penetration for 75F per [Weakspot] consumed (max 5 stacks = +120)."
+
+  - id: bianca_ecb_eye_of_judgment
+    mark_tag: weakspot
+    trigger_on: apply_or_consume
+    consumer_filter: any
+    max_triggers_per_frame: 3
+    max_triggers_per_sec: 3
+    requires: { min_ecb_level: 1 }
+    follow_up:
+      action_id: bianca_ecb_special_focus
+      origin: caster
+      area: global
+      scale_of_action_id: bianca_focus
+      scale_ratio_by_ecb_level: [0.30, 0.40, 0.50]
+      damage:
+        mult: 0
+        defense_kind: physical
+        damage_tags: [normal, physical]
+        action_category: normal
+        can_crit: true
+      post_debuffs:
+        - modifier:
+            id: bianca_p2_zoom
+            label: { ja: "P2【ズーム】（露光・フォーカス被ダメUP）", en: "P2 [Zoom] (Exposure/Focus DMG Taken Up)" }
+            source_type: convict
+            scope: enemy
+            bucket: dmg_taken_up
+            skill_slot: passive2
+            value: 0.09
+            values_by_level: [0.045, 0.05, 0.055, 0.06, 0.065, 0.07, 0.075, 0.08, 0.085, 0.09]
+            action_ids: [bianca_normal, bianca_focus, bianca_ecb_special_focus]
+            duration_f: 150
+            permanent_min_shackle: 1
+            stack:
+              max: 10
+              max_shackle_modifiers:
+                - { min_shackle: 1, delta: 5 }
+              refresh_on_add: true
+            description:
+              ja: "特殊【フォーカス】命中敵へ P2【ズーム】を付与（150F・最大10層、1枷で15層＆永続化）。"
+              en: "Applies P2 [Zoom] to enemies hit by Special [Focus] (150F, max 10 stacks; 15 & permanent at S1)."
+
+passives:
+  - id: bianca_trait_dmg_up
+    label: { ja: "特性（常時与ダメ+5%）", en: "Trait (Base DMG +5%)" }
+    source_type: convict
+    scope: self
+    bucket: dmg_up
+    value: 0.05
+    description:
+      ja: "特性：与えるダメージ +5%。"
+      en: "Trait: Deals +5% DMG."
+
+  - id: bianca_trait_broken_dmg_up
+    label: { ja: "特性（コアブレイク敵へ追加与ダメ+5%）", en: "Trait (+5% Extra DMG vs Core-Broken)" }
+    source_type: convict
+    scope: self
+    bucket: dmg_up
+    value: 0.05
+    condition: "target.core_state == 'broken'"
+    description:
+      ja: "特性：コアブレイク中の敵への与ダメージ追加 +5%。"
+      en: "Trait: Deals +5% extra DMG to core-broken enemies."
+
+  - id: bianca_deepen_weakspot_dmg
+    label: { ja: "狂瞳深化（【破綻】所持敵与ダメ+20%）", en: "Mania Intensify (+20% DMG vs [Weakspot])" }
+    source_type: convict
+    scope: self
+    bucket: dmg_up
+    value: 0.20
+    target_has_mark: weakspot
+    description:
+      ja: "狂瞳深化：【破綻】マーク所持敵への与ダメージ +20%。"
+      en: "Mania Intensify: Deals +20% DMG against enemies marked with [Weakspot]."
+
+  - id: bianca_p1_atk_up
+    label: { ja: "P1『#タグを追記する』（常時ATK+6%→+12%）", en: "P1 '#AddTag' (Permanent ATK +6%->+12%)" }
+    source_type: convict
+    scope: self
+    bucket: atk_pct
+    skill_slot: passive1
+    value: 0.12
+    values_by_level: [0.06, 0.0667, 0.0733, 0.08, 0.0867, 0.0933, 0.10, 0.1067, 0.1133, 0.12]
+    description:
+      ja: "P1：常時自身の ATK +6%→+12%。"
+      en: "P1: Permanently increases own ATK by +6% to +12%."
+
+  - id: bianca_s2_atk_up
+    label: { ja: "2枷（ATK+5%）", en: "S2 (ATK +5%)" }
+    source_type: convict
+    scope: self
+    bucket: atk_pct
+    value: 0.05
+    requires: { min_shackle: 2 }
+    description:
+      ja: "2枷：ATK +5%。"
+      en: "S2: ATK +5%."
+
+  - id: bianca_s5_atk_up
+    label: { ja: "5枷（ATK+5%）", en: "S5 (ATK +5%)" }
+    source_type: convict
+    scope: self
+    bucket: atk_pct
+    value: 0.05
+    requires: { min_shackle: 5 }
+    description:
+      ja: "5枷：ATK +5%。"
+      en: "S5: ATK +5%."
+
+  - id: bianca_ecb_focus_dmg_up
+    label: { ja: "専属『裁決の眼』（【フォーカス】与ダメ+10%/15%/20%）", en: "ECB 'Eye of Judgment' ([Focus] DMG +10%/15%/20%)" }
+    source_type: ecb
+    scope: self
+    bucket: dmg_up
+    value: 0.10
+    values_by_ecb_level: [0.10, 0.15, 0.20]
+    action_ids: [bianca_focus, bianca_ecb_special_focus]
+    requires: { min_ecb_level: 1 }
+    description:
+      ja: "専属『裁決の眼』：【フォーカス】の与ダメージ Lv1 +10% / Lv2 +15%（推定） / Lv3 +20%（推定）。"
+      en: "ECB 'Eye of Judgment': Increases [Focus] DMG by +10% / +15% (est.) / +20% (est.) at Lv1/2/3."
+
+actions:
+  - id: bianca_normal
+    name: { ja: "通常『露光』", en: "Normal (Exposure)" }
+    category: normal
+    can_crit: true
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    notes:
+      ja: "単体物理ダメージ Lv1 90% 〜 Lv10 180%（既定クリティカル可）。必殺『焦点』継続中は自動で【フォーカス】へ変化する。"
+      en: "Single-target physical DMG 90%->180% ATK (crittable). Automatically transforms into [Focus] while Ult 'Focus' is active."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.80
+            skill_slot: normal
+            level_multipliers: [0.90, 1.00, 1.10, 1.20, 1.30, 1.40, 1.50, 1.60, 1.70, 1.80]
+            defense_kind: physical
+            damage_tags: [normal, physical]
+            can_crit: true
+
+  - id: bianca_focus
+    name: { ja: "【フォーカス】（必殺中通常・範囲物理）", en: "[Focus] (Ult-Empowered Normal AoE)" }
+    category: normal
+    can_crit: true
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    cost_resource: none
+    notes:
+      ja: "範囲内全敵へ物理ダメージ Lv1 150% 〜 Lv10 300%（通常攻撃扱い・クリティカル可）＋命中敵へ P2【ズーム】付与。再構築『世論の場・選択』で範囲を戦場全体へ拡大。"
+      en: "Deals 150%->300% physical DMG (normal attack, crittable) to all enemies in area and applies P2 [Zoom]. Expanded to entire battlefield by Reforge 'Court of Public Opinion'."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 3.00
+            skill_slot: ult
+            level_multipliers: [1.50, 1.667, 1.833, 2.00, 2.167, 2.333, 2.50, 2.667, 2.833, 3.00]
+            defense_kind: physical
+            damage_tags: [normal, physical]
+            can_crit: true
+          - type: buff
+            pri: 25
+            modifier:
+              id: bianca_p2_zoom
+              label: { ja: "P2【ズーム】（露光・フォーカス被ダメUP）", en: "P2 [Zoom] (Exposure/Focus DMG Taken Up)" }
+              source_type: convict
+              scope: enemy
+              bucket: dmg_taken_up
+              skill_slot: passive2
+              value: 0.09
+              values_by_level: [0.045, 0.05, 0.055, 0.06, 0.065, 0.07, 0.075, 0.08, 0.085, 0.09]
+              action_ids: [bianca_normal, bianca_focus, bianca_ecb_special_focus]
+              duration_f: 150
+              permanent_min_shackle: 1
+              stack:
+                max: 10
+                max_shackle_modifiers:
+                  - { min_shackle: 1, delta: 5 }
+                refresh_on_add: true
+              description:
+                ja: "【フォーカス】命中敵へ付与（150F・最大10層、1枷で15層＆戦闘終了まで永続化）。1層ごとに『露光』・【フォーカス】被ダメ +4.5%→+9%。"
+                en: "Applied on [Focus] hit (150F, max 10 stacks; 15 stacks & permanent at S1). +4.5% to +9% DMG taken from Exposure/[Focus] per stack."
+
+  - id: bianca_ult
+    name: { ja: "必殺『焦点』（180F変身・自然EG停止）", en: "Ult (Focus — 180F Transform, Pauses Passive EG)" }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    energy_cost: 24
+    max_charges: 1
+    pause_passive_energy_regen: true
+    notes:
+      ja: "消費 EG 24・持続 180F（12 秒）。期間中は通常攻撃が【フォーカス】へ変化し、自然 EG 回復が停止（再構築段階Ⅱ『シャッター連写・選択』で解除）。P1 が 1.5 秒（22.5F）ごとに範囲内敵の【破綻】を自動消去し追加【フォーカス】を発動する。"
+      en: "Costs 24 EG, lasts 180F (12s). Transforms Normal Attack into [Focus] and pauses passive EG regen (overridden by Reforge Stage II 'Shutter Burst'). P1 auto-consumes [Weakspot] every 1.5s (22.5F) to fire extra [Focus]."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 0 }
+        area: self
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 15
+            modifier:
+              id: bianca_ult_focus_state
+              label: { ja: "必殺『焦点』（【フォーカス】変身・180F）", en: "Ult 'Focus' ([Focus] State, 180F)" }
+              source_type: convict
+              scope: self
+              bucket: dmg_up
+              value: 0
+              is_state_flag_only: true
+              pause_passive_energy_regen: true
+              replace_normal_attack_action_id: bianca_focus
+              state_tags: [bianca_focus_mode]
+              duration_f: 180
+              description:
+                ja: "180F（12 秒）間、通常攻撃が【フォーカス】へ変化し自然 EG 回復が停止する（再構築『シャッター連写・選択』で自然回復再開）。"
+                en: "For 180F (12s), transforms Normal Attack into [Focus] and pauses passive EG regen (resumed by Reforge 'Shutter Burst')."
+
+  - id: bianca_ecb_special_focus
+    name: { ja: "専属【特殊フォーカス】（全体自動追撃）", en: "ECB Special [Focus] (Global Auto Follow-up)" }
+    category: normal
+    can_crit: true
+    input_lock_f: 0
+    cancel_guard_f: 0
+    cancel_mode: full_offhand
+    energy_cost: 0
+    cost_resource: none
+    notes:
+      ja: "専属『裁決の眼』により味方の【破綻】付与・消去に連動して自動発動する戦場全体特殊【フォーカス】（通常攻撃扱い・クリ可・元【フォーカス】倍率の 30%/40%/50%・1 秒あたり最大 3 回）。"
+      en: "Automatic battlefield-wide Special [Focus] triggered by ECB 'Eye of Judgment' when any ally applies/consumes [Weakspot] (normal attack, crittable, 30%/40%/50% of [Focus] multiplier, max 3/sec)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 0 }
+        area: global
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 0.90
+            ecb_multipliers: [0.90, 1.20, 1.50]
+            defense_kind: physical
+            damage_tags: [normal, physical]
+            can_crit: true
+
+  - id: bianca_reforge_hot_topic
+    name: { ja: "再構築専属必殺【ホットトピック追跡】", en: "Reforge Exclusive Ult (Hot Topic Pursuit)" }
+    category: ecb
+    input_lock_f: 3
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    energy_cost: 0
+    cost_resource: none
+    max_uses: 1
+    uses_per_battle: 1
+    notes:
+      ja: "再構築段階Ⅳ『ホットトピック追跡』選択時のみ使用可能（戦闘中 1 回・EG 0）。指定マスの最大 HP 最高敵 1 体へ【焦点】を 225F（15 秒）付与し、全【フォーカス】の与ダメを独立乗算 1.25x とする。"
+      en: "Unlocked only when Reforge Stage IV 'Hot Topic Pursuit' is selected (1 use/battle, 0 EG). Applies [Spotlight] for 225F (15s) to the highest max-HP enemy on the target tile, granting 1.25x independent DMG multiplier to all [Focus] hits."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 0 }
+        area: tile
+        target_selector: highest_max_hp_in_area
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 15
+            modifier:
+              id: bianca_hot_topic_focus
+              label: { ja: "【焦点】（全フォーカス与ダメ独立1.25x・225F）", en: "[Spotlight] (All [Focus] Independent 1.25x, 225F)" }
+              source_type: convict
+              scope: enemy
+              bucket: independent_mul
+              value: 0.25
+              action_ids: [bianca_focus, bianca_ecb_special_focus]
+              state_tags: [hot_topic_focus]
+              duration_f: 225
+              description:
+                ja: "225F（15 秒）間、対象敵に対する全【フォーカス】（通常変身・P1追加・専属特殊）の与ダメージが独立乗算 1.25 倍となる。"
+                en: "For 225F (15s), all [Focus] hits (Ult-transformed, P1 extra, ECB Special) deal 1.25x independent DMG to the target enemy."
+
+reforge:
+  jump_bonus_mode: stage_only
+  stages:
+    - stage: 1
+      base_cost_cap: 4
+      stat_bonuses: { hp: 250, atk: 25 }
+    - stage: 2
+      base_cost_cap: 8
+      stat_bonuses: { hp: 250, atk: 25 }
+    - stage: 3
+      base_cost_cap: 12
+      jump_cost_bonus: 2
+      stat_bonuses: { hp: 250, atk: 25 }
+    - stage: 4
+      base_cost_cap: 16
+      jump_cost_bonus: 3
+      stat_bonuses: { hp: 250, atk: 25 }
+  anchors:
+    # 段階Ⅰ
+    - id: bianca_s1_crit_rate
+      name: { ja: "鋒決・再構築", en: "Sharp Edge (Reforge)" }
+      summary: { ja: "クリティカル率 +7.5%", en: "Crit Rate +7.5%" }
+      min_stage: 1
+      cost: 1
+      modifiers:
+        - id: bianca_rf_s1_crit_rate
+          label: { ja: "再構築Ⅰ『鋒決』（クリ率+7.5%）", en: "Reforge I 'Sharp Edge' (Crit Rate +7.5%)" }
+          source_type: convict
+          scope: self
+          bucket: crit_rate
+          value: 0.075
+
+    - id: bianca_s1_crit_dmg
+      name: { ja: "クリティカルダメージ・再構築", en: "Crit DMG (Reforge)" }
+      summary: { ja: "クリティカルダメージ +15%", en: "Crit DMG +15%" }
+      min_stage: 1
+      cost: 1
+      modifiers:
+        - id: bianca_rf_s1_crit_dmg
+          label: { ja: "再構築Ⅰ『クリダメ』（クリダメ+15%）", en: "Reforge I 'Crit DMG' (+15%)" }
+          source_type: convict
+          scope: self
+          bucket: crit_dmg
+          value: 0.15
+
+    - id: bianca_s1_spiral_of_silence
+      name: { ja: "沈黙の螺旋・再構築", en: "Spiral of Silence (Reforge)" }
+      summary: { ja: "【ズーム】所持敵 1 体ごとに物理ダメ +5%（最大 +30%）", en: "+5% Physical DMG per enemy with [Zoom] (max +30%)" }
+      min_stage: 1
+      cost: 3
+      modifiers:
+        - id: bianca_rf_s1_spiral_of_silence
+          label: { ja: "再構築Ⅰ『沈黙の螺旋』（【ズーム】敵数×物理ダメ+5%・最大+30%）", en: "Reforge I 'Spiral of Silence' (+5% Phys DMG per [Zoom] enemy, max +30%)" }
+          source_type: convict
+          scope: self
+          bucket: dmg_up
+          value: 0.05
+          value_cap: 0.30
+          condition: "event.defense_kind == 'physical'"
+          scale_by_marked_enemy_count:
+            kind: debuff
+            id: bianca_p2_zoom
+            max_count: 6
+
+    - id: bianca_s1_closeup_reforge
+      name: { ja: "クローズアップ・再構築", en: "Close-Up (Reforge)" }
+      summary: { ja: "【ズーム】10 層到達時、対象の被物理ダメ +20%", en: "At >=10 [Zoom] stacks, target takes +20% Physical DMG" }
+      min_stage: 1
+      cost: 3
+      modifiers:
+        - id: bianca_rf_s1_closeup
+          label: { ja: "再構築Ⅰ『クローズアップ』（【ズーム】10層・被物理ダメ+20%）", en: "Reforge I 'Close-Up' (>=10 [Zoom]: +20% Phys DMG Taken)" }
+          source_type: convict
+          scope: all_enemies
+          bucket: dmg_taken_up
+          value: 0.20
+          condition: "event.defense_kind == 'physical'"
+          target_debuff_min_stacks:
+            id: bianca_p2_zoom
+            min_stacks: 10
+
+    # 段階Ⅱ
+    - id: bianca_s2_atk
+      name: { ja: "ATK・再構築", en: "ATK (Reforge)" }
+      summary: { ja: "ATK +9%", en: "ATK +9%" }
+      min_stage: 2
+      cost: 2
+      modifiers:
+        - id: bianca_rf_s2_atk
+          label: { ja: "再構築Ⅱ『ATK』（ATK+9%）", en: "Reforge II 'ATK' (+9%)" }
+          source_type: convict
+          scope: self
+          bucket: atk_pct
+          value: 0.09
+
+    - id: bianca_s2_atk_spd
+      name: { ja: "攻撃速度・再構築", en: "ATK Speed (Reforge)" }
+      summary: { ja: "攻撃速度 +15%", en: "ATK Speed +15%" }
+      min_stage: 2
+      cost: 2
+      modifiers:
+        - id: bianca_rf_s2_atk_spd
+          label: { ja: "再構築Ⅱ『攻撃速度』（攻速+15%）", en: "Reforge II 'ATK Speed' (+15%)" }
+          source_type: convict
+          scope: self
+          bucket: atk_speed
+          value: 0.15
+
+    - id: bianca_s2_shutter_burst
+      name: { ja: "シャッター連写・選択", en: "Shutter Burst (Choice)" }
+      summary: { ja: "必殺継続中も自然 EG 回復可能（段階Ⅱ排他）", en: "Allows passive EG regen during Ult (Stage II exclusive)" }
+      min_stage: 2
+      cost: 5
+      exclusive_group: stage2_choice
+      action_patches:
+        - target_action_id: bianca_ult
+          allow_passive_energy_regen_during_buff: true
+
+    - id: bianca_s2_relentless_pursuit
+      name: { ja: "連続追及・選択", en: "Relentless Pursuit (Choice)" }
+      summary: { ja: "敵の【ズーム】1 層ごとに被通常攻撃ダメ +2%（段階Ⅱ排他）", en: "Enemy takes +2% Normal Attack DMG per [Zoom] stack (Stage II exclusive)" }
+      min_stage: 2
+      cost: 5
+      exclusive_group: stage2_choice
+      modifiers:
+        - id: bianca_rf_s2_relentless_pursuit
+          label: { ja: "再構築Ⅱ『連続追及』（【ズーム】1層ごと被通常ダメ+2%）", en: "Reforge II 'Relentless Pursuit' (+2% Normal DMG Taken per [Zoom])" }
+          source_type: convict
+          scope: all_enemies
+          bucket: dmg_taken_up
+          value: 0.02
+          condition: "'normal' in event.damage_tags"
+          scale_by_target_debuff_stacks: bianca_p2_zoom
+
+    # 段階Ⅲ
+    - id: bianca_s3_dmg_up
+      name: { ja: "ダメージアップ・再構築", en: "DMG Up (Reforge)" }
+      summary: { ja: "コアを持たない敵への与ダメ +15%", en: "+15% DMG vs enemies without cores" }
+      min_stage: 3
+      cost: 2
+      modifiers:
+        - id: bianca_rf_s3_no_core_dmg
+          label: { ja: "再構築Ⅲ『ダメージアップ』（コアなし敵与ダメ+15%）", en: "Reforge III 'DMG Up' (+15% DMG vs Coreless)" }
+          source_type: convict
+          scope: self
+          bucket: dmg_up
+          value: 0.15
+          target_require_no_core: true
+
+    - id: bianca_s3_headhunter
+      name: { ja: "首狩り・再構築", en: "Headhunter (Reforge)" }
+      summary: { ja: "エリート敵への与ダメ +15%", en: "+15% DMG vs Elite enemies" }
+      min_stage: 3
+      cost: 2
+      modifiers:
+        - id: bianca_rf_s3_elite_dmg
+          label: { ja: "再構築Ⅲ『首狩り』（エリート敵与ダメ+15%）", en: "Reforge III 'Headhunter' (+15% DMG vs Elite)" }
+          source_type: convict
+          scope: self
+          bucket: dmg_up
+          value: 0.15
+          target_require_elite: true
+
+    - id: bianca_s3_forbidden_fruit
+      name: { ja: "ビアンカ・真実の禁断の果実", en: "Bianca: Forbidden Fruit of Truth" }
+      summary: { ja: "【破綻】消去で自身の通常攻撃ダメ +5%（最大 5 層＝+25%、コスト 0）", en: "+5% own Normal Attack DMG per [Weakspot] consumed (max 5 = +25%, cost 0)" }
+      min_stage: 3
+      cost: 0
+      on_mark_reactions:
+        - id: bianca_rf_s3_forbidden_fruit_rx
+          mark_tag: weakspot
+          trigger_on: consume
+          consumer_filter: any
+          max_triggers_per_frame: 12
+          on_consume_buffs:
+            - target: caster
+              modifier:
+                id: bianca_rf_s3_forbidden_fruit_buff
+                label: { ja: "再構築Ⅲ『真実の禁断の果実』（通常ダメ+5%/層・最大5層）", en: "Reforge III 'Forbidden Fruit' (Normal DMG +5%/stack, max 5)" }
+                source_type: convict
+                scope: self
+                bucket: dmg_up
+                value: 0.05
+                condition: "'normal' in event.damage_tags"
+                duration_f: 9999
+                stack: { max: 5, refresh_on_add: false }
+
+    # 段階Ⅳ
+    - id: bianca_s4_hot_topic
+      name: { ja: "ホットトピック追跡", en: "Hot Topic Pursuit" }
+      summary: { ja: "専属必殺【ホットトピック追跡】解放（1回・EG 0・【焦点】225F・全フォーカス独立1.25x）", en: "Unlocks Reforge Ult [Hot Topic Pursuit] (1/battle, 0 EG, 225F [Spotlight] 1.25x independent [Focus] DMG)" }
+      min_stage: 4
+      cost: 5
+      unlock_action_ids: [bianca_reforge_hot_topic]
+
+    - id: bianca_s4_public_opinion
+      name: { ja: "世論の場・選択", en: "Court of Public Opinion (Choice)" }
+      summary: { ja: "全【フォーカス】の範囲を戦場全体へ拡大（段階Ⅳ排他）", en: "Expands all [Focus] attacks to global battlefield area (Stage IV exclusive)" }
+      min_stage: 4
+      cost: 3
+      exclusive_group: stage4_choice
+      action_patches:
+        - target_action_id: bianca_focus
+          area_override: global
+
+    - id: bianca_s4_exclusive_interview
+      name: { ja: "独占インタビュー・選択", en: "Exclusive Interview (Choice)" }
+      summary: { ja: "専属『裁決の眼』特殊【フォーカス】与ダメ +25%（敵 1 体撃破ごとに -0.5%、下限 0%、段階Ⅳ排他）", en: "ECB Special [Focus] DMG +25% (-0.5% per unit kill, min 0%, Stage IV exclusive)" }
+      min_stage: 4
+      cost: 3
+      exclusive_group: stage4_choice
+      modifiers:
+        - id: bianca_rf_s4_exclusive_interview
+          label: { ja: "再構築Ⅳ『独占インタビュー』（特殊フォーカス与ダメ+25%・撃破減衰）", en: "Reforge IV 'Exclusive Interview' (Special [Focus] DMG +25%, kill decay)" }
+          source_type: convict
+          scope: self
+          bucket: dmg_up
+          value: 0.25
+          action_ids: [bianca_ecb_special_focus]
+          decay_per_unit_kill:
+            step: 0.005
+            min_value: 0
+            scope: caster_kills
+
+pending_verifications:
+  - id: bianca_ecb_lv2_lv3_multipliers
+    field_path: passives[bianca_ecb_focus_dmg_up].values_by_ecb_level & on_mark_consumed[bianca_ecb_eye_of_judgment].follow_up.scale_ratio_by_ecb_level
+    status: estimated
+    category: multiplier_or_formula
+    current_value: "ECB Focus DMG +10%/+15%/+20%, Special Focus ratio 30%/40%/50% (Lv2/Lv3 estimated)"
+    summary:
+      ja: "専属『裁決の眼』Lv2・Lv3 の【フォーカス】与ダメ加算（+15% / +20%）および特殊【フォーカス】継承係数（40% / 50%）は推定値です。"
+      en: "ECB 'Eye of Judgment' Lv2/Lv3 [Focus] DMG bonus (+15%/+20%) and Special [Focus] scaling ratios (40%/50%) are estimated values."
+    how_to_verify:
+      ja: "ゲーム内専属『裁決の眼』Lv1〜Lv3 の説明文表記と実戦ダメージ比率を照合してください。"
+      en: "Verify the official in-game Lv1-Lv3 tooltip percentages of ECB 'Eye of Judgment' and cross-check live damage ratios."
+    scope:
+      skill_ids: [bianca_focus, bianca_ecb_special_focus]
+      modifier_ids: [bianca_ecb_focus_dmg_up]
+      affects_damage: true
+
+  - id: bianca_focus_attack_interval
+    field_path: actions[bianca_focus].events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "offset_f: 3, input_lock_f: 2 (assumed)"
+    summary:
+      ja: "必殺『焦点』継続中の【フォーカス】通常攻撃モーション・攻撃間隔フレームは未実測の仮置きです。"
+      en: "Attack interval and hit offset frames of Ult-transformed [Focus] normal attacks are unmeasured assumptions."
+    how_to_verify:
+      ja: "15fps 録画で必殺発動中の【フォーカス】連続攻撃間隔と着弾フレームを計測してください。"
+      en: "Record at 15fps during Ult 'Focus' and measure frame intervals between consecutive [Focus] hits."
+    scope:
+      skill_ids: [bianca_focus, bianca_ult]
+      affects_timing: true
+
+  - id: bianca_base_range_grid
+    field_path: actions[bianca_focus].events[0].area
+    status: assumed
+    category: other
+    current_value: "grid_3x3 (assumed base range before Reforge global expansion)"
+    summary:
+      ja: "通常『露光』および再構築『世論の場・選択』未選択時の【フォーカス】基本射程グリッド厳密形状は未実測の仮置き（現行 3×3）です。"
+      en: "Exact base attack range grid of Normal 'Exposure' and un-expanded [Focus] (without Reforge 'Court of Public Opinion') is currently assumed as 3x3."
+    how_to_verify:
+      ja: "実機盤面でビアンカの射程マス（レチクル基本射程および必殺中範囲）と敵ヒット可否を確認してください。"
+      en: "Verify Bianca's exact Reticle base range and Ult [Focus] range tiles on the in-game grid."
+    scope:
+      skill_ids: [bianca_normal, bianca_focus]
+      affects_damage: true
+
+  - id: bianca_reforge_jump_cost_mode
+    field_path: reforge.jump_bonus_mode
+    status: assumed
+    category: other
+    current_value: "stage_only (Stage III +2 -> 14, Stage IV +3 -> 19; cumulative vs final-stage-only unverified)"
+    summary:
+      ja: "再構築ジャンプ解放時のコスト上限加算が段階Ⅲ(+2)・段階Ⅳ(+3)の累計か最終到達段階単体か（現行 stage_only: 段階Ⅳで 16+3=19）は未実測の仮置きです。"
+      en: "Whether Reforge jump cost cap bonuses stack cumulatively across Stage III (+2) & Stage IV (+3) or apply only for the reached stage (currently stage_only: 16+3=19 at Stage IV) is unverified."
+    how_to_verify:
+      ja: "実機でビアンカの再構築段階Ⅲ・Ⅳのジャンプ解放済みコスト上限表示を確認してください。"
+      en: "Check Bianca's in-game Reforge Stage III and Stage IV cost cap with jump unlocked."
+    scope:
+      affects_damage: false
+
+  - id: bianca_ecb_rate_limit_window
+    field_path: on_mark_consumed[bianca_ecb_eye_of_judgment].max_triggers_per_sec
+    status: assumed
+    category: resource_or_trigger
+    current_value: "15fps sliding window (< 15F count < 3; sliding vs fixed 1s bucket unverified)"
+    summary:
+      ja: "専属『裁決の眼』の 1 秒あたり最大 3 回レート制限は 15fps 決定論的スライディング窓（直近 15F 未満 3 回）で実装していますが、固定 1 秒バケット方式との差異は未実測です。"
+      en: "ECB 'Eye of Judgment' max 3 triggers/sec rate limit is modeled as a deterministic 15F sliding window; exact live window behavior (sliding vs fixed 1s bucket) is unmeasured."
+    how_to_verify:
+      ja: "15fps 録画でマルガリータ等と組み合わせて高頻度に【破綻】を付与・消去し、連続発火後の再発火フレーム間隔を計測してください。"
+      en: "Record at 15fps with rapid [Weakspot] apply/consume chains (e.g., Margaret + Bianca) and measure the exact frame gap until the 4th Special [Focus] fires."
+    scope:
+      skill_ids: [bianca_ecb_special_focus]
+      affects_timing: true
+      affects_damage: true
+
+  - id: bianca_p2_zoom_bucket
+    field_path: actions[bianca_focus].events[0].effects[1].modifier.bucket
+    status: assumed
+    category: multiplier_or_formula
+    current_value: "dmg_taken_up (additive with other DMG Taken Up debuffs; assumed)"
+    summary:
+      ja: "P2【ズーム】の『露光』・【フォーカス】被ダメ増加（1 層 +9%、1 枷最大 +135%）の乗区帰属は現行 dmg_taken_up 加算として仮置きしています（独立乗区または専用バケットの可能性要検証）。"
+      en: "Bucket classification of P2 [Zoom] Exposure/[Focus] DMG Taken Up (+9%/stack, up to +135% at S1) is currently assumed as additive in dmg_taken_up."
+    how_to_verify:
+      ja: "マルガリータ P2 等の既存被物理ダメ UP デバフと【ズーム】10〜15 層を重ねた際の実ダメージ伸び率から加算希釈か独立乗算か検証してください。"
+      en: "Compare live damage scaling when stacking [Zoom] (10-15 stacks) with other DMG Taken Up debuffs (e.g., Margaret P2) to verify additive vs independent multiplication."
+    scope:
+      skill_ids: [bianca_normal, bianca_focus, bianca_ecb_special_focus]
+      modifier_ids: [bianca_p2_zoom]
+      affects_damage: true

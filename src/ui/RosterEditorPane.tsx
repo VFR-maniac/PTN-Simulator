@@ -5,6 +5,7 @@ import {
   OVERFLOW_STAT_BONUS_TABLE,
   resolveComplianceBonus,
   resolveConvictEffectiveBaseStats,
+  resolveUnitReforge,
   type SimulationTimeline,
 } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
@@ -18,6 +19,7 @@ import {
   type FrameAccuracy,
   type RosterEntry,
   type RosterFile,
+  type RosterReforgeStage,
 } from '../schema/index.ts';
 import { CrimebrandFinderPane } from './CrimebrandFinderPane.tsx';
 import type { OwnershipState } from './ownership_store.ts';
@@ -32,6 +34,9 @@ import {
   getUnitCrimebrandSlots,
   MAX_ROSTER_UNITS,
   resolveSelectedComplianceOptionValue,
+  setRosterUnitReforgeStage,
+  toggleRosterUnitReforgeAnchor,
+  toggleRosterUnitReforgeJump,
   type ConvictProfessionFilter,
   type CrimebrandCategoryTag,
   type CrimebrandRarityFilter,
@@ -862,6 +867,271 @@ export function RosterEditorPane({
                 </div>
               )}
             </div>
+
+            {/* 2.5. 汎用再構築（Reforge）パネル（再構築対応コンビクトのみ表示） */}
+            {convict?.reforge && (() => {
+              const reforgeSpec = convict.reforge;
+              const resolvedReforge = resolveUnitReforge(convict, entry);
+              const stageLabels: Record<RosterReforgeStage, string> = {
+                0: t('roster.reforgeStageOff'),
+                1: t('roster.reforgeStageRoman1'),
+                2: t('roster.reforgeStageRoman2'),
+                3: t('roster.reforgeStageRoman3'),
+                4: t('roster.reforgeStageRoman4'),
+              };
+              const stageNumbers = [1, 2, 3, 4] as const;
+              const anchorById = new Map(reforgeSpec.anchors.map((a) => [a.id, a]));
+
+              return (
+                <div className="roster-reforge-panel">
+                  <div className="roster-reforge-head">
+                    <span className="roster-reforge-title">{t('roster.reforgePanelTitle')}</span>
+                    <div className="roster-reforge-head-meta">
+                      {resolvedReforge.stage > 0 && (
+                        <>
+                          <span
+                            className={`badge roster-reforge-cost-badge${
+                              resolvedReforge.remainingCost < 0 ? ' is-over' : ''
+                            }`}
+                          >
+                            {t('roster.reforgeCostBadge', {
+                              used: resolvedReforge.usedCost,
+                              max: resolvedReforge.maxCost,
+                            })}
+                            {' ('}
+                            {t('roster.reforgeCostRemaining', {
+                              rem: resolvedReforge.remainingCost,
+                            })}
+                            {')'}
+                          </span>
+                          <span className="roster-reforge-white-meta">
+                            {t('roster.reforgeWhiteStatsSummary', {
+                              hp: resolvedReforge.statBonuses.hp,
+                              atk: resolvedReforge.statBonuses.atk,
+                            })}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="roster-reforge-controls">
+                    <div className="roster-reforge-stage-group" role="group" aria-label={t('roster.reforgeStageLabel')}>
+                      <span className="editor-label">{t('roster.reforgeStageLabel')}</span>
+                      <div className="roster-pill-row">
+                        {([0, 1, 2, 3, 4] as const).map((st) => {
+                          const exists = st === 0 || reforgeSpec.stages.some((s) => s.stage === st);
+                          if (!exists) return null;
+                          const isActive = resolvedReforge.stage === st;
+                          return (
+                            <button
+                              key={st}
+                              type="button"
+                              className={`btn btn-sm roster-pill-btn${isActive ? ' btn-active' : ''}`}
+                              aria-pressed={isActive}
+                              onClick={() => {
+                                const nextRoster = setRosterUnitReforgeStage(
+                                  draftRoster,
+                                  entry.convict_id,
+                                  st,
+                                  sim.dataset.convicts
+                                );
+                                const nextEntry = nextRoster.entries.find(
+                                  (e) => e.convict_id === entry.convict_id
+                                );
+                                onUpdateUnitParams(entry.convict_id, {
+                                  reforge: nextEntry?.reforge ?? null,
+                                });
+                              }}
+                            >
+                              {stageLabels[st]}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {resolvedReforge.stage > 0 && resolvedReforge.hasJumpOption && (
+                      <label
+                        className="roster-reforge-jump-toggle"
+                        {...tooltip.bind(
+                          {
+                            title: t('roster.reforgeJumpTipTitle'),
+                            lines: [t('roster.reforgeJumpTipLine')],
+                            accent: 'cyan',
+                          },
+                          { includeFocus: false }
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={resolvedReforge.jumpUnlocked}
+                          onChange={(e) => {
+                            const nextRoster = toggleRosterUnitReforgeJump(
+                              draftRoster,
+                              entry.convict_id,
+                              e.target.checked,
+                              sim.dataset.convicts
+                            );
+                            const nextEntry = nextRoster.entries.find(
+                              (item) => item.convict_id === entry.convict_id
+                            );
+                            onUpdateUnitParams(entry.convict_id, {
+                              reforge: nextEntry?.reforge ?? null,
+                            });
+                          }}
+                        />
+                        <span>{t('roster.reforgeJumpLabel')}</span>
+                      </label>
+                    )}
+                  </div>
+
+                  {resolvedReforge.stage > 0 && (
+                    <div className="roster-reforge-stages-list">
+                      {stageNumbers.map((stageNum) => {
+                        const stageAnchors = reforgeSpec.anchors.filter(
+                          (a) => a.min_stage === stageNum
+                        );
+                        if (stageAnchors.length === 0) return null;
+                        const stageLocked = stageNum > resolvedReforge.stage;
+                        return (
+                          <div
+                            key={stageNum}
+                            className={`roster-reforge-stage-block${stageLocked ? ' is-locked' : ''}`}
+                          >
+                            <div className="roster-reforge-stage-heading">
+                              {t('roster.reforgeStageGroupTitle', {
+                                stage: stageLabels[stageNum],
+                              })}
+                            </div>
+                            <div className="roster-reforge-anchor-grid">
+                              {stageAnchors.map((anchor) => {
+                                const isSelected = resolvedReforge.selectedAnchorIdSet.has(anchor.id);
+                                const replacedCost =
+                                  !isSelected && anchor.exclusive_group
+                                    ? (() => {
+                                        const curConflict = (
+                                          entry.reforge?.selected_anchor_ids ?? []
+                                        ).find(
+                                          (id) =>
+                                            anchorById.get(id)?.exclusive_group ===
+                                            anchor.exclusive_group
+                                        );
+                                        return curConflict
+                                          ? (anchorById.get(curConflict)?.cost ?? 0)
+                                          : 0;
+                                      })()
+                                    : 0;
+                                const effectiveAddedCost = anchor.cost - replacedCost;
+                                const wouldExceedCost =
+                                  !isSelected &&
+                                  !stageLocked &&
+                                  resolvedReforge.usedCost + effectiveAddedCost >
+                                    resolvedReforge.maxCost;
+                                const isDisabled = stageLocked || wouldExceedCost;
+
+                                const anchorName = resolveText(anchor.name, anchor.id);
+                                const tipLines: string[] = [];
+                                if (anchor.summary) {
+                                  tipLines.push(resolveText(anchor.summary));
+                                }
+                                tipLines.push(
+                                  t('roster.reforgeAnchorTipCost', {
+                                    cost: anchor.cost,
+                                    stage: stageLabels[anchor.min_stage],
+                                  })
+                                );
+                                if (anchor.exclusive_group) {
+                                  tipLines.push(
+                                    t('roster.reforgeAnchorTipExclusive', {
+                                      group: anchor.exclusive_group,
+                                    })
+                                  );
+                                }
+                                if (anchor.unlock_action_ids.length > 0) {
+                                  const actionNames = anchor.unlock_action_ids
+                                    .map((aid) => {
+                                      const act = convict.actions.find((a) => a.id === aid);
+                                      return act ? resolveText(act.name, aid) : aid;
+                                    })
+                                    .join(', ');
+                                  tipLines.push(
+                                    t('roster.reforgeAnchorTipUnlocks', { actions: actionNames })
+                                  );
+                                }
+                                if (stageLocked) {
+                                  tipLines.push(
+                                    t('roster.reforgeAnchorLockedHint', {
+                                      stage: stageLabels[anchor.min_stage],
+                                    })
+                                  );
+                                } else if (wouldExceedCost) {
+                                  tipLines.push(
+                                    t('roster.reforgeAnchorCostOverHint', {
+                                      cost: anchor.cost,
+                                      rem: resolvedReforge.remainingCost + replacedCost,
+                                    })
+                                  );
+                                }
+
+                                return (
+                                  <button
+                                    key={anchor.id}
+                                    type="button"
+                                    disabled={isDisabled}
+                                    aria-pressed={isSelected}
+                                    className={`roster-reforge-anchor-btn${
+                                      isSelected ? ' is-selected' : ''
+                                    }${anchor.exclusive_group ? ' is-exclusive' : ''}${
+                                      isDisabled ? ' is-disabled' : ''
+                                    }`}
+                                    onClick={() => {
+                                      const res = toggleRosterUnitReforgeAnchor(
+                                        draftRoster,
+                                        entry.convict_id,
+                                        anchor.id,
+                                        sim.dataset.convicts
+                                      );
+                                      if (!res.changed) return;
+                                      const nextEntry = res.roster.entries.find(
+                                        (item) => item.convict_id === entry.convict_id
+                                      );
+                                      onUpdateUnitParams(entry.convict_id, {
+                                        reforge: nextEntry?.reforge ?? null,
+                                      });
+                                    }}
+                                    {...tooltip.bind(
+                                      {
+                                        title: anchorName,
+                                        lines: tipLines,
+                                        accent: isSelected ? 'emerald' : 'cyan',
+                                      },
+                                      { includeFocus: false }
+                                    )}
+                                  >
+                                    <span className="roster-reforge-anchor-cost">
+                                      {anchor.cost}
+                                    </span>
+                                    <span className="roster-reforge-anchor-name">
+                                      {anchorName}
+                                    </span>
+                                    {anchor.exclusive_group && (
+                                      <span className="roster-reforge-excl-tag">
+                                        {t('roster.reforgeExclusiveBadge')}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* 3. スキル Lv (1〜10) 4 枠 ＋ 一括プリセット (7 / 9 / 10) */}
             <div className="roster-field">

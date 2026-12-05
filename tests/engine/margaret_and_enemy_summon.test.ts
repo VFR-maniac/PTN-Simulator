@@ -157,7 +157,7 @@ function buildMargaretTestDataset(options?: {
 describe('S-Rank Catalyst Margaret, Enemy-Faction Summons, Cast Move-Cancel, Weakspot Reactions, and Ground Drops', () => {
   it('validates Margaret master specs (19 convicts), base stats, compliance (+14 ATK/+203 HP), S2/S5 opening +20 EG, +15% regen, 2-charge cap 60, and opening Protector designation', () => {
     const ds = buildMargaretTestDataset({ margaretShackle: 5 });
-    expect(Object.keys(ds.convicts)).toHaveLength(19);
+    expect(Object.keys(ds.convicts)).toHaveLength(20);
 
     const margaret = ds.convicts.margaret!;
     expect(formatConvictCode(margaret.code)).toBe('MBCC-S-029');

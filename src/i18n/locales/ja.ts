@@ -1847,6 +1847,54 @@ export const jaMessages = {
     '{castF}F 入力（詠唱 {delayF}F）が {movedF}F の移動によりキャンセルされ、召喚・着弾・初回トリガーはすべて不発となりました。',
   'formula.routingIgnoreBadge': 'ダメージ無効／集計除外',
   'formula.routingTransferBadge': 'リンク転送→{target}',
+
+  // 汎用再構築（Reforge）I/F 基盤・検証・編成 UI（v0.37.0）
+  'engine.req.minReforgeStage': '必要再構築段階 Ⅰ〜Ⅳ({required}) 未達（現在 {current}）',
+  'engine.req.reforgeAnchor': "再構築アンカー '{anchor}' 未選択",
+  'engine.req.reforgeActionLocked': "再構築専用アクション '{action}' が未解放です",
+  'engine.bd.reforgeActionPatchLabel': '再構築パッチ ({action})',
+  'safety.reforgeUnsupported': "コンビクト '{convictId}' は再構築（Reforge）未対応ですが再構築設定が指定されています。",
+  'safety.reforgeUnknownAnchor': "コンビクト '{convictId}' に未定義の再構築アンカー '{anchorId}' が指定されています。",
+  'safety.reforgeDuplicateAnchor': "コンビクト '{convictId}' の再構築アンカー '{anchorId}' が重複指定されています。",
+  'safety.reforgeAnchorStageLocked':
+    "コンビクト '{convictId}' の再構築アンカー '{anchorId}' は段階 {requiredStage} 以上が必要ですが現在段階 {currentStage} です。",
+  'safety.reforgeExclusiveConflict':
+    "コンビクト '{convictId}' の再構築アンカー '{anchorId}' は排他グループ '{group}' 内で重複選択されています。",
+  'safety.reforgeCostExceeded':
+    "コンビクト '{convictId}' の再構築選択コスト合計 ({usedCost}) が有効コスト上限 ({maxCost}) を超過しています。",
+  'safety.reforgeActionLocked':
+    "コマンドのアクション '{actionId}'（{actor}）は再構築アンカー（{anchors}）未選択のため使用できません。",
+  'engine.lint.reforgeUnsupported': '{actor} は再構築未対応ですが再構築設定が有効になっています。',
+  'engine.lint.reforgeUnknownAnchor': "{actor} に存在しない再構築アンカー '{anchorId}' が指定されています。",
+  'engine.lint.reforgeDuplicateAnchor': "{actor} の再構築アンカー '{anchorId}' が重複しています。",
+  'engine.lint.reforgeAnchorStageLocked':
+    "{actor} の再構築アンカー '{anchorId}' は段階 {requiredStage} 以上が必要ですが現在段階 {currentStage} です。",
+  'engine.lint.reforgeExclusiveConflict':
+    "{actor} の再構築アンカー '{anchorId}' は排他グループ '{group}' 内で重複選択されています。",
+  'engine.lint.reforgeCostExceeded':
+    '{actor} の再構築選択コスト合計（{usedCost}）が上限（{maxCost}）を超過しています。',
+  'engine.lint.reforgeActionLocked':
+    '{actor} の「{action}」は対応する再構築アンカー（{anchors}）が未選択のため発動できません。',
+  'roster.reforgePanelTitle': '再構築（Reforge）',
+  'roster.reforgeStageLabel': '段階',
+  'roster.reforgeStageOff': 'OFF',
+  'roster.reforgeStageRoman1': 'Ⅰ',
+  'roster.reforgeStageRoman2': 'Ⅱ',
+  'roster.reforgeStageRoman3': 'Ⅲ',
+  'roster.reforgeStageRoman4': 'Ⅳ',
+  'roster.reforgeJumpLabel': 'ジャンプ解放',
+  'roster.reforgeJumpTipTitle': '再構築ジャンプ解放（コスト上限加算）',
+  'roster.reforgeJumpTipLine': 'ON にすると到達段階に応じたジャンプ分のコスト上限ボーナスを加算します。',
+  'roster.reforgeCostBadge': 'コスト {used} / {max}',
+  'roster.reforgeCostRemaining': '残 {rem}',
+  'roster.reforgeWhiteStatsSummary': '深化白値: HP +{hp} / ATK +{atk}',
+  'roster.reforgeExclusiveBadge': '排他',
+  'roster.reforgeAnchorLockedHint': '段階 {stage} で解放',
+  'roster.reforgeAnchorCostOverHint': 'コスト不足（必要 {cost} / 残 {rem}）',
+  'roster.reforgeAnchorTipCost': 'コスト: {cost}（必要段階: {stage}）',
+  'roster.reforgeAnchorTipExclusive': '同一排他グループ（{group}）内は最大 1 個・クリックで自動切替',
+  'roster.reforgeAnchorTipUnlocks': '解放スキル: {actions}',
+  'roster.reforgeStageGroupTitle': '段階 {stage}',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

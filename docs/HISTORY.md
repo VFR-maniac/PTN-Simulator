@@ -4,6 +4,22 @@
 
 ---
 
+## v0.32.0 — B 級アンブラ『ラビリンス』新規収録（全 17 コンビクト）・攻撃回復型＆コア破壊リチャージ基盤・枷連動チャージ／コスト＆開幕 EG 完全データ駆動移行
+
+- **汎用エネルギー・チャージ・移動必殺基盤の実装 ＆ ハードコード全廃（`src/schema/{common,convict}.ts`, `src/engine/{timeline,resources}.ts`）**：
+  - **攻撃回復型エネルギー基盤**：`passive_energy_regen_per_sec`（既定 `1`、`0` で自然回復停止・回能速度バフ下も `0 × rate = 0` を厳守、外部即時供給は正常受取）および `energy_gain_on_normal_attack`（通常攻撃 `category === 'normal'` かつ非 DoT の実生存敵命中時 `hitEnemyIds.length > 0` に通常 EG 加算、`kind: 'normal_attack_energy'` 記録）を追加。
+  - **コア破壊時エネルギーリチャージ基盤**：`core_break_energy_refund`（`mode: 'full_charge' | 'fixed'`, `trigger_scope: 'self_break' | 'any_break'`, `min_shackle?`, `requires?`）を追加し、`core_break_start`（コア残数 `> 0` → `0` 遷移の敵 1 体ごとに `priority: 30` で確定生成）に連動して即時リチャージ（`kind: 'core_break_refund'` 記録）。同一必殺で 2 体同時ブレイク時は 2 回分発火して最大 2 チャージ上限へ満タン到達し、未ブレイク／既ブレイク／コアなし敵への誤発火を遮断。
+  - **枷連動コスト＆チャージ単一ソース化 ＆ 移動伴う必殺**：`cost_shackle_modifiers`・`max_charges_shackle_modifiers`・`moves_to_target`（発動時移動・他味方占有時の不可分スワップ対応）を追加し、`resolveEffectiveUltCost` / `resolveEffectiveMaxCharges` / `resolvePassiveEnergyRegenPerSec` 純粋ヘルパへ単一ソース統一。旧ハードコード定数 `S4_ENERGY_BONUS_CONVICT_IDS` および未定義キャラへの 4 枷 `+18` 暗黙フォールバックを完全撤廃。
+- **B 級アンブラ『ラビリンス』新設 ＆ 既存マスタ全 17 体横展開（`data/master/convicts/labyrinth.yaml`, 既存 13 コンビクト YAML）**：
+  - `data/master/convicts/labyrinth.yaml`（`MBCC-S-163`, B 級アンブラ, Lv1/Lv90 基礎ステ, 服従度 `+25 ATK`, 攻撃回復 `0 EG/s`＋通常 `+1 EG`, 最大 2 チャージ `20` / 4 枷 `17`, 移動＋3×3 5 段 1 コア必殺『粛清指令』, 狂瞳深化『契約終了』コア破壊リチャージ, P1『生体電気』, P2『戦闘形態』, 1/3/5 枷 ATK `+5%`, 専属『猫の飼い主』メタ）を新設し、着弾／移動フレーム・服従度 30〜50%・P1/P2 細部・2 枷 2 ヒット EG・専属未実装細部を日英手順付きで `pending_verifications` へ誠実登録。
+  - 既存マスタへ複数チャージ（`requiem`: 無凸 `max_charges: 2`［上限 `40`］、`falulu`: `max_charges: 1`＋3 枷 `+1`［上限 `24 → 48`］、`demolia`: `max_charges: 1`＋1 枷 `+1`）、4 枷開幕 EG（`requiem` / `falulu` / `yao` / `jichuan`: `+18`、`che` / `countess_chelsea`: `+10`）、および 4 枷必殺消費 `-3`（`emp` / `hecate` / `hella` / `demolia` / `kk` / `ariel` / `ninety_nine`）を完全データ駆動反映。
+- **UI・i18n・ベンチマーク安定化・テスト・バージョン更新（`src/ui/{board_hud.ts,TacticalBoard.tsx,ResourceHudStrip.tsx}`, `src/i18n/locales/{ja,en}.ts`, `tests/engine/{labyrinth_and_charges,periodic_dot,ll_support,resources,verification}.test.ts`, `tests/schema/convicts_catalog.test.ts`, `tests/ui/{board_hud,playback_and_filters,roster_editor}.test.ts`, `package.json`, `package-lock.json`）**：
+  - 盤面頭上 HUD の複数チャージ分割線＆`×N` バッジ・攻撃回復型ツールチップ・コア破壊リチャージ履歴を `board_hud.ts` / `TacticalBoard.tsx` / `ResourceHudStrip.tsx` と日英辞書（9 キー 1:1 追加）へ接続（0px レイアウト不変・ネイティブ `title` ゼロ）。
+  - `tests/engine/periodic_dot.test.ts` へ計測前 JIT ウォームアップを追加して並列実行時の CPU スパイクフレークを解消（ローカル厳格 `< 500ms` 基準維持）。
+  - `tests/engine/labyrinth_and_charges.test.ts` を新設し、全 34 テストファイル / 237 テスト合格・型エラーゼロ・本番ビルド警告ゼロを確認してバージョンを `v0.32.0` へ更新。
+
+---
+
 ## v0.31.1 — 局長権能【限界突破】外周ゲージ部分弧アーク化 ＆ 局長権能 HUD 大型化・盤面寄り配置修正
 
 - **【限界突破】外周ゲージの左上部分弧アーク化 ＆ 幾何学的非交差保証（`src/ui/board_hud.ts`, `src/ui/TacticalBoard.tsx`, `src/ui/styles.css`）**：

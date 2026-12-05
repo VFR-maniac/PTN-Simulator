@@ -107,6 +107,8 @@ export interface ChiefPotestasHudLayoutInput {
   padX: number;
   padTop: number;
   uiScale: number;
+  /** モバイル向け小型スケール係数（既定 1.0。例: 0.56 でコア直径約 56px） */
+  hudScale?: number;
 }
 
 export interface ChiefPotestasHudLayout {
@@ -114,6 +116,10 @@ export interface ChiefPotestasHudLayout {
   top: number;
   width: number;
   height: number;
+  /** 実描画される丸型コア直径（px） */
+  coreDiameterPx: number;
+  /** 適用された HUD スケール係数 */
+  hudScale: number;
   placement: ChiefPotestasHudPlacement;
   /** キャラ横スキルポップアップ回避用の余白付き矩形 */
   avoidRect: { x: number; y: number; width: number; height: number };
@@ -537,12 +543,18 @@ export function computeChiefPotestasHudLayout(
   input: ChiefPotestasHudLayoutInput
 ): ChiefPotestasHudLayout {
   const uiScale = Number.isFinite(input.uiScale) && input.uiScale > 0 ? input.uiScale : 1;
-  const width = Math.round(CHIEF_POTESTAS_HUD_BOX_WIDTH_PX * uiScale);
-  const height = Math.round(CHIEF_POTESTAS_HUD_BOX_HEIGHT_PX * uiScale);
-  const edgeMarginX = Math.round(10 * uiScale);
-  const edgeMarginY = Math.round(8 * uiScale);
-  const rightGap = Math.round(10 * uiScale);
-  const bottomGap = Math.round(6 * uiScale);
+  const hudScale =
+    input.hudScale !== undefined && Number.isFinite(input.hudScale) && input.hudScale > 0
+      ? input.hudScale
+      : 1;
+  const effScale = uiScale * hudScale;
+  const width = Math.round(CHIEF_POTESTAS_HUD_BOX_WIDTH_PX * effScale);
+  const height = Math.round(CHIEF_POTESTAS_HUD_BOX_HEIGHT_PX * effScale);
+  const coreDiameterPx = Math.round(100 * effScale);
+  const edgeMarginX = Math.round(10 * effScale);
+  const edgeMarginY = Math.round(8 * effScale);
+  const rightGap = Math.round(10 * effScale);
+  const bottomGap = Math.round(6 * effScale);
 
   const gridRight = input.offsetX + (input.padX + input.cols * input.cellSize) * input.scale;
   const gridBottom = input.offsetY + (input.padTop + input.rows * input.cellSize) * input.scale;
@@ -560,7 +572,7 @@ export function computeChiefPotestasHudLayout(
   if (roomOnRight >= width * 0.72) {
     placement = 'board_right';
     rawLeft = gridRight + rightGap;
-    rawTop = gridBottom - height + Math.round(14 * uiScale);
+    rawTop = gridBottom - height + Math.round(14 * effScale);
   } else if (roomBelow >= height * 0.72) {
     placement = 'board_below';
     rawLeft = gridRight - width;
@@ -568,18 +580,20 @@ export function computeChiefPotestasHudLayout(
   } else {
     placement = 'corner_clamped';
     rawLeft = Math.min(gridRight + rightGap, maxLeft);
-    rawTop = Math.min(gridBottom - height + Math.round(14 * uiScale), maxTop);
+    rawTop = Math.min(gridBottom - height + Math.round(14 * effScale), maxTop);
   }
 
   const left = Math.max(edgeMarginX, Math.min(maxLeft, Math.round(rawLeft)));
   const top = Math.max(edgeMarginY, Math.min(maxTop, Math.round(rawTop)));
-  const avoidPad = Math.round(6 * uiScale);
+  const avoidPad = Math.round(6 * effScale);
 
   return {
     left,
     top,
     width,
     height,
+    coreDiameterPx,
+    hudScale,
     placement,
     avoidRect: {
       x: left - avoidPad,

@@ -28,6 +28,12 @@ import {
   getVerificationStatusLabel,
   type VerificationModalOpenOptions,
 } from './verification_ui.ts';
+import {
+  MOBILE_VIRTUAL_DEF_PRESETS,
+  MOBILE_VIRTUAL_DEF_STEP,
+  stepVirtualDefenseValue,
+  type ViewportLayoutMode,
+} from './viewport_layout.ts';
 import type {
   CausalNodeHoverFocus,
   CommandCausalIndex,
@@ -116,6 +122,7 @@ export interface FormulaInspectorProps {
     maxPriority?: number;
   }) => void;
   onOpenVerificationModal?: (options?: VerificationModalOpenOptions) => void;
+  viewportMode?: ViewportLayoutMode;
 }
 
 export function FormulaInspector({
@@ -159,8 +166,10 @@ export function FormulaInspector({
   onChangeCritMode,
   onOpenCrimebrandFinderForHit,
   onOpenVerificationModal,
+  viewportMode = 'desktop',
 }: FormulaInspectorProps) {
   const { locale, t, resolveText } = useLocale();
+  const isMobileViewport = viewportMode !== 'desktop';
   // 空バケットは初期折りたたみ、エントリ有りバケットは初期展開（ユーザー手動切替を保持）
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
   const [hoveredFormulaFocus, setHoveredFormulaFocus] = useState<FormulaHoverFocus | null>(null);
@@ -418,7 +427,7 @@ export function FormulaInspector({
                 >
                   {t('formula.virtualDefStageDefault')}
                 </button>
-                {VIRTUAL_DEF_PRESETS.map((v) => (
+                {(isMobileViewport ? MOBILE_VIRTUAL_DEF_PRESETS : VIRTUAL_DEF_PRESETS).map((v) => (
                   <button
                     key={v}
                     type="button"
@@ -436,58 +445,131 @@ export function FormulaInspector({
               </div>
             </div>
             <div className="virtual-def-inputs">
-              <label className="virtual-def-input-cell">
-                <span>{t('formula.virtualDefLabel')}</span>
-                <input
-                  type="number"
-                  className="ui-input virtual-def-num"
-                  aria-label={t('formula.virtualDefLabel')}
-                  min={0}
-                  max={9999}
-                  step={50}
-                  placeholder={
-                    enemySnap?.stats?.def !== null && enemySnap?.stats?.def !== undefined
-                      ? String(enemySnap.stats.def)
-                      : '0'
-                  }
-                  value={enemyDefOverride ?? ''}
-                  onChange={(e) => {
-                    const raw = e.target.value.trim();
-                    if (raw === '') {
-                      onChangeEnemyDefOverride(null);
-                    } else {
-                      const n = Number.parseInt(raw, 10);
-                      if (Number.isFinite(n)) onChangeEnemyDefOverride(Math.max(0, n));
-                    }
-                  }}
-                />
-              </label>
-              <label className="virtual-def-input-cell">
-                <span>{t('formula.virtualMdfLabel')}</span>
-                <input
-                  type="number"
-                  className="ui-input virtual-def-num"
-                  aria-label={t('formula.virtualMdfLabel')}
-                  min={0}
-                  max={9999}
-                  step={50}
-                  placeholder={
-                    enemySnap?.stats?.mdf !== null && enemySnap?.stats?.mdf !== undefined
-                      ? String(enemySnap.stats.mdf)
-                      : '0'
-                  }
-                  value={enemyMdfOverride ?? ''}
-                  onChange={(e) => {
-                    const raw = e.target.value.trim();
-                    if (raw === '') {
-                      onChangeEnemyMdfOverride(null);
-                    } else {
-                      const n = Number.parseInt(raw, 10);
-                      if (Number.isFinite(n)) onChangeEnemyMdfOverride(Math.max(0, n));
-                    }
-                  }}
-                />
-              </label>
+              {isMobileViewport ? (
+                <>
+                  <div className="mobile-def-stepper-cell">
+                    <span className="mobile-def-stepper-label">{t('formula.virtualDefLabel')}</span>
+                    <div className="mobile-stepper-group">
+                      <button
+                        type="button"
+                        className="btn btn-sm mobile-stepper-btn"
+                        onClick={() =>
+                          onChangeEnemyDefOverride(
+                            stepVirtualDefenseValue(enemyDefOverride, -MOBILE_VIRTUAL_DEF_STEP)
+                          )
+                        }
+                      >
+                        -{MOBILE_VIRTUAL_DEF_STEP}
+                      </button>
+                      <span className="mobile-stepper-val">
+                        {enemyDefOverride ??
+                          (enemySnap?.stats?.def !== null && enemySnap?.stats?.def !== undefined
+                            ? enemySnap.stats.def
+                            : '0')}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-sm mobile-stepper-btn"
+                        onClick={() =>
+                          onChangeEnemyDefOverride(
+                            stepVirtualDefenseValue(enemyDefOverride, MOBILE_VIRTUAL_DEF_STEP)
+                          )
+                        }
+                      >
+                        +{MOBILE_VIRTUAL_DEF_STEP}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="mobile-def-stepper-cell">
+                    <span className="mobile-def-stepper-label">{t('formula.virtualMdfLabel')}</span>
+                    <div className="mobile-stepper-group">
+                      <button
+                        type="button"
+                        className="btn btn-sm mobile-stepper-btn"
+                        onClick={() =>
+                          onChangeEnemyMdfOverride(
+                            stepVirtualDefenseValue(enemyMdfOverride, -MOBILE_VIRTUAL_DEF_STEP)
+                          )
+                        }
+                      >
+                        -{MOBILE_VIRTUAL_DEF_STEP}
+                      </button>
+                      <span className="mobile-stepper-val">
+                        {enemyMdfOverride ??
+                          (enemySnap?.stats?.mdf !== null && enemySnap?.stats?.mdf !== undefined
+                            ? enemySnap.stats.mdf
+                            : '0')}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-sm mobile-stepper-btn"
+                        onClick={() =>
+                          onChangeEnemyMdfOverride(
+                            stepVirtualDefenseValue(enemyMdfOverride, MOBILE_VIRTUAL_DEF_STEP)
+                          )
+                        }
+                      >
+                        +{MOBILE_VIRTUAL_DEF_STEP}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <label className="virtual-def-input-cell">
+                    <span>{t('formula.virtualDefLabel')}</span>
+                    <input
+                      type="number"
+                      className="ui-input virtual-def-num"
+                      aria-label={t('formula.virtualDefLabel')}
+                      min={0}
+                      max={9999}
+                      step={50}
+                      placeholder={
+                        enemySnap?.stats?.def !== null && enemySnap?.stats?.def !== undefined
+                          ? String(enemySnap.stats.def)
+                          : '0'
+                      }
+                      value={enemyDefOverride ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        if (raw === '') {
+                          onChangeEnemyDefOverride(null);
+                        } else {
+                          const n = Number.parseInt(raw, 10);
+                          if (Number.isFinite(n)) onChangeEnemyDefOverride(Math.max(0, n));
+                        }
+                      }}
+                    />
+                  </label>
+                  <label className="virtual-def-input-cell">
+                    <span>{t('formula.virtualMdfLabel')}</span>
+                    <input
+                      type="number"
+                      className="ui-input virtual-def-num"
+                      aria-label={t('formula.virtualMdfLabel')}
+                      min={0}
+                      max={9999}
+                      step={50}
+                      placeholder={
+                        enemySnap?.stats?.mdf !== null && enemySnap?.stats?.mdf !== undefined
+                          ? String(enemySnap.stats.mdf)
+                          : '0'
+                      }
+                      value={enemyMdfOverride ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        if (raw === '') {
+                          onChangeEnemyMdfOverride(null);
+                        } else {
+                          const n = Number.parseInt(raw, 10);
+                          if (Number.isFinite(n)) onChangeEnemyMdfOverride(Math.max(0, n));
+                        }
+                      }}
+                    />
+                  </label>
+                </>
+              )}
               {(enemyDefOverride !== null || enemyMdfOverride !== null) && (
                 <button
                   type="button"

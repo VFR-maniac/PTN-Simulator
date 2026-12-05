@@ -36,6 +36,12 @@ import {
   resolveActionLabel,
   resolveActorName,
 } from './view_helpers.ts';
+import {
+  MOBILE_VIRTUAL_DEF_PRESETS,
+  MOBILE_VIRTUAL_DEF_STEP,
+  stepVirtualDefenseValue,
+  type ViewportLayoutMode,
+} from './viewport_layout.ts';
 
 const VIRTUAL_DEF_PRESETS = [400, 600, 800, 1000] as const;
 
@@ -88,6 +94,7 @@ export interface CrimebrandFinderPaneProps {
   onChangeEnemyMdfOverride?: (val: number | null) => void;
   critMode?: CritEvalMode;
   onChangeCritMode?: (mode: CritEvalMode) => void;
+  viewportMode?: ViewportLayoutMode;
 }
 
 function slotToRoman(slot: number): string {
@@ -126,9 +133,11 @@ export function CrimebrandFinderPane({
   onChangeEnemyMdfOverride,
   critMode: controlledCritMode,
   onChangeCritMode,
+  viewportMode = 'desktop',
 }: CrimebrandFinderPaneProps) {
   const { locale, t, resolveText } = useLocale();
   const tooltip = useTooltip();
+  const isMobileViewport = viewportMode !== 'desktop';
 
   const rosterUnitIds = useMemo(
     () => draftRoster.entries.map((e) => e.convict_id),
@@ -929,7 +938,7 @@ export function CrimebrandFinderPane({
                   >
                     {t('formula.virtualDefStageDefault')}
                   </button>
-                  {VIRTUAL_DEF_PRESETS.map((v) => (
+                  {(isMobileViewport ? MOBILE_VIRTUAL_DEF_PRESETS : VIRTUAL_DEF_PRESETS).map((v) => (
                     <button
                       key={v}
                       type="button"
@@ -947,48 +956,111 @@ export function CrimebrandFinderPane({
                 </div>
               </div>
               <div className="virtual-def-inputs">
-                <label className="virtual-def-input-cell">
-                  <span>{t('formula.virtualDefLabel')}</span>
-                  <input
-                    type="number"
-                    className="ui-input virtual-def-num"
-                    min={0}
-                    max={9999}
-                    step={50}
-                    placeholder="—"
-                    value={enemyDefOverride ?? ''}
-                    onChange={(e) => {
-                      const raw = e.target.value.trim();
-                      if (raw === '') {
-                        onChangeEnemyDefOverride(null);
-                      } else {
-                        const n = Number.parseInt(raw, 10);
-                        if (Number.isFinite(n)) onChangeEnemyDefOverride(Math.max(0, n));
-                      }
-                    }}
-                  />
-                </label>
-                <label className="virtual-def-input-cell">
-                  <span>{t('formula.virtualMdfLabel')}</span>
-                  <input
-                    type="number"
-                    className="ui-input virtual-def-num"
-                    min={0}
-                    max={9999}
-                    step={50}
-                    placeholder="—"
-                    value={enemyMdfOverride ?? ''}
-                    onChange={(e) => {
-                      const raw = e.target.value.trim();
-                      if (raw === '') {
-                        onChangeEnemyMdfOverride(null);
-                      } else {
-                        const n = Number.parseInt(raw, 10);
-                        if (Number.isFinite(n)) onChangeEnemyMdfOverride(Math.max(0, n));
-                      }
-                    }}
-                  />
-                </label>
+                {isMobileViewport ? (
+                  <>
+                    <div className="mobile-def-stepper-cell">
+                      <span className="mobile-def-stepper-label">{t('formula.virtualDefLabel')}</span>
+                      <div className="mobile-stepper-group">
+                        <button
+                          type="button"
+                          className="btn btn-sm mobile-stepper-btn"
+                          onClick={() =>
+                            onChangeEnemyDefOverride(
+                              stepVirtualDefenseValue(enemyDefOverride, -MOBILE_VIRTUAL_DEF_STEP)
+                            )
+                          }
+                        >
+                          -{MOBILE_VIRTUAL_DEF_STEP}
+                        </button>
+                        <span className="mobile-stepper-val">{enemyDefOverride ?? '—'}</span>
+                        <button
+                          type="button"
+                          className="btn btn-sm mobile-stepper-btn"
+                          onClick={() =>
+                            onChangeEnemyDefOverride(
+                              stepVirtualDefenseValue(enemyDefOverride, MOBILE_VIRTUAL_DEF_STEP)
+                            )
+                          }
+                        >
+                          +{MOBILE_VIRTUAL_DEF_STEP}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="mobile-def-stepper-cell">
+                      <span className="mobile-def-stepper-label">{t('formula.virtualMdfLabel')}</span>
+                      <div className="mobile-stepper-group">
+                        <button
+                          type="button"
+                          className="btn btn-sm mobile-stepper-btn"
+                          onClick={() =>
+                            onChangeEnemyMdfOverride(
+                              stepVirtualDefenseValue(enemyMdfOverride, -MOBILE_VIRTUAL_DEF_STEP)
+                            )
+                          }
+                        >
+                          -{MOBILE_VIRTUAL_DEF_STEP}
+                        </button>
+                        <span className="mobile-stepper-val">{enemyMdfOverride ?? '—'}</span>
+                        <button
+                          type="button"
+                          className="btn btn-sm mobile-stepper-btn"
+                          onClick={() =>
+                            onChangeEnemyMdfOverride(
+                              stepVirtualDefenseValue(enemyMdfOverride, MOBILE_VIRTUAL_DEF_STEP)
+                            )
+                          }
+                        >
+                          +{MOBILE_VIRTUAL_DEF_STEP}
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <label className="virtual-def-input-cell">
+                      <span>{t('formula.virtualDefLabel')}</span>
+                      <input
+                        type="number"
+                        className="ui-input virtual-def-num"
+                        min={0}
+                        max={9999}
+                        step={50}
+                        placeholder="—"
+                        value={enemyDefOverride ?? ''}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          if (raw === '') {
+                            onChangeEnemyDefOverride(null);
+                          } else {
+                            const n = Number.parseInt(raw, 10);
+                            if (Number.isFinite(n)) onChangeEnemyDefOverride(Math.max(0, n));
+                          }
+                        }}
+                      />
+                    </label>
+                    <label className="virtual-def-input-cell">
+                      <span>{t('formula.virtualMdfLabel')}</span>
+                      <input
+                        type="number"
+                        className="ui-input virtual-def-num"
+                        min={0}
+                        max={9999}
+                        step={50}
+                        placeholder="—"
+                        value={enemyMdfOverride ?? ''}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          if (raw === '') {
+                            onChangeEnemyMdfOverride(null);
+                          } else {
+                            const n = Number.parseInt(raw, 10);
+                            if (Number.isFinite(n)) onChangeEnemyMdfOverride(Math.max(0, n));
+                          }
+                        }}
+                      />
+                    </label>
+                  </>
+                )}
                 {(enemyDefOverride !== null || enemyMdfOverride !== null) && (
                   <button
                     type="button"

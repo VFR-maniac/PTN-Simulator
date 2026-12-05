@@ -22,6 +22,8 @@ import { ErrorPanel } from './ui/ErrorPanel.tsx';
 import { buildEasyReplayFeed } from './ui/easy_replay_feed.ts';
 import { HeaderBar } from './ui/HeaderBar.tsx';
 import { InspectorPane } from './ui/InspectorPane.tsx';
+import { MobileMenuSheet } from './ui/MobileMenuSheet.tsx';
+import { MobilePlaybackBar } from './ui/MobilePlaybackBar.tsx';
 import {
   loadOwnershipState,
   resetUnownedCrimebrands,
@@ -57,6 +59,11 @@ import {
   type TransientResourceWarning,
 } from './ui/transient_warning.ts';
 import { VerificationModal } from './ui/VerificationModal.tsx';
+import {
+  isMobileViewportMode,
+  resolveViewportLayoutMode,
+  type ViewportLayoutMode,
+} from './ui/viewport_layout.ts';
 import {
   chooseInitialVerificationTab,
   type VerificationModalOpenOptions,
@@ -256,6 +263,36 @@ export function App() {
   const [evalMomentMode, setEvalMomentMode] = useState<EvalMomentMode>('auto');
   const [isDraggingOver, setIsDraggingOver] = useState<boolean>(false);
   const [showShortcutHelp, setShowShortcutHelp] = useState<boolean>(false);
+  const [viewportMode, setViewportMode] = useState<ViewportLayoutMode>(() =>
+    typeof window !== 'undefined'
+      ? resolveViewportLayoutMode(window.innerWidth, window.innerHeight)
+      : 'desktop'
+  );
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
+  const [isMobileTimelineOpen, setIsMobileTimelineOpen] = useState<boolean>(false);
+  const [isMobileBoardCollapsed, setIsMobileBoardCollapsed] = useState<boolean>(false);
+  const isMobileViewport = isMobileViewportMode(viewportMode);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleResize = () => {
+      const nextMode = resolveViewportLayoutMode(window.innerWidth, window.innerHeight);
+      setViewportMode(nextMode);
+      if (nextMode === 'desktop') {
+        setIsMobileMenuOpen(false);
+        setIsMobileTimelineOpen(false);
+        setIsMobileBoardCollapsed(false);
+      } else if (nextMode === 'mobile_landscape') {
+        setIsMobileBoardCollapsed(false);
+      }
+    };
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+    };
+  }, []);
   const [verificationModal, setVerificationModal] = useState<{
     open: boolean;
     initialTab: VerificationModalTab;
@@ -1008,6 +1045,16 @@ export function App() {
           setSelectedAllyId(null);
           return;
         }
+        if (isMobileMenuOpen) {
+          event.preventDefault();
+          setIsMobileMenuOpen(false);
+          return;
+        }
+        if (isMobileTimelineOpen) {
+          event.preventDefault();
+          setIsMobileTimelineOpen(false);
+          return;
+        }
         if (showShortcutHelp) {
           event.preventDefault();
           setShowShortcutHelp(false);
@@ -1035,7 +1082,8 @@ export function App() {
         },
         {
           isEditMode: editor.isEditMode,
-          isModalOpen: verificationModal.open || showShortcutHelp,
+          isModalOpen:
+            verificationModal.open || showShortcutHelp || isMobileMenuOpen || isMobileTimelineOpen,
         }
       );
 
@@ -1187,6 +1235,8 @@ export function App() {
     verificationModal.open,
     handleCloseVerificationModal,
     showShortcutHelp,
+    isMobileMenuOpen,
+    isMobileTimelineOpen,
     activeTab,
     editor.isPickingTile,
     editor.setIsPickingTile,
@@ -1221,34 +1271,15 @@ export function App() {
     handleResetStart,
   ]);
 
-  // ローカル YAML 読込（ファイル選択・ドラッグ＆ドロップ共通）
-  const handleUploadFiles = useCallback(
-    async (fileList: FileList | File[]) => {
-      const files = Array.from(fileList);
-      if (files.length === 0) return;
-
-      const uploaded: UploadedYamlFile[] = [];
-      for (const file of files) {
-        try {
-          const content = await file.text();
-          uploaded.push({ name: file.name, content });
-        } catch (err: unknown) {
-          setUploadErrors([
-            {
-              code: 'YAML_SYNTAX_ERROR',
-              source: file.name,
-              path: '(file)',
-              message: err instanceof Error ? err.message : t('app.fileReadError'),
-            },
-          ]);
-          return;
-        }
-      }
+  // ローカル YAML 統合適用（ファイル選択・ドラッグ＆ドロップ・クリップボード読込共通）
+  const applyUploadedBatch = useCallback(
+    (uploaded: UploadedYamlFile[]): boolean => {
+      if (uploaded.length === 0) return false;
 
       const mergeOutcome = applyUploadedYamlFiles(rawFiles, uploaded, locale);
       if (!mergeOutcome.result.ok) {
         setUploadErrors(mergeOutcome.result.issues);
-        return;
+        return false;
       }
 
       setUploadErrors([]);
@@ -1292,6 +1323,7 @@ export function App() {
             keepStageId && keepStageId !== keepChart?.stage_id ? keepStageId : null,
         });
       }
+      return true;
     },
     [
       rawFiles,
@@ -1300,8 +1332,44 @@ export function App() {
       editor.resetEditorForChart,
       stageEditor.resetStageEditorForStage,
       locale,
-      t,
     ]
+  );
+
+  // ローカル YAML 読込（ファイル選択・ドラッグ＆ドロップ共通）
+  const handleUploadFiles = useCallback(
+    async (fileList: FileList | File[]) => {
+      const files = Array.from(fileList);
+      if (files.length === 0) return;
+
+      const uploaded: UploadedYamlFile[] = [];
+      for (const file of files) {
+        try {
+          const content = await file.text();
+          uploaded.push({ name: file.name, content });
+        } catch (err: unknown) {
+          setUploadErrors([
+            {
+              code: 'YAML_SYNTAX_ERROR',
+              source: file.name,
+              path: '(file)',
+              message: err instanceof Error ? err.message : t('app.fileReadError'),
+            },
+          ]);
+          return;
+        }
+      }
+
+      applyUploadedBatch(uploaded);
+    },
+    [applyUploadedBatch, t]
+  );
+
+  // クリップボード／テキスト直接貼り付けからの YAML 読込（Zero Trust + safety_guard 経由）
+  const handleImportYamlText = useCallback(
+    (yamlText: string, fileName: string = 'clipboard.yaml'): boolean => {
+      return applyUploadedBatch([{ name: fileName, content: yamlText }]);
+    },
+    [applyUploadedBatch]
   );
 
   const handleResetBundledData = useCallback(() => {
@@ -1403,7 +1471,9 @@ export function App() {
   return (
     <TooltipProvider>
       <div
-        className={`app-shell${isDraggingOver ? ' is-dragging' : ''}`}
+        className={`app-shell viewport-${viewportMode}${isMobileViewport ? ' is-mobile-viewport' : ''}${
+          isDraggingOver ? ' is-dragging' : ''
+        }`}
         data-drop-hint={t('app.dropHint')}
         onDragEnter={(e) => {
           e.preventDefault();
@@ -1487,6 +1557,10 @@ export function App() {
             onDownloadYaml={editor.handleDownloadYaml}
             chartVerification={chartVerification}
             onOpenVerificationModal={handleOpenVerificationModal}
+            viewportMode={viewportMode}
+            onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
+            isBoardCollapsed={isMobileBoardCollapsed}
+            onToggleBoardCollapsed={() => setIsMobileBoardCollapsed((prev) => !prev)}
           />
           {uploadErrors.length > 0 && (
             <ErrorPanel
@@ -1670,108 +1744,260 @@ export function App() {
             onUpdateStageWave={stageEditor.handleUpdateStageWave}
             onMoveStageWave={stageEditor.handleMoveStageWave}
             onRemoveStageWave={stageEditor.handleRemoveStageWave}
+            viewportMode={viewportMode}
           />
 
-          <TacticalBoard
-            sim={sim}
-            snapshot={boardSnapshot}
-            resourceSnapshot={resourceSnapshot}
-            damageSummary={damageSummary}
-            causalIndex={causalIndex}
-            selectedEnemyId={selectedEnemyId}
-            selectedAllyId={selectedAllyId}
-            hoveredSourceUnitId={hoveredSourceUnitId}
-            hoveredCommandId={hoveredCommandId}
-            activeBreakdown={activeBreakdown}
-            onSelectEnemy={handleSelectEnemyFromBoard}
-            onSelectAlly={handleSelectAllyFromBoard}
-            onClearSelection={handleClearSelection}
-            onHoverSource={setHoveredSourceUnitId}
-            onHoverCommand={setHoveredCommandId}
-            isPickingTile={editor.isPickingTile}
-            pickingIsAllyMove={pickingIsAllyMove}
-            pickingTargetLabel={pickingTargetLabel}
-            pickedPos={selectedCommandForEdit?.target_pos ?? null}
-            onPickTile={editor.handlePickTile}
-            onCancelPickTile={() => editor.setIsPickingTile(false)}
-            isEditMode={editor.isEditMode}
-            skillPaletteMode={skillPaletteMode}
-            uiScale={uiScale}
-            isAutoHoldPaused={editor.isAutoHoldPaused}
-            activeEditorActorId={editor.activeEditorActorId}
-            onToggleActiveEditorActor={editor.handleToggleActiveEditorActor}
-            onDeactivateEditorActor={editor.deactivateEditorActor}
-            activePotestasId={editor.activePotestasId}
-            targetingAction={editor.targetingAction}
-            onToggleClickTargeting={editor.toggleClickTargeting}
-            onExecuteTargetingAtTile={handleExecuteTargetingAtTile}
-            onCancelTargeting={handleCancelTargeting}
-            onMoveUnitOnBoard={editor.handleMoveUnitOnBoard}
-            onCastSkillOnBoard={editor.handleCastSkillOnBoard}
-            onBeginLiveHold={editor.beginLiveHold}
-            onEndLiveHold={editor.endLiveHold}
-            highlightedActionPreview={highlightedActionPreview}
-            damageDisplayMode={damageDisplayMode}
-            stagePaintTool={stageEditor.paintTool}
-            onStageTilePaintStart={stageEditor.handleStageTilePaintStart}
-            onStageTilePaintMove={stageEditor.handleStageTilePaintMove}
-            onStageTilePaintEnd={stageEditor.handleStageTilePaintEnd}
-            onExitStagePaint={() => stageEditor.setPaintTool('none')}
-            isPickingStageEnemyPos={stageEditor.isPickingEnemyPos}
-            pickingStageEnemy={
-              stageEditor.selectedStageEnemyId
-                ? (stageEditor.activeStageState.draftStage.enemies.find(
-                    (e) => e.instance_id === stageEditor.selectedStageEnemyId
-                  ) ?? null)
-                : null
+          {(() => {
+            const tacticalBoardEl = (
+              <TacticalBoard
+                sim={sim}
+                snapshot={boardSnapshot}
+                resourceSnapshot={resourceSnapshot}
+                damageSummary={damageSummary}
+                causalIndex={causalIndex}
+                selectedEnemyId={selectedEnemyId}
+                selectedAllyId={selectedAllyId}
+                hoveredSourceUnitId={hoveredSourceUnitId}
+                hoveredCommandId={hoveredCommandId}
+                activeBreakdown={activeBreakdown}
+                onSelectEnemy={handleSelectEnemyFromBoard}
+                onSelectAlly={handleSelectAllyFromBoard}
+                onClearSelection={handleClearSelection}
+                onHoverSource={setHoveredSourceUnitId}
+                onHoverCommand={setHoveredCommandId}
+                isPickingTile={editor.isPickingTile}
+                pickingIsAllyMove={pickingIsAllyMove}
+                pickingTargetLabel={pickingTargetLabel}
+                pickedPos={selectedCommandForEdit?.target_pos ?? null}
+                onPickTile={editor.handlePickTile}
+                onCancelPickTile={() => editor.setIsPickingTile(false)}
+                isEditMode={editor.isEditMode}
+                skillPaletteMode={skillPaletteMode}
+                uiScale={uiScale}
+                isAutoHoldPaused={editor.isAutoHoldPaused}
+                activeEditorActorId={editor.activeEditorActorId}
+                onToggleActiveEditorActor={editor.handleToggleActiveEditorActor}
+                onDeactivateEditorActor={editor.deactivateEditorActor}
+                activePotestasId={editor.activePotestasId}
+                targetingAction={editor.targetingAction}
+                onToggleClickTargeting={editor.toggleClickTargeting}
+                onExecuteTargetingAtTile={handleExecuteTargetingAtTile}
+                onCancelTargeting={handleCancelTargeting}
+                onMoveUnitOnBoard={editor.handleMoveUnitOnBoard}
+                onCastSkillOnBoard={editor.handleCastSkillOnBoard}
+                onBeginLiveHold={editor.beginLiveHold}
+                onEndLiveHold={editor.endLiveHold}
+                highlightedActionPreview={highlightedActionPreview}
+                damageDisplayMode={damageDisplayMode}
+                stagePaintTool={stageEditor.paintTool}
+                onStageTilePaintStart={stageEditor.handleStageTilePaintStart}
+                onStageTilePaintMove={stageEditor.handleStageTilePaintMove}
+                onStageTilePaintEnd={stageEditor.handleStageTilePaintEnd}
+                onExitStagePaint={() => stageEditor.setPaintTool('none')}
+                isPickingStageEnemyPos={stageEditor.isPickingEnemyPos}
+                pickingStageEnemy={
+                  stageEditor.selectedStageEnemyId
+                    ? (stageEditor.activeStageState.draftStage.enemies.find(
+                        (e) => e.instance_id === stageEditor.selectedStageEnemyId
+                      ) ?? null)
+                    : null
+                }
+                onPickStageEnemyPos={stageEditor.handlePickStageEnemyPos}
+                onCancelPickStageEnemyPos={() => stageEditor.setIsPickingEnemyPos(false)}
+                stagePreviewEnemy={
+                  activeTab === 'stage' && stageEditor.selectedStageEnemyId
+                    ? (stageEditor.activeStageState.draftStage.enemies.find(
+                        (e) => e.instance_id === stageEditor.selectedStageEnemyId
+                      ) ?? null)
+                    : null
+                }
+                isPickingStagePathPoint={stageEditor.isPickingPathPoint}
+                onPickStagePathPoint={stageEditor.handlePickStagePathPoint}
+                onCancelPickStagePathPoint={() => stageEditor.setIsPickingPathPoint(false)}
+                viewportMode={viewportMode}
+              />
+            );
+
+            if (!isMobileViewport) {
+              return tacticalBoardEl;
             }
-            onPickStageEnemyPos={stageEditor.handlePickStageEnemyPos}
-            onCancelPickStageEnemyPos={() => stageEditor.setIsPickingEnemyPos(false)}
-            stagePreviewEnemy={
-              activeTab === 'stage' && stageEditor.selectedStageEnemyId
-                ? (stageEditor.activeStageState.draftStage.enemies.find(
-                    (e) => e.instance_id === stageEditor.selectedStageEnemyId
-                  ) ?? null)
-                : null
-            }
-            isPickingStagePathPoint={stageEditor.isPickingPathPoint}
-            onPickStagePathPoint={stageEditor.handlePickStagePathPoint}
-            onCancelPickStagePathPoint={() => stageEditor.setIsPickingPathPoint(false)}
-          />
+
+            const showCollapsedStrip =
+              viewportMode === 'mobile_portrait' && isMobileBoardCollapsed;
+
+            return (
+              <div
+                className={`mobile-board-column${showCollapsedStrip ? ' is-board-collapsed' : ''}`}
+              >
+                {showCollapsedStrip ? (
+                  <div className="mobile-board-collapsed-bar">
+                    <span className="mobile-board-collapsed-label">
+                      {t('mobile.boardCollapsedLabel')}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary mobile-tap-btn"
+                      onClick={() => setIsMobileBoardCollapsed(false)}
+                    >
+                      {t('mobile.boardExpandBtn')}
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {viewportMode === 'mobile_portrait' && (
+                      <div className="mobile-board-collapse-strip">
+                        <button
+                          type="button"
+                          className="btn btn-sm mobile-board-collapse-btn"
+                          onClick={() => setIsMobileBoardCollapsed(true)}
+                        >
+                          {t('mobile.boardCollapseBtn')}
+                        </button>
+                      </div>
+                    )}
+                    {tacticalBoardEl}
+                  </>
+                )}
+
+                <MobilePlaybackBar
+                  absF={timePoint.abs_f}
+                  maxFrame={maxFrame}
+                  isPlaying={isPlaying}
+                  onSeek={handleSeek}
+                  onTogglePlay={handleTogglePlay}
+                  onStepBackward={handleStepBackward}
+                  onStepForward={handleStepForward}
+                  onSnapPrevEvent={handleSnapPrevEvent}
+                  onSnapNextEvent={handleSnapNextEvent}
+                  isTimelineOpen={isMobileTimelineOpen}
+                  onToggleTimeline={() => setIsMobileTimelineOpen((prev) => !prev)}
+                />
+              </div>
+            );
+          })()}
         </main>
 
-        {/* 下段: 15fps インタラクティブ・タイムライン */}
-        <TimelinePane
-          sim={sim}
-          lanes={timelineLanes}
-          causalIndex={causalIndex}
-          diagnostics={diagnostics}
-          absF={timePoint.abs_f}
-          subF={timePoint.sub_f}
-          timeDisplayMode={timeDisplayMode}
-          resolutionMode={resolutionMode}
-          uiScale={uiScale}
-          hoveredSourceUnitId={hoveredSourceUnitId}
-          hoveredCommandId={hoveredCommandId}
-          onSeek={handleSeek}
-          onHoverSource={setHoveredSourceUnitId}
-          onHoverCommand={setHoveredCommandId}
-          onClickLintMarker={(f, sf) => {
-            handleSeek(f, sf);
-            setActiveTab('lint');
-          }}
-          onClickDamagePin={handleClickDamagePin}
-          isEditMode={editor.isEditMode}
-          onToggleEditMode={editor.handleToggleEditMode}
-          selectedCommandId={selectedCommandForEdit?.id ?? null}
-          onSelectCommandForEdit={editor.handleSelectCommandForEdit}
-          onDragStartEdit={editor.handleDragStartEdit}
-          onDragPreviewCommand={editor.handleDragPreviewCommand}
-          onDragPreviewEnemyDefeat={editor.handleDragPreviewEnemyDefeat}
-          onDragEndEdit={editor.handleDragEndEdit}
-          onDragCancelEdit={editor.handleDragCancelEdit}
-          datasetRevision={datasetRevision}
-        />
+        {/* 下段: 15fps インタラクティブ・タイムライン（デスクトップ時は常時表示、モバイル時は [詳細TL] トグルでオーバーレイ展開） */}
+        {(() => {
+          const timelineEl = (
+            <TimelinePane
+              sim={sim}
+              lanes={timelineLanes}
+              causalIndex={causalIndex}
+              diagnostics={diagnostics}
+              absF={timePoint.abs_f}
+              subF={timePoint.sub_f}
+              timeDisplayMode={timeDisplayMode}
+              resolutionMode={resolutionMode}
+              uiScale={uiScale}
+              hoveredSourceUnitId={hoveredSourceUnitId}
+              hoveredCommandId={hoveredCommandId}
+              onSeek={handleSeek}
+              onHoverSource={setHoveredSourceUnitId}
+              onHoverCommand={setHoveredCommandId}
+              onClickLintMarker={(f, sf) => {
+                handleSeek(f, sf);
+                setActiveTab('lint');
+                if (isMobileViewport) {
+                  setIsMobileTimelineOpen(false);
+                }
+              }}
+              onClickDamagePin={(f, sf, enemyId) => {
+                handleClickDamagePin(f, sf, enemyId);
+                if (isMobileViewport) {
+                  setIsMobileTimelineOpen(false);
+                }
+              }}
+              isEditMode={editor.isEditMode}
+              onToggleEditMode={editor.handleToggleEditMode}
+              selectedCommandId={selectedCommandForEdit?.id ?? null}
+              onSelectCommandForEdit={editor.handleSelectCommandForEdit}
+              onDragStartEdit={editor.handleDragStartEdit}
+              onDragPreviewCommand={editor.handleDragPreviewCommand}
+              onDragPreviewEnemyDefeat={editor.handleDragPreviewEnemyDefeat}
+              onDragEndEdit={editor.handleDragEndEdit}
+              onDragCancelEdit={editor.handleDragCancelEdit}
+              datasetRevision={datasetRevision}
+            />
+          );
+
+          if (!isMobileViewport) {
+            return timelineEl;
+          }
+
+          if (!isMobileTimelineOpen) {
+            return null;
+          }
+
+          return (
+            <div
+              className="mobile-timeline-sheet-backdrop"
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('mobile.detailTimelineTitle')}
+              onClick={() => setIsMobileTimelineOpen(false)}
+            >
+              <div
+                className="mobile-timeline-sheet"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="mobile-timeline-sheet-head">
+                  <strong>{t('mobile.detailTimelineTitle')}</strong>
+                  <button
+                    type="button"
+                    className="btn btn-sm mobile-tap-btn"
+                    onClick={() => setIsMobileTimelineOpen(false)}
+                  >
+                    ✕ {t('mobile.detailTimelineClose')}
+                  </button>
+                </div>
+                <div className="mobile-timeline-sheet-body">{timelineEl}</div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* モバイル メニュードロワー（設定・YAML読込／クリップボード直接読込・言語・倍率・クリ評価を集約） */}
+        {isMobileViewport && (
+          <MobileMenuSheet
+            isOpen={isMobileMenuOpen}
+            onClose={() => setIsMobileMenuOpen(false)}
+            onUploadFiles={(files) => void handleUploadFiles(files)}
+            onImportYamlText={handleImportYamlText}
+            hasLocalOverrides={uploadedLabels.length > 0}
+            uploadedLabels={uploadedLabels}
+            onResetBundledData={handleResetBundledData}
+            onCopyYaml={editor.handleCopyYaml}
+            yamlCopied={editor.yamlCopied}
+            onDownloadYaml={editor.handleDownloadYaml}
+            isEditMode={editor.isEditMode}
+            onToggleEditMode={editor.handleToggleEditMode}
+            isDirty={editor.activeEditorState.isDirty}
+            canUndo={editor.activeEditorState.past.length > 0}
+            canRedo={editor.activeEditorState.future.length > 0}
+            onUndo={editor.handleUndoEdit}
+            onRedo={editor.handleRedoEdit}
+            onResetEdits={editor.handleResetEdits}
+            playbackSpeed={playbackSpeed}
+            onSelectSpeed={setPlaybackSpeed}
+            onResetStart={handleResetStart}
+            showAllMoves={showAllMoves}
+            onToggleShowAllMoves={() => setShowAllMoves((prev) => !prev)}
+            resolutionMode={resolutionMode}
+            onSelectResolutionMode={setResolutionMode}
+            timeDisplayMode={timeDisplayMode}
+            onCycleTimeDisplayMode={() => setTimeDisplayMode((prev) => cycleTimeDisplayMode(prev))}
+            damageDisplayMode={damageDisplayMode}
+            onToggleDamageDisplayMode={handleToggleDamageDisplayMode}
+            critMode={critMode}
+            onChangeCritMode={setCritMode}
+            uiScale={uiScale}
+            onCycleUiScale={handleCycleUiScale}
+            chartVerification={chartVerification}
+            onOpenVerificationModal={handleOpenVerificationModal}
+            onOpenShortcutHelp={() => setShowShortcutHelp(true)}
+          />
+        )}
 
         {/* 一時的なリソース不足不発警告オーバーレイ（0px レイアウトシフト・ログ非残存・任意キー消去） */}
         <TransientWarningBanner

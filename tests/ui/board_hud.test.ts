@@ -968,4 +968,62 @@ describe('Chief Potestas HUD dual-mode model (standard vs overlimit)', () => {
       popupPos.top + popupH > a.y;
     expect(overlaps).toBe(false);
   });
+
+  it('supports compact mobile hudScale while keeping Chief Potestas HUD inside bottom-right board bounds and preserving arc/badge separation', () => {
+    const svgW = BOARD_PAD_X * 2 + 8 * BOARD_CELL_SIZE;
+    const svgH = BOARD_PAD_TOP + 5 * BOARD_CELL_SIZE + BOARD_PAD_BOTTOM;
+    const makeMetrics = (wrapW: number, wrapH: number) => {
+      const scale = Math.min(wrapW / svgW, wrapH / svgH);
+      return {
+        wrapW,
+        wrapH,
+        scale,
+        offsetX: (wrapW - svgW * scale) / 2,
+        offsetY: (wrapH - svgH * scale) / 2,
+      };
+    };
+
+    // スマホ横画面の右ペイン盤面サイズ相当 (490 x 260) およびスマホ縦画面上段盤面サイズ相当 (380 x 235)
+    for (const [w, h] of [
+      [490, 260],
+      [380, 235],
+    ] as const) {
+      const m = makeMetrics(w, h);
+      const mobileHud = computeChiefPotestasHudLayout({
+        ...m,
+        cols: 8,
+        rows: 5,
+        cellSize: BOARD_CELL_SIZE,
+        padX: BOARD_PAD_X,
+        padTop: BOARD_PAD_TOP,
+        uiScale: 1.0,
+        hudScale: 0.56,
+      });
+
+      // コア直径は 52〜60px のモバイル小型スケールへ収まる
+      expect(mobileHud.coreDiameterPx).toBeGreaterThanOrEqual(52);
+      expect(mobileHud.coreDiameterPx).toBeLessThanOrEqual(60);
+      expect(mobileHud.hudScale).toBeCloseTo(0.56, 6);
+
+      // 盤面ラッパー境界内かつ右下エリアへ収まる（見切れゼロ）
+      expect(mobileHud.left).toBeGreaterThanOrEqual(0);
+      expect(mobileHud.top).toBeGreaterThanOrEqual(0);
+      expect(mobileHud.left + mobileHud.width).toBeLessThanOrEqual(m.wrapW);
+      expect(mobileHud.top + mobileHud.height).toBeLessThanOrEqual(m.wrapH);
+      expect(mobileHud.left + mobileHud.width / 2).toBeGreaterThan(m.wrapW * 0.55);
+      expect(mobileHud.top + mobileHud.height / 2).toBeGreaterThan(m.wrapH * 0.45);
+    }
+
+    // SVG viewBox 上の左上部分弧（8時→12時）と右下赤丸スタックバッジは非交差を維持
+    const arc = computeOverlimitArcGeometry(0.75);
+    const badge = getOverlimitBuffBadgeGeometry();
+    expect(
+      doCircularAngleRangesOverlap(
+        arc.startAngleDeg,
+        arc.endAngleDeg,
+        badge.occupiedStartAngleDeg,
+        badge.occupiedEndAngleDeg
+      )
+    ).toBe(false);
+  });
 });

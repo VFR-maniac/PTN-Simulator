@@ -24,6 +24,12 @@ import {
 import { CrimebrandFinderPane } from './CrimebrandFinderPane.tsx';
 import type { OwnershipState } from './ownership_store.ts';
 import {
+  clampRosterLevel,
+  clampSkillLevel,
+  MOBILE_SKILL_PRESETS,
+  type ViewportLayoutMode,
+} from './viewport_layout.ts';
+import {
   buildComplianceOptions,
   extractCrimebrandTags,
   filterConvicts,
@@ -106,6 +112,7 @@ export interface RosterEditorPaneProps {
   onChangeEnemyMdfOverride?: (val: number | null) => void;
   critMode?: CritEvalMode;
   onChangeCritMode?: (mode: CritEvalMode) => void;
+  viewportMode?: ViewportLayoutMode;
 }
 
 const SHACKLE_LEVELS = [0, 1, 2, 3, 4, 5] as const;
@@ -194,9 +201,13 @@ export function RosterEditorPane({
   onChangeEnemyMdfOverride,
   critMode = 'expected',
   onChangeCritMode,
+  viewportMode = 'desktop',
 }: RosterEditorPaneProps) {
   const { locale, t, resolveText } = useLocale();
   const tooltip = useTooltip();
+  const isMobileViewport = viewportMode !== 'desktop';
+  const [cbTextSearchOpen, setCbTextSearchOpen] = useState(false);
+  const [memberTextSearchOpen, setMemberTextSearchOpen] = useState(false);
 
   const [expandedUnitId, setExpandedUnitId] = useState<string | null>(
     () => draftRoster.entries[0]?.convict_id ?? null
@@ -625,21 +636,51 @@ export function RosterEditorPane({
               <div className="roster-field">
                 <span className="editor-label">{t('roster.levelLabel')}</span>
                 <div className="roster-level-row">
-                  <input
-                    type="number"
-                    className="ui-input roster-lv-input"
-                    aria-label={t('roster.levelLabel')}
-                    min={1}
-                    max={90}
-                    step={1}
-                    value={entry.level}
-                    onChange={(e) => {
-                      const val = Number.parseInt(e.target.value, 10);
-                      if (Number.isFinite(val)) {
-                        onUpdateUnitParams(entry.convict_id, { level: val });
-                      }
-                    }}
-                  />
+                  {isMobileViewport ? (
+                    <div className="mobile-stepper-group">
+                      <button
+                        type="button"
+                        className="btn btn-sm mobile-stepper-btn"
+                        disabled={entry.level <= 1}
+                        onClick={() =>
+                          onUpdateUnitParams(entry.convict_id, {
+                            level: clampRosterLevel(entry.level - 1),
+                          })
+                        }
+                      >
+                        -1
+                      </button>
+                      <span className="mobile-stepper-val">Lv.{entry.level}</span>
+                      <button
+                        type="button"
+                        className="btn btn-sm mobile-stepper-btn"
+                        disabled={entry.level >= 90}
+                        onClick={() =>
+                          onUpdateUnitParams(entry.convict_id, {
+                            level: clampRosterLevel(entry.level + 1),
+                          })
+                        }
+                      >
+                        +1
+                      </button>
+                    </div>
+                  ) : (
+                    <input
+                      type="number"
+                      className="ui-input roster-lv-input"
+                      aria-label={t('roster.levelLabel')}
+                      min={1}
+                      max={90}
+                      step={1}
+                      value={entry.level}
+                      onChange={(e) => {
+                        const val = Number.parseInt(e.target.value, 10);
+                        if (Number.isFinite(val)) {
+                          onUpdateUnitParams(entry.convict_id, { level: val });
+                        }
+                      }}
+                    />
+                  )}
                   <div className="roster-quick-btns">
                     {QUICK_CHAR_LEVELS.map((lv) => (
                       <button
@@ -1152,7 +1193,7 @@ export function RosterEditorPane({
                   ))}
                 </div>
               </div>
-              <div className="roster-skills-grid">
+              <div className={`roster-skills-grid${isMobileViewport ? ' is-mobile-imeless' : ''}`}>
                 {(
                   [
                     { key: 'normal', idx: 0, label: t('roster.skillNormal') },
@@ -1160,27 +1201,84 @@ export function RosterEditorPane({
                     { key: 'passive1', idx: 2, label: t('roster.skillPassive1') },
                     { key: 'passive2', idx: 3, label: t('roster.skillPassive2') },
                   ] as const
-                ).map((item) => (
-                  <label key={item.key} className="roster-skill-cell">
-                    <span>{item.label}</span>
-                    <input
-                      type="number"
-                      className="ui-input roster-skill-input"
-                      min={1}
-                      max={10}
-                      step={1}
-                      value={entry.skills[item.idx]}
-                      onChange={(e) => {
-                        const val = Number.parseInt(e.target.value, 10);
-                        if (Number.isFinite(val)) {
-                          onUpdateUnitParams(entry.convict_id, {
-                            skill_levels: { [item.key]: val },
-                          });
-                        }
-                      }}
-                    />
-                  </label>
-                ))}
+                ).map((item) => {
+                  const currentLv = entry.skills[item.idx];
+                  if (isMobileViewport) {
+                    return (
+                      <div key={item.key} className="mobile-skill-row">
+                        <span className="mobile-skill-label">{item.label}</span>
+                        <div className="mobile-skill-controls">
+                          <div className="mobile-chip-row">
+                            {MOBILE_SKILL_PRESETS.map((lv) => (
+                              <button
+                                key={lv}
+                                type="button"
+                                className={`btn btn-sm mobile-skill-preset-btn${
+                                  currentLv === lv ? ' btn-active' : ''
+                                }`}
+                                onClick={() =>
+                                  onUpdateUnitParams(entry.convict_id, {
+                                    skill_levels: { [item.key]: lv },
+                                  })
+                                }
+                              >
+                                {lv}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="mobile-stepper-group">
+                            <button
+                              type="button"
+                              className="btn btn-sm mobile-stepper-btn"
+                              disabled={currentLv <= 1}
+                              onClick={() =>
+                                onUpdateUnitParams(entry.convict_id, {
+                                  skill_levels: { [item.key]: clampSkillLevel(currentLv - 1) },
+                                })
+                              }
+                            >
+                              -1
+                            </button>
+                            <span className="mobile-stepper-val">{currentLv}</span>
+                            <button
+                              type="button"
+                              className="btn btn-sm mobile-stepper-btn"
+                              disabled={currentLv >= 10}
+                              onClick={() =>
+                                onUpdateUnitParams(entry.convict_id, {
+                                  skill_levels: { [item.key]: clampSkillLevel(currentLv + 1) },
+                                })
+                              }
+                            >
+                              +1
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+                  return (
+                    <label key={item.key} className="roster-skill-cell">
+                      <span>{item.label}</span>
+                      <input
+                        type="number"
+                        className="ui-input roster-skill-input"
+                        min={1}
+                        max={10}
+                        step={1}
+                        value={currentLv}
+                        onChange={(e) => {
+                          const val = Number.parseInt(e.target.value, 10);
+                          if (Number.isFinite(val)) {
+                            onUpdateUnitParams(entry.convict_id, {
+                              skill_levels: { [item.key]: val },
+                            });
+                          }
+                        }}
+                      />
+                    </label>
+                  );
+                })}
               </div>
             </div>
 
@@ -1373,18 +1471,41 @@ export function RosterEditorPane({
                 </div>
               )}
 
-              {/* 刻印絞り込み検索ピッカー */}
+              {/* 刻印絞り込み検索ピッカー（モバイル時はタグ／部位絞り込みを前面に出し、テキスト検索は虫眼鏡タップ時のみ展開） */}
               {isPickerOpen && (
                 <div className="roster-cb-picker">
                   <div className="roster-cb-picker-top">
-                    <input
-                      type="text"
-                      className="ui-input roster-cb-search"
-                      aria-label={t('roster.searchAria')}
-                      placeholder={t('roster.searchPlaceholder')}
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                    />
+                    {!isMobileViewport || cbTextSearchOpen ? (
+                      <input
+                        type="text"
+                        className="ui-input roster-cb-search"
+                        aria-label={t('roster.searchAria')}
+                        placeholder={t('roster.searchPlaceholder')}
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                      />
+                    ) : null}
+                    {isMobileViewport && (
+                      <button
+                        type="button"
+                        className={`btn btn-sm mobile-search-toggle-btn${
+                          cbTextSearchOpen || searchQuery ? ' btn-active' : ''
+                        }`}
+                        aria-expanded={cbTextSearchOpen}
+                        onClick={() => {
+                          if (cbTextSearchOpen) {
+                            setCbTextSearchOpen(false);
+                            setSearchQuery('');
+                          } else {
+                            setCbTextSearchOpen(true);
+                          }
+                        }}
+                      >
+                        {cbTextSearchOpen
+                          ? t('mobile.imeSearchCloseBtn')
+                          : t('mobile.imeSearchOpenBtn')}
+                      </button>
+                    )}
                     <span className="pane-subtitle roster-cb-count">
                       {t('roster.pickerCount', {
                         shown: filteredCrimebrands.length,
@@ -1914,6 +2035,7 @@ export function RosterEditorPane({
           onChangeEnemyMdfOverride={onChangeEnemyMdfOverride}
           critMode={critMode}
           onChangeCritMode={onChangeCritMode}
+          viewportMode={viewportMode}
         />
       ) : (
         <>
@@ -1974,14 +2096,37 @@ export function RosterEditorPane({
               </div>
 
               <div className="roster-cb-picker-top">
-                <input
-                  type="text"
-                  className="ui-input roster-cb-search"
-                  aria-label={t('roster.memberSearchAria')}
-                  placeholder={t('roster.memberSearchPlaceholder')}
-                  value={memberSearchQuery}
-                  onChange={(e) => setMemberSearchQuery(e.target.value)}
-                />
+                {!isMobileViewport || memberTextSearchOpen ? (
+                  <input
+                    type="text"
+                    className="ui-input roster-cb-search"
+                    aria-label={t('roster.memberSearchAria')}
+                    placeholder={t('roster.memberSearchPlaceholder')}
+                    value={memberSearchQuery}
+                    onChange={(e) => setMemberSearchQuery(e.target.value)}
+                  />
+                ) : null}
+                {isMobileViewport && (
+                  <button
+                    type="button"
+                    className={`btn btn-sm mobile-search-toggle-btn${
+                      memberTextSearchOpen || memberSearchQuery ? ' btn-active' : ''
+                    }`}
+                    aria-expanded={memberTextSearchOpen}
+                    onClick={() => {
+                      if (memberTextSearchOpen) {
+                        setMemberTextSearchOpen(false);
+                        setMemberSearchQuery('');
+                      } else {
+                        setMemberTextSearchOpen(true);
+                      }
+                    }}
+                  >
+                    {memberTextSearchOpen
+                      ? t('mobile.imeSearchCloseBtn')
+                      : t('mobile.imeSearchOpenBtn')}
+                  </button>
+                )}
                 <span className="pane-subtitle roster-cb-count">
                   {t('roster.memberCount', {
                     shown: filteredConvicts.length,

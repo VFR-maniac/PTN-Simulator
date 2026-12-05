@@ -45,6 +45,7 @@ import type {
   StageWaveUpdatePatch,
 } from './stage_editor.ts';
 import { StageEditorPane } from './StageEditorPane.tsx';
+import type { ViewportLayoutMode } from './viewport_layout.ts';
 import { useTooltip } from './TooltipLayer.tsx';
 import type { StageOptionItem } from './useStageEditor.ts';
 import type { VerificationModalOpenOptions } from './verification_ui.ts';
@@ -235,6 +236,7 @@ export interface InspectorPaneProps {
   onUpdateStageWave: (waveId: string, patch: StageWaveUpdatePatch) => void;
   onMoveStageWave: (waveId: string, direction: 'up' | 'down') => void;
   onRemoveStageWave: (waveId: string) => void;
+  viewportMode?: ViewportLayoutMode;
 }
 
 export function InspectorPane({
@@ -376,9 +378,11 @@ export function InspectorPane({
   onUpdateStageWave,
   onMoveStageWave,
   onRemoveStageWave,
+  viewportMode = 'desktop',
 }: InspectorPaneProps) {
   const tooltip = useTooltip();
   const { locale, t } = useLocale();
+  const isMobileViewport = viewportMode !== 'desktop';
   const [waveSummaryOpen, setWaveSummaryOpen] = useState<boolean>(true);
   const [easyReplayShowMoves, setEasyReplayShowMoves] = useState<boolean>(true);
   const [easyReplayAutoFollow, setEasyReplayAutoFollow] = useState<boolean>(true);
@@ -1393,37 +1397,43 @@ export function InspectorPane({
             onChangeCritMode={onChangeCritMode}
             onOpenCrimebrandFinderForHit={onOpenCrimebrandFinderForHit}
             onOpenVerificationModal={onOpenVerificationModal}
+            viewportMode={viewportMode}
           />
         )}
 
         {/* [編集] タブ */}
         {activeTab === 'edit' && (
-          <CommandEditorPane
-            sim={sim}
-            draftChart={draftChart}
-            absF={absF}
-            maxFrame={maxFrame}
-            timeDisplayMode={timeDisplayMode}
-            isEditMode={isEditMode}
-            onEnableEditMode={onEnableEditMode}
-            selectedCommandId={selectedCommandId}
-            onSelectCommand={onSelectCommand}
-            activeEditorActorId={activeEditorActorId}
-            explicitCommandSelectSeq={explicitCommandSelectSeq}
-            onUpdateCommand={onUpdateCommand}
-            onDuplicateCommand={onDuplicateCommand}
-            onDeleteCommand={onDeleteCommand}
-            onSetEnemyDefeat={onSetEnemyDefeat}
-            onSetWaveClear={onSetWaveClear}
-            onSeek={onSeek}
-            isPickingTile={isPickingTile}
-            onTogglePickTile={onTogglePickTile}
-            activePotestasId={activePotestasId}
-            defaultPotestasId={defaultPotestasId}
-            onSelectPotestas={onSelectPotestas}
-            onHoverSource={onHoverSource}
-            onHoverCommand={onHoverCommand}
-          />
+          <>
+            {isMobileViewport && (
+              <div className="mobile-pc-hint">{t('mobile.pcRecommendedEditHint')}</div>
+            )}
+            <CommandEditorPane
+              sim={sim}
+              draftChart={draftChart}
+              absF={absF}
+              maxFrame={maxFrame}
+              timeDisplayMode={timeDisplayMode}
+              isEditMode={isEditMode}
+              onEnableEditMode={onEnableEditMode}
+              selectedCommandId={selectedCommandId}
+              onSelectCommand={onSelectCommand}
+              activeEditorActorId={activeEditorActorId}
+              explicitCommandSelectSeq={explicitCommandSelectSeq}
+              onUpdateCommand={onUpdateCommand}
+              onDuplicateCommand={onDuplicateCommand}
+              onDeleteCommand={onDeleteCommand}
+              onSetEnemyDefeat={onSetEnemyDefeat}
+              onSetWaveClear={onSetWaveClear}
+              onSeek={onSeek}
+              isPickingTile={isPickingTile}
+              onTogglePickTile={onTogglePickTile}
+              activePotestasId={activePotestasId}
+              defaultPotestasId={defaultPotestasId}
+              onSelectPotestas={onSelectPotestas}
+              onHoverSource={onHoverSource}
+              onHoverCommand={onHoverCommand}
+            />
+          </>
         )}
 
         {/* [編成] タブ */}
@@ -1478,12 +1488,17 @@ export function InspectorPane({
             onChangeEnemyMdfOverride={onChangeEnemyMdfOverride}
             critMode={critMode}
             onChangeCritMode={onChangeCritMode}
+            viewportMode={viewportMode}
           />
         )}
 
         {/* [ステージ] タブ */}
         {activeTab === 'stage' && (
-          <StageEditorPane
+          <>
+            {isMobileViewport && (
+              <div className="mobile-pc-hint">{t('mobile.pcRecommendedStageHint')}</div>
+            )}
+            <StageEditorPane
             sim={sim}
             draftStage={draftStage}
             availableStages={availableStages}
@@ -1525,6 +1540,7 @@ export function InspectorPane({
             onMoveWave={onMoveStageWave}
             onRemoveWave={onRemoveStageWave}
           />
+          </>
         )}
       </div>
     </section>

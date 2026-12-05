@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
@@ -31,6 +32,15 @@ import {
   type GridSize,
 } from '../schema/index.ts';
 import { BoardActionDock, getSkillCategoryTagKey } from './BoardActionDock.tsx';
+import {
+  MobileEntityCard,
+  type MobileEntityCardData,
+  type MobileEntityKind,
+} from './MobileEntityCard.tsx';
+import {
+  MOBILE_CHIEF_HUD_SCALE,
+  type ViewportLayoutMode,
+} from './viewport_layout.ts';
 import {
   computeChiefPotestasHudLayout,
   computeStandardEnergyHudLayout,
@@ -149,6 +159,7 @@ export interface TacticalBoardProps {
   isPickingStagePathPoint?: boolean;
   onPickStagePathPoint?: (pos: GridPos) => void;
   onCancelPickStagePathPoint?: () => void;
+  viewportMode?: ViewportLayoutMode;
 }
 
 const UNIT_DRAG_THRESHOLD_PX = 3;
@@ -255,9 +266,21 @@ export function TacticalBoard({
   isPickingStagePathPoint = false,
   onPickStagePathPoint,
   onCancelPickStagePathPoint,
+  viewportMode = 'desktop',
 }: TacticalBoardProps) {
   const { locale, t, resolveText } = useLocale();
   const tooltip = useTooltip();
+  const isMobileViewport = viewportMode !== 'desktop';
+  const chiefHudScale = isMobileViewport ? MOBILE_CHIEF_HUD_SCALE : 1.0;
+  const [tappedEntity, setTappedEntity] = useState<{ kind: MobileEntityKind; id: string } | null>(
+    null
+  );
+  const lastPointerTypeRef = useRef<string>('mouse');
+  const shouldUseTapCard = () => isMobileViewport || lastPointerTypeRef.current === 'touch';
+  const handleBoardClearSelection = useCallback(() => {
+    setTappedEntity(null);
+    onClearSelection();
+  }, [onClearSelection]);
   const boardWrapRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
@@ -726,8 +749,9 @@ export function TacticalBoard({
       padX: PAD_X,
       padTop: PAD_TOP,
       uiScale,
+      hudScale: chiefHudScale,
     });
-  }, [showPotestasOrb, boardMetrics, cols, rows, uiScale]);
+  }, [showPotestasOrb, boardMetrics, cols, rows, uiScale, chiefHudScale]);
 
   // キャラ横ポップアップの盤面ラッパー内ピクセル座標算出（右端左反転・上下クランプ・右下権能HUD回避）
   const unitSkillPopupPos = useMemo(() => {
@@ -763,6 +787,7 @@ export function TacticalBoard({
             padX: PAD_X,
             padTop: PAD_TOP,
             uiScale,
+            hudScale: chiefHudScale,
           })
         : null);
     const avoidRects: BoardRect[] = hudLayout ? [hudLayout.avoidRect] : [];
@@ -1477,7 +1502,7 @@ export function TacticalBoard({
         <div className="header-group board-header-status">
           <span className="pane-subtitle board-selected-label">{selectedLabel}</span>
           {(selectedEnemyId || selectedAllyId || activeEditorActorId) && (
-            <button type="button" className="btn btn-sm" onClick={onClearSelection}>
+            <button type="button" className="btn btn-sm" onClick={handleBoardClearSelection}>
               {t('board.clearSelection')}
             </button>
           )}
@@ -1485,11 +1510,18 @@ export function TacticalBoard({
       </div>
 
       {/* 盤面コンテナ: position: relative で全案内バナー・キャラ横ポップアップ・右下丸型権能を絶対配置オーバーレイ化し、レイアウトシフトを完全ゼロ化する */}
+      {(() => {
+        let resolvedTappedCard: MobileEntityCardData | null = null;
+        return (
+          <>
       <div
         ref={boardWrapRef}
         className={`board-stage board-canvas-wrap${
           isPickingTile || targetingAction || isStageBoardModeActive ? ' is-picking-tile' : ''
         }${unitDrag ? ' is-unit-dragging' : ''}`}
+        onPointerDownCapture={(e) => {
+          lastPointerTypeRef.current = e.pointerType || 'mouse';
+        }}
       >
         <svg
           ref={svgRef}
@@ -1498,7 +1530,7 @@ export function TacticalBoard({
           preserveAspectRatio="xMidYMid meet"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
-              onClearSelection();
+              handleBoardClearSelection();
             }
           }}
         >
@@ -1664,7 +1696,7 @@ export function TacticalBoard({
                   : {};
 
               return (
-                <g key={key} onClick={onClearSelection} {...tileTooltipBind}>
+                <g key={key} onClick={handleBoardClearSelection} {...tileTooltipBind}>
                   <rect
                     x={rx + 2}
                     y={ry + 2}
@@ -2200,6 +2232,23 @@ export function TacticalBoard({
               });
             });
 
+            if (
+              tappedEntity &&
+              (tappedEntity.kind === 'enemy' || tappedEntity.kind === 'summon') &&
+              tappedEntity.id === enemy.instanceId
+            ) {
+              resolvedTappedCard = {
+                id: enemy.instanceId,
+                kind: isEnemySummon ? 'summon' : 'enemy',
+                title: enemyTooltip.title,
+                badge: enemyTooltip.badge,
+                accent: enemyTooltip.accent,
+                pos: enemy.pos,
+                lines: enemyTooltip.lines ?? [],
+                enemyId: isEnemySummon ? undefined : enemy.instanceId,
+              };
+            }
+
             return (
               <g
                 key={enemy.instanceId}
@@ -2207,7 +2256,17 @@ export function TacticalBoard({
                 style={{ cursor: 'pointer' }}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onSelectEnemy(enemy.instanceId);
+                  if (shouldUseTapCard()) {
+                    setTappedEntity({
+                      kind: isEnemySummon ? 'summon' : 'enemy',
+                      id: enemy.instanceId,
+                    });
+                    if (!isMobileViewport) {
+                      onSelectEnemy(enemy.instanceId);
+                    }
+                  } else {
+                    onSelectEnemy(enemy.instanceId);
+                  }
                 }}
                 onMouseEnter={() => onHoverSource(enemy.instanceId)}
                 onMouseLeave={() => onHoverSource(null)}
@@ -2572,10 +2631,27 @@ export function TacticalBoard({
               ],
               accent: 'amber',
             };
+            if (tappedEntity && tappedEntity.kind === 'drop' && tappedEntity.id === drop.instanceId) {
+              resolvedTappedCard = {
+                id: drop.instanceId,
+                kind: 'drop',
+                title: dropTooltip.title,
+                badge: dropTooltip.badge,
+                accent: dropTooltip.accent,
+                pos: drop.pos,
+                lines: dropTooltip.lines ?? [],
+              };
+            }
             return (
               <g
                 key={drop.instanceId}
-                style={{ cursor: 'help' }}
+                style={{ cursor: 'pointer' }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (shouldUseTapCard()) {
+                    setTappedEntity({ kind: 'drop', id: drop.instanceId });
+                  }
+                }}
                 {...tooltip.bind(dropTooltip, { stopPropagation: true, includeFocus: false })}
               >
                 <polygon
@@ -2882,6 +2958,18 @@ export function TacticalBoard({
             const pillH = 17;
             const pillY = cy + 12;
 
+            if (tappedEntity && tappedEntity.kind === 'ally' && tappedEntity.id === ally.convictId) {
+              resolvedTappedCard = {
+                id: ally.convictId,
+                kind: 'ally',
+                title: allyTooltip.title,
+                badge: allyTooltip.badge,
+                accent: allyTooltip.accent,
+                pos: ally.pos,
+                lines: allyTooltip.lines ?? [],
+              };
+            }
+
             return (
               <g
                 key={ally.convictId}
@@ -2899,6 +2987,9 @@ export function TacticalBoard({
                   }
                   if (isEditMode && onToggleActiveEditorActor) {
                     onToggleActiveEditorActor(ally.convictId);
+                  }
+                  if (shouldUseTapCard()) {
+                    setTappedEntity({ kind: 'ally', id: ally.convictId });
                   }
                   onSelectAlly(ally.convictId);
                 }}
@@ -5052,6 +5143,8 @@ export function TacticalBoard({
         {showPotestasOrb && activePotestas && chiefPotestasHud && (
           <div
             className={`board-potestas-orb-wrap${isEditMode ? ' is-edit-mode' : ' is-view-mode'}${
+              isMobileViewport ? ' is-mobile-compact' : ''
+            }${
               unitDrag ||
               isStageBoardModeActive ||
               isPickingTile ||
@@ -5061,13 +5154,14 @@ export function TacticalBoard({
             }`}
             style={
               chiefPotestasHudLayout
-                ? {
+                ? ({
                     left: `${chiefPotestasHudLayout.left}px`,
                     top: `${chiefPotestasHudLayout.top}px`,
                     width: `${chiefPotestasHudLayout.width}px`,
                     right: 'auto',
                     bottom: 'auto',
-                  }
+                    '--potestas-hud-scale': String(chiefPotestasHudLayout.hudScale),
+                  } as CSSProperties)
                 : undefined
             }
           >
@@ -5371,6 +5465,16 @@ export function TacticalBoard({
           </div>
         )}
       </div>
+
+      {/* モバイル／タッチ入力時のホバー脱却タップ詳細カード（盤面直下表示・外タップ／×で閉じる） */}
+      <MobileEntityCard
+        card={resolvedTappedCard}
+        onClose={() => setTappedEntity(null)}
+        onOpenFormula={(enemyId) => onSelectEnemy(enemyId)}
+      />
+          </>
+        );
+      })()}
 
       {/* 盤面下ドック方式（skillPaletteMode === 'dock' 選択時は常時固定高さ予約し、編集モード切替時の 0px シフトを保証） */}
       {skillPaletteMode === 'dock' && onToggleActiveEditorActor && (

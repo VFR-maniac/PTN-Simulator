@@ -25,6 +25,7 @@ import type {
 } from './types.ts';
 import { APP_VERSION } from './version.ts';
 import { formatUiScalePercent } from './view_helpers.ts';
+import type { ViewportLayoutMode } from './viewport_layout.ts';
 
 export interface HeaderBarProps {
   charts: readonly ChartFile[];
@@ -84,6 +85,11 @@ export interface HeaderBarProps {
   // データ信頼度バッジ ＆ 情報募集中モーダル
   chartVerification?: ChartVerificationAnalysis | null;
   onOpenVerificationModal?: (options?: VerificationModalOpenOptions) => void;
+  // モバイル 1 行ヘッダ対応
+  viewportMode?: ViewportLayoutMode;
+  onOpenMobileMenu?: () => void;
+  isBoardCollapsed?: boolean;
+  onToggleBoardCollapsed?: () => void;
 }
 
 export function HeaderBar({
@@ -142,12 +148,86 @@ export function HeaderBar({
   onDownloadYaml,
   chartVerification = null,
   onOpenVerificationModal,
+  viewportMode = 'desktop',
+  onOpenMobileMenu,
+  isBoardCollapsed = false,
+  onToggleBoardCollapsed,
 }: HeaderBarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const tooltip = useTooltip();
   const { locale, toggleLocale, t, resolveText } = useLocale();
   const clock = formatClockDisplay(absF, subF, timeLimitF, fps, timeDisplayMode, locale);
   const scalePercent = formatUiScalePercent(uiScale);
+
+  // モバイル縦・横画面時は極薄 1 行ヘッダ（38〜42px）へ圧縮し、詳細設定は ☰ メニュードロワーへ集約
+  if (viewportMode !== 'desktop') {
+    const isPortrait = viewportMode === 'mobile_portrait';
+    const hasActivePending = (chartVerification?.activeTotalCount ?? 0) > 0;
+    const hasActiveAssumed = (chartVerification?.activeAssumedCount ?? 0) > 0;
+    const verifStateClass = hasActiveAssumed
+      ? 'is-assumed'
+      : hasActivePending
+        ? 'is-estimated'
+        : 'is-verified';
+
+    return (
+      <header className="header-bar is-mobile-header">
+        <div className="mobile-header-row">
+          <select
+            className="ui-select mobile-chart-select"
+            aria-label={t('header.chartSelectAria')}
+            value={selectedChartId}
+            onChange={(e) => onSelectChart(e.target.value)}
+          >
+            {charts.map((chart) => (
+              <option key={chart.id} value={chart.id}>
+                {resolveText(chart.name, chart.id)}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            className={`mobile-clock-pill${clock.isTimeStop ? ' is-timestop' : ''}`}
+            aria-label={t('header.timeModeAria')}
+            onClick={onCycleTimeDisplayMode}
+          >
+            {clock.primary}
+          </button>
+
+          {chartVerification && onOpenVerificationModal && (
+            <button
+              type="button"
+              className={`btn btn-sm mobile-verif-pill ${verifStateClass}`}
+              onClick={() => onOpenVerificationModal()}
+            >
+              {hasActivePending ? `⚠${chartVerification.activeTotalCount}` : '✓'}
+            </button>
+          )}
+
+          {isPortrait && onToggleBoardCollapsed && (
+            <button
+              type="button"
+              className={`btn btn-sm mobile-board-toggle-pill${isBoardCollapsed ? ' is-collapsed' : ''}`}
+              aria-pressed={isBoardCollapsed}
+              onClick={onToggleBoardCollapsed}
+            >
+              {isBoardCollapsed ? '▼' : '▲'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="btn btn-sm mobile-menu-trigger-btn"
+            aria-label={t('mobile.menuOpenAria')}
+            onClick={onOpenMobileMenu}
+          >
+            ☰
+          </button>
+        </div>
+      </header>
+    );
+  }
 
   return (
     <header className="header-bar">

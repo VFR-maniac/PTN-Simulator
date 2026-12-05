@@ -4,6 +4,20 @@
 
 ---
 
+## v0.30.0 — S 級カタリシス `+＼L.L.／+` 新規収録 ＆ 汎用サポーター基盤（複数チャージ必殺・溢れ EG 貯蔵・移動トークンバフ・開幕召喚キャンセル＆リント）
+
+- **汎用スキーマ ＆ エンジン基盤拡張（`src/schema/{common,convict}.ts`, `src/safety/safety_guard.ts`, `src/engine/{timeline,state,breakdown,resources,lint,verification}.ts`）**：
+  - **複数チャージ必殺 ＆ 開幕リソース付与**：`max_charges`・`cost_by_level`・`opening_resource_bonuses` を追加し、スキル Lv 連動の単一チャージコスト × 最大チャージ数（例：L.L. Lv1 `33×2=66`〜Lv10 `24×2=48`）および枷由来の開幕自身 EG（`+18`）・開幕局長 EG（`+1`・局長上限クランプ）を完全データ駆動化。
+  - **遅延味方 EG 供給 ＆ 溢れ EG 収集貯蔵プール**：`energy` 効果の Lv／枷連動供給・`exclude_self`・非通常 EG キャラ除外・`release_overflow_pool` と、汎用 `overflow_energy_collector`（1 秒 15F バケット毎秒上限 `3` 点・変換率 `20%/30%/40%`・貯蔵上限 `6/7/8` 点・必殺 `+2F` 一括放出・開幕召喚キャンセル時停止）を `src/engine/resources.ts` へ実装。
+  - **局長権能トリガー連携**：`energy_recovery_bonuses` へ `trigger_on: 'on_potestas'` の時限回能バフ（例：L.L. P2 120F `+10%..+20%`）を追加し、`EventBusTopic` へ `POTESTAS_CAST` を追加してコンビクト `listeners`（例：L.L. 3 枷の全味方 ATK `+3%` 永続最大 5 層）をタイムライン展開へ接続。
+  - **単一移動トークン型バフ ＆ 術者参照 `stat_transfer` ＆ 開幕召喚キャンセル（全 19 種リントへ）**：`mobile_tokens`（初期所持・アクション連動移行・モディファイア単位の離脱後残余持続 `linger_on_leave_f` と即時 `force` 終了、`stat_transfer.source: 'caster'`）および `opening_summon_guard` を実装し、19 種目のリント規則 `OPENING_SUMMON_CANCELLED`（`10F` 残 `02:29.33` 以前移動で警告、`11F` 残 `02:29.27` 以降で維持）を追加。
+- **`+＼L.L.／+` 正本マスタ収録 ＆ UI・i18n・テスト整備（`data/master/convicts/ll.yaml`, `src/ui/{ResourceHudStrip.tsx,view_helpers.ts,styles.css}`, `src/i18n/locales/{ja,en}.ts`, `tests/engine/ll_support.test.ts`）**：
+  - 全 16 コンビクト体制として `+＼L.L.／+`（`ll`, `MBCC-S-112`）をグローバル版確定基礎ステ（Lv1/Lv90）・服従度（累計 `HP+211, ATK+12`）および実機 15fps 実測確定値（`+2F` 供給・開幕 `10F/11F` 【タマちゃん】キャンセル境界）に基づき収録し、未実測細部 6 件を `pending_verifications` へ正式登録して `verification.ts` と連携。
+  - `ResourceHudStrip.tsx` へ複数チャージ数・溢れ EG 貯蔵残量・開幕召喚消滅バッジを日英 1:1 追加（盤面 0px レイアウト不変・ネイティブ `title` ゼロ）。
+  - `tests/engine/ll_support.test.ts` 新設およびカタログ・リント・編成・バージョンテスト更新（全 32 ファイル / 225 テスト合格・本番ビルド警告ゼロ）を実施し、バージョンを `v0.30.0` へ更新。
+
+---
+
 ## v0.29.0 — フルステージ編集機能完成（敵移動パス GUI ＆ 2D ルートプレビュー・Wave ＆ トリガー編集・白紙ステージ新規作成）
 
 - **純粋ステージ編集コントローラ拡張（`src/ui/stage_editor.ts`, `src/ui/yaml_upload.ts`）**：

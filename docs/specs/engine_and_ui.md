@@ -49,14 +49,24 @@ React/DOM 非依存の純粋モジュール `src/engine/resources.ts` が、`ana
    - **先出し返還 ＆ シビアな後出し返還（Retroactive Window）**：
      - **先出し（`isRetroactive: false`）**：未消費チャージ有効中に【天】印所持者が対象必殺を発動した瞬間に即時返還し、チャージを消費します。
      - **後出し（`isRetroactive: true`）**：【天】印所持者が先に必殺を発動 `(cast_f, cast_sub_f)` し、直後に霽川が遅れて【人道陣】を活性化 `(act_f, act_sub_f)` した際、同一実フレーム `act_f === cast_f`（時停連続入力の直前 `sub_f`）または `0 < act_f - cast_f <= retroactive_window_f`（既定 `6F`＝`0.40s`）を満たす未返還の直前必殺があれば、`act_f` 時点で遡及返還を実行しチャージを消費します（遅延 `retroactiveDelayF = act_f - cast_f` を記録）。`retroactive_window_f: 6` は未実測仮置きとして `jichuan.yaml` の `pending_verifications`（`jichuan_ecb_retroactive_window`, `status: 'assumed'`, `category: 'resource_or_trigger'`）へ正式登録しています。
-4. **キャラ別リソース収支（`usesStandardEnergy` / `usesResource` 準拠）**：
-   - `energy`（通常 EG 消費キャラ）：自然回復（`1/15` per frame × 動的実効エネ回復速度倍率）＋開幕ボーナス（4 枷 `+18`、装備中刻印の `opening_energy_gain` データ駆動合算［`hope`: `+5`, `corridor_echo`: `+8` 等］）＋`empower` 着弾 `+10`（`POTESTAS_MISSED` 時は非加算）＋刻印トリガー `energy_gain`＋『晴れ空の霧』チーム累計 200 点トリガー `+4`＋必殺エネルギー返還＋周期回復＋固有回復（ファルル狂熱フォーカス `+2`・曜『災祭』満タン回復） − 必殺消費。
-   - `inspiration`（離塵）：専属 Lv0/1/2/3 で開幕 `0 / 30 / 45 / 60`（通常自然回復・開幕刻印・`empower`・『晴れ空の霧』非加算） − 必殺 `60`。
+4. **キャラ別リソース収支・複数チャージ必殺・開幕リソース付与・溢れ EG 収集貯蔵プール（`usesStandardEnergy` / `usesResource` 準拠）**：
+   - **複数チャージ必殺（`max_charges` ＆ `cost_by_level`）**：通常 EG キャラの単一チャージコスト `chargeCost` を `primaryUlt.cost_by_level`（例：L.L. Lv1 `33`〜Lv10 `24`）または `max_energy` から解決し、エネルギー上限を `max = chargeCost × maxCharges`（L.L. Lv10 は `24 × 2 = 48`）として追跡し、各フレームの発動可能チャージ数 `chargesAvailable` を算出します。
+   - **データ駆動開幕ボーナス（`opening_resource_bonuses`）**：コンビクトの枷・特性による開幕自身 EG（例：L.L. 4 枷 `+18`）および開幕局長 EG（例：L.L. 3 枷 `+1`、局長上限 `chiefMaxEnergy` クランプ）を `f = 0` で加算し、`gainEvents`（`kind: 'opening_convict'`）へ記録します。
+   - **局長権能トリガー時限回能バフ（`trigger_on: 'on_potestas'`）**：任意の局長権能使用フレームで `activeTimedRegenBonuses` へ時限加算します（例：L.L. P2『再接続』120F `+10%..+20%`、既定 1 層リフレッシュ・連続発動挙動は `pending_verifications` 登録済み）。
+   - **遅延味方 EG 供給 ＆ 溢れ EG 収集貯蔵プール（`overflow_energy_collector`、例：L.L. 専属『交響曲第14番』）**：
+     - 味方対象 `energy` 効果（`target: 'target_ally'`, `amounts_by_level`, `shackle_bonuses`, `exclude_self`）は指定 `offset_f`（L.L. 実測確定：`+2F`）で通常 EG 使用味方（`usesStandardEnergy === true`）のみへ供給します（非通常 EG キャラおよび `exclude_self: true` 時の術者自身へは非加算）。
+     - `overflow_energy_collector` は戦闘中（`f >= 1`）に `source_scope`（既定 `'team'`）内の通常 EG 味方が上限を超過した溢れ分を、**1 秒（`fps = 15F`）バケット単位で毎秒最大 `max_collect_per_sec`（`3` 点）** まで `unitOrder` 順に決定論的配分し、15fps 端数を保持したまま `convert_ratio_by_ecb_level`（`20% / 30% / 40%`）を乗じて `max_storage_by_ecb_level`（`6 / 7 / 8` 点）上限で貯蔵します。`release_overflow_pool: true` の必殺供給発動時（`+2F`）に貯蔵全量を消費して基本供給へ合算放出し、対象味方のエネルギー上限でクランプ（自己再回収ループは遮断）します。なお開幕召喚キャンセル（`opening_summon_guard`）発動時は収集を完全停止（`0`）させます。これらの 15fps ティック粒度・端数保持・上限配分・放出先クランプ細部は `pending_verifications`（`status: 'assumed'`）へ正式登録しています。
+   - `energy`（通常 EG 消費キャラ）：自然回復（`1/15` per frame × 動的実効エネ回復速度倍率）＋開幕ボーナス（`opening_resource_bonuses`／従来 4 枷 `+18`、装備中刻印の `opening_energy_gain`）＋`empower` 着弾 `+10`＋味方スキル供給（L.L.『データ転送』＋溢れプール放出）＋刻印トリガー `energy_gain`＋『晴れ空の霧』トリガー `+4`＋必殺エネルギー返還＋周期回復＋固有回復（ファルル狂熱フォーカス `+2`・曜『災祭』満タン回復） − 必殺消費（`cost_by_level` 対応）。
+   - `inspiration`（離塵）：専属 Lv0/1/2/3 で開幕 `0 / 30 / 45 / 60`（通常自然回復・開幕刻印・`empower`・味方 EG 供給・『晴れ空の霧』非加算） − 必殺 `60`。
    - `mark`（シーリン【書籍】）：開幕 `2` 層＋周期回復（`450F`／4 枷 `375F` ごとに `+1` 層、上限 `2`［1 枷 `3`］、通常 EG 系非加算） − 必殺 `1`。
    - `m_value` / `chief_energy` / `none`：安全な残量スロットを保持し通常 EG 誤加算を防止。不足発生時は `resourceShortfalls` に記録します。
+5. **単一移動トークン型バフ（`mobile_tokens`）＆ 開幕召喚キャンセル（`opening_summon_guard`）＆ `POTESTAS_CAST` リスナー**：
+   - `mobile_tokens` は開幕維持時に術者自身へ初期付与し、対象アクションの指定 `offset_f`（L.L. `+2F`）で新所持者へ移動します。移動元（離脱側）では `linger_on_leave_f === 0` のバフ（例：狂瞳深化『友好関係』の `stat_transfer` 術者 ATK `10%` 転送）が `force: true` の `buff_expire` で即終了する一方、`linger_on_leave_f > 0` のバフ（例：P1『独異点』スキルダメ `+15%..+30%`）は半開区間 `[transferF, transferF + 75)` の `75F`（5.00 秒）残存します（再帰還時は古い失効タイマーを自動破棄）。
+   - `opening_summon_guard`（L.L. 実測確定：`cancel_until_f: 10`）では、`0F..10F` に移動コマンドがある場合のみ開幕召喚がキャンセル扱いとなり、連動トークン・指定モディファイア・溢れ EG 収集が無効化されます（必殺の基本 EG 供給自体は維持）。`11F` 以降の移動では召喚および全バフ・収集が正常維持されます。
+   - `POTESTAS_CAST` EventBus リスナーは任意の局長権能発動フレームで即座に（`delay_f: 0` 時 `priority: 15`）モディファイアを付与・スタックします（例：L.L. 3 枷の全味方 ATK `+3%` 永続最大 5 層＝`+15%`）。
 
 ### 1.2.1. 戦術リント規則（`src/engine/lint.ts`）
-チャート入力および展開済みタイムラインに対して以下の 18 種のタイミング不整合・編成上限超過・専属回数／CT 違反・リソース不足見込み・盤面タイル属性侵入違反を自動検出し、発生 `(abs_f, sub_f)`・重大度（`error | warning | info`）・診断コード・該当コマンド ID 付きで報告します。
+チャート入力および展開済みタイムラインに対して以下の 19 種のタイミング不整合・編成上限超過・専属回数／CT 違反・リソース不足見込み・盤面タイル属性侵入違反・開幕召喚キャンセルを自動検出し、発生 `(abs_f, sub_f)`・重大度（`error | warning | info`）・診断コード・該当コマンド ID 付きで報告します。
 
 1. **入力ロック違反（`INPUT_LOCK_VIOLATION`）**：同一コンビクトに対し、直前アクションの `input_lock_f` 未満の間隔で次操作を入力した場合。
 2. **効果保証違反（`CANCEL_GUARD_VIOLATION`）**：`cancel_guard_f` 未満のタイミングで行動を上書きした場合。ただし `cancel_mode: 'movement_switch_cancel'` を持つスキル（例：レクイエム必殺 4）の直後に `purpose: 'cancel'` の楽章空切替（`category: 'switch'`）または移動キャンセルが挿入されている場合は正規キャンセルとして許可します。
@@ -79,6 +89,8 @@ React/DOM 非依存の純粋モジュール `src/engine/resources.ts` が、`ana
 6. **盤面タイル属性（`blocked` / `ally_blocked`）侵入違反診断（単一ソース `getBoardTileType` / `canAllyOccupyTile` / `canEnemyOccupyTile` 参照）**：
    - `ALLY_ON_BLOCKED_TILE`（`error`）：味方ユニットの初期配置（`initial_positions`）または移動コマンド（2 人スワップ移動の双方を含む、`unit_move` 優先評価による重複診断抑止付き）の移動先が `'blocked'`（岩）または `'ally_blocked'`（味方侵入不可）タイルにある場合、および局長マス（`chief_pos`）が `'blocked'` タイルと重なっている場合に検出します。
    - `ENEMY_ON_BLOCKED_TILE`（`error`）：敵ユニットの初期配置（`spawn.pos`）・マルチマス占有フットプリント・移動キーフレームおよびキーフレーム間の線形補間移動経路が `'blocked'`（岩）タイルと重なっている場合に検出します（`'ally_blocked'` 上の敵配置・通過は正常仕様として許容）。
+7. **開幕召喚キャンセル警告（`opening_summon_guard` 連動）**：
+   - `OPENING_SUMMON_CANCELLED`（`warning`）：`opening_summon_guard` を持つコンビクトに対し `abs_f <= cancel_until_f`（例：L.L. `10F`＝暗域残 `02:29.33`）に移動コマンドが入力されて開幕召喚（例：【タマちゃん】）が消滅した場合に発報し、安全な移動解禁フレーム（`cancel_until_f + 1`＝`11F`・暗域残 `02:29.27`）を日英メッセージで具体的に案内します。
 
 ### 1.3. 基礎ステータス補間・眼目の鍵（充溢・緑値）・攻防減算＆5%保底・ダメージ内訳算出（`src/engine/stats.ts`, `src/engine/breakdown.ts`, `src/engine/expr.ts`）
 - **基礎ステータス成長補間（白値）＆ 眼目の鍵・充溢（緑値）の厳密分離（`src/engine/stats.ts`）**：

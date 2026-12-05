@@ -4,6 +4,18 @@
 
 ---
 
+## v0.32.1 — 2D 盤面オンユニット通常 EG 表示の 1 チャージ単位進捗バー＋右側チャージ完了アイコン方式への刷新
+
+- **純粋 HUD モデル算出ロジックの刷新（`src/ui/board_hud.ts`）**：
+  - `StandardEnergyBarModel` から旧「中央分割線配列（`segmentDividers`）＋常時 `×N` テキスト（`chargesBadgeText`）」を廃止し、実機準拠の「1 チャージ単位進捗バー（`barFillRatio`：`0..1`）＋ バー右側のチャージ完了アイコン点灯（`readyCharges` / `chargeIconMode` / `chargeIconCount` / `compactChargeText`）」へ刷新する純粋算出関数 `computeStandardEnergyBarModel` を新設。
+  - `readyCharges = Math.floor((currentEnergy + 1e-6) / effectiveUltCost)` により浮動小数点境界（例：`19.9999999`）の切り捨て落ちと将来の消費減少バフによるチャージ数増加の双方へ対応。上限未満時の端数進捗は素朴な剰余演算による `1.0` ラップアラウンドを避け `Math.max(0, currentEnergy - readyCharges × effectiveUltCost) / effectiveUltCost` で算出、最大上限到達時（`isMaxFull = true`）は `barFillRatio = 1` とした。
+  - `readyCharges = 0` で非表示、`1..3` で個別アイコン横並び（`chargeIconMode: 'icons'`）、`4` 以上で 1 マス幅はみ出し防止のアイコン 1 個＋`×N` 集約表示（`chargeIconMode: 'compact'`）へ切替。あわせて 1 マス幅内（`plateW <= cellSize - 2`）でメインバー・右側アイコン群・左隣サブリソース・直下溢れ EG 貯蔵プールを非重複配置する純粋座標算出関数 `computeStandardEnergyHudLayout` を導入。
+- **2D 盤面 SVG 描画・CSS・テスト・バージョン・仕様書同期（`src/ui/{TacticalBoard.tsx,styles.css}`, `tests/ui/{board_hud,playback_and_filters}.test.ts`, `tests/engine/labyrinth_and_charges.test.ts`, `package.json`, `package-lock.json`, `README.md`, `SPEC.md`, `docs/specs/engine_and_ui.md`）**：
+  - オンユニット頭上 HUD の通常 EG バーを 1 チャージ単位進捗＋発動可能／上限満タン発光グラデーションへ更新し、バー右側に暗色縁取り付き 4 点スパーク SVG アイコン（4×5 巨大ボス赤床でも高視認性）を描画。L.L. の溢れ EG 貯蔵プールはバーおよびアイコン下端より垂直分離した直下行へ配置し、`.board-canvas-wrap` 0px レイアウト不変・`--ui-scale` 連動・ネイティブ `title` ゼロを厳守。
+  - `tests/ui/board_hud.test.ts` および `tests/engine/labyrinth_and_charges.test.ts` で 1 チャージ／2 チャージ全進捗段階・浮動小数点境界・3 チャージ個別＆4 チャージ以上コンパクト集約・1 マス内幾何学的非重複を網羅検証し、全 34 テストファイル / 238 テスト合格・型エラーゼロ・本番ビルド警告ゼロを確認してバージョンを `v0.32.1` へ更新。
+
+---
+
 ## v0.32.0 — B 級アンブラ『ラビリンス』新規収録（全 17 コンビクト）・攻撃回復型＆コア破壊リチャージ基盤・枷連動チャージ／コスト＆開幕 EG 完全データ駆動移行
 
 - **汎用エネルギー・チャージ・移動必殺基盤の実装 ＆ ハードコード全廃（`src/schema/{common,convict}.ts`, `src/engine/{timeline,resources}.ts`）**：

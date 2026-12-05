@@ -2010,6 +2010,10 @@ function buildTimelineSinglePass(
           defense_kind: session.spec.defense_kind,
           damage_tags: [...session.spec.damage_tags],
           crit_mode: session.spec.crit_mode,
+          ...(session.spec.can_crit !== undefined ? { can_crit: session.spec.can_crit } : {}),
+          ...(session.spec.guaranteed_crit !== undefined
+            ? { guaranteed_crit: session.spec.guaranteed_crit }
+            : {}),
         },
         isPeriodicDot: true,
         dotId: session.spec.id,

@@ -15,6 +15,7 @@ import {
 import { useLocale } from '../i18n/LocaleContext.tsx';
 import type {
   ChartFile,
+  CritEvalMode,
   DamageBreakdown,
   EnemyExposeEvent,
   RosterFile,
@@ -90,6 +91,8 @@ export interface InspectorPaneProps {
   onChangeEnemyMdfOverride?: (val: number | null) => void;
   includeSlotStats?: boolean;
   onChangeIncludeSlotStats?: (enabled: boolean) => void;
+  critMode?: CritEvalMode;
+  onChangeCritMode?: (mode: CritEvalMode) => void;
   uiScale: UiScale;
   resolutionMode: ResolutionMode;
   showAllMoves: boolean;
@@ -251,6 +254,8 @@ export function InspectorPane({
   onChangeEnemyMdfOverride,
   includeSlotStats = true,
   onChangeIncludeSlotStats,
+  critMode = 'expected',
+  onChangeCritMode,
   uiScale,
   resolutionMode,
   showAllMoves,
@@ -1384,6 +1389,8 @@ export function InspectorPane({
             onChangeEnemyMdfOverride={onChangeEnemyMdfOverride}
             includeSlotStats={includeSlotStats}
             onChangeIncludeSlotStats={onChangeIncludeSlotStats}
+            critMode={critMode}
+            onChangeCritMode={onChangeCritMode}
             onOpenCrimebrandFinderForHit={onOpenCrimebrandFinderForHit}
             onOpenVerificationModal={onOpenVerificationModal}
           />
@@ -1469,6 +1476,8 @@ export function InspectorPane({
             enemyMdfOverride={enemyMdfOverride}
             onChangeEnemyDefOverride={onChangeEnemyDefOverride}
             onChangeEnemyMdfOverride={onChangeEnemyMdfOverride}
+            critMode={critMode}
+            onChangeCritMode={onChangeCritMode}
           />
         )}
 

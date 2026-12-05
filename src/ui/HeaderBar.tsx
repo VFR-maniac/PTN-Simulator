@@ -3,7 +3,7 @@
 import { useRef } from 'react';
 import type { ChartVerificationAnalysis } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
-import type { ChartFile } from '../schema/index.ts';
+import type { ChartFile, CritEvalMode } from '../schema/index.ts';
 import {
   formatClockDisplay,
   getTimeDisplayModeLabel,
@@ -42,6 +42,8 @@ export interface HeaderBarProps {
   onTogglePaneLayout: () => void;
   damageDisplayMode: DamageDisplayMode;
   onToggleDamageDisplayMode: () => void;
+  critMode?: CritEvalMode;
+  onChangeCritMode?: (mode: CritEvalMode) => void;
   isPlaying: boolean;
   onTogglePlay: () => void;
   playbackSpeed: PlaybackSpeed;
@@ -100,6 +102,8 @@ export function HeaderBar({
   onTogglePaneLayout,
   damageDisplayMode,
   onToggleDamageDisplayMode,
+  critMode = 'expected',
+  onChangeCritMode,
   isPlaying,
   onTogglePlay,
   playbackSpeed,
@@ -703,6 +707,46 @@ export function HeaderBar({
           )}
         </div>
         <div className="header-group">
+          {onChangeCritMode && (
+            <div className="header-crit-group">
+              <span className="pane-subtitle">{t('crit.modeLabel')}:</span>
+              <div
+                className="segmented"
+                role="group"
+                aria-label={t('crit.modeGroupAria')}
+                {...tooltip.bind(
+                  {
+                    title: t('crit.modeTipTitle'),
+                    lines: [
+                      t('crit.modeTipExpected'),
+                      t('crit.modeTipGuaranteed'),
+                      t('crit.modeTipAllCrit'),
+                    ],
+                    accent: critMode === 'all_crit' ? 'amber' : 'cyan',
+                  },
+                  { includeFocus: false }
+                )}
+              >
+                {(
+                  [
+                    { id: 'expected', label: t('crit.modeExpected') },
+                    { id: 'guaranteed', label: t('crit.modeGuaranteed') },
+                    { id: 'all_crit', label: t('crit.modeAllCrit') },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`segmented-btn${critMode === opt.id ? ' active' : ''}`}
+                    aria-pressed={critMode === opt.id}
+                    onClick={() => onChangeCritMode(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <button
             type="button"
             className={`btn btn-sm${yamlCopied ? ' btn-active' : ''}`}

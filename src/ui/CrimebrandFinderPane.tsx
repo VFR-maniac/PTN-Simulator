@@ -18,6 +18,7 @@ import {
   isAssistRosterUnit,
   type ChartFile,
   type Crimebrand,
+  type CritEvalMode,
   type Rarity,
   type RosterFile,
 } from '../schema/index.ts';
@@ -37,6 +38,30 @@ import {
 } from './view_helpers.ts';
 
 const VIRTUAL_DEF_PRESETS = [400, 600, 800, 1000] as const;
+
+const MIN_ALL_CRIT_PROB_PRESETS = [
+  { value: 1.0, key: 'finder.minAllCritPreset100' },
+  { value: 0.5, key: 'finder.minAllCritPreset50' },
+  { value: 0.2, key: 'finder.minAllCritPreset20' },
+  { value: 0.1, key: 'finder.minAllCritPreset10' },
+  { value: 0.05, key: 'finder.minAllCritPreset5' },
+  { value: 0.01, key: 'finder.minAllCritPreset1' },
+  { value: 0, key: 'finder.minAllCritPresetNone' },
+] as const;
+
+function formatFinderProbPct(prob: number): string {
+  const pct = prob * 100;
+  if (pct > 0 && pct < 0.01) return '<0.01';
+  if (pct < 1) return pct.toFixed(2);
+  return pct.toFixed(1);
+}
+
+function formatFinderAttempts(attempts: number | null): string {
+  if (attempts === null || !Number.isFinite(attempts)) return '∞';
+  if (attempts >= 100) return Math.round(attempts).toLocaleString();
+  if (Number.isInteger(attempts)) return String(attempts);
+  return attempts.toFixed(1);
+}
 
 export interface CrimebrandFinderPaneProps {
   sim: SimulationTimeline;
@@ -61,6 +86,8 @@ export interface CrimebrandFinderPaneProps {
   enemyMdfOverride?: number | null;
   onChangeEnemyDefOverride?: (val: number | null) => void;
   onChangeEnemyMdfOverride?: (val: number | null) => void;
+  critMode?: CritEvalMode;
+  onChangeCritMode?: (mode: CritEvalMode) => void;
 }
 
 function slotToRoman(slot: number): string {
@@ -97,6 +124,8 @@ export function CrimebrandFinderPane({
   enemyMdfOverride = null,
   onChangeEnemyDefOverride,
   onChangeEnemyMdfOverride,
+  critMode: controlledCritMode,
+  onChangeCritMode,
 }: CrimebrandFinderPaneProps) {
   const { locale, t, resolveText } = useLocale();
   const tooltip = useTooltip();
@@ -132,6 +161,14 @@ export function CrimebrandFinderPane({
   // 0 コア速攻モード（既定 OFF）＆ 4 属性ダメージフィルタ（既定 'all'）
   const [excludeCoreBreakEffects, setExcludeCoreBreakEffects] = useState<boolean>(false);
   const [damageTypeFilter, setDamageTypeFilter] = useState<CrimebrandDamageTypeFilter>('all');
+  // クリティカル評価モード（親 App と連動、未指定時はローカル保持）＆ 全クリ最低達成確率フィルタ
+  const [localCritMode, setLocalCritMode] = useState<CritEvalMode>('expected');
+  const activeCritMode: CritEvalMode = controlledCritMode ?? localCritMode;
+  const handleSelectCritMode = (nextMode: CritEvalMode) => {
+    setLocalCritMode(nextMode);
+    onChangeCritMode?.(nextMode);
+  };
+  const [minAllCritProbability, setMinAllCritProbability] = useState<number>(0);
   // 空配列 = ALL（全レアリティ対象）、1〜2件指定 = 該当レアリティのみ探索対象
   const [selectedRarities, setSelectedRarities] = useState<Rarity[]>([]);
 
@@ -238,6 +275,8 @@ export function CrimebrandFinderPane({
       assumeConditionalTriggers,
       excludeCoreBreakEffects,
       damageTypeFilter,
+      critMode: activeCritMode,
+      minAllCritProbability: activeCritMode === 'all_crit' ? minAllCritProbability : 0,
       topN: 12,
     });
   }, [
@@ -263,6 +302,8 @@ export function CrimebrandFinderPane({
     assumeConditionalTriggers,
     excludeCoreBreakEffects,
     damageTypeFilter,
+    activeCritMode,
+    minAllCritProbability,
   ]);
 
   const toggleFinderRarity = (rarity: Rarity) => {
@@ -797,6 +838,80 @@ export function CrimebrandFinderPane({
             </div>
           </div>
 
+          {/* クリティカル評価モード（期待値 / 最低保証 / 全クリ）＆ 全クリ時のみ最低全クリ確率フィルタ */}
+          <div className="roster-field">
+            <span className="editor-label">{t('finder.critModeLabel')}</span>
+            <div
+              className="roster-seg-group"
+              role="group"
+              aria-label={t('finder.critModeAria')}
+              {...tooltip.bind(
+                {
+                  title: t('crit.modeTipTitle'),
+                  lines: [
+                    t('crit.modeTipExpected'),
+                    t('crit.modeTipGuaranteed'),
+                    t('crit.modeTipAllCrit'),
+                  ],
+                  accent: activeCritMode === 'all_crit' ? 'amber' : 'cyan',
+                },
+                { includeFocus: false }
+              )}
+            >
+              {(
+                [
+                  { id: 'expected', label: t('crit.modeExpected') },
+                  { id: 'guaranteed', label: t('crit.modeGuaranteed') },
+                  { id: 'all_crit', label: t('crit.modeAllCrit') },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`roster-seg-btn${activeCritMode === opt.id ? ' active' : ''}`}
+                  aria-pressed={activeCritMode === opt.id}
+                  onClick={() => handleSelectCritMode(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {activeCritMode === 'all_crit' && (
+            <div className="roster-field">
+              <span className="editor-label">{t('finder.minAllCritProbLabel')}</span>
+              <div
+                className="roster-quick-btns finder-crit-cutoff-btns"
+                role="group"
+                aria-label={t('finder.minAllCritProbAria')}
+                {...tooltip.bind(
+                  {
+                    title: t('finder.minAllCritProbTipTitle'),
+                    lines: [t('finder.minAllCritProbTipLine')],
+                    accent: 'amber',
+                  },
+                  { includeFocus: false }
+                )}
+              >
+                {MIN_ALL_CRIT_PROB_PRESETS.map((preset) => {
+                  const isActive = Math.abs(minAllCritProbability - preset.value) < 1e-9;
+                  return (
+                    <button
+                      key={preset.key}
+                      type="button"
+                      className={`btn btn-sm roster-mini-btn${isActive ? ' btn-active' : ''}`}
+                      aria-pressed={isActive}
+                      onClick={() => setMinAllCritProbability(preset.value)}
+                    >
+                      {t(preset.key)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {onChangeEnemyDefOverride && onChangeEnemyMdfOverride && (
             <div className="virtual-def-bar is-compact">
               <div className="virtual-def-row">
@@ -1129,6 +1244,30 @@ export function CrimebrandFinderPane({
                       })}
                     </span>
                   )}
+                {activeCritMode === 'all_crit' &&
+                  minAllCritProbability > 0 &&
+                  (finderResult.meta.excludedByMinAllCritProbCount ?? 0) > 0 && (
+                    <span
+                      className="badge badge-warning"
+                      {...tooltip.bind(
+                        {
+                          title: t('finder.excludedMinCritMetaTipTitle'),
+                          lines: [
+                            t('finder.excludedMinCritMetaTipLine', {
+                              pct: (minAllCritProbability * 100).toFixed(1).replace(/\.0$/, ''),
+                              count: finderResult.meta.excludedByMinAllCritProbCount ?? 0,
+                            }),
+                          ],
+                          accent: 'amber',
+                        },
+                        { includeFocus: false }
+                      )}
+                    >
+                      {t('finder.excludedMinCritMeta', {
+                        count: finderResult.meta.excludedByMinAllCritProbCount ?? 0,
+                      })}
+                    </span>
+                  )}
                 {finderResult.meta.wasPruned && (
                   <span
                     className="badge badge-warning"
@@ -1173,6 +1312,20 @@ export function CrimebrandFinderPane({
             </div>
 
             <div className="finder-ranking-list">
+              {finderResult.rankings.length === 0 && finderResult.emptyReason && (
+                <div className="finder-empty-cutoff-box" role="status">
+                  <p>{finderResult.emptyReason}</p>
+                  {activeCritMode === 'all_crit' && minAllCritProbability > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() => setMinAllCritProbability(0)}
+                    >
+                      {t('finder.emptyCutoffRelaxBtn')}
+                    </button>
+                  )}
+                </div>
+              )}
               {finderResult.rankings.map((cand) => {
                 const candKey = `${cand.rank}:${cand.crimebrandIds.join(',')}`;
                 const delta = formatDeltaBadge(cand.deltaPct, cand.deltaScore);
@@ -1345,6 +1498,56 @@ export function CrimebrandFinderPane({
                                   {getRoleTagLabel(tg)}
                                 </span>
                               ))}
+                            </div>
+                          )}
+                          {(cand.critSummary?.critCapableHitCount ?? 0) > 0 && (
+                            <div
+                              className="finder-crit-pills"
+                              {...tooltip.bind(
+                                {
+                                  title: t('finder.critProbTipTitle'),
+                                  lines: [
+                                    t('finder.critProbTipAllCrit', {
+                                      pct: formatFinderProbPct(cand.allCritProbability),
+                                      attempts: formatFinderAttempts(cand.expectedAllCritAttempts),
+                                    }),
+                                    t('finder.critProbTipAllMiss', {
+                                      pct: formatFinderProbPct(cand.allMissProbability),
+                                      uncertain: cand.critSummary?.uncertainCritHitCount ?? 0,
+                                      guaranteed:
+                                        cand.critSummary?.guaranteedOrFullCritHitCount ?? 0,
+                                    }),
+                                    ...(cand.minHitCritRate !== null
+                                      ? [
+                                          t('finder.critProbTipMinHit', {
+                                            pct: formatFinderProbPct(cand.minHitCritRate),
+                                            capable: cand.critSummary?.critCapableHitCount ?? 0,
+                                          }),
+                                        ]
+                                      : []),
+                                  ],
+                                  accent:
+                                    cand.allCritProbability >= 0.999
+                                      ? 'emerald'
+                                      : cand.allCritProbability >= 0.2
+                                        ? 'cyan'
+                                        : 'amber',
+                                },
+                                { includeFocus: false }
+                              )}
+                            >
+                              <span className="badge badge-crit-prob">
+                                {t('finder.critProbBadge', {
+                                  pct: formatFinderProbPct(cand.allCritProbability),
+                                })}
+                              </span>
+                              {cand.minHitCritRate !== null && (
+                                <span className="badge badge-muted">
+                                  {t('finder.critMinHitBadge', {
+                                    pct: formatFinderProbPct(cand.minHitCritRate),
+                                  })}
+                                </span>
+                              )}
                             </div>
                           )}
                         </div>

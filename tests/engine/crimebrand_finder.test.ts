@@ -1812,9 +1812,10 @@ describe('Crimebrand Finder — core-break effect exclusion (0-core burst) & 4-w
       affCounts[classifyCrimebrandDamageAffinity(cb)] += 1;
     }
     expect(affCounts.physical_only).toBe(10);
-    expect(affCounts.magic_only).toBe(14);
+    // break_cause_set_effect（因を破り果を定める）の汎用クリ率/クリダメ効果接続により universal へ正当分類（magic_only: 14 -> 13, universal: 76 -> 77）
+    expect(affCounts.magic_only).toBe(13);
     expect(affCounts.true_only).toBe(4);
-    expect(affCounts.universal).toBe(76);
+    expect(affCounts.universal).toBe(77);
     expect(
       affCounts.physical_only + affCounts.magic_only + affCounts.true_only + affCounts.universal
     ).toBe(104);
@@ -2102,7 +2103,7 @@ describe('Crimebrand Finder — core-break effect exclusion (0-core burst) & 4-w
     const physElapsed = performance.now() - tPhys;
     expect(physElapsed).toBeLessThan(FINDER_SINGLE_BUDGET_MS);
     expect(physRes.damageTypeFilter).toBe('physical');
-    expect(physRes.meta.excludedDamageTypeCount).toBe(18); // 14 magic_only + 4 true_only
+    expect(physRes.meta.excludedDamageTypeCount).toBe(17); // 13 magic_only + 4 true_only
     for (const cand of physRes.rankings) {
       if (cand.isCurrent) continue;
       for (const id of cand.crimebrandIds) {
@@ -2181,7 +2182,7 @@ describe('Crimebrand Finder — core-break effect exclusion (0-core burst) & 4-w
     const trueElapsed = performance.now() - tTrue;
     expect(trueElapsed).toBeLessThan(FINDER_SINGLE_BUDGET_MS);
     expect(trueRes.damageTypeFilter).toBe('true');
-    expect(trueRes.meta.excludedDamageTypeCount).toBe(24); // 10 physical_only + 14 magic_only
+    expect(trueRes.meta.excludedDamageTypeCount).toBe(23); // 10 physical_only + 13 magic_only
     for (const cand of trueRes.rankings) {
       if (cand.isCurrent) continue;
       for (const id of cand.crimebrandIds) {

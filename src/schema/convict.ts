@@ -271,6 +271,8 @@ export const ConvictSchema = z.object({
   overlimit_gain_per_sec: z.number().min(0).optional(),
   ignores_attack_speed: z.boolean().optional(),
   no_normal_attack: z.boolean().optional(),
+  // コンビクト基礎クリティカル率（0..1、未指定時は 0）
+  base_crit_rate: z.number().min(0).optional(),
   profile: ConvictProfileSchema,
   base_stats: ConvictBaseStatsRangeSchema,
   base_stats_lv90: ConvictBaseStatsSchema,

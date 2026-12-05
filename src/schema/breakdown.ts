@@ -2,6 +2,7 @@
 
 import type {
   CombineRule,
+  CritEvalMode,
   DefenseKind,
   LocalizedText,
   ModifierSourceType,
@@ -184,6 +185,67 @@ export interface DamageVerificationSummary {
   items: VerificationItem[];
 }
 
+export interface AppliedCritSourceEntry {
+  kind:
+    | 'base_crit_rate'
+    | 'crit_rate'
+    | 'crit_dmg'
+    | 'overflow_conversion'
+    | 'enable_skill_crit'
+    | 'guaranteed_crit';
+  sourceUnitId: string;
+  sourceType: ModifierSourceType;
+  label: string;
+  value: number;
+  modifierId?: string;
+}
+
+export type CritEligibilityReason =
+  | 'normal_default'
+  | 'action_allowed'
+  | 'skill_crit_enabled'
+  | 'guaranteed_crit'
+  | 'skill_default_disabled'
+  | 'periodic_dot_disabled'
+  | 'forbidden';
+
+export interface DamageCritContext {
+  critMode: CritEvalMode;
+  canCrit: boolean;
+  canCritReason: CritEligibilityReason;
+  guaranteedCrit: boolean;
+  /** コンビクト基礎クリティカル率（既定 0） */
+  baseCritRate: number;
+  /** クランプ前の動的クリティカル率合計（>= 0） */
+  rawCritRate: number;
+  /** 判定用クランプ済みクリティカル率（0..1） */
+  effectiveCritRate: number;
+  /** 100% 超過クリティカル率: Math.max(0, rawCritRate - 1.0) */
+  overflowCritRate: number;
+  /** 超過クリ率→クリダメ変換係数の合計 */
+  overflowConversionRatio: number;
+  /** 超過クリ率から変換加算されたクリダメ分 */
+  overflowConvertedCritDmg: number;
+  /** 基礎クリティカルダメージ倍率（1.50） */
+  baseCritDmgMult: number;
+  /** 加算クリダメ合計（変換加算を除く） */
+  critDmgBonus: number;
+  /** 最終クリダメ倍率: 1.50 + critDmgBonus + overflowConvertedCritDmg */
+  critDmgMult: number;
+  /** 現在の評価モード（expected / guaranteed / all_crit）で実際に適用されたクリティカル乗区倍率 */
+  appliedCritMultiplier: number;
+  /** 全クリモードでクリティカル発動対象となるヒットか（canCrit && (guaranteedCrit || effectiveCritRate > 0)） */
+  isCritEligibleHit: boolean;
+  /** 非確定クリ可能ヒットか（canCrit && !guaranteedCrit && 0 < effectiveCritRate < 1） */
+  isUncertainCritHit: boolean;
+  /** 確定クリまたはクリ率 100% 以上ヒットか（canCrit && (guaranteedCrit || effectiveCritRate >= 1)） */
+  isGuaranteedOrFullCritHit: boolean;
+  /** 単発ヒットのクリティカル発生確率（確定クリ=1、クリ不可=0、それ以外=effectiveCritRate） */
+  hitCritProbability: number;
+  /** 適用されたクリ系ソース内訳 */
+  sources: AppliedCritSourceEntry[];
+}
+
 export interface DamageBreakdown {
   absF: number;
   subF: number;
@@ -198,6 +260,8 @@ export interface DamageBreakdown {
   estimatedDamage?: number | null;
   /** 基礎ステータス（白値）・充溢（緑値）・攻防減算・5% 保底の内訳 */
   statContext?: DamageStatContext | null;
+  /** ヒット単位の動的クリティカル評価内訳（生値クリ率・超過変換・3モード適用倍率） */
+  critContext?: DamageCritContext | null;
   buckets: BucketTrace[];
   /** 周期 DoT ティック由来のダメージ計算か */
   isPeriodicDot?: boolean;

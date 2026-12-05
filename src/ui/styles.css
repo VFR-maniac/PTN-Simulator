@@ -7638,4 +7638,91 @@ input {
   color: #ffffff;
 }
 
+/* 動的クリティカル評価 UI（ヘッダ3モード切替・確率サマリ帯・ブレイクダウンカード・ファインダー足切り） */
+.header-crit-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  flex-shrink: 0;
+}
+
+.crit-prob-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  padding: 0.35rem 0.55rem;
+  margin-top: 0.45rem;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  font-size: 0.84rem;
+}
+
+.crit-prob-main {
+  font-family: var(--font-mono);
+  color: #e2e8f0;
+}
+
+.crit-prob-main.is-all-crit {
+  color: #fde68a;
+}
+
+.crit-prob-main.is-guaranteed {
+  color: #7dd3fc;
+}
+
+.crit-prob-min-hit {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+}
+
+.crit-inline-seg {
+  margin-left: auto;
+}
+
+.crit-context-card {
+  border-color: rgba(251, 191, 36, 0.32);
+}
+
+.finder-crit-cutoff-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.28rem;
+}
+
+.finder-crit-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: 0.2rem;
+}
+
+.badge-crit-prob {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  font-family: var(--font-mono);
+}
+
+.finder-empty-cutoff-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: 8px;
+  background: rgba(120, 53, 15, 0.22);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fef3c7;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.finder-empty-cutoff-box p {
+  margin: 0;
+}
+
+
 

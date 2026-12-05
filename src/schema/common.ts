@@ -81,6 +81,16 @@ export const RaritySchema = z.enum(['S', 'A', 'B']);
 export const StatGradeSchema = z.enum(['S+', 'S', 'A', 'B', 'C', 'D', 'E']);
 export const DefenseKindSchema = z.enum(['physical', 'magic', 'true']);
 export const CritModeSchema = z.enum(['allowed', 'requires_enable', 'forbidden']);
+export const CritEvalModeSchema = z.enum(['expected', 'guaranteed', 'all_crit']);
+export const ActionCategorySchema = z.enum([
+  'normal',
+  'ult',
+  'ecb',
+  'passive',
+  'opening',
+  'switch',
+  'move',
+]);
 export const CombineRuleSchema = z.enum(['sum', 'mul', 'max', 'replace']);
 export const SkillSlotSchema = z.enum(['normal', 'ult', 'passive1', 'passive2']);
 export const ConfidenceSchema = z.enum(['measured', 'cn_verified', 'assumed']).default('assumed');
@@ -259,6 +269,13 @@ export const ModifierSpecSchema = z.object({
   swap_white_stats: z.enum(['atk_mdf', 'atk_def']).optional(),
   // スキルクリティカル解放条件フィルタ用
   enable_crit_filter: z.string().optional(),
+  // 特定カテゴリのスキルクリティカル解放・確定クリティカル・超過クリ率→クリダメ変換フック
+  enable_skill_crit: z.boolean().optional(),
+  crit_enabled_categories: z.array(ActionCategorySchema).optional(),
+  guaranteed_crit: z.boolean().optional(),
+  // 100% 超過クリティカル率（rawCritRate - 1.0）1% あたりのクリダメ変換係数（例: 1.0 = +1%、cap は変換加算の上限）
+  overflow_crit_rate_to_crit_dmg_ratio: z.number().min(0).optional(),
+  overflow_crit_rate_to_crit_dmg_cap: z.number().min(0).optional(),
   // MAX 参照比較グループ（同一グループ内で最大値のみ採用し他を破棄記録）
   max_group: z.string().optional(),
   duration_f: z.number().int().optional(), // 未指定または 9999 は永続扱い
@@ -279,6 +296,8 @@ export const EffectAtomSchema = z.discriminatedUnion('type', [
     defense_kind: DefenseKindSchema.optional(),
     damage_tags: z.array(z.string()).default([]),
     crit_mode: CritModeSchema.default('requires_enable'),
+    can_crit: z.boolean().optional(),
+    guaranteed_crit: z.boolean().optional(),
     single_target_bonus: z.number().optional(),
     note: LocalizedTextSchema.optional(),
   }),
@@ -376,7 +395,10 @@ export const ActionSpecSchema = z.object({
   id: z.string().min(1),
   name: LocalizedTextSchema,
   description: LocalizedTextSchema.optional(),
-  category: z.enum(['normal', 'ult', 'ecb', 'passive', 'opening', 'switch', 'move']),
+  category: ActionCategorySchema,
+  // アクション単位のクリティカル可否・確定クリティカル指定（未指定時は category === 'normal' のみ既定で可）
+  can_crit: z.boolean().optional(),
+  guaranteed_crit: z.boolean().optional(),
   input_lock_f: z.number().int().min(0).default(0),
   cancel_guard_f: z.number().int().min(0).default(0),
   cancel_mode: z
@@ -439,6 +461,8 @@ export const PeriodicDotSpecSchema = z.object({
   defense_kind: DefenseKindSchema.optional(),
   damage_tags: z.array(z.string().min(1)).default(['dot']),
   crit_mode: CritModeSchema.default('forbidden'),
+  can_crit: z.boolean().optional(),
+  guaranteed_crit: z.boolean().optional(),
   // 同一 (abs_f, sub_f) 内の優先度（既存ダメージ優先度 20 と整合）
   priority: z.number().int().default(20),
   // ステータス評価方式（dynamic: 各ティック時点の動的評価 / snapshot_on_apply: 付与時点スナップショット）
@@ -462,6 +486,7 @@ export const EventBusTopicSchema = z.enum([
   'SKILL_CAST',
   'POTESTAS_CAST',
   'DAMAGE_DEALT',
+  'CRIT_HIT',
   'CORE_DAMAGE_DEALT',
   'CORE_BROKEN',
   'MARK_APPLIED',
@@ -507,6 +532,8 @@ export type Rarity = z.infer<typeof RaritySchema>;
 export type StatGrade = z.infer<typeof StatGradeSchema>;
 export type DefenseKind = z.infer<typeof DefenseKindSchema>;
 export type CritMode = z.infer<typeof CritModeSchema>;
+export type CritEvalMode = z.infer<typeof CritEvalModeSchema>;
+export type ActionCategory = z.infer<typeof ActionCategorySchema>;
 export type CombineRule = z.infer<typeof CombineRuleSchema>;
 export type SkillSlot = z.infer<typeof SkillSlotSchema>;
 export type Confidence = z.infer<typeof ConfidenceSchema>;

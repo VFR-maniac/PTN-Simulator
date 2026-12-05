@@ -14,6 +14,7 @@ import {
   type ChartFile,
   type Convict,
   type Crimebrand,
+  type CritEvalMode,
   type FrameAccuracy,
   type RosterEntry,
   type RosterFile,
@@ -98,6 +99,8 @@ export interface RosterEditorPaneProps {
   enemyMdfOverride?: number | null;
   onChangeEnemyDefOverride?: (val: number | null) => void;
   onChangeEnemyMdfOverride?: (val: number | null) => void;
+  critMode?: CritEvalMode;
+  onChangeCritMode?: (mode: CritEvalMode) => void;
 }
 
 const SHACKLE_LEVELS = [0, 1, 2, 3, 4, 5] as const;
@@ -184,6 +187,8 @@ export function RosterEditorPane({
   enemyMdfOverride = null,
   onChangeEnemyDefOverride,
   onChangeEnemyMdfOverride,
+  critMode = 'expected',
+  onChangeCritMode,
 }: RosterEditorPaneProps) {
   const { locale, t, resolveText } = useLocale();
   const tooltip = useTooltip();
@@ -1637,6 +1642,8 @@ export function RosterEditorPane({
           enemyMdfOverride={enemyMdfOverride}
           onChangeEnemyDefOverride={onChangeEnemyDefOverride}
           onChangeEnemyMdfOverride={onChangeEnemyMdfOverride}
+          critMode={critMode}
+          onChangeCritMode={onChangeCritMode}
         />
       ) : (
         <>

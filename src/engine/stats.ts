@@ -436,6 +436,12 @@ export function resolveSlotStatTargetBucket(
         return 'dmg_up';
       }
       return null;
+    case 'crit_rate':
+    case 'crit_rate_pct':
+      return 'crit_rate';
+    case 'crit_dmg':
+    case 'crit_dmg_pct':
+      return 'crit_dmg';
     default:
       return null;
   }

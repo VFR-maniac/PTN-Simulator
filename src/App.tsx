@@ -17,7 +17,7 @@ import {
 } from './engine/index.ts';
 import { useLocale } from './i18n/LocaleContext.tsx';
 import type { SafetyValidationIssue } from './safety/safety_guard.ts';
-import type { GameDataset, GridPos } from './schema/index.ts';
+import type { CritEvalMode, GameDataset, GridPos } from './schema/index.ts';
 import { ErrorPanel } from './ui/ErrorPanel.tsx';
 import { buildEasyReplayFeed } from './ui/easy_replay_feed.ts';
 import { HeaderBar } from './ui/HeaderBar.tsx';
@@ -166,6 +166,7 @@ export function App() {
   const [enemyDefOverride, setEnemyDefOverride] = useState<number | null>(null);
   const [enemyMdfOverride, setEnemyMdfOverride] = useState<number | null>(null);
   const [includeSlotStats, setIncludeSlotStats] = useState<boolean>(true);
+  const [critMode, setCritMode] = useState<CritEvalMode>('expected');
   const [ownershipState, setOwnershipState] = useState<OwnershipState>(() => loadOwnershipState());
   // 一時的なリソース不足不発警告（戦闘ログ・履歴へは一切書き込まず、任意キー／クリックで即時消去）
   const [transientWarning, setTransientWarning] = useState<TransientResourceWarning | null>(null);
@@ -474,8 +475,9 @@ export function App() {
       enemyDefOverride,
       enemyMdfOverride,
       includeCrimebrandSlotStats: includeSlotStats,
+      critMode,
     }),
-    [enemyDefOverride, enemyMdfOverride, includeSlotStats]
+    [enemyDefOverride, enemyMdfOverride, includeSlotStats, critMode]
   );
   const damageLedger = useMemo(
     () =>
@@ -1420,6 +1422,8 @@ export function App() {
             onTogglePaneLayout={handleTogglePaneLayout}
             damageDisplayMode={damageDisplayMode}
             onToggleDamageDisplayMode={handleToggleDamageDisplayMode}
+            critMode={critMode}
+            onChangeCritMode={setCritMode}
             isPlaying={isPlaying}
             onTogglePlay={handleTogglePlay}
             playbackSpeed={playbackSpeed}
@@ -1488,6 +1492,8 @@ export function App() {
             onChangeEnemyMdfOverride={setEnemyMdfOverride}
             includeSlotStats={includeSlotStats}
             onChangeIncludeSlotStats={setIncludeSlotStats}
+            critMode={critMode}
+            onChangeCritMode={setCritMode}
             uiScale={uiScale}
             resolutionMode={resolutionMode}
             showAllMoves={showAllMoves}

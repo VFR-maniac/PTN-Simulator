@@ -346,6 +346,23 @@ crimebrands:
     role_tags:
       - energy
       - crit
+    notes:
+      ja: 部位IIIのクリ率+10%は動的クリ計算へ接続済み。セット効果（通常攻撃クリ時エネルギー+3・CT 3秒）は将来の CRIT_HIT 決定論イベント拡張で接続予定。
+      en: Slot III Crit Rate +10% is connected to dynamic crit evaluation; on-crit +3 energy (3s CD) awaits future CRIT_HIT trigger support.
+    pending_verifications:
+      - id: reunion_day_on_crit_energy
+        field_path: triggers[on_crit]
+        status: assumed
+        category: resource_or_trigger
+        current_value: "not yet simulated (slot III crit_rate +10% connected)"
+        summary:
+          ja: "『再会の日』の通常攻撃クリティカル時エネルギー+3（CT 3秒）は決定論的 CRIT_HIT 発火モデル未接続のため現在リソース計算へ未反映です。"
+          en: "'Reunion Day' on-crit +3 energy (3s CD) is not yet simulated pending deterministic CRIT_HIT event handling."
+        how_to_verify:
+          ja: "CRIT_HIT トリガー拡張時に CT 3秒（45F）および多段通常攻撃での判定回数を実機 15fps 録画で確認してください。"
+          en: "Verify the 3s (45F) internal CD and multi-hit normal attack behavior via 15fps recording when adding CRIT_HIT support."
+        scope:
+          affects_resource: true
   - id: deep_forbidden_zone
     name:
       ja: 深層禁域
@@ -772,6 +789,15 @@ crimebrands:
         unit: pct
     triggers:
       - always
+    modifiers:
+      - id: cb_shackles_of_life_crit_dmg
+        label:
+          ja: 命の枷（クリダメ+50%）
+          en: Shackles of Life (Crit DMG +50%)
+        source_type: crimebrand
+        scope: self
+        bucket: crit_dmg
+        value: 0.5
     role_tags:
       - crit
       - damage
@@ -1204,6 +1230,15 @@ crimebrands:
         unit: pct
     triggers:
       - always
+    modifiers:
+      - id: cb_overturned_tower_crit_rate
+        label:
+          ja: 覆りし高塔（クリ率+12%）
+          en: Tower (Crit Rate +12%)
+        source_type: crimebrand
+        scope: self
+        bucket: crit_rate
+        value: 0.12
     role_tags:
       - crit
       - damage
@@ -2057,6 +2092,7 @@ crimebrands:
   - id: judgment
     name:
       ja: 審判
+      en: Judgment
     description:
       ja: 敵3体以下でクリダメ+70%、1体以下で+140%。
       en: Crit DMG +70% when <=3 enemies remain (+140% when <=1).
@@ -2077,6 +2113,25 @@ crimebrands:
         unit: pct
     triggers:
       - always
+    modifiers:
+      - id: cb_judgment_crit_dmg_le3
+        label:
+          ja: 審判（敵2〜3体でクリダメ+70%）
+          en: 'Judgment (2-3 Enemies: Crit DMG +70%)'
+        source_type: crimebrand
+        scope: self
+        bucket: crit_dmg
+        value: 0.7
+        condition: battle.alive_enemy_count > 1 && battle.alive_enemy_count <= 3
+      - id: cb_judgment_crit_dmg_le1
+        label:
+          ja: 審判（敵1体以下でクリダメ+140%）
+          en: 'Judgment (<=1 Enemy: Crit DMG +140%)'
+        source_type: crimebrand
+        scope: self
+        bucket: crit_dmg
+        value: 1.4
+        condition: battle.alive_enemy_count <= 1
     role_tags:
       - crit
       - damage
@@ -2153,6 +2208,7 @@ crimebrands:
   - id: backlight
     name:
       ja: 逆光
+      en: Backlight
     description:
       ja: クリティカル発生時、3秒間攻速+18%・魔法ダメ+18%。
       en: On crit, ATK SPD +18% and Magic DMG +18% for 3s.
@@ -2176,6 +2232,23 @@ crimebrands:
     role_tags:
       - crit
       - damage
+    notes:
+      ja: クリティカル発生時トリガー（3秒間攻速+18%・魔法ダメ+18%）は将来の CRIT_HIT イベント拡張で接続予定。
+      en: On-crit buff (ATK SPD +18%, Magic DMG +18% for 3s) awaits future CRIT_HIT trigger support.
+    pending_verifications:
+      - id: backlight_on_crit_buff
+        field_path: triggers[on_crit]
+        status: assumed
+        category: resource_or_trigger
+        current_value: "not yet simulated (awaiting CRIT_HIT trigger)"
+        summary:
+          ja: "『逆光』のクリティカル発生時バフ（3秒間攻速+18%・魔法ダメ+18%）は決定論的 CRIT_HIT 発火モデル未接続のため現在未反映です。"
+          en: "'Backlight' on-crit buff (ATK SPD +18%, Magic DMG +18% for 3s) is not yet simulated pending deterministic CRIT_HIT handling."
+        how_to_verify:
+          ja: "CRIT_HIT 拡張時に持続 45F（3秒）の更新挙動と魔法与ダメ乗区の合算先を実機検証してください。"
+          en: "Verify 45F (3s) refresh behavior and Magic DMG bucket stacking when adding CRIT_HIT support."
+        scope:
+          affects_damage: false
   - id: scar_of_remains
     name:
       ja: 骸の痕
@@ -2978,6 +3051,23 @@ crimebrands:
       - damage
       - crit
       - support
+    notes:
+      ja: 【破綻】マーク消費連動スタック（最大20・3秒毎-1）はマーク消費イベント機構と併せて接続予定。
+      en: Weakspot mark consumption stacks (max 20, -1/3s) await mark-consumption event modeling.
+    pending_verifications:
+      - id: verdict_broken_wings_weakspot_stacks
+        field_path: triggers[weakspot_consume]
+        status: assumed
+        category: resource_or_trigger
+        current_value: "not yet simulated (awaiting Weakspot consumption tracking)"
+        summary:
+          ja: "『断翼宣告』の【破綻】マーク消費による通常ダメ+1.5%・クリダメ+2%（最大20層・3秒毎-1）はマーク消費スタック管理未実装のため現在未反映です。"
+          en: "'Verdict of Broken Wings' Weakspot-consumption stacks (+1.5% Normal DMG & +2% Crit DMG, max 20, -1/3s) are not yet modeled."
+        how_to_verify:
+          ja: "【破綻】マーク消費イベント導入時に3秒毎減衰（45F）と唯一適用範囲を実機確認してください。"
+          en: "Verify 3s (45F) stack decay and team-unique scope when Weakspot consumption events are added."
+        scope:
+          affects_damage: false
   - id: impregnable_city
     name:
       ja: 不落の街
@@ -3252,6 +3342,7 @@ crimebrands:
   - id: break_cause_set_effect
     name:
       ja: 因を破り果を定める
+      en: Break Cause, Set Effect
     description:
       ja: クリ率+18%・クリダメ+90%。同特化が単独なら追加クリ率+12%・クリダメ+60%。
       en: Crit Rate +18%, Crit DMG +90%; +12% / +60% more if sole tendency on field.
@@ -3277,6 +3368,41 @@ crimebrands:
         unit: pct
     triggers:
       - always
+    modifiers:
+      - id: cb_break_cause_crit_rate
+        label:
+          ja: 因を破り果を定める（クリ率+18%）
+          en: Break Cause, Set Effect (Crit Rate +18%)
+        source_type: crimebrand
+        scope: self
+        bucket: crit_rate
+        value: 0.18
+      - id: cb_break_cause_crit_dmg
+        label:
+          ja: 因を破り果を定める（クリダメ+90%）
+          en: Break Cause, Set Effect (Crit DMG +90%)
+        source_type: crimebrand
+        scope: self
+        bucket: crit_dmg
+        value: 0.9
+      - id: cb_break_cause_solo_crit_rate
+        label:
+          ja: 因を破り果を定める（同特化単独・追加クリ率+12%）
+          en: Break Cause, Set Effect (Sole Tendency Crit Rate +12%)
+        source_type: crimebrand
+        scope: self
+        bucket: crit_rate
+        value: 0.12
+        condition: bearer_unique_profession
+      - id: cb_break_cause_solo_crit_dmg
+        label:
+          ja: 因を破り果を定める（同特化単独・追加クリダメ+60%）
+          en: Break Cause, Set Effect (Sole Tendency Crit DMG +60%)
+        source_type: crimebrand
+        scope: self
+        bucket: crit_dmg
+        value: 0.6
+        condition: bearer_unique_profession
     role_tags:
       - crit
       - damage

@@ -9,6 +9,7 @@ import {
 } from '../i18n/index.ts';
 import type {
   ActionSpec,
+  AppliedCritSourceEntry,
   AppliedSlotStatEntry,
   AppliedStatModifierEntry,
   AssumedActionRequirement,
@@ -16,7 +17,11 @@ import type {
   BucketTrace,
   Convict,
   Crimebrand,
+  CritEligibilityReason,
+  CritEvalMode,
+  CritMode,
   DamageBreakdown,
+  DamageCritContext,
   DamageStatContext,
   DefenseKind,
   DependencyTrace,
@@ -257,6 +262,12 @@ export interface AssumedConditionFlags {
   assumedTriggers?: readonly AssumedTriggerModifierInput[];
 }
 
+/** 基礎クリティカルダメージ倍率（+50% = 1.50x） */
+export const BASE_CRIT_DMG_MULT = 1.5;
+
+/** 既定のクリティカル評価モード（期待値） */
+export const DEFAULT_CRIT_EVAL_MODE: CritEvalMode = 'expected';
+
 export interface DamageEvalOptions {
   /** 仮想敵 DEF オーバーライド（指定時は物理ダメージ計算で敵 stats.def を上書き） */
   enemyDefOverride?: number | null;
@@ -268,6 +279,8 @@ export interface DamageEvalOptions {
   assumedConditions?: AssumedConditionFlags;
   /** 0 コア速攻モード用：刻印のコアブレイク依存効果（target.core_state=='broken' / target.is_broken / on_core_break）のみ無効化する（既定 false） */
   ignoreCoreBreakEffects?: boolean;
+  /** クリティカル評価モード（'expected' 期待値［既定］ / 'guaranteed' 最低保証 / 'all_crit' 全クリ） */
+  critMode?: CritEvalMode;
 }
 
 export interface PeriodicDotEvalContext {
@@ -299,6 +312,10 @@ export interface DamageBreakdownOptions extends DamageEvalOptions {
   skipVerification?: boolean;
   /** 周期 DoT ティック由来の評価コンテキスト */
   periodicDot?: PeriodicDotEvalContext;
+  /** ヒット単位のクリティカル可否／確定クリ上書き（タイムライン合成イベント向け） */
+  canCritOverride?: boolean;
+  guaranteedCritOverride?: boolean;
+  critModeSpecOverride?: CritMode;
 }
 
 type CandidateOriginKind =
@@ -1470,6 +1487,14 @@ export function evaluateDamageBreakdown(
   for (const bucketRule of rules.buckets) {
     evaluatedByBucket.set(bucketRule.id, []);
   }
+  const hasCritRateBucketRule = evaluatedByBucket.has('crit_rate');
+  const hasCritDmgBucketRule = evaluatedByBucket.has('crit_dmg');
+  if (!hasCritRateBucketRule) {
+    evaluatedByBucket.set('crit_rate', []);
+  }
+  if (!hasCritDmgBucketRule) {
+    evaluatedByBucket.set('crit_dmg', []);
+  }
 
   // 単体対象ボーナス（定義されている場合のみ skill_scale 乗区へ記録。撃破退場済みの敵は場数から除外する）
   if (dmgEffect?.single_target_bonus !== undefined && evaluatedByBucket.has('skill_scale')) {
@@ -1725,12 +1750,18 @@ export function evaluateDamageBreakdown(
     }
 
     // 局長権能の非ダメージ補助効果（回復・リンク等の 0 値タイムライン追跡用バフ）は乗区根拠ツリーへ混ぜない
+    // ただしスキルクリ解放・確定クリ・超過クリ率変換フラグを持つモディファイアは 0 値でも保持する
     if (
       cand.sourceType === 'chief' &&
       cand.modifier.formula === undefined &&
       cand.modifier.values_by_level === undefined &&
       cand.modifier.values_by_ecb_level === undefined &&
       cand.modifier.ecb_effect_key === undefined &&
+      cand.modifier.enable_skill_crit !== true &&
+      cand.modifier.crit_enabled_categories === undefined &&
+      cand.modifier.enable_crit_filter === undefined &&
+      cand.modifier.guaranteed_crit !== true &&
+      cand.modifier.overflow_crit_rate_to_crit_dmg_ratio === undefined &&
       (cand.modifier.value ?? 0) === 0
     ) {
       continue;
@@ -2133,6 +2164,87 @@ export function evaluateDamageBreakdown(
   let penetrationPctSum = 0;
   let penetrationFlatSum = 0;
   const statModifiersBreakdown: AppliedStatModifierEntry[] = [];
+  let critRateBonusSum = 0;
+  let critDmgBonusSum = 0;
+  let skillCritEnabledByModifier = false;
+  let guaranteedCritByModifier = false;
+  const critSources: AppliedCritSourceEntry[] = [];
+  const overflowConverters: Array<{
+    ratio: number;
+    cap?: number;
+    sourceUnitId: string;
+    sourceType: ModifierSourceType;
+    label: string;
+    modifierId?: string;
+  }> = [];
+
+  const collectCritFlagsFromItem = (item: EvaluatedCandidate): void => {
+    const mod = item.candidate?.modifier;
+    if (!mod) return;
+    if (mod.enable_skill_crit === true) {
+      skillCritEnabledByModifier = true;
+      critSources.push({
+        kind: 'enable_skill_crit',
+        sourceUnitId: item.trace.sourceUnitId,
+        sourceType: item.trace.sourceType,
+        label: item.trace.label,
+        value: 1,
+        modifierId: item.trace.modifierId,
+      });
+    } else if (
+      mod.crit_enabled_categories &&
+      action?.category &&
+      mod.crit_enabled_categories.includes(action.category)
+    ) {
+      skillCritEnabledByModifier = true;
+      critSources.push({
+        kind: 'enable_skill_crit',
+        sourceUnitId: item.trace.sourceUnitId,
+        sourceType: item.trace.sourceType,
+        label: item.trace.label,
+        value: 1,
+        modifierId: item.trace.modifierId,
+      });
+    } else if (mod.enable_crit_filter) {
+      const fRes = evaluateCondition(mod.enable_crit_filter, exprEnv);
+      if (fRes.ok && fRes.value) {
+        skillCritEnabledByModifier = true;
+        critSources.push({
+          kind: 'enable_skill_crit',
+          sourceUnitId: item.trace.sourceUnitId,
+          sourceType: item.trace.sourceType,
+          label: item.trace.label,
+          value: 1,
+          modifierId: item.trace.modifierId,
+        });
+      }
+    }
+    if (mod.guaranteed_crit === true) {
+      guaranteedCritByModifier = true;
+      critSources.push({
+        kind: 'guaranteed_crit',
+        sourceUnitId: item.trace.sourceUnitId,
+        sourceType: item.trace.sourceType,
+        label: item.trace.label,
+        value: 1,
+        modifierId: item.trace.modifierId,
+      });
+    }
+    if (
+      typeof mod.overflow_crit_rate_to_crit_dmg_ratio === 'number' &&
+      Number.isFinite(mod.overflow_crit_rate_to_crit_dmg_ratio) &&
+      mod.overflow_crit_rate_to_crit_dmg_ratio > 0
+    ) {
+      overflowConverters.push({
+        ratio: mod.overflow_crit_rate_to_crit_dmg_ratio,
+        cap: mod.overflow_crit_rate_to_crit_dmg_cap,
+        sourceUnitId: item.trace.sourceUnitId,
+        sourceType: item.trace.sourceType,
+        label: item.trace.label,
+        modifierId: item.trace.modifierId,
+      });
+    }
+  };
 
   for (const bucketRule of rules.buckets) {
     const items = evaluatedByBucket.get(bucketRule.id) ?? [];
@@ -2258,6 +2370,10 @@ export function evaluateDamageBreakdown(
 
     if (appliesToMultiplier) {
       totalBucketMultiplier *= effectiveValue;
+      for (const item of items) {
+        if (item.trace.status !== 'active') continue;
+        collectCritFlagsFromItem(item);
+      }
       if (bucketRule.id === 'atk_pct') {
         for (const item of items) {
           if (item.trace.status !== 'active') continue;
@@ -2281,9 +2397,38 @@ export function evaluateDamageBreakdown(
         entries: items.map((it) => it.trace),
       });
     } else {
-      // ステータス専用バケットを DamageStatContext の攻防減算項へ振り分け（effectiveMultiplier には一切非干渉）
+      // ステータス専用バケットを DamageStatContext / DamageCritContext へ振り分け（effectiveMultiplier には一切非干渉）
       const activeItems = items.filter((it) => it.trace.status === 'active');
-      if (bucketRule.id === 'atk_flat') {
+      for (const it of activeItems) {
+        collectCritFlagsFromItem(it);
+      }
+      if (bucketRule.id === 'crit_rate') {
+        critRateBonusSum += statSumValue;
+        for (const it of activeItems) {
+          if (it.trace.rawValue === 0) continue;
+          critSources.push({
+            kind: 'crit_rate',
+            sourceUnitId: it.trace.sourceUnitId,
+            sourceType: it.trace.sourceType,
+            label: it.trace.label,
+            value: it.trace.rawValue,
+            modifierId: it.trace.modifierId,
+          });
+        }
+      } else if (bucketRule.id === 'crit_dmg') {
+        critDmgBonusSum += statSumValue;
+        for (const it of activeItems) {
+          if (it.trace.rawValue === 0) continue;
+          critSources.push({
+            kind: 'crit_dmg',
+            sourceUnitId: it.trace.sourceUnitId,
+            sourceType: it.trace.sourceType,
+            label: it.trace.label,
+            value: it.trace.rawValue,
+            modifierId: it.trace.modifierId,
+          });
+        }
+      } else if (bucketRule.id === 'atk_flat') {
         atkFlatSum += statSumValue;
         for (const it of activeItems) {
           if (it.trace.rawValue === 0) continue;
@@ -2374,6 +2519,185 @@ export function evaluateDamageBreakdown(
     }
   }
 
+  // カスタム最小ルールに crit_rate / crit_dmg バケット定義が無い場合のフォールバック集計
+  if (!hasCritRateBucketRule) {
+    const fallbackItems = evaluatedByBucket.get('crit_rate') ?? [];
+    for (const it of fallbackItems) {
+      if (it.trace.status !== 'active') continue;
+      collectCritFlagsFromItem(it);
+      critRateBonusSum += it.trace.rawValue;
+      if (it.trace.rawValue !== 0) {
+        critSources.push({
+          kind: 'crit_rate',
+          sourceUnitId: it.trace.sourceUnitId,
+          sourceType: it.trace.sourceType,
+          label: it.trace.label,
+          value: it.trace.rawValue,
+          modifierId: it.trace.modifierId,
+        });
+      }
+    }
+  }
+  if (!hasCritDmgBucketRule) {
+    const fallbackItems = evaluatedByBucket.get('crit_dmg') ?? [];
+    for (const it of fallbackItems) {
+      if (it.trace.status !== 'active') continue;
+      collectCritFlagsFromItem(it);
+      critDmgBonusSum += it.trace.rawValue;
+      if (it.trace.rawValue !== 0) {
+        critSources.push({
+          kind: 'crit_dmg',
+          sourceUnitId: it.trace.sourceUnitId,
+          sourceType: it.trace.sourceType,
+          label: it.trace.label,
+          value: it.trace.rawValue,
+          modifierId: it.trace.modifierId,
+        });
+      }
+    }
+  }
+
+  // ヒット単位の動的クリティカル評価（基礎クリダメ 1.50x・生値 rawCritRate・100% 超過変換・3モード）
+  const critEvalMode: CritEvalMode = options.critMode ?? DEFAULT_CRIT_EVAL_MODE;
+  const isPeriodicDotHit = Boolean(periodicDot);
+  const effCanCrit = options.canCritOverride ?? dmgEffect?.can_crit;
+  const effCritModeSpec = options.critModeSpecOverride ?? dmgEffect?.crit_mode;
+  const effGuaranteedCrit = options.guaranteedCritOverride ?? dmgEffect?.guaranteed_crit;
+
+  const isCritForbidden =
+    effCanCrit === false ||
+    (effCanCrit === undefined && effCritModeSpec === 'forbidden') ||
+    (effCanCrit === undefined && !isPeriodicDotHit && action?.can_crit === false);
+
+  const guaranteedCrit =
+    !isCritForbidden &&
+    Boolean(
+      effGuaranteedCrit === true ||
+        (!isPeriodicDotHit && action?.guaranteed_crit === true) ||
+        guaranteedCritByModifier
+    );
+
+  let canCrit = false;
+  let canCritReason: CritEligibilityReason;
+  if (isCritForbidden) {
+    canCrit = false;
+    canCritReason = isPeriodicDotHit ? 'periodic_dot_disabled' : 'forbidden';
+  } else if (
+    effCanCrit === true ||
+    effCritModeSpec === 'allowed' ||
+    (!isPeriodicDotHit && action?.can_crit === true)
+  ) {
+    canCrit = true;
+    canCritReason = 'action_allowed';
+  } else if (!isPeriodicDotHit && action?.category === 'normal') {
+    canCrit = true;
+    canCritReason = 'normal_default';
+  } else if (guaranteedCrit) {
+    canCrit = true;
+    canCritReason = 'guaranteed_crit';
+  } else if (skillCritEnabledByModifier) {
+    canCrit = true;
+    canCritReason = 'skill_crit_enabled';
+  } else {
+    canCrit = false;
+    canCritReason = isPeriodicDotHit ? 'periodic_dot_disabled' : 'skill_default_disabled';
+  }
+
+  const baseCritRate =
+    typeof caster?.base_crit_rate === 'number' && Number.isFinite(caster.base_crit_rate)
+      ? Math.max(0, caster.base_crit_rate)
+      : 0;
+  if (baseCritRate > 0) {
+    critSources.unshift({
+      kind: 'base_crit_rate',
+      sourceUnitId: casterId,
+      sourceType: 'convict',
+      label: translate(locale, 'engine.bd.baseCritRateLabel'),
+      value: baseCritRate,
+      modifierId: '__base_crit_rate__',
+    });
+  }
+
+  const rawCritRate = roundTo(Math.max(0, baseCritRate + critRateBonusSum), 6);
+  const effectiveCritRate = roundTo(Math.max(0, Math.min(1, rawCritRate)), 6);
+  const overflowCritRate = roundTo(Math.max(0, rawCritRate - 1.0), 6);
+  let overflowConversionRatio = 0;
+  let overflowConvertedCritDmg = 0;
+  if (overflowConverters.length > 0) {
+    for (const conv of overflowConverters) {
+      overflowConversionRatio += conv.ratio;
+      if (overflowCritRate > 0) {
+        const rawConverted = overflowCritRate * conv.ratio;
+        const cappedConverted =
+          conv.cap !== undefined ? Math.min(rawConverted, conv.cap) : rawConverted;
+        if (cappedConverted > 0) {
+          overflowConvertedCritDmg += cappedConverted;
+          critSources.push({
+            kind: 'overflow_conversion',
+            sourceUnitId: conv.sourceUnitId,
+            sourceType: conv.sourceType,
+            label: conv.label,
+            value: roundTo(cappedConverted, 6),
+            modifierId: conv.modifierId,
+          });
+        }
+      }
+    }
+    overflowConversionRatio = roundTo(overflowConversionRatio, 6);
+    overflowConvertedCritDmg = roundTo(overflowConvertedCritDmg, 6);
+  }
+
+  const critDmgBonus = roundTo(critDmgBonusSum, 6);
+  const critDmgMult = roundTo(
+    Math.max(1.0, BASE_CRIT_DMG_MULT + critDmgBonus + overflowConvertedCritDmg),
+    6
+  );
+
+  const isGuaranteedOrFullCritHit =
+    canCrit && (guaranteedCrit || effectiveCritRate >= 1.0 - 1e-9);
+  const isCritEligibleHit = canCrit && (guaranteedCrit || effectiveCritRate > 1e-9);
+  const isUncertainCritHit =
+    canCrit && !guaranteedCrit && effectiveCritRate > 1e-9 && effectiveCritRate < 1.0 - 1e-9;
+  const hitCritProbability = !canCrit ? 0 : guaranteedCrit ? 1.0 : effectiveCritRate;
+
+  let appliedCritMultiplier = 1.0;
+  if (canCrit) {
+    if (critEvalMode === 'expected') {
+      appliedCritMultiplier = isGuaranteedOrFullCritHit
+        ? critDmgMult
+        : effectiveCritRate > 0
+          ? roundTo(1 + effectiveCritRate * (critDmgMult - 1), 6)
+          : 1.0;
+    } else if (critEvalMode === 'guaranteed') {
+      appliedCritMultiplier = isGuaranteedOrFullCritHit ? critDmgMult : 1.0;
+    } else {
+      // 'all_crit'
+      appliedCritMultiplier = isCritEligibleHit ? critDmgMult : 1.0;
+    }
+  }
+
+  const critContext: DamageCritContext = {
+    critMode: critEvalMode,
+    canCrit,
+    canCritReason,
+    guaranteedCrit,
+    baseCritRate,
+    rawCritRate,
+    effectiveCritRate,
+    overflowCritRate,
+    overflowConversionRatio,
+    overflowConvertedCritDmg,
+    baseCritDmgMult: BASE_CRIT_DMG_MULT,
+    critDmgBonus,
+    critDmgMult,
+    appliedCritMultiplier,
+    isCritEligibleHit,
+    isUncertainCritHit,
+    isGuaranteedOrFullCritHit,
+    hitCritProbability,
+    sources: critSources,
+  };
+
   // 防御・HP が未解析（null）の場合は防御減衰を省略した multiplier_only モードへフォールバックする
   const stats = enemySnap?.stats;
   const hasResolvedStats =
@@ -2383,7 +2707,10 @@ export function evaluateDamageBreakdown(
     stats.mdf !== null;
   const mode: DamageBreakdown['mode'] = hasResolvedStats ? 'estimated_damage' : 'multiplier_only';
 
-  const totalEffectiveMultiplier = roundTo(baseMultiplier * totalBucketMultiplier, 6);
+  const totalEffectiveMultiplier = roundTo(
+    baseMultiplier * totalBucketMultiplier * appliedCritMultiplier,
+    6
+  );
 
   // 攻防減算・最低保証 5% 保底による推定実ダメージ算出（base_stats 定義時）
   let estimatedDamage: number | null = null;
@@ -2463,8 +2790,9 @@ export function evaluateDamageBreakdown(
     const isMinimumGuaranteed = finalAtk > 0 && rawAttackDiff < minGuaranteedTerm;
     const effectiveAttackTerm = roundTo(Math.max(rawAttackDiff, minGuaranteedTerm), 4);
 
-    // 二重計上ゼロ保証：atk_pct は finalAtk に組み込み済みのため、残余乗区積（multiplierWithoutAtk）のみ掛ける
-    const multiplierWithoutAtk = baseMultiplier * totalBucketMultiplierWithoutAtk;
+    // 二重計上ゼロ保証：atk_pct は finalAtk に組み込み済みのため、残余乗区積（multiplierWithoutAtk）× クリ乗区のみ掛ける
+    const multiplierWithoutAtk =
+      baseMultiplier * totalBucketMultiplierWithoutAtk * appliedCritMultiplier;
     const rawEstimatedDamage = effectiveAttackTerm * multiplierWithoutAtk;
     estimatedDamage =
       baseMultiplier <= 0 ? 0 : roundTo(Math.max(1, rawEstimatedDamage), 2);
@@ -2572,6 +2900,7 @@ export function evaluateDamageBreakdown(
     mode,
     estimatedDamage,
     statContext,
+    critContext,
     buckets,
     ...(periodicDot
       ? {

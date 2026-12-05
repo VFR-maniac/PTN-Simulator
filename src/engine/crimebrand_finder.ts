@@ -23,6 +23,8 @@ import {
   type CrimebrandTriggerEvent,
   type CrimebrandTriggerSpec,
   type CrimebrandTriggerTargetScope,
+  type CritEvalMode,
+  type CritMode,
   type DamageBreakdown,
   type EffectAtom,
   type GameDataset,
@@ -32,6 +34,7 @@ import {
   type RosterFile,
 } from '../schema/index.ts';
 import {
+  DEFAULT_CRIT_EVAL_MODE,
   evaluateDamageBreakdown,
   isCoreBreakCondition,
   type AssumedConditionFlags,
@@ -39,6 +42,11 @@ import {
   type DamageEvalOptions,
   type PeriodicDotEvalContext,
 } from './breakdown.ts';
+import {
+  summarizeCritProbabilities,
+  type CritProbabilityHitInput,
+  type CritProbabilitySummary,
+} from './damage_ledger.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareEventOrder, roundTo } from './time.ts';
 import {
@@ -122,6 +130,10 @@ export interface CrimebrandFinderOptions {
   excludeCoreBreakEffects?: boolean;
   /** 4 属性ダメージフィルタ（既定 'all'：事前枝刈りの前段階で他属性専用刻印を除外） */
   damageTypeFilter?: CrimebrandDamageTypeFilter;
+  /** クリティカル評価モード（既定 'expected'） */
+  critMode?: CritEvalMode;
+  /** 全クリモード時の最低全クリ達成確率フィルタ（0..1、既定 0＝足切りなし） */
+  minAllCritProbability?: number;
   /** 内部テストフィクスチャ互換用：リソース不足不発の事前解決を省略する場合のみ true（既定 false） */
   skipResourceFizzle?: boolean;
 }
@@ -166,6 +178,16 @@ export interface CrimebrandFinderCandidate {
   assumedRequirements?: AssumedActionRequirement[];
   /** どの刻印がどの要アクションに依存しているかの明細 */
   assumedDetails?: CrimebrandAssumedDetail[];
+  /** 全クリ達成確率（0..1） */
+  allCritProbability: number;
+  /** 全クリ目安試行回数（allCritProbability > 0 ? 1 / allCritProbability : null） */
+  expectedAllCritAttempts: number | null;
+  /** 非確定ヒット全外れ確率（0..1） */
+  allMissProbability: number;
+  /** クリ可能ヒット中の最小クリ率（クリ可能ヒット 0 件なら null） */
+  minHitCritRate: number | null;
+  /** 詳細なクリティカル確率サマリ */
+  critSummary?: CritProbabilitySummary;
 }
 
 export interface CrimebrandFinderBaseline {
@@ -177,6 +199,11 @@ export interface CrimebrandFinderBaseline {
   activeHighlights: string[];
   inactiveReasons: string[];
   roleTags: string[];
+  allCritProbability: number;
+  expectedAllCritAttempts: number | null;
+  allMissProbability: number;
+  minHitCritRate: number | null;
+  critSummary?: CritProbabilitySummary;
 }
 
 export interface CrimebrandUtilityReference {
@@ -202,6 +229,7 @@ export interface CrimebrandFinderMeta {
   copyLimitBlockedCandidateCount?: number;
   excludedCoreBreakCount?: number;
   excludedDamageTypeCount?: number;
+  excludedByMinAllCritProbCount?: number;
 }
 
 export interface CrimebrandFinderResult {
@@ -214,6 +242,10 @@ export interface CrimebrandFinderResult {
   assumeConditionalTriggers?: boolean;
   excludeCoreBreakEffects?: boolean;
   damageTypeFilter?: CrimebrandDamageTypeFilter;
+  critMode?: CritEvalMode;
+  minAllCritProbability?: number;
+  /** 全候補が足切り等で除外された場合の明示的な理由メッセージ */
+  emptyReason?: string;
   baseline: CrimebrandFinderBaseline;
   rankings: CrimebrandFinderCandidate[];
   utilityReferences: CrimebrandUtilityReference[];
@@ -245,6 +277,7 @@ const DAMAGE_BUCKETS = new Set<string>([
   'elemental_vuln',
   'skill_scale',
   'independent_mul',
+  'crit_rate',
   'crit_dmg',
   'normal_dmg',
   'ult_dmg',
@@ -411,6 +444,16 @@ function formatHighlightValue(
   if (bucketId === 'def_flat') {
     const val = roundTo(rawValue, 1);
     return `DEF ${val >= 0 ? '+' : ''}${val}`;
+  }
+  if (bucketId === 'crit_rate') {
+    const pct = roundTo(rawValue * 100, 1);
+    const sign = pct >= 0 ? '+' : '';
+    return locale === 'ja' ? `クリ率 ${sign}${pct.toFixed(1)}%` : `Crit Rate ${sign}${pct.toFixed(1)}%`;
+  }
+  if (bucketId === 'crit_dmg') {
+    const pct = roundTo(rawValue * 100, 1);
+    const sign = pct >= 0 ? '+' : '';
+    return locale === 'ja' ? `クリダメ ${sign}${pct.toFixed(1)}%` : `Crit DMG ${sign}${pct.toFixed(1)}%`;
   }
   return formatSignedPct(rawValue);
 }
@@ -1108,7 +1151,9 @@ function scoreCrimebrandPotential(
   scoreMetric: CrimebrandFinderScoreMetric = 'multiplier',
   convict?: Convict,
   assumeCtx?: TriggerAssumptionContext,
-  excludeCoreBreakEffects = false
+  excludeCoreBreakEffects = false,
+  critMode: CritEvalMode = DEFAULT_CRIT_EVAL_MODE,
+  minAllCritProbability = 0
 ): number {
   // キャラ適性に反する死に刻印（通常攻撃なしキャラの通常起点刻印・攻速非依存キャラの攻速専用刻印等）は優先度 0
   if (convict?.no_normal_attack === true && isNormalAttackOnlyCrimebrand(cb)) {
@@ -1176,23 +1221,37 @@ function scoreCrimebrandPotential(
     }
     if (scopeWeight <= 0) return;
 
+    const isCritRateMod = mod.bucket === 'crit_rate';
+    const hasCritControlFlag = Boolean(
+      mod.enable_skill_crit ||
+        mod.crit_enabled_categories ||
+        mod.guaranteed_crit ||
+        (typeof mod.overflow_crit_rate_to_crit_dmg_ratio === 'number' &&
+          mod.overflow_crit_rate_to_crit_dmg_ratio > 0)
+    );
+    const critRateBoost =
+      isCritRateMod && critMode === 'all_crit' && minAllCritProbability > 0 ? 1.8 : 1.0;
+
     const bucketWeight =
       isStatShredPen && scoreMetric === 'estimated_damage'
         ? 1.9
         : isBearerStatSynergy && scoreMetric === 'estimated_damage'
           ? 1.15
           : DAMAGE_BUCKETS.has(mod.bucket)
-            ? 1.2
+            ? 1.2 * critRateBoost
             : 0.4;
 
     let baseVal: number;
     if (typeof mod.value === 'number' && Number.isFinite(mod.value)) {
       const posVal = Math.max(0, mod.value);
       baseVal = FLAT_STAT_BUCKETS.has(mod.bucket) ? posVal / 500 : posVal;
+      if (baseVal <= 0 && hasCritControlFlag) {
+        baseVal = 0.25;
+      }
     } else if (mod.formula) {
       baseVal = isStatShredPen ? 0.3 : 0.25;
     } else {
-      baseVal = 0.1;
+      baseVal = hasCritControlFlag ? 0.25 : 0.1;
     }
     if (baseVal <= 0) return;
 
@@ -1254,9 +1313,15 @@ function scoreCrimebrandPotential(
         st.stat === 'magic_dmg' ||
         st.stat === 'physical_dmg' ||
         st.stat === 'elemental_dmg' ||
-        st.stat === 'freeze_dmg'
+        st.stat === 'freeze_dmg' ||
+        st.stat === 'crit_rate' ||
+        st.stat === 'crit_dmg'
       ) {
-        potential += st.value * 1.1;
+        const critBoost =
+          st.stat === 'crit_rate' && critMode === 'all_crit' && minAllCritProbability > 0
+            ? 1.8
+            : 1.1;
+        potential += st.value * critBoost;
       }
     }
   }
@@ -1544,6 +1609,9 @@ interface ResolvedSingleHitSpec {
   damageTagsOverride?: readonly string[];
   defenseKindOverride?: Extract<EffectAtom, { type: 'dmg' }>['defense_kind'];
   baseMultiplierOverride?: number;
+  canCritOverride?: boolean;
+  guaranteedCritOverride?: boolean;
+  critModeSpecOverride?: CritMode;
 }
 
 function findFirstDamageActionForUnit(dataset: GameDataset, unitId: string): string | null {
@@ -1609,6 +1677,13 @@ function resolveSingleHitSpec(
           damageTagsOverride: matched.effect.damage_tags,
           defenseKindOverride: matched.effect.defense_kind,
           baseMultiplierOverride: matched.effect.mult,
+          ...(matched.effect.can_crit !== undefined
+            ? { canCritOverride: matched.effect.can_crit }
+            : {}),
+          ...(matched.effect.guaranteed_crit !== undefined
+            ? { guaranteedCritOverride: matched.effect.guaranteed_crit }
+            : {}),
+          critModeSpecOverride: matched.effect.crit_mode,
         },
       ];
     }
@@ -1637,6 +1712,13 @@ function resolveSingleHitSpec(
         damageTagsOverride: ev.effect.type === 'dmg' ? ev.effect.damage_tags : undefined,
         defenseKindOverride: ev.effect.type === 'dmg' ? ev.effect.defense_kind : undefined,
         baseMultiplierOverride: ev.effect.type === 'dmg' ? ev.effect.mult : undefined,
+        ...(ev.effect.type === 'dmg' && ev.effect.can_crit !== undefined
+          ? { canCritOverride: ev.effect.can_crit }
+          : {}),
+        ...(ev.effect.type === 'dmg' && ev.effect.guaranteed_crit !== undefined
+          ? { guaranteedCritOverride: ev.effect.guaranteed_crit }
+          : {}),
+        ...(ev.effect.type === 'dmg' ? { critModeSpecOverride: ev.effect.crit_mode } : {}),
       }));
     }
 
@@ -1658,6 +1740,13 @@ function resolveSingleHitSpec(
           damageTagsOverride: matchingSameFrame.effect.damage_tags,
           defenseKindOverride: matchingSameFrame.effect.defense_kind,
           baseMultiplierOverride: matchingSameFrame.effect.mult,
+          ...(matchingSameFrame.effect.can_crit !== undefined
+            ? { canCritOverride: matchingSameFrame.effect.can_crit }
+            : {}),
+          ...(matchingSameFrame.effect.guaranteed_crit !== undefined
+            ? { guaranteedCritOverride: matchingSameFrame.effect.guaranteed_crit }
+            : {}),
+          critModeSpecOverride: matchingSameFrame.effect.crit_mode,
         },
       ];
     }
@@ -1712,6 +1801,11 @@ function resolveSingleHitSpec(
           damageTagsOverride: best.effect.damage_tags,
           defenseKindOverride: best.effect.defense_kind,
           baseMultiplierOverride: best.effect.mult,
+          ...(best.effect.can_crit !== undefined ? { canCritOverride: best.effect.can_crit } : {}),
+          ...(best.effect.guaranteed_crit !== undefined
+            ? { guaranteedCritOverride: best.effect.guaranteed_crit }
+            : {}),
+          critModeSpecOverride: best.effect.crit_mode,
         },
       ];
     }
@@ -2149,10 +2243,16 @@ export function findOptimalCrimebrands(
   const assumeConditionalTriggers = Boolean(options.assumeConditionalTriggers);
   const excludeCoreBreakEffects = Boolean(options.excludeCoreBreakEffects);
   const damageTypeFilter: CrimebrandDamageTypeFilter = options.damageTypeFilter ?? 'all';
+  const critMode: CritEvalMode = options.critMode ?? DEFAULT_CRIT_EVAL_MODE;
+  const rawMinAllCritProb = options.minAllCritProbability ?? 0;
+  const minAllCritProbability = Number.isFinite(rawMinAllCritProb)
+    ? Math.max(0, Math.min(1, rawMinAllCritProb))
+    : 0;
   const evalDamageOptions: DamageEvalOptions = {
     includeCrimebrandSlotStats,
     enemyDefOverride: options.enemyDefOverride,
     enemyMdfOverride: options.enemyMdfOverride,
+    critMode,
     ...(excludeCoreBreakEffects ? { ignoreCoreBreakEffects: true } : {}),
   };
   const topN = Math.max(1, Math.floor(options.topN ?? DEFAULT_TOP_N));
@@ -2315,6 +2415,9 @@ export function findOptimalCrimebrands(
     damageTags: readonly string[];
     defenseKind?: Extract<EffectAtom, { type: 'dmg' }>['defense_kind'];
     mult: number;
+    canCritOverride?: boolean;
+    guaranteedCritOverride?: boolean;
+    critModeSpecOverride?: CritMode;
     repeatCount: number;
     groupedMults?: number[];
     periodicDot?: PeriodicDotEvalContext;
@@ -2557,7 +2660,7 @@ export function findOptimalCrimebrands(
             ev.effect.damage_tags,
             canScaleDotMult ? 'scaled_dot' : ev.effect.mult,
             periodicDot
-          );
+          ) + `|${ev.effect.can_crit ?? ''}|${ev.effect.guaranteed_crit ?? ''}|${ev.effect.crit_mode ?? ''}`;
           const existingGroup = hitGroupByKey.get(eqKey);
           if (existingGroup) {
             existingGroup.repeatCount += 1;
@@ -2578,6 +2681,11 @@ export function findOptimalCrimebrands(
             damageTags: ev.effect.damage_tags,
             defenseKind: ev.effect.defense_kind,
             mult: ev.effect.mult,
+            ...(ev.effect.can_crit !== undefined ? { canCritOverride: ev.effect.can_crit } : {}),
+            ...(ev.effect.guaranteed_crit !== undefined
+              ? { guaranteedCritOverride: ev.effect.guaranteed_crit }
+              : {}),
+            critModeSpecOverride: ev.effect.crit_mode,
             repeatCount: 1,
             ...(canScaleDotMult ? { groupedMults: [ev.effect.mult] } : {}),
             ...(periodicDot ? { periodicDot } : {}),
@@ -2595,6 +2703,11 @@ export function findOptimalCrimebrands(
           damageTags: ev.effect.damage_tags,
           defenseKind: ev.effect.defense_kind,
           mult: ev.effect.mult,
+          ...(ev.effect.can_crit !== undefined ? { canCritOverride: ev.effect.can_crit } : {}),
+          ...(ev.effect.guaranteed_crit !== undefined
+            ? { guaranteedCritOverride: ev.effect.guaranteed_crit }
+            : {}),
+          critModeSpecOverride: ev.effect.crit_mode,
           repeatCount: 1,
           ...(periodicDot ? { periodicDot } : {}),
         });
@@ -2689,7 +2802,9 @@ export function findOptimalCrimebrands(
         scoreMetric,
         targetConvict,
         activeAssumeCtx,
-        excludeCoreBreakEffects
+        excludeCoreBreakEffects,
+        critMode,
+        minAllCritProbability
       ),
   });
 
@@ -2859,12 +2974,47 @@ export function findOptimalCrimebrands(
     !hasCurrentStatTransferFromUnit &&
     neutralChartHits.some((h) => h.casterId !== unitId);
 
+  const mergeCritSummaries = (
+    a: CritProbabilitySummary,
+    b: CritProbabilitySummary
+  ): CritProbabilitySummary => {
+    const allCritProbability = Math.max(0, Math.min(1, a.allCritProbability * b.allCritProbability));
+    const allMissProbability = Math.max(0, Math.min(1, a.allMissProbability * b.allMissProbability));
+    let minCritRateHit = a.minCritRateHit;
+    if (
+      b.minCritRateHit &&
+      (!minCritRateHit ||
+        b.minCritRateHit.effectiveCritRate < minCritRateHit.effectiveCritRate - 1e-9 ||
+        (Math.abs(b.minCritRateHit.effectiveCritRate - minCritRateHit.effectiveCritRate) <= 1e-9 &&
+          (b.minCritRateHit.absF < minCritRateHit.absF ||
+            (b.minCritRateHit.absF === minCritRateHit.absF &&
+              b.minCritRateHit.subF < minCritRateHit.subF))))
+    ) {
+      minCritRateHit = b.minCritRateHit;
+    }
+    return {
+      critMode,
+      totalHitCount: a.totalHitCount + b.totalHitCount,
+      critCapableHitCount: a.critCapableHitCount + b.critCapableHitCount,
+      critEligibleHitCount: a.critEligibleHitCount + b.critEligibleHitCount,
+      guaranteedOrFullCritHitCount:
+        a.guaranteedOrFullCritHitCount + b.guaranteedOrFullCritHitCount,
+      uncertainCritHitCount: a.uncertainCritHitCount + b.uncertainCritHitCount,
+      zeroRateCritCapableHitCount: a.zeroRateCritCapableHitCount + b.zeroRateCritCapableHitCount,
+      allCritProbability,
+      expectedAllCritAttempts: allCritProbability > 0 ? roundTo(1 / allCritProbability, 2) : null,
+      allMissProbability,
+      minCritRateHit,
+    };
+  };
+
   interface CachedNonBearerResult {
     multTotal: number;
     estDmgSum: number;
     hasAnyEstDmg: boolean;
     hitCount: number;
     breakdowns: DamageBreakdown[];
+    critSummary: CritProbabilitySummary;
   }
   const nonBearerCacheByKey = new Map<string, CachedNonBearerResult>();
   const bearerCacheByKey = new Map<string, CachedNonBearerResult>();
@@ -2881,6 +3031,7 @@ export function findOptimalCrimebrands(
     estimatedDamage: number | null;
     breakdowns: DamageBreakdown[];
     hitCount: number;
+    critSummary: CritProbabilitySummary;
     assumedTriggers?: readonly AssumedTriggerModifierInput[];
   } => {
     const ctxToUse = ctxOverride ?? activeAssumeCtx;
@@ -2907,13 +3058,15 @@ export function findOptimalCrimebrands(
     const simKey = hasCbRequires ? loadout.key : triggeredIds.join('\0');
 
     const finalizeMetrics = (
-      breakdowns: DamageBreakdown[]
+      breakdowns: DamageBreakdown[],
+      critInputs: readonly CritProbabilityHitInput[]
     ): {
       score: number;
       multiplierScore: number;
       estimatedDamage: number | null;
       breakdowns: DamageBreakdown[];
       hitCount: number;
+      critSummary: CritProbabilitySummary;
       assumedTriggers?: readonly AssumedTriggerModifierInput[];
     } => {
       let multTotal = 0;
@@ -2930,19 +3083,28 @@ export function findOptimalCrimebrands(
       const roundedEstDmg = hasAnyEstDmg ? roundTo(estDmgSum, 2) : null;
       const score =
         scoreMetric === 'estimated_damage' ? (roundedEstDmg ?? 0) : roundedMult;
+      const critSummary = summarizeCritProbabilities(critInputs, critMode);
       return {
         score,
         multiplierScore: roundedMult,
         estimatedDamage: roundedEstDmg,
         breakdowns,
         hitCount: breakdowns.length,
+        critSummary,
         assumedTriggers: assumedConditions?.assumedTriggers,
       };
     };
 
     if (mode === 'single_hit') {
       if (singleHitSpecs.length === 0) {
-        return { score: 0, multiplierScore: 0, estimatedDamage: null, breakdowns: [], hitCount: 0 };
+        return {
+          score: 0,
+          multiplierScore: 0,
+          estimatedDamage: null,
+          breakdowns: [],
+          hitCount: 0,
+          critSummary: summarizeCritProbabilities([], critMode),
+        };
       }
       let snapMap = neutralSingleSnapshots;
       if (needsRebuild) {
@@ -2981,6 +3143,7 @@ export function findOptimalCrimebrands(
       }
 
       const breakdowns: DamageBreakdown[] = [];
+      const singleCritInputs: CritProbabilityHitInput[] = [];
       for (const spec of singleHitSpecs) {
         const snapKey = `${spec.absF}:${spec.subF}:${spec.maxPriority ?? 'end'}`;
         const snap = snapMap.get(snapKey)!;
@@ -2996,16 +3159,33 @@ export function findOptimalCrimebrands(
             damageTagsOverride: spec.damageTagsOverride,
             defenseKindOverride: spec.defenseKindOverride,
             baseMultiplierOverride: spec.baseMultiplierOverride,
+            ...(spec.canCritOverride !== undefined
+              ? { canCritOverride: spec.canCritOverride }
+              : {}),
+            ...(spec.guaranteedCritOverride !== undefined
+              ? { guaranteedCritOverride: spec.guaranteedCritOverride }
+              : {}),
+            ...(spec.critModeSpecOverride !== undefined
+              ? { critModeSpecOverride: spec.critModeSpecOverride }
+              : {}),
             locale,
             skipDependencies: true,
-          skipVerification: true,
+            skipVerification: true,
             ...mergedEvalOptions,
           }
         );
         breakdowns.push(bd);
+        singleCritInputs.push({
+          absF: spec.absF,
+          subF: spec.subF,
+          casterId: spec.casterId,
+          actionId: spec.actionId,
+          targetEnemyId: spec.enemyId,
+          critContext: bd.critContext,
+        });
       }
 
-      return finalizeMetrics(breakdowns);
+      return finalizeMetrics(breakdowns, singleCritInputs);
     }
 
     // mode === 'chart_total'
@@ -3051,6 +3231,7 @@ export function findOptimalCrimebrands(
         let nbHasEst = false;
         let nbCount = 0;
         const nbBds: DamageBreakdown[] = [];
+        const nbCritInputs: CritProbabilityHitInput[] = [];
         for (const item of chartHitsToEval) {
           if (item.casterId === unitId) continue;
           const bd = evaluateDamageBreakdown(
@@ -3065,6 +3246,15 @@ export function findOptimalCrimebrands(
               damageTagsOverride: item.damageTags,
               defenseKindOverride: item.defenseKind,
               baseMultiplierOverride: item.mult,
+              ...(item.canCritOverride !== undefined
+                ? { canCritOverride: item.canCritOverride }
+                : {}),
+              ...(item.guaranteedCritOverride !== undefined
+                ? { guaranteedCritOverride: item.guaranteedCritOverride }
+                : {}),
+              ...(item.critModeSpecOverride !== undefined
+                ? { critModeSpecOverride: item.critModeSpecOverride }
+                : {}),
               locale,
               skipDependencies: true,
               skipVerification: true,
@@ -3073,6 +3263,15 @@ export function findOptimalCrimebrands(
             }
           );
           nbBds.push(bd);
+          nbCritInputs.push({
+            absF: item.snapshot.absF,
+            subF: item.snapshot.subF,
+            casterId: item.casterId,
+            actionId: item.actionId,
+            targetEnemyId: item.targetEnemyId,
+            critContext: bd.critContext,
+            repeatCount: item.repeatCount,
+          });
           const gm = accumulateGroupedHitMetrics(item, bd);
           nbMult += gm.multDelta;
           nbCount += gm.countDelta;
@@ -3087,6 +3286,7 @@ export function findOptimalCrimebrands(
           hasAnyEstDmg: nbHasEst,
           hitCount: nbCount,
           breakdowns: nbBds,
+          critSummary: summarizeCritProbabilities(nbCritInputs, critMode),
         };
         nonBearerCacheByKey.set(nonBearerCacheKey, nonBearerRes);
       }
@@ -3112,6 +3312,7 @@ export function findOptimalCrimebrands(
         let bHasEst = false;
         let bCount = 0;
         const bBds: DamageBreakdown[] = [];
+        const bCritInputs: CritProbabilityHitInput[] = [];
         for (const item of chartHitsToEval) {
           if (item.casterId !== unitId) continue;
           const bd = evaluateDamageBreakdown(
@@ -3126,6 +3327,15 @@ export function findOptimalCrimebrands(
               damageTagsOverride: item.damageTags,
               defenseKindOverride: item.defenseKind,
               baseMultiplierOverride: item.mult,
+              ...(item.canCritOverride !== undefined
+                ? { canCritOverride: item.canCritOverride }
+                : {}),
+              ...(item.guaranteedCritOverride !== undefined
+                ? { guaranteedCritOverride: item.guaranteedCritOverride }
+                : {}),
+              ...(item.critModeSpecOverride !== undefined
+                ? { critModeSpecOverride: item.critModeSpecOverride }
+                : {}),
               locale,
               skipDependencies: true,
               skipVerification: true,
@@ -3134,6 +3344,15 @@ export function findOptimalCrimebrands(
             }
           );
           bBds.push(bd);
+          bCritInputs.push({
+            absF: item.snapshot.absF,
+            subF: item.snapshot.subF,
+            casterId: item.casterId,
+            actionId: item.actionId,
+            targetEnemyId: item.targetEnemyId,
+            critContext: bd.critContext,
+            repeatCount: item.repeatCount,
+          });
           const gm = accumulateGroupedHitMetrics(item, bd);
           bMult += gm.multDelta;
           bCount += gm.countDelta;
@@ -3148,6 +3367,7 @@ export function findOptimalCrimebrands(
           hasAnyEstDmg: bHasEst,
           hitCount: bCount,
           breakdowns: bBds,
+          critSummary: summarizeCritProbabilities(bCritInputs, critMode),
         };
         bearerCacheByKey.set(bearerCacheKey, bearerRes);
       }
@@ -3157,6 +3377,7 @@ export function findOptimalCrimebrands(
       const hasAnyEstDmg = nonBearerRes.hasAnyEstDmg || bearerRes.hasAnyEstDmg;
       const hitCount = nonBearerRes.hitCount + bearerRes.hitCount;
       const breakdowns: DamageBreakdown[] = [...nonBearerRes.breakdowns, ...bearerRes.breakdowns];
+      const critSummary = mergeCritSummaries(nonBearerRes.critSummary, bearerRes.critSummary);
       const roundedMult = roundTo(multTotal, 6);
       const roundedEstDmg = hasAnyEstDmg ? roundTo(estDmgSum, 2) : null;
       const score = scoreMetric === 'estimated_damage' ? (roundedEstDmg ?? 0) : roundedMult;
@@ -3166,11 +3387,13 @@ export function findOptimalCrimebrands(
         estimatedDamage: roundedEstDmg,
         breakdowns,
         hitCount,
+        critSummary,
         assumedTriggers: assumedConditions?.assumedTriggers,
       };
     }
 
     const breakdowns: DamageBreakdown[] = [];
+    const chartCritInputs: CritProbabilityHitInput[] = [];
     let multTotal = 0;
     let estDmgSum = 0;
     let hasAnyEstDmg = false;
@@ -3188,6 +3411,13 @@ export function findOptimalCrimebrands(
           damageTagsOverride: item.damageTags,
           defenseKindOverride: item.defenseKind,
           baseMultiplierOverride: item.mult,
+          ...(item.canCritOverride !== undefined ? { canCritOverride: item.canCritOverride } : {}),
+          ...(item.guaranteedCritOverride !== undefined
+            ? { guaranteedCritOverride: item.guaranteedCritOverride }
+            : {}),
+          ...(item.critModeSpecOverride !== undefined
+            ? { critModeSpecOverride: item.critModeSpecOverride }
+            : {}),
           locale,
           skipDependencies: true,
           skipVerification: true,
@@ -3196,6 +3426,15 @@ export function findOptimalCrimebrands(
         }
       );
       breakdowns.push(bd);
+      chartCritInputs.push({
+        absF: item.snapshot.absF,
+        subF: item.snapshot.subF,
+        casterId: item.casterId,
+        actionId: item.actionId,
+        targetEnemyId: item.targetEnemyId,
+        critContext: bd.critContext,
+        repeatCount: item.repeatCount,
+      });
       const gm = accumulateGroupedHitMetrics(item, bd);
       multTotal += gm.multDelta;
       hitCount += gm.countDelta;
@@ -3208,12 +3447,14 @@ export function findOptimalCrimebrands(
     const roundedMult = roundTo(multTotal, 6);
     const roundedEstDmg = hasAnyEstDmg ? roundTo(estDmgSum, 2) : null;
     const score = scoreMetric === 'estimated_damage' ? (roundedEstDmg ?? 0) : roundedMult;
+    const critSummary = summarizeCritProbabilities(chartCritInputs, critMode);
     return {
       score,
       multiplierScore: roundedMult,
       estimatedDamage: roundedEstDmg,
       breakdowns,
       hitCount,
+      critSummary,
       assumedTriggers: assumedConditions?.assumedTriggers,
     };
   };
@@ -3224,6 +3465,7 @@ export function findOptimalCrimebrands(
     multiplierScore: number;
     estimatedDamage: number | null;
     hitCount: number;
+    critSummary: CritProbabilitySummary;
     breakdowns: DamageBreakdown[];
     assumedTriggers?: readonly AssumedTriggerModifierInput[];
     assumedRequirements: AssumedActionRequirement[];
@@ -3297,6 +3539,7 @@ export function findOptimalCrimebrands(
       multiplierScore: ev.multiplierScore,
       estimatedDamage: ev.estimatedDamage,
       hitCount: ev.hitCount,
+      critSummary: ev.critSummary,
       breakdowns: ev.breakdowns,
       assumedTriggers: ev.assumedTriggers,
       assumedRequirements,
@@ -3339,6 +3582,7 @@ export function findOptimalCrimebrands(
       multiplierScore: ev.multiplierScore,
       estimatedDamage: ev.estimatedDamage,
       hitCount: ev.hitCount,
+      critSummary: ev.critSummary,
       breakdowns: ev.breakdowns,
       assumedTriggers: ev.assumedTriggers,
       assumedRequirements,
@@ -3374,10 +3618,16 @@ export function findOptimalCrimebrands(
     };
   };
 
-  // 決定論的ソート：スコア降順 → 装備可能優先 → 現行装備優先 → 要仮定操作数昇順 → スロット充足数降順 → ID 辞書順
+  // 決定論的ソート：スコア降順 →（全クリ時は全クリ達成確率降順）→ 装備可能優先 → 現行装備優先 → 要仮定操作数昇順 → スロット充足数降順 → ID 辞書順
   const compareEvaluated = (a: AnnotatedEvaluated, b: AnnotatedEvaluated): number => {
     if (Math.abs(b.score - a.score) > 1e-9) {
       return b.score - a.score;
+    }
+    if (
+      critMode === 'all_crit' &&
+      Math.abs(b.critSummary.allCritProbability - a.critSummary.allCritProbability) > 1e-9
+    ) {
+      return b.critSummary.allCritProbability - a.critSummary.allCritProbability;
     }
     if (a.isCopyLimitBlocked !== b.isCopyLimitBlocked) {
       return a.isCopyLimitBlocked ? 1 : -1;
@@ -3397,6 +3647,7 @@ export function findOptimalCrimebrands(
   // 増分ゼロ余り枠（パディング）の最小コア代表集約：
   // 同一スコア（差 <= 1e-6）・同一ブロック状態・同一 assumedRequirements 集合において、
   // 非空の真部分集合 S ⊂ L が存在する場合、追加刻印 L \ S は +0 パディングのため L を折りたたみ S を代表として残す。
+  // 全クリモード時は、最低全クリ確率足切りを折りたたみ前段で適用し、かつ全クリ確率を引き上げる純クリ率刻印をパディング扱いしない。
   // 単一刻印（L.length <= 1）および現行装備 L 自体は既存比較・未発動理由表示を壊さないため保持する。
   const isStrictSubsetIds = (
     subsetIds: readonly string[],
@@ -3409,13 +3660,24 @@ export function findOptimalCrimebrands(
     return true;
   };
 
+  let excludedByMinAllCritProbCount = 0;
+
   const buildCollapsedPool = (): AnnotatedEvaluated[] => {
-    const filtered =
+    const afterStrictExclude =
       strictExcludeIds.size > 0
         ? evaluatedList.filter(
             (item) => !item.loadout.crimebrandIds.some((id) => strictExcludeIds.has(id))
           )
         : evaluatedList;
+    let filtered = afterStrictExclude;
+    if (critMode === 'all_crit' && minAllCritProbability > 0) {
+      filtered = afterStrictExclude.filter(
+        (item) => item.critSummary.allCritProbability >= minAllCritProbability - 1e-9
+      );
+      excludedByMinAllCritProbCount = afterStrictExclude.length - filtered.length;
+    } else {
+      excludedByMinAllCritProbCount = 0;
+    }
     const annotated = filtered.map(annotateItem);
 
     const byParityGroup = new Map<string, AnnotatedEvaluated[]>();
@@ -3439,6 +3701,12 @@ export function findOptimalCrimebrands(
           if (peer.loadout.crimebrandIds.length === 0) continue;
           if (peer.loadout.crimebrandIds.length >= cand.loadout.crimebrandIds.length) continue;
           if (Math.abs(peer.score - cand.score) > 1e-6) continue;
+          if (
+            critMode === 'all_crit' &&
+            peer.critSummary.allCritProbability < cand.critSummary.allCritProbability - 1e-9
+          ) {
+            continue;
+          }
           if (isStrictSubsetIds(peer.loadout.crimebrandIds, candSet)) {
             return false;
           }
@@ -3548,6 +3816,11 @@ export function findOptimalCrimebrands(
             })),
           }
         : {}),
+      allCritProbability: item.critSummary.allCritProbability,
+      expectedAllCritAttempts: item.critSummary.expectedAllCritAttempts,
+      allMissProbability: item.critSummary.allMissProbability,
+      minHitCritRate: item.critSummary.minCritRateHit?.effectiveCritRate ?? null,
+      critSummary: item.critSummary,
     };
   });
 
@@ -3654,6 +3927,16 @@ export function findOptimalCrimebrands(
 
   const baselineSummary = ensureSummary(baselineEval);
   const elapsedMs = roundTo(Math.max(0, nowMs() - startMs), 2);
+  const emptyReason =
+    rankings.length === 0 &&
+    critMode === 'all_crit' &&
+    minAllCritProbability > 0 &&
+    excludedByMinAllCritProbCount > 0
+      ? translate(locale, 'engine.cbFinder.emptyAllCritCutoff', {
+          pct: roundTo(minAllCritProbability * 100, 1),
+          count: excludedByMinAllCritProbCount,
+        })
+      : undefined;
 
   return {
     unitId,
@@ -3665,6 +3948,9 @@ export function findOptimalCrimebrands(
     assumeConditionalTriggers,
     excludeCoreBreakEffects,
     damageTypeFilter,
+    critMode,
+    minAllCritProbability,
+    ...(emptyReason !== undefined ? { emptyReason } : {}),
     baseline: {
       crimebrandIds: [...baselineEval.loadout.crimebrandIds],
       occupiedSlots: [...baselineEval.loadout.occupiedSlots],
@@ -3674,6 +3960,11 @@ export function findOptimalCrimebrands(
       activeHighlights: baselineSummary.activeHighlights,
       inactiveReasons: baselineSummary.inactiveReasons,
       roleTags: baselineSummary.roleTags,
+      allCritProbability: baselineEval.critSummary.allCritProbability,
+      expectedAllCritAttempts: baselineEval.critSummary.expectedAllCritAttempts,
+      allMissProbability: baselineEval.critSummary.allMissProbability,
+      minHitCritRate: baselineEval.critSummary.minCritRateHit?.effectiveCritRate ?? null,
+      critSummary: baselineEval.critSummary,
     },
     rankings,
     utilityReferences,
@@ -3691,6 +3982,7 @@ export function findOptimalCrimebrands(
       copyLimitBlockedCandidateCount: blockedSelected.length,
       excludedCoreBreakCount,
       excludedDamageTypeCount,
+      excludedByMinAllCritProbCount,
     },
   };
 }

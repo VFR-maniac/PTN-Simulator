@@ -21,6 +21,9 @@ buckets:
   - { id: mdf_pct, label: { ja: 装備者MDF%, en: Bearer MDF % }, combine: sum, applies_to_multiplier: false, value_unit: pct }
   - { id: def_flat, label: { ja: 装備者固定DEF, en: Bearer Flat DEF }, combine: sum, applies_to_multiplier: false, value_unit: flat }
   - { id: mdf_flat, label: { ja: 装備者固定MDF, en: Bearer Flat MDF }, combine: sum, applies_to_multiplier: false, value_unit: flat }
+  # クリティカル専用バケット（effectiveMultiplier へ単純乗算せず、ヒット単位の動的クリティカル評価基盤へ接続）
+  - { id: crit_rate, label: { ja: クリティカル率, en: Crit Rate }, combine: sum, applies_to_multiplier: false, value_unit: pct }
+  - { id: crit_dmg, label: { ja: クリティカルダメージ, en: Crit DMG }, combine: sum, applies_to_multiplier: false, value_unit: pct }
 
 mark_labels:
   freeze_mark: { ja: 凍結, en: Freeze }

@@ -10,7 +10,12 @@ import {
 } from '../engine/index.ts';
 import { getCombineLabel, resolveMarkLabel } from '../i18n/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
-import type { DamageBreakdown, VerificationItem } from '../schema/index.ts';
+import type {
+  CritEligibilityReason,
+  CritEvalMode,
+  DamageBreakdown,
+  VerificationItem,
+} from '../schema/index.ts';
 import { BreakdownCausalTimeline } from './BreakdownCausalTimeline.tsx';
 import { formatShortTime } from './playback.ts';
 import { useTooltip } from './TooltipLayer.tsx';
@@ -45,6 +50,20 @@ import {
 } from './view_helpers.ts';
 
 const VIRTUAL_DEF_PRESETS = [400, 600, 800, 1000] as const;
+
+function formatProbPct(prob: number): string {
+  const pct = prob * 100;
+  if (pct > 0 && pct < 0.01) return '<0.01';
+  if (pct < 1) return pct.toFixed(2);
+  return pct.toFixed(1);
+}
+
+function formatAttempts(attempts: number | null): string {
+  if (attempts === null || !Number.isFinite(attempts)) return '∞';
+  if (attempts >= 100) return Math.round(attempts).toLocaleString();
+  if (Number.isInteger(attempts)) return String(attempts);
+  return attempts.toFixed(1);
+}
 
 export interface FormulaInspectorProps {
   sim: SimulationTimeline;
@@ -83,6 +102,8 @@ export interface FormulaInspectorProps {
   onChangeEnemyMdfOverride?: (val: number | null) => void;
   includeSlotStats?: boolean;
   onChangeIncludeSlotStats?: (enabled: boolean) => void;
+  critMode?: CritEvalMode;
+  onChangeCritMode?: (mode: CritEvalMode) => void;
   onOpenCrimebrandFinderForHit?: (params: {
     unitId: string;
     enemyId: string;
@@ -134,6 +155,8 @@ export function FormulaInspector({
   onChangeEnemyMdfOverride,
   includeSlotStats = true,
   onChangeIncludeSlotStats,
+  critMode = 'expected',
+  onChangeCritMode,
   onOpenCrimebrandFinderForHit,
   onOpenVerificationModal,
 }: FormulaInspectorProps) {
@@ -196,6 +219,33 @@ export function FormulaInspector({
     enemySnap.stats.def !== null &&
     enemySnap.stats.mdf !== null;
   const statCtx = breakdown?.statContext ?? null;
+  const critCtx = breakdown?.critContext ?? null;
+  const enemyCritSummary = enemyDamageSummary?.critSummary ?? null;
+
+  const getCritReasonLabel = (reason: CritEligibilityReason): string => {
+    switch (reason) {
+      case 'normal_default':
+        return t('formula.critReasonNormalDefault');
+      case 'action_allowed':
+        return t('formula.critReasonActionAllowed');
+      case 'skill_crit_enabled':
+        return t('formula.critReasonSkillUnlocked');
+      case 'guaranteed_crit':
+        return t('formula.critReasonGuaranteed');
+      case 'skill_default_disabled':
+        return t('formula.critReasonSkillDisabled');
+      case 'periodic_dot_disabled':
+        return t('formula.critReasonDotDisabled');
+      case 'forbidden':
+        return t('formula.critReasonForbidden');
+    }
+  };
+
+  const getCritModeLabel = (mode: CritEvalMode): string => {
+    if (mode === 'guaranteed') return t('crit.modeGuaranteed');
+    if (mode === 'all_crit') return t('crit.modeAllCrit');
+    return t('crit.modeExpected');
+  };
 
   const toggleBucket = (bucketId: string, currentlyOpen: boolean) => {
     setCollapsedMap((prev) => ({ ...prev, [bucketId]: currentlyOpen }));
@@ -527,6 +577,119 @@ export function FormulaInspector({
               )}
             </div>
           </div>
+
+          {/* 動的クリティカル評価サマリ帯（全クリ確率・目安試行回数・非確定全外れ確率・最低クリ率ヒット） */}
+          {enemyCritSummary && allEnemyHits.length > 0 && (
+            <div className="crit-prob-strip">
+              <span
+                className={`badge ${
+                  critMode === 'all_crit'
+                    ? 'badge-warning'
+                    : critMode === 'guaranteed'
+                      ? 'badge-info'
+                      : 'badge-muted'
+                }`}
+              >
+                {t('crit.modeLabel')}: {getCritModeLabel(critMode)}
+              </span>
+              {enemyCritSummary.critEligibleHitCount === 0 ? (
+                <span className="pane-subtitle">{t('formula.critSummaryNoEligible')}</span>
+              ) : critMode === 'all_crit' ? (
+                <>
+                  <strong className="crit-prob-main is-all-crit">
+                    {t('formula.critSummaryAllCrit', {
+                      pct: formatProbPct(enemyCritSummary.allCritProbability),
+                    })}
+                  </strong>
+                  <span className="pane-subtitle">
+                    {t('formula.critSummaryAllCritAttempts', {
+                      attempts: formatAttempts(enemyCritSummary.expectedAllCritAttempts),
+                    })}
+                  </span>
+                </>
+              ) : critMode === 'guaranteed' ? (
+                <>
+                  {enemyCritSummary.uncertainCritHitCount > 0 ? (
+                    <>
+                      <strong className="crit-prob-main is-guaranteed">
+                        {t('formula.critSummaryAllMiss', {
+                          pct: formatProbPct(enemyCritSummary.allMissProbability),
+                        })}
+                      </strong>
+                      {enemyCritSummary.guaranteedOrFullCritHitCount > 0 && (
+                        <span className="pane-subtitle">
+                          {t('formula.critSummaryAllMissWithGuaranteed', {
+                            count: enemyCritSummary.guaranteedOrFullCritHitCount,
+                          })}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <strong className="crit-prob-main is-guaranteed">
+                      {t('formula.critSummaryNoUncertainWithGuaranteed', {
+                        count: enemyCritSummary.guaranteedOrFullCritHitCount,
+                      })}
+                    </strong>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="crit-prob-main">
+                    {t('formula.critSummaryAllCrit', {
+                      pct: formatProbPct(enemyCritSummary.allCritProbability),
+                    })}
+                  </span>
+                  {enemyCritSummary.uncertainCritHitCount > 0 && (
+                    <span className="pane-subtitle">
+                      {t('formula.critSummaryAllCritAttempts', {
+                        attempts: formatAttempts(enemyCritSummary.expectedAllCritAttempts),
+                      })}
+                    </span>
+                  )}
+                </>
+              )}
+              {enemyCritSummary.minCritRateHit && (
+                <span className="pane-subtitle crit-prob-min-hit">
+                  {t('formula.critSummaryMinHit', {
+                    pct: formatProbPct(enemyCritSummary.minCritRateHit.effectiveCritRate),
+                    actor: resolveActorName(
+                      sim.dataset,
+                      enemyCritSummary.minCritRateHit.casterId,
+                      locale
+                    ),
+                    action: resolveActionLabel(
+                      sim.dataset,
+                      enemyCritSummary.minCritRateHit.casterId,
+                      enemyCritSummary.minCritRateHit.actionId,
+                      locale
+                    ),
+                    frame: enemyCritSummary.minCritRateHit.absF,
+                  })}
+                </span>
+              )}
+              {onChangeCritMode && (
+                <div className="segmented crit-inline-seg" role="group" aria-label={t('crit.modeGroupAria')}>
+                  {(
+                    [
+                      { id: 'expected', label: t('crit.modeExpected') },
+                      { id: 'guaranteed', label: t('crit.modeGuaranteed') },
+                      { id: 'all_crit', label: t('crit.modeAllCrit') },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`segmented-btn${critMode === opt.id ? ' active' : ''}`}
+                      aria-pressed={critMode === opt.id}
+                      onClick={() => onChangeCritMode(opt.id)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 味方別ダメージ寄与バー */}
           <div className="cum-section">
@@ -1459,6 +1622,154 @@ export function FormulaInspector({
                         ⚠ {t('formula.statMinGuaranteeBadge')}
                       </span>
                     )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* クリティカル乗区カード（ヒット単位の動的クリ率・超過変換・クリダメ倍率・適用モード結果） */}
+          {critCtx && (
+            <div className="stat-context-card crit-context-card">
+              <div className="stat-context-head">
+                <strong>{t('formula.critCardTitle')}</strong>
+                <div className="header-group">
+                  <span
+                    className={`badge ${critCtx.canCrit ? 'badge-success' : 'badge-muted'}`}
+                    {...tooltip.bind(
+                      {
+                        title: critCtx.canCrit
+                          ? t('formula.critCanCritYes')
+                          : t('formula.critCanCritNo'),
+                        lines: [getCritReasonLabel(critCtx.canCritReason)],
+                        accent: critCtx.canCrit ? 'emerald' : 'cyan',
+                      },
+                      { includeFocus: false }
+                    )}
+                  >
+                    {critCtx.canCrit ? t('formula.critCanCritYes') : t('formula.critCanCritNo')}
+                  </span>
+                  {critCtx.guaranteedCrit && (
+                    <span className="badge badge-warning">{t('formula.critGuaranteedBadge')}</span>
+                  )}
+                  {critCtx.canCritReason === 'skill_crit_enabled' && (
+                    <span className="badge badge-info">
+                      {t('formula.critSkillUnlockedBadge')}
+                    </span>
+                  )}
+                  <span className="pane-subtitle">{getCritReasonLabel(critCtx.canCritReason)}</span>
+                </div>
+              </div>
+
+              <div className="stat-context-rows">
+                <div className="stat-context-row">
+                  <span className="stat-ctx-key">{t('formula.critRateRow')}</span>
+                  <div className="stat-ctx-formula">
+                    <span
+                      className="stat-ctx-chip is-green"
+                      {...tooltip.bind(
+                        {
+                          title: t('formula.critRateRow'),
+                          lines:
+                            critCtx.sources.filter(
+                              (s) => s.kind === 'base_crit_rate' || s.kind === 'crit_rate'
+                            ).length > 0
+                              ? critCtx.sources
+                                  .filter(
+                                    (s) => s.kind === 'base_crit_rate' || s.kind === 'crit_rate'
+                                  )
+                                  .map(
+                                    (s) =>
+                                      `${s.label} [${resolveActorName(sim.dataset, s.sourceUnitId, locale)}]: +${(s.value * 100).toFixed(1)}%`
+                                  )
+                              : ['0.0%'],
+                          accent: 'emerald',
+                        },
+                        { includeFocus: false }
+                      )}
+                    >
+                      {(critCtx.effectiveCritRate * 100).toFixed(1)}%
+                    </span>
+                    {critCtx.overflowCritRate > 0 && (
+                      <span className="stat-ctx-chip is-shred">
+                        {t('formula.critRateOverflowRaw', {
+                          raw: (critCtx.rawCritRate * 100).toFixed(1),
+                          overflow: (critCtx.overflowCritRate * 100).toFixed(1),
+                        })}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="stat-context-row">
+                  <span className="stat-ctx-key">{t('formula.critDmgRow')}</span>
+                  <div className="stat-ctx-formula">
+                    <span className="stat-ctx-chip is-white">
+                      {(critCtx.baseCritDmgMult * 100).toFixed(0)}%
+                    </span>
+                    {critCtx.critDmgBonus !== 0 && (
+                      <>
+                        <span className="stat-ctx-op">+</span>
+                        <span
+                          className="stat-ctx-chip is-green"
+                          {...tooltip.bind(
+                            {
+                              title: t('formula.critDmgRow'),
+                              lines: critCtx.sources
+                                .filter((s) => s.kind === 'crit_dmg')
+                                .map(
+                                  (s) =>
+                                    `${s.label} [${resolveActorName(sim.dataset, s.sourceUnitId, locale)}]: +${(s.value * 100).toFixed(1)}%`
+                                ),
+                              accent: 'emerald',
+                            },
+                            { includeFocus: false }
+                          )}
+                        >
+                          {(critCtx.critDmgBonus * 100).toFixed(1)}%
+                        </span>
+                      </>
+                    )}
+                    {critCtx.overflowConvertedCritDmg > 0 && (
+                      <>
+                        <span className="stat-ctx-op">+</span>
+                        <span
+                          className="stat-ctx-chip is-shred"
+                          {...tooltip.bind(
+                            {
+                              title: t('formula.critOverflowConvChip', {
+                                bonus: (critCtx.overflowConvertedCritDmg * 100).toFixed(1),
+                              }),
+                              lines: critCtx.sources
+                                .filter((s) => s.kind === 'overflow_conversion')
+                                .map((s) => `${s.label}: +${(s.value * 100).toFixed(1)}%`),
+                              accent: 'amber',
+                            },
+                            { includeFocus: false }
+                          )}
+                        >
+                          {t('formula.critOverflowConvChip', {
+                            bonus: (critCtx.overflowConvertedCritDmg * 100).toFixed(1),
+                          })}
+                        </span>
+                      </>
+                    )}
+                    <span className="stat-ctx-op">=</span>
+                    <strong className="stat-ctx-result">
+                      ×{critCtx.critDmgMult.toFixed(2)}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="stat-context-row">
+                  <span className="stat-ctx-key">{t('formula.critAppliedRow')}</span>
+                  <div className="stat-ctx-formula">
+                    <span className="badge badge-muted">
+                      {getCritModeLabel(critCtx.critMode)}
+                    </span>
+                    <strong className="stat-ctx-result is-accent">
+                      ×{critCtx.appliedCritMultiplier.toFixed(3).replace(/0$/, '')}
+                    </strong>
                   </div>
                 </div>
               </div>

@@ -4,6 +4,22 @@
 
 ---
 
+## v0.38.0 — モバイル縦横レスポンシブ＆IME レス操作基盤・盤面右下小型権能＆タップ詳細カード・タイムライン同一バフ帯 1 レーン統合
+
+- **タイムライン同一バフ／デバフ帯の階段状増殖を根治（`src/ui/types.ts`, `src/ui/view_helpers.ts`, `src/ui/TimelinePane.tsx`, `tests/ui/playback_and_filters.test.ts`）**：
+  - マルガリータ×ビアンカ等の破綻編成で【ズーム】や【平和的抑止】など同一バフ／デバフが高頻度で再付与・リフレッシュ・スタック更新される際に別サブ行へ何十段も階段状増殖していた問題を修正。
+  - `TimelineBand` へ `buffId` / `buffGroupKey` / スタック＆更新回数メタデータを付与し、純粋関数 `consolidateTimelineBuffBands` で重複・隣接リフレッシュ区間を 1 本の連続帯へ連結統合（更新回数 `↻N`・スタック推移 `1→N` をラベル＆ツールチップへ表示）するとともに、`assignBuffBandSubRows` で同一 `buffGroupKey` を常に 1 サブ行へ固定集約（別種 `buffId` は非衝突サブ行へ分離・多種類同時重複時はレーン高を安全拡張）。
+- **3 モードビューポート判定 ＆ モバイル縦横レスポンシブシェル（`src/ui/viewport_layout.ts` 新設, `src/App.tsx`, `src/ui/HeaderBar.tsx`, `src/ui/MobileMenuSheet.tsx` 新設, `src/ui/MobilePlaybackBar.tsx` 新設, `src/ui/styles.css`, `vite.config.ts`）**：
+  - React/DOM 非依存の純粋モジュール `src/ui/viewport_layout.ts`（`app-ui-logic` チャンク分離）を新設し、`desktop`（`width >= 1024 && height >= 540`・既存 3 ペイン 0px 不変を完全維持）、`mobile_landscape`（極薄 1 行ヘッダ＋左インスペクタ約 41%／右 8×5 盤面＆親指再生バー約 59%）、`mobile_portrait`（極薄 1 行ヘッダ＋折りたたみ可能 8×5 盤面＆親指再生バー／下段スクロール式インスペクタ）の 3 モードへ分岐。
+  - モバイル 1 行ヘッダ＋背面操作抑止メニュードロワー（ファイル YAML 読込・`navigator.clipboard.readText()` による 1 タップクリップボード YAML 読込＋権限拒否時貼り付けフォールバック・言語／UI 倍率／クリ評価 3 モード／再生速度／解像度／編集・検証モーダル・ショートカット集約）、親指再生＆タッチシークバー（`前Ev / -1F / 再生・停止 / +1F / 次Ev / 詳細TL`）、および `[詳細TL]` オーバーレイシートを実装。
+- **盤面右下局長権能 HUD のモバイル小型スケール維持 ＆ タップ詳細カード（`src/ui/board_hud.ts`, `src/ui/TacticalBoard.tsx`, `src/ui/MobileEntityCard.tsx` 新設）**：
+  - モバイル縦横でも局長権能 HUD を 8×5 盤面コンテナ右下エリアへ維持し、`computeChiefPotestasHudLayout` の `hudScale`（`0.56`・コア直径 `56px` 相当）で左上 8時〜12時部分弧と右下赤丸スタックバッジの非交差幾何条件および `.is-board-passthrough` 非競合を保持。
+  - モバイル／タッチ入力時に味方・敵・敵扱い召喚物・地面ドロップをタップすると、既存 `useTooltip` と同一の最新フレーム情報を盤面直下の `MobileEntityCard` として表示（外タップ／`×`／`Esc` で閉鎖・敵から `[計算式を見る]` 直結）。
+- **IME レス（ソフトウェアキーボード非表示）モバイル操作 UI・i18n・テスト・バージョン更新（`src/ui/{InspectorPane,RosterEditorPane,CrimebrandFinderPane,FormulaInspector}.tsx`, `src/i18n/locales/{ja,en}.ts`, `tests/ui/mobile_layout.test.ts` 新設, `tests/ui/board_hud.test.ts`, `tests/build/vite_config.test.ts`, `package.json`, `package-lock.json`）**：
+  - モバイル時の Lv（`[70][80][90]`＋`[-1][+1]`）・スキル 4 枠（`[1][7][9][10]`＋`[-1][+1]`＋`[全Lv10]`）・枷／専属／再構築チップ・仮想敵 DEF/MDF（`[0][300][600][800]`＋`[-50][+50]`）・折りたたみ式名前検索トグルを実装し、日英 1:1 i18n キー同期（ネイティブ `title` ゼロ）と全 41 テストファイル / 276 テスト合格・本番ビルド警告ゼロを確認して `v0.38.0` へ更新。
+
+---
+
 ## v0.37.0 — 汎用再構築（Reforge）I/F 基盤新設・破綻連鎖＆レート制限拡張・S 級レチクル『ビアンカ』通常＋再構築Ⅰ〜Ⅳフル収録（全 20 コンビクト）
 
 - **完全データ駆動の汎用再構築（Reforge）I/F 基盤（`src/schema/{common,convict,roster_chart,breakdown}.ts`, `src/engine/reforge.ts` 新設, `src/safety/safety_guard.ts`, `src/engine/{stats,resources,timeline,state,breakdown,crimebrand_finder,lint}.ts`）**：

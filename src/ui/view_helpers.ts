@@ -22,6 +22,7 @@ import {
   getTendencyLabel as i18nGetTendencyLabel,
   getTendencyShortLabel as i18nGetTendencyShortLabel,
   resolveLocalizedText,
+  resolveMarkLabel,
   translate,
   type Locale,
 } from '../i18n/index.ts';
@@ -592,7 +593,8 @@ export function buildCommandCausalIndex(
   const hitGroupMap = new Map<string, CausalHitPoint>();
 
   for (const ev of sim.events) {
-    if (ev.kind !== 'effect_hit') continue;
+    // 周期 DoT ティックはコマンド遅延着弾アーク／盤面遅延バッジの対象外（15F 毎のクモの巣化を防止）
+    if (ev.kind !== 'effect_hit' || ev.isPeriodicDot) continue;
     const entry = entryMap.get(ev.commandId);
     if (!entry) continue;
 
@@ -1853,11 +1855,19 @@ export function buildTimelineLanes(
         });
         const estSuffix =
           h.estimatedDamage !== null ? ` / ${formatEstimatedDamage(h.estimatedDamage)}` : '';
+        const dotSuffix =
+          h.isPeriodicDot && h.dotSourceMark
+            ? translate(locale, 'timeline.dotTickInfo', {
+                mark: resolveMarkLabel(h.dotSourceMark, locale, sim.dataset.rules.mark_labels),
+                tick: h.dotTickIndex ?? h.seq,
+              })
+            : '';
         return `• ${actorAction} → ${enemyName}  ×${h.effectiveMultiplier.toFixed(2)}${estSuffix}${
           h.isCoreBrokenAtHit ? ' [BREAK]' : ''
-        } ${delayInfo}`;
+        }${dotSuffix} ${delayInfo}`;
       });
 
+      const isDotOnlyFrame = frameHits.every((h) => Boolean(h.isPeriodicDot));
       const frameVerif = aggregateHitRecordsVerification(frameHits);
       const frameVerifLines = formatVerificationTooltipLines(frameVerif, locale);
 
@@ -1866,8 +1876,13 @@ export function buildTimelineLanes(
         abs_f: pt.abs_f,
         sub_f: pt.sub_f,
         kind: 'damage_summary',
-        label,
-        shortLabel,
+        label: isDotOnlyFrame
+          ? translate(locale, 'timeline.dotHitLabel', {
+              tick: primary?.dotTickIndex ?? primary?.seq ?? 1,
+              val: primaryFullText,
+            })
+          : label,
+        shortLabel: isDotOnlyFrame ? translate(locale, 'timeline.pinBadgeDot') : shortLabel,
         tooltip: [
           translate(locale, 'timeline.laneDmgSummaryTip', { time: fmtTipTime(pt.abs_f) }),
           ...detailLines,
@@ -1886,6 +1901,13 @@ export function buildTimelineLanes(
         effectiveMultiplier: primaryEnemyMult,
         estimatedDamage: primaryEnemyEstDmg,
         hitCount: frameHits.length,
+        ...(isDotOnlyFrame
+          ? {
+              isPeriodicDot: true,
+              dotSourceMark: primary?.dotSourceMark,
+              dotTickIndex: primary?.dotTickIndex,
+            }
+          : {}),
         ...(frameVerif.totalPendingCount > 0
           ? {
               pendingVerificationCount: frameVerif.totalPendingCount,
@@ -2612,6 +2634,20 @@ export function buildTimelineLanes(
               targets: targetNames ? ` → ${targetNames}` : '',
             }),
           ];
+          if (ev.isPeriodicDot && ev.dotSourceMark) {
+            dmgTipLines.push(
+              translate(locale, 'formula.dotTipLine', {
+                mark: resolveMarkLabel(ev.dotSourceMark, locale, sim.dataset.rules.mark_labels),
+                tick: ev.dotTickIndex ?? ev.seq,
+                mode: translate(
+                  locale,
+                  ev.dotEvaluationMode === 'snapshot_on_apply'
+                    ? 'formula.dotModeSnapshot'
+                    : 'formula.dotModeDynamic'
+                ),
+              })
+            );
+          }
           if (causal && delayF > 0) {
             dmgTipLines.push(
               translate(locale, 'timeline.laneOrigin', {
@@ -2626,13 +2662,25 @@ export function buildTimelineLanes(
           }
           dmgTipLines.push(translate(locale, 'timeline.laneClickFormula'));
 
+          const isDotHit = Boolean(ev.isPeriodicDot);
           pins.push({
             id: ev.id,
             abs_f: ev.abs_f,
             sub_f: ev.sub_f,
             kind: 'hit_dmg',
-            label: fullTag ? `DMG ${displayFull} ${fullTag}` : `DMG ${displayFull}`,
-            shortLabel: shortTag ? `${shortBase} ${shortTag}` : shortBase,
+            label: isDotHit
+              ? translate(locale, 'timeline.dotHitLabel', {
+                  tick: ev.dotTickIndex ?? ev.seq,
+                  val: displayFull,
+                })
+              : fullTag
+                ? `DMG ${displayFull} ${fullTag}`
+                : `DMG ${displayFull}`,
+            shortLabel: isDotHit
+              ? translate(locale, 'timeline.pinBadgeDot')
+              : shortTag
+                ? `${shortBase} ${shortTag}`
+                : shortBase,
             tooltip: dmgTipLines.join('\n'),
             commandId: ev.commandId,
             sourceUnitId: entry.convict_id,
@@ -2644,6 +2692,13 @@ export function buildTimelineLanes(
             delayF,
             effectiveMultiplier: effMult,
             estimatedDamage: estDmg,
+            ...(isDotHit
+              ? {
+                  isPeriodicDot: true,
+                  dotSourceMark: ev.dotSourceMark,
+                  dotTickIndex: ev.dotTickIndex,
+                }
+              : {}),
             ...(eventVerif.totalPendingCount > 0
               ? {
                   pendingVerificationCount: eventVerif.totalPendingCount,
@@ -2883,10 +2938,14 @@ export function layoutTimelinePins(
       pin.kind === 'hit_buff';
 
     // 低ズーム時はラベルを省略または短縮してマーカー主体にする（UI倍率拡大時はフル表記閾値も比例調整）
+    // 周期 DoT ティック（15F 刻み）は主要スキルピンを埋め尽くさないよう軽量コンパクト優先で配置する
     let wantLabel = false;
     let candidateText = pin.label;
 
-    if (laneKind === 'damage_summary') {
+    if (pin.isPeriodicDot) {
+      wantLabel = pxPerFrame >= 6.5 * safeScale;
+      candidateText = pxPerFrame >= 9.5 * safeScale ? pin.label : (pin.shortLabel ?? pin.label);
+    } else if (laneKind === 'damage_summary') {
       wantLabel = pxPerFrame >= 1.8 * Math.sqrt(safeScale);
       candidateText = pxPerFrame >= 5.5 * safeScale ? pin.label : (pin.shortLabel ?? pin.label);
     } else if (pin.kind === 'hit_dmg' || pin.kind === 'hit_energy') {
@@ -2902,14 +2961,15 @@ export function layoutTimelinePins(
 
     const verifExtraW =
       (pin.kind === 'damage_summary' || pin.kind === 'hit_dmg') &&
+      !pin.isPeriodicDot &&
       (pin.pendingVerificationCount ?? 0) > 0
         ? Math.ceil(26 * safeScale)
         : 0;
     const estWidth =
-      (wantLabel ? estimatePinTextWidthPx(candidateText, safeScale) : Math.ceil(24 * safeScale)) +
+      (wantLabel ? estimatePinTextWidthPx(candidateText, safeScale) : Math.ceil((pin.isPeriodicDot ? 16 : 24) * safeScale)) +
       verifExtraW;
-    const gap = Math.ceil(6 * safeScale);
-    const compactWidth = Math.ceil(22 * safeScale) + verifExtraW;
+    const gap = Math.ceil((pin.isPeriodicDot ? 4 : 6) * safeScale);
+    const compactWidth = Math.ceil((pin.isPeriodicDot ? 14 : 22) * safeScale) + verifExtraW;
 
     // 味方・局長レーンではコマンド入力を上段(0)、着弾ピンを下段(1)優先にして視認性を分離する
     const preferredOrder: ReadonlyArray<0 | 1> =
@@ -3149,9 +3209,9 @@ export function getAvailableDamageActions(
     if (!convict) continue;
     const convictName = resolveLocalizedText(convict.name, locale, undefined, convict.id);
     for (const action of convict.actions) {
-      const hasDmg = action.events.some((step) =>
-        step.effects.some((eff) => eff.type === 'dmg')
-      );
+      const hasDmg =
+        action.events.some((step) => step.effects.some((eff) => eff.type === 'dmg')) ||
+        (convict.periodic_dots?.some((d) => d.source_action_id === action.id) ?? false);
       if (hasDmg) {
         const actionName = resolveLocalizedText(action.name, locale, undefined, action.id);
         options.push({
@@ -3173,34 +3233,59 @@ export function resolveAutoFormulaTarget(
   selectedEnemyId: string,
   availableOptions: readonly DamageActionOption[]
 ): FormulaTargetSelection | null {
-  const activeDmgHit = snapshot.activeEvents.find(
+  const toSelection = (
+    hitEv: Extract<TimelineEvent, { kind: 'effect_hit' }>
+  ): FormulaTargetSelection => {
+    const dmgEff = hitEv.effect.type === 'dmg' ? hitEv.effect : undefined;
+    return {
+      casterId: hitEv.actor,
+      actionId: hitEv.actionId,
+      seq: hitEv.seq,
+      commandId: hitEv.commandId,
+      isAutoHit: true,
+      ...(dmgEff
+        ? {
+            baseMultiplierOverride: dmgEff.mult,
+            damageTagsOverride: dmgEff.damage_tags,
+            defenseKindOverride: dmgEff.defense_kind,
+          }
+        : {}),
+      ...(hitEv.isPeriodicDot && hitEv.dotId && hitEv.dotSourceMark
+        ? {
+            periodicDot: {
+              dotId: hitEv.dotId,
+              sourceMark: hitEv.dotSourceMark,
+              tickIndex: hitEv.dotTickIndex ?? hitEv.seq,
+              stacksAtTick: hitEv.dotStacksAtTick ?? 1,
+              appliedAtF: hitEv.dotAppliedAtF ?? hitEv.castAbsF,
+              evaluationMode: hitEv.dotEvaluationMode ?? 'dynamic',
+              multFormula: hitEv.dotMultFormula,
+              verificationIds: hitEv.dotVerificationIds,
+            },
+          }
+        : {}),
+    };
+  };
+
+  // 同フレームに通常ヒットと周期 DoT が重なった場合は通常スキルヒットを優先フォーカスする
+  const matchingHits = snapshot.activeEvents.filter(
     (ev): ev is Extract<TimelineEvent, { kind: 'effect_hit' }> =>
       ev.kind === 'effect_hit' &&
       ev.effect.type === 'dmg' &&
       (ev.targetEnemyIds.includes(selectedEnemyId) || ev.targetEnemyIds.length === 0)
   );
+  const activeDmgHit = matchingHits.find((ev) => !ev.isPeriodicDot) ?? matchingHits[0];
   if (activeDmgHit) {
-    return {
-      casterId: activeDmgHit.actor,
-      actionId: activeDmgHit.actionId,
-      seq: activeDmgHit.seq,
-      commandId: activeDmgHit.commandId,
-      isAutoHit: true,
-    };
+    return toSelection(activeDmgHit);
   }
 
-  const anyDmgHit = snapshot.activeEvents.find(
+  const anyHits = snapshot.activeEvents.filter(
     (ev): ev is Extract<TimelineEvent, { kind: 'effect_hit' }> =>
       ev.kind === 'effect_hit' && ev.effect.type === 'dmg'
   );
+  const anyDmgHit = anyHits.find((ev) => !ev.isPeriodicDot) ?? anyHits[0];
   if (anyDmgHit) {
-    return {
-      casterId: anyDmgHit.actor,
-      actionId: anyDmgHit.actionId,
-      seq: anyDmgHit.seq,
-      commandId: anyDmgHit.commandId,
-      isAutoHit: true,
-    };
+    return toSelection(anyDmgHit);
   }
 
   const first = availableOptions[0];

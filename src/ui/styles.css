@@ -1970,6 +1970,36 @@ input {
   padding: 0.12rem 0.3rem;
 }
 
+.tl-pin.is-periodic-dot {
+  color: #fed7aa;
+  background: rgba(180, 83, 9, 0.42);
+  border-color: rgba(251, 146, 60, 0.72);
+  border-style: dashed;
+  border-radius: 999px;
+  padding: 0.08rem 0.36rem;
+  font-size: calc(0.68rem * var(--ui-scale));
+  opacity: 0.88;
+}
+
+.tl-pin.is-periodic-dot.is-compact {
+  padding: 0.06rem 0.24rem;
+}
+
+.tl-pin.is-periodic-dot.is-current,
+.tl-pin.is-periodic-dot:hover {
+  opacity: 1;
+  background: rgba(217, 119, 6, 0.78);
+  border-style: solid;
+}
+
+.badge-dot {
+  color: #fed7aa;
+  background: rgba(194, 65, 12, 0.28);
+  border: 1px solid rgba(251, 146, 60, 0.65);
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
 .tl-pin.kind-hit_core {
   color: #fde68a;
   background: rgba(146, 64, 14, 0.68);

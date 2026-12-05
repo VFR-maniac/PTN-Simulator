@@ -520,6 +520,11 @@ export function App() {
     ) {
       return null;
     }
+    const autoDot = !manualFormulaAction ? autoFormulaTarget?.periodicDot : undefined;
+    const autoDotApplySnapshot =
+      autoDot?.evaluationMode === 'snapshot_on_apply'
+        ? getStateAt(sim, autoDot.appliedAtF, 0, { locale })
+        : undefined;
     return evaluateDamageBreakdown(
       evalSnapshot,
       sim.dataset.rules,
@@ -528,7 +533,28 @@ export function App() {
       activeFormulaActionId,
       formulaTargetEnemyId,
       !manualFormulaAction && autoFormulaTarget?.seq !== undefined
-        ? { seq: autoFormulaTarget.seq, locale, ...damageEvalOptions }
+        ? {
+            seq: autoFormulaTarget.seq,
+            ...(autoFormulaTarget.baseMultiplierOverride !== undefined
+              ? { baseMultiplierOverride: autoFormulaTarget.baseMultiplierOverride }
+              : {}),
+            ...(autoFormulaTarget.damageTagsOverride !== undefined
+              ? { damageTagsOverride: autoFormulaTarget.damageTagsOverride }
+              : {}),
+            ...(autoFormulaTarget.defenseKindOverride !== undefined
+              ? { defenseKindOverride: autoFormulaTarget.defenseKindOverride }
+              : {}),
+            ...(autoDot
+              ? {
+                  periodicDot: {
+                    ...autoDot,
+                    ...(autoDotApplySnapshot ? { applySnapshot: autoDotApplySnapshot } : {}),
+                  },
+                }
+              : {}),
+            locale,
+            ...damageEvalOptions,
+          }
         : { locale, ...damageEvalOptions }
     );
   }, [

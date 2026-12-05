@@ -8,6 +8,7 @@ import {
   LocalizedTextSchema,
   ModifierSpecSchema,
   PendingVerificationListSchema,
+  PeriodicDotSpecSchema,
   RaritySchema,
   ReconstructionPatchSchema,
   RequiresSchema,
@@ -201,10 +202,22 @@ export const ConvictSchema = z.object({
   ult_energy_refund: UltEnergyRefundSpecSchema.optional(),
   passives: z.array(ModifierSpecSchema).default([]),
   actions: z.array(ActionSpecSchema).default([]),
+  periodic_dots: z.array(PeriodicDotSpecSchema).default([]),
   listeners: z.array(ListenerSpecSchema).default([]),
   reconstructions: z.array(ReconstructionPatchSchema).default([]),
   pending_verifications: PendingVerificationListSchema.optional(),
 }).superRefine((convict, ctx) => {
+  const seenDotIds = new Set<string>();
+  convict.periodic_dots.forEach((dot, idx) => {
+    if (seenDotIds.has(dot.id)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['periodic_dots', idx, 'id'],
+        message: `Duplicate periodic_dots id '${dot.id}'`,
+      });
+    }
+    seenDotIds.add(dot.id);
+  });
   if (!convict.compliance_bonuses) return;
   const maxPct = convict.compliance_max_pct ?? DEFAULT_COMPLIANCE_MAX_PCT;
   convict.compliance_bonuses.forEach((step, idx) => {

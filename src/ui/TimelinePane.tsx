@@ -1024,8 +1024,9 @@ export function TimelinePane({
                       pinCommandIds.some((cid) => activeCausalCommandIds.has(cid));
                     const isCausalDimmed =
                       hasCausalFocus && pinCommandIds.length > 0 && !isCausalLinked;
-                    const symbol =
-                      pin.kind === 'damage_summary'
+                    const symbol = pin.isPeriodicDot
+                      ? '•'
+                      : pin.kind === 'damage_summary'
                         ? '✦'
                         : pin.kind === 'hit_dmg'
                           ? '◆'
@@ -1078,8 +1079,9 @@ export function TimelinePane({
                           ? [t('timeline.defeatDragHint')]
                           : []),
                     ];
-                    const pinBadge =
-                      pin.kind === 'damage_summary' || pin.kind === 'hit_dmg'
+                    const pinBadge = pin.isPeriodicDot
+                      ? t('timeline.pinBadgeDot')
+                      : pin.kind === 'damage_summary' || pin.kind === 'hit_dmg'
                         ? 'DMG'
                         : pin.kind === 'hit_core'
                           ? 'CORE'
@@ -1093,15 +1095,18 @@ export function TimelinePane({
                                 ? t('timeline.pinBadgeChief')
                                 : undefined;
 
-                    const pinVerifMark = isDmgPin
-                      ? formatVerificationCompactMark(pin.pendingVerificationCount, locale)
-                      : null;
+                    const pinVerifMark =
+                      isDmgPin && !pin.isPeriodicDot
+                        ? formatVerificationCompactMark(pin.pendingVerificationCount, locale)
+                        : null;
 
                     return (
                       <button
                         key={pin.id}
                         type="button"
                         className={`tl-pin kind-${pin.kind} tier-${tier}${
+                          pin.isPeriodicDot ? ' is-periodic-dot' : ''
+                        }${
                           showLabel ? ' has-label' : ' is-compact'
                         }${isActiveNow ? ' is-current' : ''}${
                           isCausalLinked ? ' is-causal-active' : ''

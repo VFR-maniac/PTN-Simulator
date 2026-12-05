@@ -37,6 +37,7 @@ import {
   type AssumedConditionFlags,
   type AssumedTriggerModifierInput,
   type DamageEvalOptions,
+  type PeriodicDotEvalContext,
 } from './breakdown.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareEventOrder, roundTo } from './time.ts';
@@ -527,7 +528,7 @@ function collectChartEventPresence(
       if (ev.actor === unitId) {
         hasDamageByBearer = true;
       }
-      if (ev.actionCategory === 'normal') {
+      if (ev.actionCategory === 'normal' && !ev.isPeriodicDot) {
         hasNormalAttackAnyAlly = true;
         if (ev.actor === unitId) {
           hasNormalAttackByBearer = true;
@@ -2283,6 +2284,8 @@ export function findOptimalCrimebrands(
   }
 
   // chart_total 用の中立ヒット＆スナップショット事前抽出（高速経路）
+  // 同一戦闘状態のヒット（多段ヒットおよび周期 DoT ティック）を厳密集約し、
+  // 100% 数値整合を維持したまま大量 DoT ティック時の評価回数を圧縮する
   interface ChartHitEvalItem {
     snapshot: BattleSnapshot;
     casterId: string;
@@ -2292,27 +2295,275 @@ export function findOptimalCrimebrands(
     damageTags: readonly string[];
     defenseKind?: Extract<EffectAtom, { type: 'dmg' }>['defense_kind'];
     mult: number;
+    repeatCount: number;
+    groupedMults?: number[];
+    periodicDot?: PeriodicDotEvalContext;
   }
+
+  // データセット内の式が参照する mark_stacks タグと core_state 細分（exposed/hidden/current_cores）を事前収集
+  const stackSensitiveMarkTags = new Set<string>(['freeze_mark']);
+  let coreExposedSensitive = false;
+  const inspectExprSensitivity = (expr: string | undefined): void => {
+    if (!expr) return;
+    if (
+      expr.includes('exposed') ||
+      expr.includes('hidden') ||
+      expr.includes('current_cores')
+    ) {
+      coreExposedSensitive = true;
+    }
+    if (expr.includes('mark_stacks')) {
+      const re = /mark_stacks\.([a-zA-Z0-9_]+)/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(expr)) !== null) {
+        if (m[1]) stackSensitiveMarkTags.add(m[1]);
+      }
+    }
+  };
+  for (const cb of Object.values(dataset.crimebrands)) {
+    for (const mod of cb.modifiers) {
+      inspectExprSensitivity(mod.condition);
+      inspectExprSensitivity(mod.formula);
+    }
+    for (const trig of getStructuredCrimebrandTriggers(cb)) {
+      for (const mod of trig.modifiers) {
+        inspectExprSensitivity(mod.condition);
+        inspectExprSensitivity(mod.formula);
+      }
+    }
+  }
+  for (const rEntry of roster.entries) {
+    const conv = dataset.convicts[rEntry.convict_id];
+    if (!conv) continue;
+    for (const mod of conv.passives) {
+      inspectExprSensitivity(mod.condition);
+      inspectExprSensitivity(mod.formula);
+    }
+    for (const act of conv.actions) {
+      for (const step of act.events) {
+        for (const eff of step.effects) {
+          if (eff.type === 'buff') {
+            inspectExprSensitivity(eff.modifier.condition);
+            inspectExprSensitivity(eff.modifier.formula);
+          } else if (eff.type === 'field') {
+            for (const mod of eff.modifiers) {
+              inspectExprSensitivity(mod.condition);
+              inspectExprSensitivity(mod.formula);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const buildHitStateEquivKey = (
+    snap: BattleSnapshot,
+    casterId: string,
+    actionId: string,
+    targetEnemyId: string,
+    defenseKind: string | undefined,
+    damageTags: readonly string[],
+    multKey: number | 'scaled_dot',
+    periodicDot?: PeriodicDotEvalContext
+  ): string => {
+    const enemy = snap.enemies[targetEnemyId];
+    const markEntries: Array<[string, number]> = enemy
+      ? Object.entries(enemy.marks).map(([k, v]) => [k, v.stacks])
+      : [];
+    if (periodicDot && !markEntries.some(([k]) => k === periodicDot.sourceMark)) {
+      markEntries.push([periodicDot.sourceMark, Math.max(1, periodicDot.stacksAtTick)]);
+    }
+    const marksPart = markEntries
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([k, stacks]) => `${k}=${stackSensitiveMarkTags.has(k) ? stacks : 1}`)
+      .join(',');
+    const debuffsPart = enemy
+      ? enemy.debuffs
+          .map(
+            (d) =>
+              `${d.sourceUnitId}:${d.modifier.id}:${d.stacks}:${d.transferTargetUnitId ?? ''}:${
+                d.snapshotWhiteStatSwapped ?? ''
+              }`
+          )
+          .sort()
+          .join(',')
+      : '';
+    const alliesPart = Object.values(snap.allies)
+      .sort((a, b) => a.convictId.localeCompare(b.convictId))
+      .map((a) => {
+        const buffs = a.activeBuffs
+          .map(
+            (b) =>
+              `${b.sourceUnitId}:${b.modifier.id}:${b.stacks}:${b.transferTargetUnitId ?? ''}:${
+                b.snapshotWhiteStatSwapped ?? ''
+              }`
+          )
+          .sort()
+          .join(',');
+        return `${a.convictId}@${a.pos.x},${a.pos.y}|${a.lastUltId ?? ''}|${
+          snap.ultCastCountByUnit[a.convictId] ?? 0
+        }|${buffs}`;
+      })
+      .join(';');
+    const fieldsPart = snap.fields
+      .map((f) => `${f.fieldId}:${f.sourceUnitId}@${f.centerPos.x},${f.centerPos.y}`)
+      .sort()
+      .join(',');
+    const aliveEnemiesCount = Object.values(snap.enemies).filter(
+      (e) => e.appeared && !e.defeated
+    ).length;
+    const coreKey = !enemy
+      ? ''
+      : coreExposedSensitive
+        ? `${enemy.coreState}:${enemy.currentCores}`
+        : enemy.coreState === 'broken'
+          ? 'broken'
+          : 'not_broken';
+    return [
+      casterId,
+      actionId,
+      targetEnemyId,
+      defenseKind ?? '',
+      damageTags.join(','),
+      multKey,
+      periodicDot ? `${periodicDot.dotId}:${periodicDot.sourceMark}` : '',
+      coreKey,
+      enemy ? `${enemy.gridPos.x},${enemy.gridPos.y}` : '',
+      marksPart,
+      debuffsPart,
+      alliesPart,
+      fieldsPart,
+      snap.lastMovedAllyId ?? '',
+      snap.potestasCastCount,
+      snap.defeatedEnemyCount,
+      aliveEnemiesCount,
+    ].join('#');
+  };
+
+  const accumulateGroupedHitMetrics = (
+    item: ChartHitEvalItem,
+    bd: DamageBreakdown
+  ): { multDelta: number; estDelta: number; hasEst: boolean; countDelta: number } => {
+    if (!item.groupedMults || item.groupedMults.length <= 1) {
+      return {
+        multDelta: bd.totalEffectiveMultiplier * item.repeatCount,
+        estDelta:
+          bd.estimatedDamage !== null && bd.estimatedDamage !== undefined
+            ? bd.estimatedDamage * item.repeatCount
+            : 0,
+        hasEst: bd.estimatedDamage !== null && bd.estimatedDamage !== undefined,
+        countDelta: item.repeatCount,
+      };
+    }
+    const repMult = item.mult;
+    let multDelta = 0;
+    let estDelta = 0;
+    const hasEst = bd.estimatedDamage !== null && bd.estimatedDamage !== undefined;
+    const baseEst = bd.estimatedDamage ?? 0;
+    for (const m of item.groupedMults) {
+      if (m === repMult || repMult <= 0) {
+        multDelta += bd.totalEffectiveMultiplier;
+        if (hasEst) estDelta += baseEst;
+      } else {
+        const scale = m / repMult;
+        multDelta += roundTo(bd.totalEffectiveMultiplier * scale, 6);
+        if (hasEst) {
+          estDelta += m <= 0 ? 0 : roundTo(Math.max(1, baseEst * scale), 2);
+        }
+      }
+    }
+    return { multDelta, estDelta, hasEst, countDelta: item.groupedMults.length };
+  };
 
   const extractChartHitsFromSim = (simObj: SimulationTimeline): ChartHitEvalItem[] => {
     const hitsOut: ChartHitEvalItem[] = [];
-    const sortedEvents = [...simObj.events].sort(compareEventOrder);
+    const hitGroupByKey = new Map<string, ChartHitEvalItem>();
     const snapCache = new Map<string, BattleSnapshot>();
-    for (const ev of sortedEvents) {
+    const applySnapCache = new Map<number, BattleSnapshot>();
+    for (const ev of simObj.events) {
       if (ev.kind !== 'effect_hit' || ev.effect.type !== 'dmg') continue;
       if (evaluationScope === 'self' && ev.actor !== unitId) continue;
       if (evaluationScope === 'target_ally' && ev.actor !== effectiveTargetAllyId) continue;
 
-      const tKey = `${ev.abs_f}:${ev.sub_f}`;
+      const tKey = `${ev.abs_f}:${ev.sub_f}:${ev.priority}`;
       let snap = snapCache.get(tKey);
       if (!snap) {
-        snap = getStateAt(simObj, ev.abs_f, ev.sub_f, { maxPriority: 20, locale });
+        snap = getStateAt(simObj, ev.abs_f, ev.sub_f, { maxPriority: ev.priority, locale });
         snapCache.set(tKey, snap);
       }
+
+      let periodicDot: PeriodicDotEvalContext | undefined;
+      if (ev.isPeriodicDot && ev.dotId && ev.dotSourceMark) {
+        let applySnapshot: BattleSnapshot | undefined;
+        if (ev.dotEvaluationMode === 'snapshot_on_apply' && ev.dotAppliedAtF !== undefined) {
+          applySnapshot = applySnapCache.get(ev.dotAppliedAtF);
+          if (!applySnapshot) {
+            applySnapshot = getStateAt(simObj, ev.dotAppliedAtF, 0, { locale });
+            applySnapCache.set(ev.dotAppliedAtF, applySnapshot);
+          }
+        }
+        periodicDot = {
+          dotId: ev.dotId,
+          sourceMark: ev.dotSourceMark,
+          tickIndex: ev.dotTickIndex ?? ev.seq,
+          stacksAtTick: ev.dotStacksAtTick ?? 1,
+          appliedAtF: ev.dotAppliedAtF ?? ev.castAbsF,
+          evaluationMode: ev.dotEvaluationMode ?? 'dynamic',
+          multFormula: ev.dotMultFormula,
+          verificationIds: ev.dotVerificationIds,
+          applySnapshot,
+        };
+      }
+
+      const canGroupHit =
+        !periodicDot ||
+        (periodicDot.evaluationMode === 'dynamic' && !periodicDot.multFormula);
 
       for (const targetEnemyId of ev.targetEnemyIds) {
         const enemySnap = snap.enemies[targetEnemyId];
         if (!enemySnap || !enemySnap.appeared || !enemySnap.targetable || enemySnap.defeated) {
+          continue;
+        }
+        if (canGroupHit) {
+          const canScaleDotMult = Boolean(
+            periodicDot && ev.effect.mult > 0 && !stackSensitiveMarkTags.has(periodicDot.sourceMark)
+          );
+          const eqKey = buildHitStateEquivKey(
+            snap,
+            ev.actor,
+            ev.actionId,
+            targetEnemyId,
+            ev.effect.defense_kind,
+            ev.effect.damage_tags,
+            canScaleDotMult ? 'scaled_dot' : ev.effect.mult,
+            periodicDot
+          );
+          const existingGroup = hitGroupByKey.get(eqKey);
+          if (existingGroup) {
+            existingGroup.repeatCount += 1;
+            if (canScaleDotMult) {
+              if (!existingGroup.groupedMults) {
+                existingGroup.groupedMults = [existingGroup.mult];
+              }
+              existingGroup.groupedMults.push(ev.effect.mult);
+            }
+            continue;
+          }
+          const groupItem: ChartHitEvalItem = {
+            snapshot: snap,
+            casterId: ev.actor,
+            actionId: ev.actionId,
+            targetEnemyId,
+            seq: ev.seq,
+            damageTags: ev.effect.damage_tags,
+            defenseKind: ev.effect.defense_kind,
+            mult: ev.effect.mult,
+            repeatCount: 1,
+            ...(canScaleDotMult ? { groupedMults: [ev.effect.mult] } : {}),
+            ...(periodicDot ? { periodicDot } : {}),
+          };
+          hitGroupByKey.set(eqKey, groupItem);
+          hitsOut.push(groupItem);
           continue;
         }
         hitsOut.push({
@@ -2324,6 +2575,8 @@ export function findOptimalCrimebrands(
           damageTags: ev.effect.damage_tags,
           defenseKind: ev.effect.defense_kind,
           mult: ev.effect.mult,
+          repeatCount: 1,
+          ...(periodicDot ? { periodicDot } : {}),
         });
       }
     }
@@ -2464,6 +2717,137 @@ export function findOptimalCrimebrands(
   // 100% 数値同一性を保ったまま大幅に高速化する。
   const triggeredSingleSnapCache = new Map<string, Map<string, BattleSnapshot>>();
   const triggeredChartHitsCache = new Map<string, ChartHitEvalItem[]>();
+
+  // team_total 探索高速化：他味方ヒット（casterId !== unitId）および本人ヒット（casterId === unitId）を
+  // それぞれ実際に影響し得る刻印サブセット + simKey 単位でキャッシュ再利用する（100% ビット同一）
+  const teamAffectingCbIds = new Set<string>();
+  const bearerSelfAffectingCbIds = new Set<string>();
+  const bearerStatFormulaCbIds = new Set<string>();
+  const bearerStatModifyingCbIds = new Set<string>();
+  const BEARER_STAT_BUCKETS = new Set([
+    'atk_pct',
+    'atk_flat',
+    'atk_down_pct',
+    'def_pct',
+    'def_flat',
+    'mdf_pct',
+    'mdf_flat',
+  ]);
+  const BEARER_NON_OFFENSIVE_ONLY_BUCKETS = new Set([
+    'def_pct',
+    'def_flat',
+    'mdf_pct',
+    'mdf_flat',
+  ]);
+  for (const cb of Object.values(dataset.crimebrands)) {
+    const hasCbTeamScope = Boolean(cb.scope && cb.scope !== 'self');
+    const hasTeamMod = cb.modifiers.some((m) => m.scope !== 'self' || Boolean(m.stat_transfer));
+    const structuredTrigs = getStructuredCrimebrandTriggers(cb);
+    const hasTeamTrig = structuredTrigs.some(
+      (t) =>
+        t.target_scope !== 'self' ||
+        t.modifiers.some((m) => m.scope !== 'self' || Boolean(m.stat_transfer))
+    );
+    if (hasCbTeamScope || hasTeamMod || hasTeamTrig) {
+      teamAffectingCbIds.add(cb.id);
+    }
+    const allMods = [...cb.modifiers, ...structuredTrigs.flatMap((t) => t.modifiers)];
+    if (
+      allMods.some(
+        (m) =>
+          (m.formula && m.formula.includes('bearer.')) ||
+          (m.condition && m.condition.includes('bearer.'))
+      )
+    ) {
+      bearerStatFormulaCbIds.add(cb.id);
+    }
+    const hasBearerSlotStat = Boolean(
+      includeCrimebrandSlotStats &&
+        cb.slot_stats &&
+        Object.values(cb.slot_stats).some(
+          (s) =>
+            s &&
+            (s.stat === 'atk_pct' ||
+              s.stat === 'atk_flat' ||
+              s.stat === 'def_pct' ||
+              s.stat === 'def_flat' ||
+              s.stat === 'mdf_pct' ||
+              s.stat === 'mdf_flat' ||
+              s.stat === 'hp_pct' ||
+              s.stat === 'hp_flat')
+        )
+    );
+    if (hasBearerSlotStat || allMods.some((m) => BEARER_STAT_BUCKETS.has(m.bucket))) {
+      bearerStatModifyingCbIds.add(cb.id);
+    }
+    const hasSelfOffensiveSlotStat = Boolean(
+      includeCrimebrandSlotStats &&
+        cb.slot_stats &&
+        Object.values(cb.slot_stats).some(
+          (s) =>
+            s &&
+            s.stat !== 'hp_pct' &&
+            s.stat !== 'hp_flat' &&
+            s.stat !== 'def_pct' &&
+            s.stat !== 'def_flat' &&
+            s.stat !== 'mdf_pct' &&
+            s.stat !== 'mdf_flat'
+        )
+    );
+    const hasSelfMod = cb.modifiers.some((m) => {
+      const effScope = m.scope === 'self' && cb.scope ? cb.scope : m.scope;
+      return effScope !== 'other_allies' && !BEARER_NON_OFFENSIVE_ONLY_BUCKETS.has(m.bucket);
+    });
+    const hasSelfTrig = structuredTrigs.some(
+      (t) =>
+        t.target_scope !== 'other_allies' &&
+        t.target_scope !== 'other_allies_3x3' &&
+        t.modifiers.some((m) => !BEARER_NON_OFFENSIVE_ONLY_BUCKETS.has(m.bucket))
+    );
+    if (hasSelfOffensiveSlotStat || hasSelfMod || hasSelfTrig) {
+      bearerSelfAffectingCbIds.add(cb.id);
+    }
+  }
+  const otherAlliesUniqueCbIds = new Set<string>();
+  for (const rEntry of roster.entries) {
+    if (rEntry.convict_id === unitId) continue;
+    for (const cbId of rEntry.crimebrands) {
+      if (dataset.crimebrands[cbId]?.unique_in_team) {
+        otherAlliesUniqueCbIds.add(cbId);
+      }
+    }
+  }
+  const hasCurrentStatTransferFromUnit = neutralChartHits.some((item) => {
+    for (const ally of Object.values(item.snapshot.allies)) {
+      for (const b of ally.activeBuffs) {
+        if (
+          b.modifier.stat_transfer &&
+          (b.modifier.stat_transfer.stat_basis === 'current_atk' ||
+            b.modifier.stat_transfer.stat_basis === 'current_hp')
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  });
+
+  const canUseNonBearerCache =
+    mode === 'chart_total' &&
+    evaluationScope === 'team_total' &&
+    !hasCbRequires &&
+    !hasCurrentStatTransferFromUnit &&
+    neutralChartHits.some((h) => h.casterId !== unitId);
+
+  interface CachedNonBearerResult {
+    multTotal: number;
+    estDmgSum: number;
+    hasAnyEstDmg: boolean;
+    hitCount: number;
+    breakdowns: DamageBreakdown[];
+  }
+  const nonBearerCacheByKey = new Map<string, CachedNonBearerResult>();
+  const bearerCacheByKey = new Map<string, CachedNonBearerResult>();
 
   let fullSimCount = 0;
   let fastPathCount = 0;
@@ -2618,7 +3002,153 @@ export function findOptimalCrimebrands(
       fastPathCount += 1;
     }
 
+    if (canUseNonBearerCache) {
+      const hasBearerFormula = loadout.crimebrandIds.some((id) => bearerStatFormulaCbIds.has(id));
+      const relevantTeamCbIds = loadout.crimebrandIds.filter(
+        (id) =>
+          teamAffectingCbIds.has(id) ||
+          otherAlliesUniqueCbIds.has(id) ||
+          (hasBearerFormula && bearerStatModifyingCbIds.has(id))
+      );
+      const assumedTeamTrigKey = (assumedConditions?.assumedTriggers ?? [])
+        .filter((t) => t.effectiveScope !== 'self' || hasBearerFormula)
+        .map((t) => `${t.crimebrandId}:${t.modifier.id}:${t.stacks}`)
+        .join(',');
+      const nonBearerCacheKey = `${needsRebuild ? simKey : ''}||${relevantTeamCbIds.join(',')}||${assumedTeamTrigKey}||${
+        assumedConditions ? `${Number(assumedConditions.move)}${Number(assumedConditions.frontTile)}${Number(assumedConditions.reposition)}` : ''
+      }`;
+
+      let nonBearerRes = nonBearerCacheByKey.get(nonBearerCacheKey);
+      if (!nonBearerRes) {
+        let nbMult = 0;
+        let nbEst = 0;
+        let nbHasEst = false;
+        let nbCount = 0;
+        const nbBds: DamageBreakdown[] = [];
+        for (const item of chartHitsToEval) {
+          if (item.casterId === unitId) continue;
+          const bd = evaluateDamageBreakdown(
+            item.snapshot,
+            candDataset.rules,
+            candDataset,
+            item.casterId,
+            item.actionId,
+            item.targetEnemyId,
+            {
+              seq: item.seq,
+              damageTagsOverride: item.damageTags,
+              defenseKindOverride: item.defenseKind,
+              baseMultiplierOverride: item.mult,
+              locale,
+              skipDependencies: true,
+              skipVerification: true,
+              ...(item.periodicDot ? { periodicDot: item.periodicDot } : {}),
+              ...mergedEvalOptions,
+            }
+          );
+          nbBds.push(bd);
+          const gm = accumulateGroupedHitMetrics(item, bd);
+          nbMult += gm.multDelta;
+          nbCount += gm.countDelta;
+          if (gm.hasEst) {
+            nbEst += gm.estDelta;
+            nbHasEst = true;
+          }
+        }
+        nonBearerRes = {
+          multTotal: nbMult,
+          estDmgSum: nbEst,
+          hasAnyEstDmg: nbHasEst,
+          hitCount: nbCount,
+          breakdowns: nbBds,
+        };
+        nonBearerCacheByKey.set(nonBearerCacheKey, nonBearerRes);
+      }
+
+      const relevantBearerCbIds = loadout.crimebrandIds.filter(
+        (id) =>
+          bearerSelfAffectingCbIds.has(id) ||
+          otherAlliesUniqueCbIds.has(id) ||
+          (hasBearerFormula && bearerStatModifyingCbIds.has(id))
+      );
+      const assumedBearerTrigKey = (assumedConditions?.assumedTriggers ?? [])
+        .map((t) => `${t.crimebrandId}:${t.modifier.id}:${t.stacks}`)
+        .join(',');
+      const bearerCacheKey = `${needsRebuild ? simKey : ''}||${relevantBearerCbIds.join(',')}||${assumedBearerTrigKey}||${
+        assumedConditions
+          ? `${Number(assumedConditions.move)}${Number(assumedConditions.frontTile)}${Number(assumedConditions.reposition)}`
+          : ''
+      }`;
+      let bearerRes = bearerCacheByKey.get(bearerCacheKey);
+      if (!bearerRes) {
+        let bMult = 0;
+        let bEst = 0;
+        let bHasEst = false;
+        let bCount = 0;
+        const bBds: DamageBreakdown[] = [];
+        for (const item of chartHitsToEval) {
+          if (item.casterId !== unitId) continue;
+          const bd = evaluateDamageBreakdown(
+            item.snapshot,
+            candDataset.rules,
+            candDataset,
+            item.casterId,
+            item.actionId,
+            item.targetEnemyId,
+            {
+              seq: item.seq,
+              damageTagsOverride: item.damageTags,
+              defenseKindOverride: item.defenseKind,
+              baseMultiplierOverride: item.mult,
+              locale,
+              skipDependencies: true,
+              skipVerification: true,
+              ...(item.periodicDot ? { periodicDot: item.periodicDot } : {}),
+              ...mergedEvalOptions,
+            }
+          );
+          bBds.push(bd);
+          const gm = accumulateGroupedHitMetrics(item, bd);
+          bMult += gm.multDelta;
+          bCount += gm.countDelta;
+          if (gm.hasEst) {
+            bEst += gm.estDelta;
+            bHasEst = true;
+          }
+        }
+        bearerRes = {
+          multTotal: bMult,
+          estDmgSum: bEst,
+          hasAnyEstDmg: bHasEst,
+          hitCount: bCount,
+          breakdowns: bBds,
+        };
+        bearerCacheByKey.set(bearerCacheKey, bearerRes);
+      }
+
+      const multTotal = nonBearerRes.multTotal + bearerRes.multTotal;
+      const estDmgSum = nonBearerRes.estDmgSum + bearerRes.estDmgSum;
+      const hasAnyEstDmg = nonBearerRes.hasAnyEstDmg || bearerRes.hasAnyEstDmg;
+      const hitCount = nonBearerRes.hitCount + bearerRes.hitCount;
+      const breakdowns: DamageBreakdown[] = [...nonBearerRes.breakdowns, ...bearerRes.breakdowns];
+      const roundedMult = roundTo(multTotal, 6);
+      const roundedEstDmg = hasAnyEstDmg ? roundTo(estDmgSum, 2) : null;
+      const score = scoreMetric === 'estimated_damage' ? (roundedEstDmg ?? 0) : roundedMult;
+      return {
+        score,
+        multiplierScore: roundedMult,
+        estimatedDamage: roundedEstDmg,
+        breakdowns,
+        hitCount,
+        assumedTriggers: assumedConditions?.assumedTriggers,
+      };
+    }
+
     const breakdowns: DamageBreakdown[] = [];
+    let multTotal = 0;
+    let estDmgSum = 0;
+    let hasAnyEstDmg = false;
+    let hitCount = 0;
     for (const item of chartHitsToEval) {
       const bd = evaluateDamageBreakdown(
         item.snapshot,
@@ -2635,13 +3165,31 @@ export function findOptimalCrimebrands(
           locale,
           skipDependencies: true,
           skipVerification: true,
+          ...(item.periodicDot ? { periodicDot: item.periodicDot } : {}),
           ...mergedEvalOptions,
         }
       );
       breakdowns.push(bd);
+      const gm = accumulateGroupedHitMetrics(item, bd);
+      multTotal += gm.multDelta;
+      hitCount += gm.countDelta;
+      if (gm.hasEst) {
+        estDmgSum += gm.estDelta;
+        hasAnyEstDmg = true;
+      }
     }
 
-    return finalizeMetrics(breakdowns);
+    const roundedMult = roundTo(multTotal, 6);
+    const roundedEstDmg = hasAnyEstDmg ? roundTo(estDmgSum, 2) : null;
+    const score = scoreMetric === 'estimated_damage' ? (roundedEstDmg ?? 0) : roundedMult;
+    return {
+      score,
+      multiplierScore: roundedMult,
+      estimatedDamage: roundedEstDmg,
+      breakdowns,
+      hitCount,
+      assumedTriggers: assumedConditions?.assumedTriggers,
+    };
   };
 
   interface RawEvaluated {
@@ -2650,13 +3198,61 @@ export function findOptimalCrimebrands(
     multiplierScore: number;
     estimatedDamage: number | null;
     hitCount: number;
-    activeHighlights: string[];
-    inactiveReasons: string[];
-    roleTags: string[];
+    breakdowns: DamageBreakdown[];
+    assumedTriggers?: readonly AssumedTriggerModifierInput[];
     assumedRequirements: AssumedActionRequirement[];
-    assumedDetails: CrimebrandAssumedDetail[];
     assumedReqKey: string;
+    summary?: ReturnType<typeof summarizeLoadoutTraces>;
   }
+
+  const ensureSummary = (item: RawEvaluated): ReturnType<typeof summarizeLoadoutTraces> => {
+    if (!item.summary) {
+      item.summary = summarizeLoadoutTraces(
+        item.loadout.crimebrandIds,
+        item.breakdowns,
+        dataset,
+        unitId,
+        otherAlliesCrimebrands,
+        locale,
+        scoreMetric,
+        item.assumedTriggers
+      );
+    }
+    return item.summary;
+  };
+
+  const extractFastAssumedReqs = (
+    breakdowns: readonly DamageBreakdown[]
+  ): AssumedActionRequirement[] => {
+    if (!assumeConditionalTriggers) return [];
+    const reqSet = new Set<AssumedActionRequirement>();
+    for (const bd of breakdowns) {
+      for (const bucket of bd.buckets) {
+        for (const entry of bucket.entries) {
+          if (
+            entry.sourceUnitId === unitId &&
+            entry.sourceType === 'crimebrand' &&
+            entry.status === 'active' &&
+            entry.assumedRequirements
+          ) {
+            for (const req of entry.assumedRequirements) {
+              reqSet.add(req);
+            }
+          }
+        }
+      }
+    }
+    const order: AssumedActionRequirement[] = [
+      'move',
+      'front_tile',
+      'reposition',
+      'potestas',
+      'ult',
+      'core_break',
+      'enemy_defeat',
+    ];
+    return order.filter((r) => reqSet.has(r));
+  };
 
   const evaluatedList: RawEvaluated[] = [];
   const evaluatedKeyMap = new Map<string, RawEvaluated>();
@@ -2668,28 +3264,17 @@ export function findOptimalCrimebrands(
     if (ev.hitCount > evaluatedHitCount) {
       evaluatedHitCount = ev.hitCount;
     }
-    const summary = summarizeLoadoutTraces(
-      loadout.crimebrandIds,
-      ev.breakdowns,
-      dataset,
-      unitId,
-      otherAlliesCrimebrands,
-      locale,
-      scoreMetric,
-      ev.assumedTriggers
-    );
+    const assumedRequirements = extractFastAssumedReqs(ev.breakdowns);
     const item: RawEvaluated = {
       loadout,
       score: ev.score,
       multiplierScore: ev.multiplierScore,
       estimatedDamage: ev.estimatedDamage,
       hitCount: ev.hitCount,
-      activeHighlights: summary.activeHighlights,
-      inactiveReasons: summary.inactiveReasons,
-      roleTags: summary.roleTags,
-      assumedRequirements: summary.assumedRequirements,
-      assumedDetails: summary.assumedDetails,
-      assumedReqKey: summary.assumedRequirements.join(','),
+      breakdowns: ev.breakdowns,
+      assumedTriggers: ev.assumedTriggers,
+      assumedRequirements,
+      assumedReqKey: assumedRequirements.join(','),
     };
     evaluatedList.push(item);
     evaluatedKeyMap.set(loadout.key, item);
@@ -2721,28 +3306,17 @@ export function findOptimalCrimebrands(
       isBaseline: true,
     };
     const ev = evaluateLoadout(fallbackLoadout);
-    const summary = summarizeLoadoutTraces(
-      fallbackLoadout.crimebrandIds,
-      ev.breakdowns,
-      dataset,
-      unitId,
-      otherAlliesCrimebrands,
-      locale,
-      scoreMetric,
-      ev.assumedTriggers
-    );
+    const assumedRequirements = extractFastAssumedReqs(ev.breakdowns);
     baselineEval = {
       loadout: fallbackLoadout,
       score: ev.score,
       multiplierScore: ev.multiplierScore,
       estimatedDamage: ev.estimatedDamage,
       hitCount: ev.hitCount,
-      activeHighlights: summary.activeHighlights,
-      inactiveReasons: summary.inactiveReasons,
-      roleTags: summary.roleTags,
-      assumedRequirements: summary.assumedRequirements,
-      assumedDetails: summary.assumedDetails,
-      assumedReqKey: summary.assumedRequirements.join(','),
+      breakdowns: ev.breakdowns,
+      assumedTriggers: ev.assumedTriggers,
+      assumedRequirements,
+      assumedReqKey: assumedRequirements.join(','),
     };
   }
 
@@ -2917,6 +3491,7 @@ export function findOptimalCrimebrands(
     const openSlots: CrimebrandSlot[] = ([1, 2, 3] as CrimebrandSlot[]).filter(
       (s) => !item.loadout.occupiedSlots.includes(s)
     );
+    const summary = ensureSummary(item);
     return {
       rank: idx + 1,
       crimebrandIds: [...item.loadout.crimebrandIds],
@@ -2930,18 +3505,18 @@ export function findOptimalCrimebrands(
       deltaScore,
       deltaPct,
       isCurrent: item.loadout.isBaseline,
-      activeHighlights: item.activeHighlights,
-      inactiveReasons: item.inactiveReasons,
-      roleTags: item.roleTags,
+      activeHighlights: summary.activeHighlights,
+      inactiveReasons: summary.inactiveReasons,
+      roleTags: summary.roleTags,
       ...(item.copyLimitConflicts.length > 0
         ? { copyLimitConflicts: item.copyLimitConflicts }
         : {}),
       isCopyLimitBlocked: item.isCopyLimitBlocked,
       availableRank,
-      ...(item.assumedRequirements.length > 0
+      ...(summary.assumedRequirements.length > 0
         ? {
-            assumedRequirements: [...item.assumedRequirements],
-            assumedDetails: item.assumedDetails.map((d) => ({
+            assumedRequirements: [...summary.assumedRequirements],
+            assumedDetails: summary.assumedDetails.map((d) => ({
               crimebrandId: d.crimebrandId,
               requirements: [...d.requirements],
             })),
@@ -3051,6 +3626,7 @@ export function findOptimalCrimebrands(
     targetConvict
   );
 
+  const baselineSummary = ensureSummary(baselineEval);
   const elapsedMs = roundTo(Math.max(0, nowMs() - startMs), 2);
 
   return {
@@ -3069,9 +3645,9 @@ export function findOptimalCrimebrands(
       score: baselineScore,
       multiplierScore: baselineEval.multiplierScore,
       estimatedDamage: baselineEval.estimatedDamage,
-      activeHighlights: baselineEval.activeHighlights,
-      inactiveReasons: baselineEval.inactiveReasons,
-      roleTags: baselineEval.roleTags,
+      activeHighlights: baselineSummary.activeHighlights,
+      inactiveReasons: baselineSummary.inactiveReasons,
+      roleTags: baselineSummary.roleTags,
     },
     rankings,
     utilityReferences,

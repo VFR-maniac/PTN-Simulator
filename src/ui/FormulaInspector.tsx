@@ -620,6 +620,23 @@ export function FormulaInspector({
                       broken: hit.isCoreBrokenAtHit ? ' [BREAK]' : '',
                     }),
                   ];
+                  const hitDotMarkLabel =
+                    hit.isPeriodicDot && hit.dotSourceMark
+                      ? resolveMarkLabel(hit.dotSourceMark, locale, sim.dataset.rules.mark_labels)
+                      : null;
+                  if (hit.isPeriodicDot && hitDotMarkLabel) {
+                    hitRowTooltipLines.push(
+                      t('formula.dotTipLine', {
+                        mark: hitDotMarkLabel,
+                        tick: hit.dotTickIndex ?? hit.seq,
+                        mode: t(
+                          hit.dotEvaluationMode === 'snapshot_on_apply'
+                            ? 'formula.dotModeSnapshot'
+                            : 'formula.dotModeDynamic'
+                        ),
+                      })
+                    );
+                  }
                   if (causal && delayF > 0) {
                     hitRowTooltipLines.push(
                       t('formula.historyTipOrigin', {
@@ -679,8 +696,8 @@ export function FormulaInspector({
                           action: `${actionName}${causal?.instanceLabel ? ` ${causal.instanceLabel}` : ''}`,
                         })}${isMultiHit ? ` seq${hit.seq}` : ''}`,
                         lines: hitRowTooltipLines,
-                        badge: 'DMG',
-                        accent: 'dmg',
+                        badge: hit.isPeriodicDot ? t('formula.dotBadge') : 'DMG',
+                        accent: hit.isPeriodicDot ? 'amber' : 'dmg',
                       })}
                     >
                       <span className="hit-hist-time">
@@ -694,8 +711,35 @@ export function FormulaInspector({
                       <span className="hit-hist-skill">
                         <span className="hit-hist-skill-name">
                           {actionName}
-                          {isMultiHit ? ` seq${hit.seq}` : ''}
+                          {!hit.isPeriodicDot && isMultiHit ? ` seq${hit.seq}` : ''}
                         </span>
+                        {hit.isPeriodicDot && (
+                          <span
+                            className="badge badge-dot"
+                            {...tooltip.bind(
+                              {
+                                title: t('formula.dotTipTitle', {
+                                  mark: hitDotMarkLabel ?? hit.dotSourceMark ?? 'DoT',
+                                }),
+                                lines: [
+                                  t('formula.dotTipLine', {
+                                    mark: hitDotMarkLabel ?? hit.dotSourceMark ?? 'DoT',
+                                    tick: hit.dotTickIndex ?? hit.seq,
+                                    mode: t(
+                                      hit.dotEvaluationMode === 'snapshot_on_apply'
+                                        ? 'formula.dotModeSnapshot'
+                                        : 'formula.dotModeDynamic'
+                                    ),
+                                  }),
+                                ],
+                                accent: 'amber',
+                              },
+                              { stopPropagation: true, includeFocus: false }
+                            )}
+                          >
+                            {t('formula.dotTickBadge', { tick: hit.dotTickIndex ?? hit.seq })}
+                          </span>
+                        )}
                         {causal?.instanceLabel && (
                           <span
                             className="badge badge-causal-idx"
@@ -829,6 +873,51 @@ export function FormulaInspector({
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
               <div className="formula-summary-badges">
+                {breakdown.isPeriodicDot && (
+                  <span
+                    className="badge badge-dot"
+                    {...tooltip.bind({
+                      title: t('formula.dotTipTitle', {
+                        mark: breakdown.dotSourceMark
+                          ? resolveMarkLabel(
+                              breakdown.dotSourceMark,
+                              locale,
+                              sim.dataset.rules.mark_labels
+                            )
+                          : 'DoT',
+                      }),
+                      lines: [
+                        t('formula.dotTipLine', {
+                          mark: breakdown.dotSourceMark
+                            ? resolveMarkLabel(
+                                breakdown.dotSourceMark,
+                                locale,
+                                sim.dataset.rules.mark_labels
+                              )
+                            : 'DoT',
+                          tick: breakdown.dotTickIndex ?? 1,
+                          mode: t(
+                            breakdown.dotEvaluationMode === 'snapshot_on_apply'
+                              ? 'formula.dotModeSnapshot'
+                              : 'formula.dotModeDynamic'
+                          ),
+                        }),
+                      ],
+                      accent: 'amber',
+                    })}
+                  >
+                    {t('formula.dotSummaryBadge', {
+                      mark: breakdown.dotSourceMark
+                        ? resolveMarkLabel(
+                            breakdown.dotSourceMark,
+                            locale,
+                            sim.dataset.rules.mark_labels
+                          )
+                        : 'DoT',
+                      tick: breakdown.dotTickIndex ?? 1,
+                    })}
+                  </span>
+                )}
                 <span
                   className={`badge ${
                     breakdown.mode === 'estimated_damage' ? 'badge-success' : 'badge-warning'

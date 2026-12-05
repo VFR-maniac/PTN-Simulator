@@ -9,9 +9,14 @@ import type {
   DamageBreakdown,
   DamageVerificationSummary,
   GameDataset,
+  PeriodicDotEvaluationMode,
   RulesFile,
 } from '../schema/index.ts';
-import { evaluateDamageBreakdown, type DamageEvalOptions } from './breakdown.ts';
+import {
+  evaluateDamageBreakdown,
+  type DamageEvalOptions,
+  type PeriodicDotEvalContext,
+} from './breakdown.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareEventOrder, compareTimePoint, roundTo, type TimePoint } from './time.ts';
 import { expandDamageTags, type SimulationTimeline } from './timeline.ts';
@@ -34,6 +39,16 @@ export interface DamageHitRecord {
   isCoreBrokenAtHit: boolean;
   damageTags: string[];
   breakdown: DamageBreakdown;
+  /** 周期 DoT ティック由来ヒットか */
+  isPeriodicDot?: boolean;
+  /** 周期 DoT 定義 ID */
+  dotId?: string;
+  /** 周期 DoT の発生源マークタグ */
+  dotSourceMark?: string;
+  /** 当該マーク付与セッション内の 1 始まりティック番号 */
+  dotTickIndex?: number;
+  /** 周期 DoT のステータス評価方式 */
+  dotEvaluationMode?: PeriodicDotEvaluationMode;
   /** このヒットに直接影響した仮置き・推定項目のサマリ（breakdown.verification のミラー） */
   verification?: DamageVerificationSummary;
 }
@@ -91,6 +106,7 @@ export function buildDamageLedger(
 ): DamageLedger {
   const sortedEvents = [...sim.events].sort(compareEventOrder);
   const snapshotCache = new Map<string, BattleSnapshot>();
+  const applySnapshotCache = new Map<number, BattleSnapshot>();
   const hits: DamageHitRecord[] = [];
   const damageFrameMap = new Map<string, TimePoint>();
 
@@ -99,12 +115,37 @@ export function buildDamageLedger(
       continue;
     }
 
+    const evalPriority = ev.priority;
     const timeKey = `${ev.abs_f}:${ev.sub_f}`;
-    let hitSnapshot = snapshotCache.get(timeKey);
+    const snapCacheKey = `${timeKey}:${evalPriority}`;
+    let hitSnapshot = snapshotCache.get(snapCacheKey);
     if (!hitSnapshot) {
-      // pri<=20 で着弾瞬間の状態（同F内の pri=30 破核・pri=40 マーク付与前）を厳密復元する
-      hitSnapshot = getStateAt(sim, ev.abs_f, ev.sub_f, { maxPriority: 20, locale });
-      snapshotCache.set(timeKey, hitSnapshot);
+      // pri<=evalPriority（既定 20）で着弾瞬間の状態を厳密復元する
+      hitSnapshot = getStateAt(sim, ev.abs_f, ev.sub_f, { maxPriority: evalPriority, locale });
+      snapshotCache.set(snapCacheKey, hitSnapshot);
+    }
+
+    let periodicDotCtx: PeriodicDotEvalContext | undefined;
+    if (ev.isPeriodicDot && ev.dotId && ev.dotSourceMark) {
+      let applySnapshot: BattleSnapshot | undefined;
+      if (ev.dotEvaluationMode === 'snapshot_on_apply' && ev.dotAppliedAtF !== undefined) {
+        applySnapshot = applySnapshotCache.get(ev.dotAppliedAtF);
+        if (!applySnapshot) {
+          applySnapshot = getStateAt(sim, ev.dotAppliedAtF, 0, { locale });
+          applySnapshotCache.set(ev.dotAppliedAtF, applySnapshot);
+        }
+      }
+      periodicDotCtx = {
+        dotId: ev.dotId,
+        sourceMark: ev.dotSourceMark,
+        tickIndex: ev.dotTickIndex ?? ev.seq,
+        stacksAtTick: ev.dotStacksAtTick ?? 1,
+        appliedAtF: ev.dotAppliedAtF ?? ev.castAbsF,
+        evaluationMode: ev.dotEvaluationMode ?? 'dynamic',
+        multFormula: ev.dotMultFormula,
+        verificationIds: ev.dotVerificationIds,
+        applySnapshot,
+      };
     }
 
     const { tags: expandedTags } = expandDamageTags(
@@ -136,6 +177,7 @@ export function buildDamageLedger(
           enemyDefOverride: evalOptions?.enemyDefOverride,
           enemyMdfOverride: evalOptions?.enemyMdfOverride,
           includeCrimebrandSlotStats: evalOptions?.includeCrimebrandSlotStats,
+          ...(periodicDotCtx ? { periodicDot: periodicDotCtx } : {}),
         }
       );
 
@@ -157,6 +199,15 @@ export function buildDamageLedger(
         isCoreBrokenAtHit: enemySnap.coreState === 'broken',
         damageTags: [...expandedTags],
         breakdown,
+        ...(periodicDotCtx
+          ? {
+              isPeriodicDot: true,
+              dotId: periodicDotCtx.dotId,
+              dotSourceMark: periodicDotCtx.sourceMark,
+              dotTickIndex: periodicDotCtx.tickIndex,
+              dotEvaluationMode: periodicDotCtx.evaluationMode,
+            }
+          : {}),
         ...(breakdown.verification !== undefined ? { verification: breakdown.verification } : {}),
       });
 

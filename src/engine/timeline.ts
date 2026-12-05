@@ -19,6 +19,8 @@ import {
   type LocalizedText,
   type ModifierSourceType,
   type ModifierSpec,
+  type PeriodicDotEvaluationMode,
+  type PeriodicDotSpec,
   type Requires,
   type RosterEntry,
   type RosterFile,
@@ -46,6 +48,43 @@ export function makeBuffStateKey(
   uniqueGroupKey?: string
 ): string {
   return uniqueGroupKey ? `unique:${uniqueGroupKey}:${modifierId}` : `${sourceUnitId}:${modifierId}`;
+}
+
+const DOT_SKILL_SLOT_INDEX: Record<'normal' | 'ult' | 'passive1' | 'passive2', number> = {
+  normal: 0,
+  ult: 1,
+  passive1: 2,
+  passive2: 3,
+};
+
+// 周期 DoT 定義のスキル Lv / 専属 Lv 連動ベース倍率を解決する純粋ヘルパ
+export function resolvePeriodicDotBaseMultiplier(
+  spec: PeriodicDotSpec,
+  rosterEntry: RosterEntry | undefined
+): number {
+  if (spec.ecb_multipliers && spec.ecb_multipliers.length > 0 && rosterEntry) {
+    const ecbLv = rosterEntry.ecb_level;
+    if (ecbLv > 0) {
+      const idx = Math.max(0, Math.min(spec.ecb_multipliers.length - 1, Math.round(ecbLv) - 1));
+      const val = spec.ecb_multipliers[idx];
+      if (val !== undefined) return val;
+    }
+  }
+  if (
+    spec.level_multipliers &&
+    spec.level_multipliers.length > 0 &&
+    rosterEntry &&
+    spec.skill_slot
+  ) {
+    const slotIdx = DOT_SKILL_SLOT_INDEX[spec.skill_slot];
+    const lv = rosterEntry.skills?.[slotIdx];
+    if (typeof lv === 'number' && Number.isFinite(lv)) {
+      const idx = Math.max(0, Math.min(spec.level_multipliers.length - 1, Math.round(lv) - 1));
+      const val = spec.level_multipliers[idx];
+      if (val !== undefined) return val;
+    }
+  }
+  return spec.mult;
 }
 
 export interface ContinuousPos {
@@ -174,6 +213,16 @@ export type TimelineEvent =
       intendedTargetUnit?: string;
       resolvedAllyId?: string | null;
       potestasOutcome?: PotestasImpactOutcome;
+      // 周期 DoT（Periodic DoT）自動生成ティック識別メタデータ
+      isPeriodicDot?: boolean;
+      dotId?: string;
+      dotSourceMark?: string;
+      dotTickIndex?: number;
+      dotStacksAtTick?: number;
+      dotAppliedAtF?: number;
+      dotEvaluationMode?: PeriodicDotEvaluationMode;
+      dotMultFormula?: string;
+      dotVerificationIds?: string[];
     })
   | (EventOrderKey & {
       id: string;
@@ -605,7 +654,14 @@ export function buildTimeline(
     return id;
   };
 
-  const pendingQueue: TimelineEvent[] = [];
+  type InternalDotTickItem = EventOrderKey & {
+    kind: '__periodic_dot_tick';
+    sessionKey: string;
+    sessionSeq: number;
+  };
+  type PendingQueueItem = TimelineEvent | InternalDotTickItem;
+
+  const pendingQueue: PendingQueueItem[] = [];
   const skippedSteps: SkippedStepRecord[] = [];
   const waveResolution = resolveStageWaves(stage, chart);
 
@@ -1108,9 +1164,137 @@ export function buildTimeline(
   const lastCrimebrandTriggerF = new Map<string, number>();
   const finalEvents: TimelineEvent[] = [];
 
-  const insertSorted = (ev: TimelineEvent): void => {
-    pendingQueue.push(ev);
-    pendingQueue.sort(compareEventOrder);
+  // 汎用・データ駆動 周期 DoT（Periodic DoT）レジストリ構築（編成コンビクト + rules 共通定義）
+  interface RegisteredPeriodicDot {
+    spec: PeriodicDotSpec;
+    ownerUnitId: string | null; // null = rules 共通 DoT（マーク付与者を caster とする）
+    rosterEntry: RosterEntry | undefined;
+  }
+  const registeredDotsByTag = new Map<string, RegisteredPeriodicDot[]>();
+  const registerPeriodicDot = (entry: RegisteredPeriodicDot): void => {
+    const list = registeredDotsByTag.get(entry.spec.mark_tag) ?? [];
+    list.push(entry);
+    registeredDotsByTag.set(entry.spec.mark_tag, list);
+  };
+  for (const rEntry of roster.entries) {
+    const convict = dataset.convicts[rEntry.convict_id];
+    if (!convict || !convict.periodic_dots || convict.periodic_dots.length === 0) continue;
+    for (const dotSpec of convict.periodic_dots) {
+      if (!checkRequires(dotSpec.requires, rEntry).satisfied) continue;
+      registerPeriodicDot({
+        spec: dotSpec,
+        ownerUnitId: rEntry.convict_id,
+        rosterEntry: rEntry,
+      });
+    }
+  }
+  for (const ruleDot of dataset.rules.periodic_dots ?? []) {
+    registerPeriodicDot({
+      spec: ruleDot,
+      ownerUnitId: null,
+      rosterEntry: undefined,
+    });
+  }
+
+  // シミュレーション終端フレーム（明示 chart.duration_f があれば優先し stage.time_limit_f で上限制限）
+  const chartEndF = Math.min(stage.time_limit_f, chart.duration_f ?? stage.time_limit_f);
+  let lastInitialEventF = 0;
+  for (const qItem of pendingQueue) {
+    if (qItem.abs_f > lastInitialEventF) {
+      lastInitialEventF = qItem.abs_f;
+    }
+  }
+  // 永続マーク（duration_f >= 9999）向けの実効ホライゾン（chart.duration_f 指定時は厳密にそれを使用）
+  const permanentDotHorizonF =
+    chart.duration_f !== undefined
+      ? chartEndF
+      : Math.min(stage.time_limit_f, Math.max(lastInitialEventF + 180, 180));
+
+  interface ActivePeriodicDotSession {
+    sessionKey: string;
+    sessionSeq: number;
+    spec: PeriodicDotSpec;
+    casterId: string;
+    rosterEntry: RosterEntry | undefined;
+    enemyId: string;
+    sourceCommandId: string;
+    sourceActionId: string;
+    sourceCastAbsF: number;
+    sourceCastSubF: number;
+    appliedAtF: number;
+    expiresAtF: number | null;
+    stacks: number;
+    maxStacks: number;
+    nextTickF: number;
+    tickCount: number;
+    hasScheduledTick: boolean;
+  }
+  const activeDotSessions = new Map<string, ActivePeriodicDotSession>();
+  let dotSessionCounter = 0;
+
+  const getEnemyDespawnAbsF = (rt: { spec: EnemyInstance; resolved: ResolvedEnemyTiming }): number | null => {
+    const rawDespawn = rt.spec.spawn.despawn_f;
+    if (rawDespawn === undefined) return null;
+    return (rt.resolved.waveStartF ?? 0) + rawDespawn;
+  };
+
+  const isTickWithinSessionBounds = (
+    tickF: number,
+    session: ActivePeriodicDotSession,
+    despawnAbsF: number | null
+  ): boolean => {
+    if (tickF < 0 || tickF > chartEndF) return false;
+    if (despawnAbsF !== null && tickF >= despawnAbsF) return false;
+    if (session.tickCount >= session.spec.max_ticks_per_application) return false;
+    if (session.expiresAtF === null) {
+      return tickF <= permanentDotHorizonF;
+    }
+    // 既定仕様（未検証細部・pending_verifications 管理対象）：
+    // first_tick_delay_f > 0（例: 15F）の場合は duration_f 完了時点（tickF === expiresAtF）までティックを許容し
+    // 2秒(30F)で計2回（15F/30F）ティックさせる。first_tick_delay_f === 0 の場合は初回即時ティック分を含め
+    // tickF < expiresAtF で計 floor(duration_f / interval) 回とする。
+    return session.spec.first_tick_delay_f === 0
+      ? tickF < session.expiresAtF
+      : tickF <= session.expiresAtF;
+  };
+
+  // ソート済み pendingQueue へ O(log N) 二分探索で安定挿入する（大量 DoT ティック展開時の性能防衛）
+  const insertSorted = (ev: PendingQueueItem): void => {
+    let lo = 0;
+    let hi = pendingQueue.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (compareEventOrder(pendingQueue[mid]!, ev) <= 0) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    pendingQueue.splice(lo, 0, ev);
+  };
+
+  const schedulePeriodicDotTick = (
+    session: ActivePeriodicDotSession,
+    tickF: number,
+    tickSubF: number,
+    tickPriority: number,
+    despawnAbsF: number | null
+  ): void => {
+    if (!isTickWithinSessionBounds(tickF, session, despawnAbsF)) {
+      session.hasScheduledTick = false;
+      return;
+    }
+    session.nextTickF = tickF;
+    session.hasScheduledTick = true;
+    insertSorted({
+      kind: '__periodic_dot_tick',
+      sessionKey: session.sessionKey,
+      sessionSeq: session.sessionSeq,
+      abs_f: tickF,
+      sub_f: tickSubF,
+      priority: tickPriority,
+      seqOrder: allocSeq(),
+    });
   };
 
   const getAliveTargetableEnemyIdsAt = (absF: number): string[] =>
@@ -1378,6 +1562,90 @@ export function buildTimeline(
     const ev = pendingQueue.shift();
     if (!ev) break;
 
+    if (ev.kind === '__periodic_dot_tick') {
+      const session = activeDotSessions.get(ev.sessionKey);
+      if (!session || session.sessionSeq !== ev.sessionSeq) {
+        continue;
+      }
+      const rt = enemyRuntime.get(session.enemyId);
+      const despawnAbsF = rt ? getEnemyDespawnAbsF(rt) : null;
+      if (
+        !rt ||
+        rt.defeated ||
+        !rt.targetable ||
+        ev.abs_f < rt.resolved.targetableF ||
+        !isTickWithinSessionBounds(ev.abs_f, session, despawnAbsF)
+      ) {
+        activeDotSessions.delete(ev.sessionKey);
+        continue;
+      }
+
+      session.tickCount += 1;
+      const baseMult = resolvePeriodicDotBaseMultiplier(session.spec, session.rosterEntry);
+      const tickMult = session.spec.mult_formula
+        ? baseMult
+        : baseMult * (session.spec.scale_by_stacks ? Math.max(1, session.stacks) : 1);
+      const casterPos = liveAllyPosMap.get(session.casterId) ?? { x: 0, y: 0 };
+      const enemyPos = toGridPos(getEnemyPositionAt(rt.spec, ev.abs_f, rt.resolved.path));
+      const dotHitEvent: TimelineEvent = {
+        id: allocId('dot_hit'),
+        kind: 'effect_hit',
+        commandId: session.sourceCommandId,
+        actor: session.casterId,
+        actionId: session.sourceActionId,
+        actionCategory: 'passive',
+        castAbsF: session.sourceCastAbsF,
+        castSubF: session.sourceCastSubF,
+        seq: session.tickCount,
+        area: 'target_unit',
+        casterPos: { ...casterPos },
+        targetPos: { ...enemyPos },
+        targetUnit: session.enemyId,
+        affectedTiles: [{ ...enemyPos }],
+        targetEnemyIds: [session.enemyId],
+        effect: {
+          type: 'dmg',
+          pri: session.spec.priority,
+          mult: tickMult,
+          skill_slot: session.spec.skill_slot,
+          level_multipliers: session.spec.level_multipliers,
+          ecb_multipliers: session.spec.ecb_multipliers,
+          defense_kind: session.spec.defense_kind,
+          damage_tags: [...session.spec.damage_tags],
+          crit_mode: session.spec.crit_mode,
+        },
+        isPeriodicDot: true,
+        dotId: session.spec.id,
+        dotSourceMark: session.spec.mark_tag,
+        dotTickIndex: session.tickCount,
+        dotStacksAtTick: session.stacks,
+        dotAppliedAtF: session.appliedAtF,
+        dotEvaluationMode: session.spec.evaluation_mode,
+        ...(session.spec.mult_formula ? { dotMultFormula: session.spec.mult_formula } : {}),
+        ...(session.spec.verification_ids && session.spec.verification_ids.length > 0
+          ? { dotVerificationIds: [...session.spec.verification_ids] }
+          : {}),
+        abs_f: ev.abs_f,
+        sub_f: ev.sub_f,
+        priority: ev.priority,
+        seqOrder: allocSeq(),
+      };
+      finalEvents.push(dotHitEvent);
+
+      const nextTickF = ev.abs_f + session.spec.tick_interval_f;
+      session.nextTickF = nextTickF;
+      if (isTickWithinSessionBounds(nextTickF, session, despawnAbsF)) {
+        schedulePeriodicDotTick(session, nextTickF, 0, session.spec.priority, despawnAbsF);
+      } else {
+        session.hasScheduledTick = false;
+        // 最終ティック完了後に同フレーム再付与が無ければ期限切れセッションを解放
+        if (session.expiresAtF !== null && ev.abs_f >= session.expiresAtF) {
+          activeDotSessions.delete(ev.sessionKey);
+        }
+      }
+      continue;
+    }
+
     if (ev.kind === 'command_input') {
       finalEvents.push(ev);
       if (ev.command.actor === 'chief') {
@@ -1439,6 +1707,12 @@ export function buildTimeline(
         rt.breakEndF = null;
         rt.coreContributors = [];
         rt.markExpiry.clear();
+      }
+      // 敵撃破時は該当敵上のすべての周期 DoT セッションを即時停止する
+      for (const [sKey, sess] of activeDotSessions.entries()) {
+        if (sess.enemyId === ev.enemyId) {
+          activeDotSessions.delete(sKey);
+        }
       }
       finalEvents.push(ev);
       fireCrimebrandTriggers(
@@ -1594,7 +1868,7 @@ export function buildTimeline(
             ev.actionId,
             enemyId
           );
-          if (ev.actionCategory === 'normal') {
+          if (ev.actionCategory === 'normal' && !ev.isPeriodicDot) {
             fireCrimebrandTriggers(
               'on_normal_attack',
               ev.abs_f,
@@ -1662,13 +1936,18 @@ export function buildTimeline(
           }
         }
       } else if (eff.type === 'mark') {
+        const matchingDots = registeredDotsByTag.get(eff.tag);
         for (const enemyId of ev.targetEnemyIds) {
           const rt = enemyRuntime.get(enemyId);
           if (!rt || rt.defeated || !rt.targetable) {
             continue;
           }
-          if (eff.duration_f < PERMANENT_DURATION_F) {
-            const expF = ev.abs_f + eff.duration_f;
+          const despawnAbsF = getEnemyDespawnAbsF(rt);
+          if (despawnAbsF !== null && ev.abs_f >= despawnAbsF) {
+            continue;
+          }
+          const expF = eff.duration_f < PERMANENT_DURATION_F ? ev.abs_f + eff.duration_f : null;
+          if (expF !== null) {
             rt.markExpiry.set(eff.tag, expF);
             insertSorted({
               id: allocId('mark_exp'),
@@ -1682,6 +1961,77 @@ export function buildTimeline(
             });
           } else {
             rt.markExpiry.set(eff.tag, null);
+          }
+
+          // 汎用周期 DoT（Periodic DoT）セッションの起動または更新
+          if (matchingDots && matchingDots.length > 0) {
+            for (const reg of matchingDots) {
+              const casterId = reg.ownerUnitId ?? ev.actor;
+              if (reg.ownerUnitId !== null && reg.spec.applier_scope === 'self' && ev.actor !== reg.ownerUnitId) {
+                continue;
+              }
+              const casterRosterEntry = reg.rosterEntry ?? rosterMap.get(casterId);
+              const sessionKey = `${enemyId}::${casterId}::${reg.spec.id}`;
+              const existing = activeDotSessions.get(sessionKey);
+              const isExistingActive =
+                existing !== undefined &&
+                (existing.expiresAtF === null || ev.abs_f < existing.expiresAtF);
+
+              if (!isExistingActive) {
+                dotSessionCounter += 1;
+                const firstTickF = ev.abs_f + reg.spec.first_tick_delay_f;
+                const firstTickSubF = firstTickF === ev.abs_f ? ev.sub_f : 0;
+                const firstTickPriority =
+                  firstTickF === ev.abs_f ? Math.max(reg.spec.priority, ev.priority + 1) : reg.spec.priority;
+                const session: ActivePeriodicDotSession = {
+                  sessionKey,
+                  sessionSeq: dotSessionCounter,
+                  spec: reg.spec,
+                  casterId,
+                  rosterEntry: casterRosterEntry,
+                  enemyId,
+                  sourceCommandId: ev.commandId,
+                  sourceActionId: reg.spec.source_action_id ?? ev.actionId,
+                  sourceCastAbsF: ev.castAbsF,
+                  sourceCastSubF: ev.castSubF,
+                  appliedAtF: ev.abs_f,
+                  expiresAtF: expF,
+                  stacks: Math.min(eff.max_stacks, 1),
+                  maxStacks: eff.max_stacks,
+                  nextTickF: firstTickF,
+                  tickCount: 0,
+                  hasScheduledTick: false,
+                };
+                activeDotSessions.set(sessionKey, session);
+                schedulePeriodicDotTick(session, firstTickF, firstTickSubF, firstTickPriority, despawnAbsF);
+              } else {
+                existing.stacks = Math.min(eff.max_stacks, existing.stacks + 1);
+                existing.maxStacks = Math.max(existing.maxStacks, eff.max_stacks);
+                existing.expiresAtF = expF;
+                existing.sourceCommandId = ev.commandId;
+                existing.sourceActionId = reg.spec.source_action_id ?? ev.actionId;
+                existing.sourceCastAbsF = ev.castAbsF;
+                existing.sourceCastSubF = ev.castSubF;
+
+                if (reg.spec.timer_refresh_mode === 'reset') {
+                  dotSessionCounter += 1;
+                  existing.sessionSeq = dotSessionCounter;
+                  existing.appliedAtF = ev.abs_f;
+                  const resetTickF = ev.abs_f + reg.spec.first_tick_delay_f;
+                  const resetTickSubF = resetTickF === ev.abs_f ? ev.sub_f : 0;
+                  const resetPriority =
+                    resetTickF === ev.abs_f ? Math.max(reg.spec.priority, ev.priority + 1) : reg.spec.priority;
+                  schedulePeriodicDotTick(existing, resetTickF, resetTickSubF, resetPriority, despawnAbsF);
+                } else if (!existing.hasScheduledTick) {
+                  // keep_phase: 既存周期位相を維持したまま延長後の次ティックを再スケジュール
+                  const resumeF =
+                    existing.nextTickF > ev.abs_f
+                      ? existing.nextTickF
+                      : ev.abs_f + reg.spec.tick_interval_f;
+                  schedulePeriodicDotTick(existing, resumeF, 0, reg.spec.priority, despawnAbsF);
+                }
+              }
+            }
           }
         }
       } else if (eff.type === 'buff') {

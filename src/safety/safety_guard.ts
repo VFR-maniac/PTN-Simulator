@@ -464,6 +464,20 @@ export function validateDatasetIntegrity(
     for (const item of collectConvictModifiers(convict)) {
       validateModifierBucket(item.mod, source, item.path);
     }
+
+    convict.periodic_dots.forEach((dot, idx) => {
+      if (dot.source_action_id && !actionIds.has(dot.source_action_id)) {
+        issues.push({
+          code: 'MISSING_REFERENCE',
+          source,
+          path: `periodic_dots[${idx}].source_action_id`,
+          message: translate(locale, 'safety.missingEcbAction', {
+            actionId: dot.source_action_id,
+            convictId: convict.id,
+          }),
+        });
+      }
+    });
   }
 
   // 3. Crimebrands / Chief Potestas / Modules のバケット参照チェック

@@ -6,6 +6,7 @@ import {
   DefenseKindSchema,
   LocalizedTextSchema,
   PendingVerificationListSchema,
+  PeriodicDotSpecSchema,
 } from './common.ts';
 
 export const BucketRuleSchema = z.object({
@@ -31,6 +32,8 @@ export const RulesFileSchema = z.object({
   tag_implications: z.array(TagImplicationSchema).default([]),
   // 任意マーク表示名辞書（YAML だけで新規マークの多言語表示名を追加可能にする受け皿）
   mark_labels: z.record(z.string().min(1), LocalizedTextSchema).optional(),
+  // ルール共通の汎用周期 DoT 定義（特定コンビクトに紐付かない共通状態異常 DoT 用の受け皿）
+  periodic_dots: z.array(PeriodicDotSpecSchema).optional(),
   pending_verifications: PendingVerificationListSchema.optional(),
 });
 

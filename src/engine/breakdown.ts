@@ -25,6 +25,7 @@ import type {
   GridPos,
   ModifierSourceType,
   ModifierSpec,
+  PeriodicDotEvaluationMode,
   RosterEntry,
   RulesFile,
   SkillSlot,
@@ -269,6 +270,19 @@ export interface DamageEvalOptions {
   ignoreCoreBreakEffects?: boolean;
 }
 
+export interface PeriodicDotEvalContext {
+  dotId: string;
+  sourceMark: string;
+  tickIndex: number;
+  stacksAtTick: number;
+  appliedAtF: number;
+  evaluationMode: PeriodicDotEvaluationMode;
+  multFormula?: string;
+  verificationIds?: readonly string[];
+  /** evaluationMode === 'snapshot_on_apply' の場合に付与時点の戦闘スナップショットを渡す */
+  applySnapshot?: BattleSnapshot;
+}
+
 export interface DamageBreakdownOptions extends DamageEvalOptions {
   seq?: number;
   damageTagsOverride?: readonly string[];
@@ -283,6 +297,8 @@ export interface DamageBreakdownOptions extends DamageEvalOptions {
   skipDependencies?: boolean;
   /** ファインダー等の高速一括評価向け：仮置き検証トレース（verification）構築を省略する（未指定時は skipDependencies と連動） */
   skipVerification?: boolean;
+  /** 周期 DoT ティック由来の評価コンテキスト */
+  periodicDot?: PeriodicDotEvalContext;
 }
 
 type CandidateOriginKind =
@@ -953,6 +969,27 @@ function findActionAndDamageEffect(
     }
   }
 
+  // 直接 dmg 効果を持たないマーク付与アクション（例: 離塵『離火』）は、対応する periodic_dots 定義から仮想 dmg 仕様を解決する
+  const convict = dataset.convicts[casterId];
+  const matchedDot = convict?.periodic_dots?.find((d) => d.source_action_id === actionId);
+  if (matchedDot) {
+    return {
+      action,
+      seq: resolvedSeq ?? 1,
+      dmgEffect: {
+        type: 'dmg',
+        pri: matchedDot.priority,
+        mult: matchedDot.mult,
+        skill_slot: matchedDot.skill_slot,
+        level_multipliers: matchedDot.level_multipliers,
+        ecb_multipliers: matchedDot.ecb_multipliers,
+        defense_kind: matchedDot.defense_kind,
+        damage_tags: matchedDot.damage_tags,
+        crit_mode: matchedDot.crit_mode,
+      },
+    };
+  }
+
   return { action, seq: resolvedSeq ?? 1, dmgEffect: undefined };
 }
 
@@ -1285,10 +1322,20 @@ export function evaluateDamageBreakdown(
     options.defenseKindOverride ?? dmgEffect?.defense_kind
   );
 
-  const baseMultiplier =
+  const rawBaseMultiplier =
     options.baseMultiplierOverride ?? resolveDamageMultiplier(dmgEffect, action, rosterEntry);
 
+  const periodicDot = options.periodicDot;
   const currentMarks = enemySnap ? Object.keys(enemySnap.marks) : [];
+  const targetMarkStacks: Record<string, number> = enemySnap
+    ? Object.fromEntries(Object.entries(enemySnap.marks).map(([k, v]) => [k, v.stacks]))
+    : {};
+  // 最終ティックがマーク失効フレーム（mark_expire pri=9）と一致した場合でも、当該 DoT ティック自身の
+  // マーク参照・スタック連動式が 0 落ちしないよう当該マークのみ評価コンテキストへ保持する
+  if (periodicDot && !currentMarks.includes(periodicDot.sourceMark)) {
+    currentMarks.push(periodicDot.sourceMark);
+    targetMarkStacks[periodicDot.sourceMark] = Math.max(1, periodicDot.stacksAtTick);
+  }
   const professionCounts = new Map<string, number>();
   for (const entry of roster?.entries ?? []) {
     const t = dataset.convicts[entry.convict_id]?.tendency;
@@ -1299,15 +1346,21 @@ export function evaluateDamageBreakdown(
 
   const battleExprCtx = buildBattleExprContext(state);
   const slotStatsApplied = Boolean(options.includeCrimebrandSlotStats);
-  const baseTeamMembers = (roster?.entries ?? []).map((entry) => {
-    const snap = state.allies[entry.convict_id];
-    return buildUnitExprContext(entry, dataset.convicts[entry.convict_id], {
-      lastUltId: snap?.lastUltId ?? null,
-      pos: snap?.pos ?? null,
-      ultCastCount: state.ultCastCountByUnit[entry.convict_id] ?? 0,
-      buffStacks: buildBuffStacksMap(snap),
-    });
-  });
+  let cachedBaseTeamMembers: Array<Record<string, unknown>> | null = null;
+  const getBaseTeamMembers = (): Array<Record<string, unknown>> => {
+    if (!cachedBaseTeamMembers) {
+      cachedBaseTeamMembers = (roster?.entries ?? []).map((entry) => {
+        const snap = state.allies[entry.convict_id];
+        return buildUnitExprContext(entry, dataset.convicts[entry.convict_id], {
+          lastUltId: snap?.lastUltId ?? null,
+          pos: snap?.pos ?? null,
+          ultCastCount: state.ultCastCountByUnit[entry.convict_id] ?? 0,
+          buffStacks: buildBuffStacksMap(snap),
+        });
+      });
+    }
+    return cachedBaseTeamMembers;
+  };
 
   const ignoreCoreBreakEffects = Boolean(options.ignoreCoreBreakEffects);
   const coreBreakTriggerModIds = ignoreCoreBreakEffects
@@ -1325,7 +1378,7 @@ export function evaluateDamageBreakdown(
       state,
       dataset,
       slotStatsApplied,
-      baseTeamMembers,
+      getBaseTeamMembers(),
       battleExprCtx,
       options.assumedConditions,
       ignoreCoreBreakEffects
@@ -1334,7 +1387,6 @@ export function evaluateDamageBreakdown(
     return computed;
   };
 
-  const teamMembers = baseTeamMembers;
   const casterBuffStacks = buildBuffStacksMap(casterSnap);
   const casterBaseExprCtx = buildUnitExprContext(rosterEntry, caster, {
     idOverride: casterId,
@@ -1379,23 +1431,36 @@ export function evaluateDamageBreakdown(
       stats: enemySnap?.stats ?? { hp: null, def: null, mdf: null },
       core_state: enemySnap?.coreState ?? 'none',
       current_cores: enemySnap?.currentCores ?? 0,
-      pos: enemySnap ? { x: enemySnap.gridPos.x, y: enemySnap.gridPos.y } : null,
-      footprint: enemySnap ? enemySnap.footprint.map((t) => ({ x: t.x, y: t.y })) : [],
+      pos: enemySnap ? enemySnap.gridPos : null,
+      footprint: enemySnap ? enemySnap.footprint : [],
       marks: currentMarks,
-      mark_stacks: enemySnap
-        ? Object.fromEntries(Object.entries(enemySnap.marks).map(([k, v]) => [k, v.stacks]))
-        : {},
+      mark_stacks: targetMarkStacks,
     },
     event: {
       damage_tags: expandedTags,
       defense_kind: defenseKind,
       seq,
+      is_periodic_dot: Boolean(periodicDot),
+      dot_tick_index: periodicDot?.tickIndex ?? 0,
     },
-    team: teamMembers,
     battle: battleExprCtx,
     caster_is_last_moved: state.lastMovedAllyId !== null && casterId === state.lastMovedAllyId,
     caster_unique_profession: casterUniqueProfession,
   };
+
+  // 周期 DoT の mult_formula（スタック数 target.mark_stacks.<tag> や base_mult 参照）を安全AST評価器で解決
+  let baseMultiplier = rawBaseMultiplier;
+  if (periodicDot?.multFormula) {
+    const dotMultRes = evaluateFormula(periodicDot.multFormula, {
+      ...exprEnv,
+      ...(periodicDot.multFormula.includes('team') ? { team: getBaseTeamMembers() } : {}),
+      base_mult: rawBaseMultiplier,
+      stacks: Math.max(1, periodicDot.stacksAtTick),
+    });
+    if (dotMultRes.ok && Number.isFinite(dotMultRes.value)) {
+      baseMultiplier = Math.max(0, dotMultRes.value);
+    }
+  }
 
   // 全候補モディファイアを評価し、バケットごとに振り分ける
   const evaluatedByBucket = new Map<string, EvaluatedCandidate[]>();
@@ -1498,8 +1563,39 @@ export function evaluateDamageBreakdown(
 
   const candidates = collectCandidateModifiers(state, dataset, casterId, targetEnemyId, options);
 
+  // snapshot_on_apply モードの周期 DoT では、攻撃者 ATK 系バフ（atk_pct / atk_flat / atk_down_pct）と
+  // 白値入替（swap_white_stats）をマーク付与時点の applySnapshot から取得する（敵側デバフ・コアブレイクは動的評価）
+  const useSnapshotCasterStats =
+    periodicDot?.evaluationMode === 'snapshot_on_apply' && periodicDot.applySnapshot !== undefined;
+  const casterStatSnap = useSnapshotCasterStats
+    ? periodicDot.applySnapshot?.allies[casterId] ?? casterSnap
+    : casterSnap;
+  if (useSnapshotCasterStats && periodicDot.applySnapshot) {
+    const SNAPSHOT_ATK_BUCKETS = new Set(['atk_pct', 'atk_flat', 'atk_down_pct']);
+    for (let i = candidates.length - 1; i >= 0; i -= 1) {
+      const c = candidates[i]!;
+      if (c.originKind === 'buff' && SNAPSHOT_ATK_BUCKETS.has(c.modifier.bucket)) {
+        candidates.splice(i, 1);
+      }
+    }
+    for (const buff of casterStatSnap?.activeBuffs ?? []) {
+      if (!SNAPSHOT_ATK_BUCKETS.has(buff.modifier.bucket)) continue;
+      candidates.push({
+        sourceUnitId: buff.sourceUnitId,
+        sourceType: buff.sourceType,
+        modifier: buff.modifier,
+        stacks: buff.stacks,
+        originKind: 'buff',
+        provenance: buff.latestProvenance ?? buff.firstProvenance,
+        crimebrandId: buff.crimebrandId,
+        transferTargetUnitId: buff.transferTargetUnitId,
+        snapshotWhiteStatSwapped: buff.snapshotWhiteStatSwapped,
+      });
+    }
+  }
+
   // 基礎ステータス（白値・【破禁】等の白値入替含む）および眼目の鍵・充溢（緑値）を解決する
-  const casterSwapKind = detectUnitWhiteStatSwap(casterSnap);
+  const casterSwapKind = detectUnitWhiteStatSwap(casterStatSnap);
   const resolvedStats = resolveConvictEffectiveBaseStats(caster, rosterEntry, {
     swapWhiteStats: casterSwapKind,
   });
@@ -1584,83 +1680,46 @@ export function evaluateDamageBreakdown(
     }
   }
 
+  const rosterById = new Map<string, RosterEntry>();
+  for (const rEntry of roster?.entries ?? []) {
+    rosterById.set(rEntry.convict_id, rEntry);
+  }
+  const bearerBaseCtxCache = new Map<string, Record<string, unknown> | null>();
+  const bearerRichCtxCache = new Map<string, Record<string, unknown> | null>();
+  const enemyInBearer3x3Cache = new Map<string, boolean>();
+  const enemyInBearerDiamondCache = new Map<string, boolean>();
+
+  const getBearerExprCtx = (uid: string, rich: boolean): Record<string, unknown> | null => {
+    if (uid === casterId) {
+      return rich ? getCasterRichExprCtx() : casterExprCtx;
+    }
+    const cache = rich ? bearerRichCtxCache : bearerBaseCtxCache;
+    if (cache.has(uid)) {
+      return cache.get(uid) ?? null;
+    }
+    const rEntry = rosterById.get(uid);
+    if (!rEntry) {
+      cache.set(uid, null);
+      return null;
+    }
+    const bSnap = state.allies[uid];
+    const ctx = buildUnitExprContext(rEntry, dataset.convicts[uid], {
+      idOverride: uid,
+      lastUltId: bSnap?.lastUltId ?? null,
+      pos: bSnap?.pos ?? null,
+      ultCastCount: state.ultCastCountByUnit[uid] ?? 0,
+      combatStats: rich ? getUnitCombatStats(uid) : null,
+      buffStacks: buildBuffStacksMap(bSnap),
+    });
+    cache.set(uid, ctx);
+    return ctx;
+  };
+
   for (const cand of candidates) {
     const bucketList = evaluatedByBucket.get(cand.modifier.bucket);
     if (!bucketList) {
       continue;
     }
-
-    const resolvedModLabel = resolveLocalizedText(
-      cand.modifier.label,
-      locale,
-      undefined,
-      cand.modifier.id
-    );
-
-    const sourceRosterEntry = roster?.entries.find((e) => e.convict_id === cand.sourceUnitId);
-    const sourceConvict = dataset.convicts[cand.sourceUnitId];
-    const bearerSnap = state.allies[cand.sourceUnitId];
-    const exprText = `${cand.modifier.formula ?? ''} ${cand.modifier.condition ?? ''}`;
-    const needsUnitStats =
-      exprText.includes('effective_') ||
-      exprText.includes('base_') ||
-      exprText.includes('white_stat_swapped');
-    const resolvedCasterExprCtx = needsUnitStats ? getCasterRichExprCtx() : casterExprCtx;
-    const bearerExprCtx =
-      cand.sourceUnitId === casterId
-        ? resolvedCasterExprCtx
-        : sourceRosterEntry
-          ? buildUnitExprContext(sourceRosterEntry, sourceConvict, {
-              idOverride: cand.sourceUnitId,
-              lastUltId: bearerSnap?.lastUltId ?? null,
-              pos: bearerSnap?.pos ?? null,
-              ultCastCount: state.ultCastCountByUnit[cand.sourceUnitId] ?? 0,
-              combatStats: needsUnitStats ? getUnitCombatStats(cand.sourceUnitId) : null,
-              buffStacks: buildBuffStacksMap(bearerSnap),
-            })
-          : null;
-
-    const isInFrontOfBearer = Boolean(
-      bearerSnap &&
-        casterSnap &&
-        casterSnap.pos.x === bearerSnap.pos.x + 1 &&
-        casterSnap.pos.y === bearerSnap.pos.y
-    );
-    const casterInBearer3x3 = Boolean(
-      bearerSnap &&
-        casterSnap &&
-        Math.max(Math.abs(casterSnap.pos.x - bearerSnap.pos.x), Math.abs(casterSnap.pos.y - bearerSnap.pos.y)) <= 1
-    );
-    const enemyInBearer3x3 = Boolean(
-      bearerSnap &&
-        enemySnap &&
-        enemySnap.footprint.some(
-          (t) => Math.max(Math.abs(t.x - bearerSnap.pos.x), Math.abs(t.y - bearerSnap.pos.y)) <= 1
-        )
-    );
-    // 周囲菱形13マス（マンハッタン距離 <= 2：オアシス等の菱形範囲判定用）
-    const enemyInBearerDiamond = Boolean(
-      bearerSnap &&
-        enemySnap &&
-        enemySnap.footprint.some(
-          (t) => Math.abs(t.x - bearerSnap.pos.x) + Math.abs(t.y - bearerSnap.pos.y) <= 2
-        )
-    );
-    const bearerUniqueProfession = Boolean(
-      sourceConvict?.tendency && (professionCounts.get(sourceConvict.tendency) ?? 0) === 1
-    );
-
-    const candExprEnv: Record<string, unknown> = {
-      ...exprEnv,
-      caster: resolvedCasterExprCtx,
-      unit: bearerExprCtx ?? resolvedCasterExprCtx,
-      bearer: bearerExprCtx,
-      is_in_front_of_bearer: isInFrontOfBearer,
-      caster_in_bearer_3x3: casterInBearer3x3,
-      enemy_in_bearer_3x3: enemyInBearer3x3,
-      enemy_in_bearer_diamond: enemyInBearerDiamond,
-      bearer_unique_profession: bearerUniqueProfession,
-    };
 
     // 局長権能の非ダメージ補助効果（回復・リンク等の 0 値タイムライン追跡用バフ）は乗区根拠ツリーへ混ぜない
     if (
@@ -1674,6 +1733,90 @@ export function evaluateDamageBreakdown(
       continue;
     }
 
+    const resolvedModLabel = resolveLocalizedText(
+      cand.modifier.label,
+      locale,
+      undefined,
+      cand.modifier.id
+    );
+
+    const sourceRosterEntry = rosterById.get(cand.sourceUnitId);
+    const sourceConvict = dataset.convicts[cand.sourceUnitId];
+    const bearerSnap = state.allies[cand.sourceUnitId];
+
+    const casterInBearer3x3 = Boolean(
+      bearerSnap &&
+        casterSnap &&
+        Math.max(Math.abs(casterSnap.pos.x - bearerSnap.pos.x), Math.abs(casterSnap.pos.y - bearerSnap.pos.y)) <= 1
+    );
+
+    let cachedCandExprEnv: Record<string, unknown> | null = null;
+    const getCandExprEnv = (): Record<string, unknown> => {
+      if (cachedCandExprEnv) return cachedCandExprEnv;
+      const exprText = `${cand.modifier.formula ?? ''} ${cand.modifier.condition ?? ''}`;
+      const needsUnitStats =
+        exprText.includes('effective_') ||
+        exprText.includes('base_') ||
+        exprText.includes('white_stat_swapped');
+      const resolvedCasterExprCtx = needsUnitStats ? getCasterRichExprCtx() : casterExprCtx;
+      const bearerExprCtx = getBearerExprCtx(cand.sourceUnitId, needsUnitStats);
+      const isInFrontOfBearer = Boolean(
+        bearerSnap &&
+          casterSnap &&
+          casterSnap.pos.x === bearerSnap.pos.x + 1 &&
+          casterSnap.pos.y === bearerSnap.pos.y
+      );
+      let enemyInBearer3x3 = false;
+      if (exprText.includes('enemy_in_bearer_3x3')) {
+        const cached3x3 = enemyInBearer3x3Cache.get(cand.sourceUnitId);
+        if (cached3x3 !== undefined) {
+          enemyInBearer3x3 = cached3x3;
+        } else {
+          enemyInBearer3x3 = Boolean(
+            bearerSnap &&
+              enemySnap &&
+              enemySnap.footprint.some(
+                (t) => Math.max(Math.abs(t.x - bearerSnap.pos.x), Math.abs(t.y - bearerSnap.pos.y)) <= 1
+              )
+          );
+          enemyInBearer3x3Cache.set(cand.sourceUnitId, enemyInBearer3x3);
+        }
+      }
+      // 周囲菱形13マス（マンハッタン距離 <= 2：オアシス等の菱形範囲判定用）
+      let enemyInBearerDiamond = false;
+      if (exprText.includes('enemy_in_bearer_diamond')) {
+        const cachedDia = enemyInBearerDiamondCache.get(cand.sourceUnitId);
+        if (cachedDia !== undefined) {
+          enemyInBearerDiamond = cachedDia;
+        } else {
+          enemyInBearerDiamond = Boolean(
+            bearerSnap &&
+              enemySnap &&
+              enemySnap.footprint.some(
+                (t) => Math.abs(t.x - bearerSnap.pos.x) + Math.abs(t.y - bearerSnap.pos.y) <= 2
+              )
+          );
+          enemyInBearerDiamondCache.set(cand.sourceUnitId, enemyInBearerDiamond);
+        }
+      }
+      const bearerUniqueProfession = Boolean(
+        sourceConvict?.tendency && (professionCounts.get(sourceConvict.tendency) ?? 0) === 1
+      );
+      cachedCandExprEnv = {
+        ...exprEnv,
+        ...(exprText.includes('team') ? { team: getBaseTeamMembers() } : {}),
+        caster: resolvedCasterExprCtx,
+        unit: bearerExprCtx ?? resolvedCasterExprCtx,
+        bearer: bearerExprCtx,
+        is_in_front_of_bearer: isInFrontOfBearer,
+        caster_in_bearer_3x3: casterInBearer3x3,
+        enemy_in_bearer_3x3: enemyInBearer3x3,
+        enemy_in_bearer_diamond: enemyInBearerDiamond,
+        bearer_unique_profession: bearerUniqueProfession,
+      };
+      return cachedCandExprEnv;
+    };
+
     // 数値解決（stat_transfer 優先 → formula → Lv 別スケール／既存 value * stacks）
     let rawValue = 0;
     let formulaError: string | undefined;
@@ -1682,9 +1825,7 @@ export function evaluateDamageBreakdown(
       const st = cand.modifier.stat_transfer;
       const targetUid = cand.transferTargetUnitId;
       const targetConvict = targetUid ? dataset.convicts[targetUid] : undefined;
-      const targetRoster = targetUid
-        ? roster?.entries.find((e) => e.convict_id === targetUid)
-        : undefined;
+      const targetRoster = targetUid ? rosterById.get(targetUid) : undefined;
       const targetSwap =
         st.eval_mode === 'snapshot_on_cast'
           ? (cand.snapshotWhiteStatSwapped ?? null)
@@ -1722,7 +1863,7 @@ export function evaluateDamageBreakdown(
         rawValue = roundTo(transferred, 4);
       }
     } else if (cand.modifier.formula !== undefined) {
-      const fRes = evaluateFormula(cand.modifier.formula, candExprEnv);
+      const fRes = evaluateFormula(cand.modifier.formula, getCandExprEnv());
       if (!fRes.ok) {
         formulaError = fRes.error;
         // 条件未達により target.mark_stacks.<tag> 等が未付与(null)の状態で式が失敗するケースに備え、
@@ -1821,7 +1962,7 @@ export function evaluateDamageBreakdown(
     // 条件式評価（まず実チャート状態で評価し、未達かつ発動仮定 ON の対象キャラ刻印のみ許可フラグで再評価）
     if (cand.modifier.condition !== undefined) {
       const condStr = cand.modifier.condition;
-      const cRes = evaluateCondition(condStr, candExprEnv);
+      const cRes = evaluateCondition(condStr, getCandExprEnv());
       if (!cRes.ok) {
         bucketList.push({
           bucketId: cand.modifier.bucket,
@@ -1852,18 +1993,23 @@ export function evaluateDamageBreakdown(
           const condRefsEnemy3x3 = condStr.includes('enemy_in_bearer_3x3');
           const condRefsEnemyDiamond = condStr.includes('enemy_in_bearer_diamond');
 
+          const baseCandEnv = getCandExprEnv();
           const tryMove = Boolean(ac.move && condRefsMove && !exprEnv.caster_is_last_moved);
-          const tryFront = Boolean(ac.frontTile && condRefsFront && !isInFrontOfBearer);
+          const tryFront = Boolean(
+            ac.frontTile && condRefsFront && !baseCandEnv.is_in_front_of_bearer
+          );
           const tryCaster3x3 = Boolean(ac.reposition && condRefsCaster3x3 && !casterInBearer3x3);
-          const tryEnemy3x3 = Boolean(ac.reposition && condRefsEnemy3x3 && !enemyInBearer3x3);
+          const tryEnemy3x3 = Boolean(
+            ac.reposition && condRefsEnemy3x3 && !baseCandEnv.enemy_in_bearer_3x3
+          );
           const tryEnemyDiamond = Boolean(
-            ac.reposition && condRefsEnemyDiamond && !enemyInBearerDiamond
+            ac.reposition && condRefsEnemyDiamond && !baseCandEnv.enemy_in_bearer_diamond
           );
           const tryRepo = tryCaster3x3 || tryEnemy3x3 || tryEnemyDiamond;
 
           if (tryMove || tryFront || tryRepo) {
             const assumedEnv: Record<string, unknown> = {
-              ...candExprEnv,
+              ...baseCandEnv,
               ...(tryMove
                 ? {
                     caster_is_last_moved: true,
@@ -1903,7 +2049,10 @@ export function evaluateDamageBreakdown(
               label: resolvedModLabel,
               rawValue,
               status: 'inactive_condition',
-              reason: formatConditionFailureReason(condStr, currentMarks, locale),
+              reason:
+              options.skipDependencies && cand.sourceType !== 'crimebrand'
+                ? undefined
+                : formatConditionFailureReason(condStr, currentMarks, locale),
               conditionExpr: condStr,
               modifierId: cand.modifier.id,
             },
@@ -2395,6 +2544,15 @@ export function evaluateDamageBreakdown(
       evaluatedModifiers,
       casterRosterEntry: rosterEntry,
       roster,
+      ...(periodicDot
+        ? {
+            periodicDot: {
+              dotId: periodicDot.dotId,
+              sourceMark: periodicDot.sourceMark,
+              verificationIds: periodicDot.verificationIds,
+            },
+          }
+        : {}),
     });
   }
 
@@ -2411,6 +2569,15 @@ export function evaluateDamageBreakdown(
     estimatedDamage,
     statContext,
     buckets,
+    ...(periodicDot
+      ? {
+          isPeriodicDot: true,
+          dotId: periodicDot.dotId,
+          dotSourceMark: periodicDot.sourceMark,
+          dotTickIndex: periodicDot.tickIndex,
+          dotEvaluationMode: periodicDot.evaluationMode,
+        }
+      : {}),
     ...(verification !== undefined ? { verification } : {}),
   };
 }

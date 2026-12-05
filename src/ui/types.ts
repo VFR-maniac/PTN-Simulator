@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import type { PotestasImpactOutcome, WaveAdvanceReason } from '../engine/index.ts';
-import type { ActionSpec, ChartCommand, GridPos, Tendency } from '../schema/index.ts';
+import type { PeriodicDotEvalContext, PotestasImpactOutcome, WaveAdvanceReason } from '../engine/index.ts';
+import type { ActionSpec, ChartCommand, DefenseKind, GridPos, Tendency } from '../schema/index.ts';
 
 export type TimeDisplayMode = 'remaining' | 'elapsed' | 'frame';
 export type ResolutionMode = 1 | 2 | 3;
@@ -404,6 +404,9 @@ export interface TimelinePin {
   effectiveMultiplier?: number;
   estimatedDamage?: number | null;
   hitCount?: number;
+  isPeriodicDot?: boolean;
+  dotSourceMark?: string;
+  dotTickIndex?: number;
   pendingVerificationCount?: number;
   pendingVerificationAssumedCount?: number;
   pendingVerificationEstimatedCount?: number;
@@ -443,6 +446,10 @@ export interface FormulaTargetSelection {
   seq?: number;
   commandId?: string;
   isAutoHit: boolean;
+  baseMultiplierOverride?: number;
+  damageTagsOverride?: readonly string[];
+  defenseKindOverride?: DefenseKind;
+  periodicDot?: Omit<PeriodicDotEvalContext, 'applySnapshot'>;
 }
 
 export interface FormulaHoverFocus {

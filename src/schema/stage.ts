@@ -103,6 +103,7 @@ export const EnemyInstanceSchema = z.object({
     pos: GridPosSchema,
     appear_f: z.number().int().min(0),
     targetable_f: z.number().int().min(0),
+    despawn_f: z.number().int().min(0).optional(),
   }),
   core_spec: EnemyCoreSpecSchema,
   path: z

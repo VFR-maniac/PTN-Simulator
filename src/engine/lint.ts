@@ -765,8 +765,8 @@ export function lintTimeline(
       }
     }
 
-    // ダメージ着弾時点（pri 20）で前提シナジーマークが未付与か検証
-    if (eff.type === 'dmg') {
+    // ダメージ着弾時点（pri 20）で前提シナジーマークが未付与か検証（周期 DoT ティックでの警告連打は除外）
+    if (eff.type === 'dmg' && !ev.isPeriodicDot) {
       // pri 20 実行時点の状態（同フレームの pri 40 マーク付与は未実行）を参照
       const preHitSnapshot = getStateAt(sim, ev.abs_f, ev.sub_f, {
         maxPriority: ev.priority - 1,

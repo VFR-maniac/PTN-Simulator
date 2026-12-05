@@ -7,6 +7,7 @@ import type {
   ModifierSourceType,
   PendingVerificationScope,
   PendingVerificationStatus,
+  PeriodicDotEvaluationMode,
   VerificationCategory,
 } from './common.ts';
 
@@ -198,6 +199,16 @@ export interface DamageBreakdown {
   /** 基礎ステータス（白値）・充溢（緑値）・攻防減算・5% 保底の内訳 */
   statContext?: DamageStatContext | null;
   buckets: BucketTrace[];
+  /** 周期 DoT ティック由来のダメージ計算か */
+  isPeriodicDot?: boolean;
+  /** 周期 DoT 定義 ID（例: 'lichen_departing_flame_dot'） */
+  dotId?: string;
+  /** 周期 DoT の発生源マークタグ（例: 'burn_mark'） */
+  dotSourceMark?: string;
+  /** 当該マーク付与セッション内の 1 始まりティック番号 */
+  dotTickIndex?: number;
+  /** 周期 DoT のステータス評価方式（動的評価 / 付与時スナップショット） */
+  dotEvaluationMode?: PeriodicDotEvaluationMode;
   /** このダメージ計算イベントに直接影響した仮置き・推定項目の依存トレース（高速探索時は省略可） */
   verification?: DamageVerificationSummary;
 }

@@ -96,21 +96,14 @@ actions:
     cancel_mode: full_offhand
     energy_cost: 0
     notes:
-      ja: "通常攻撃を行わず毎秒(15F周期)で十字範囲の全敵へ【燃焼-離塵】（毎秒ATK 50%→100%魔法×2秒）を付与。"
-      en: "Does not basic attack; every 1s (15F) applies Burn to cross-area enemies (50% to 100% ATK magic/sec for 2s)."
+      ja: "通常攻撃を行わず毎秒(15F周期)で十字範囲の全敵へ【燃焼-離塵】（2秒=30F・最大3層）を付与。付与中、periodic_dots 定義により毎秒(15F) ATK 50%→100%×層数の魔法燃焼DoTが自動生成される。"
+      en: "Does not basic attack; applies Departing Flame Burn (2s = 30F, max 3 stacks) to cross-area enemies. While active, periodic_dots auto-generates magic Burn DoT ticks every 1s (15F) scaling 50% to 100% ATK per stack."
     events:
       - seq: 1
         timing: { mode: fixed, offset_f: 0 }
         area: diamond_5
         confidence: assumed
         effects:
-          - type: dmg
-            pri: 20
-            mult: 1.00
-            skill_slot: normal
-            level_multipliers: [0.50, 0.556, 0.611, 0.667, 0.722, 0.778, 0.833, 0.889, 0.944, 1.00]
-            defense_kind: magic
-            damage_tags: [burn, burn_mark_dot]
           - { type: mark, pri: 40, tag: burn_mark, duration_f: 30, max_stacks: 3 }
 
   - id: lichen_ult
@@ -246,6 +239,30 @@ actions:
             level_multipliers: [3.00, 3.33, 3.67, 4.00, 4.33, 4.67, 5.00, 5.33, 5.67, 6.00]
             defense_kind: magic
             damage_tags: [skill, magic]
+
+periodic_dots:
+  - id: lichen_departing_flame_dot
+    label: { ja: 離火（燃焼DoT・15F）, en: Departing Flame (Burn DoT 15F) }
+    mark_tag: burn_mark
+    source_action_id: lichen_normal_burn
+    tick_interval_f: 15
+    first_tick_delay_f: 15
+    timer_refresh_mode: keep_phase
+    mult: 1.00
+    skill_slot: normal
+    level_multipliers: [0.50, 0.556, 0.611, 0.667, 0.722, 0.778, 0.833, 0.889, 0.944, 1.00]
+    scale_by_stacks: true
+    defense_kind: magic
+    damage_tags: [burn, burn_mark_dot, dot]
+    crit_mode: forbidden
+    priority: 20
+    evaluation_mode: dynamic
+    applier_scope: self
+    verification_ids: [lichen_dot_tick_phase, lichen_dot_unsealed_stat_eval]
+    notes:
+      ja: "『離火』マーク付与中、15F（1.0秒）周期で魔法燃焼DoTを自動展開。初回遅延15F・再付与時位相維持・各ティック動的ステータス評価を既定仕様とし、未検証細部は pending_verifications へ登録。"
+      en: "Auto-expands 15F (1.0s) magic Burn DoT ticks while Departing Flame mark is active. Defaults to 15F initial delay, keep_phase refresh, and dynamic stat evaluation; unverified details are tracked in pending_verifications."
+
 pending_verifications:
   - id: lichen_ult_timing
     field_path: actions.lichen_ult.events[0..1].timing.offset_f
@@ -275,3 +292,32 @@ pending_verifications:
     scope:
       skill_ids: [lichen_normal_burn, lichen_p1_flame_rune, lichen_p2_bell]
       affects_timing: true
+  - id: lichen_dot_tick_phase
+    field_path: periodic_dots.lichen_departing_flame_dot.(first_tick_delay_f,timer_refresh_mode)
+    status: assumed
+    category: frame_timing
+    current_value: "first_tick_delay_f: 15F / timer_refresh_mode: keep_phase (assumed)"
+    summary:
+      ja: "離塵『離火』DoT の初回ティック遅延（15F）および再付与・スタック更新時のティック位相維持（keep_phase vs reset）は実機 15fps 録画未検証の仮置きです。"
+      en: "Lichen Departing Flame DoT initial tick delay (15F) and timer phase behavior on refresh/restack (keep_phase vs reset) are unmeasured placeholders."
+    how_to_verify:
+      ja: "15fps 録画で離火マーク初回付与フレームから1回目燃焼ダメージ表示までのフレーム差、および再付与時に15F周期の位相が維持されるかリセットされるかを確認してください。"
+      en: "In a 15fps recording, measure the frame delta from initial Departing Flame mark application to the first burn damage popup, and check whether re-applying preserves or resets the 15F tick phase."
+    scope:
+      periodic_dot_ids: [lichen_departing_flame_dot]
+      affects_timing: true
+      affects_damage: true
+  - id: lichen_dot_unsealed_stat_eval
+    field_path: periodic_dots.lichen_departing_flame_dot.evaluation_mode
+    status: assumed
+    category: multiplier_or_formula
+    current_value: "evaluation_mode: dynamic (vs snapshot_on_apply, assumed)"
+    summary:
+      ja: "離塵【破禁】の白値 ATK⇔MDF 入替（467 → 814）に対する『離火』DoT の評価方式（各ティック動的評価 dynamic vs 付与時スナップショット snapshot_on_apply）は実機未検証の仮置きです。"
+      en: "Whether Lichen Departing Flame DoT evaluates Unsealed white-stat ATK⇔MDF swap (467 -> 814) dynamically per tick or snapshots stats on mark application is unverified."
+    how_to_verify:
+      ja: "【禁錮】状態で『離火』を付与した直後に必殺『炎の要訣』で【破禁】へ突入し、直後の DoT ティック実測ダメージが破禁前白値 ATK(467系) か入替後白値(814系) のどちらで計算されるか検証してください。"
+      en: "Apply Departing Flame while Sealed, immediately cast Ult 'Essence of Flame' to enter Unsealed, and check whether the next DoT tick uses pre-swap ATK (467-based) or swapped white ATK (814-based)."
+    scope:
+      periodic_dot_ids: [lichen_departing_flame_dot]
+      affects_damage: true

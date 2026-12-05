@@ -67,6 +67,12 @@ export interface DamageVerificationTraceInput {
   evaluatedModifiers: readonly EvaluatedModifierRef[];
   casterRosterEntry?: RosterEntry;
   roster?: RosterFile;
+  /** 周期 DoT ティック由来ヒットの場合の厳密識別子（DoT 実発生時のみ専用仮置きを計上） */
+  periodicDot?: {
+    dotId: string;
+    sourceMark: string;
+    verificationIds?: readonly string[];
+  };
 }
 
 export interface ActiveVerificationEntry {
@@ -584,6 +590,10 @@ function itemMatchesAction(
   stepConfidence?: ActionEventStep['confidence']
 ): boolean {
   const scope = item.scope;
+  // 周期 DoT 専用の仮置きは通常アクションヒットへ誤計上しない（periodicDot 経路のみで厳密照合）
+  if (scope?.periodic_dot_ids && scope.periodic_dot_ids.length > 0) {
+    return false;
+  }
   if (scope?.skill_ids && scope.skill_ids.length > 0) {
     if (!scope.skill_ids.includes(actionId)) {
       return false;
@@ -627,6 +637,7 @@ export function traceDamageVerification(
     evaluatedModifiers,
     casterRosterEntry,
     roster,
+    periodicDot,
   } = input;
 
   const collected = new Map<string, VerificationItem>();
@@ -689,7 +700,21 @@ export function traceDamageVerification(
   };
 
   // 1. 攻撃者自身および発動アクション・対象ヒットステップ
-  addActionTimingAndSkillItems(casterId, actionId, seq, false);
+  addActionTimingAndSkillItems(casterId, actionId, periodicDot ? 1 : seq, false);
+
+  // 1b. 周期 DoT ティック実発生時のみ、該当 DoT 定義に紐付く未検証細部を厳密計上する
+  if (periodicDot) {
+    const explicitIds = new Set(periodicDot.verificationIds ?? []);
+    for (const item of getConvictItems(casterId)) {
+      const dotScopeIds = item.scope?.periodic_dot_ids;
+      const matchesScope = Boolean(dotScopeIds && dotScopeIds.includes(periodicDot.dotId));
+      const rawId = item.itemKey.split(':').pop() ?? '';
+      const matchesExplicit = explicitIds.size > 0 && explicitIds.has(rawId);
+      if (matchesScope || matchesExplicit) {
+        addItem(item);
+      }
+    }
+  }
 
   // 2. この計算で実際に参照・評価されたモディファイア・装備刻印・バフ元アクション
   const enemySnap = state.enemies[targetEnemyId];
@@ -869,6 +894,12 @@ export function traceDamageVerification(
   // 4. 共通計算ルール（rules.yaml）の仮置き
   for (const item of collectRulesPendingVerifications(dataset.rules)) {
     const scope = item.scope;
+    if (scope?.periodic_dot_ids && scope.periodic_dot_ids.length > 0) {
+      if (periodicDot && scope.periodic_dot_ids.includes(periodicDot.dotId)) {
+        addItem(item);
+      }
+      continue;
+    }
     if (scope?.modifier_ids && scope.modifier_ids.length > 0) {
       if (scope.modifier_ids.some((id) => evaluatedModifierIds.has(id))) {
         addItem(item);

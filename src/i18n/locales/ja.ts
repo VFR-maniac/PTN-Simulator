@@ -1479,6 +1479,18 @@ export const jaMessages = {
   'verification.openGlobalFromEmptyBtn': '全データ情報募集中 ({count}件) を見る',
   'verification.emptyGlobalFilteredTitle': '条件に一致する項目がありません',
   'verification.emptyGlobalFilteredBody': '絞り込み条件や検索語を変更するか、条件をリセットしてください。',
+
+  // Periodic DoT (継続ダメージティック識別・表示)
+  'formula.dotBadge': 'DoT',
+  'formula.dotTickBadge': 'DoT #{tick}',
+  'formula.dotSummaryBadge': 'DoT · {mark} #{tick}',
+  'formula.dotTipTitle': '周期 DoT ティック ({mark})',
+  'formula.dotTipLine': '周期DoT: {mark} ティック #{tick}（{mode}）',
+  'formula.dotModeDynamic': '動的ステータス評価',
+  'formula.dotModeSnapshot': '付与時スナップショット',
+  'timeline.pinBadgeDot': 'DoT',
+  'timeline.dotHitLabel': 'DoT #{tick} {val}',
+  'timeline.dotTickInfo': '［周期DoT: {mark} #{tick}］',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

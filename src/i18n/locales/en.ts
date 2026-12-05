@@ -1482,4 +1482,16 @@ export const enMessages: Record<MessageKey, string> = {
   'verification.openGlobalFromEmptyBtn': 'Browse All Info Wanted ({count})',
   'verification.emptyGlobalFilteredTitle': 'No matching verification items',
   'verification.emptyGlobalFilteredBody': 'Adjust your filter criteria or reset filters to see all entries.',
+
+  // Periodic DoT (periodic tick badges & tooltips)
+  'formula.dotBadge': 'DoT',
+  'formula.dotTickBadge': 'DoT #{tick}',
+  'formula.dotSummaryBadge': 'DoT · {mark} #{tick}',
+  'formula.dotTipTitle': 'Periodic DoT Tick ({mark})',
+  'formula.dotTipLine': 'Periodic DoT: {mark} Tick #{tick} ({mode})',
+  'formula.dotModeDynamic': 'Dynamic stat eval',
+  'formula.dotModeSnapshot': 'Snapshot on apply',
+  'timeline.pinBadgeDot': 'DoT',
+  'timeline.dotHitLabel': 'DoT #{tick} {val}',
+  'timeline.dotTickInfo': ' [Periodic DoT: {mark} #{tick}]',
 };

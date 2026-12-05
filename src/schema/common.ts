@@ -102,6 +102,7 @@ export const PendingVerificationScopeSchema = z
   .object({
     skill_ids: z.array(z.string().min(1)).optional(),
     modifier_ids: z.array(z.string().min(1)).optional(),
+    periodic_dot_ids: z.array(z.string().min(1)).optional(),
     enemy_ids: z.array(z.string().min(1)).optional(),
     affects_damage: z.boolean().optional(),
     affects_timing: z.boolean().optional(),
@@ -372,6 +373,50 @@ export const ActionSpecSchema = z.object({
   notes: LocalizedTextSchema.optional(),
 });
 
+// 汎用データ駆動・周期 DoT（Periodic DoT）定義スキーマ
+// 特定キャラ ID やマーク名をハードコードせず、燃焼・流血・感電等の継続ダメージを宣言的に展開する
+export const PeriodicDotTimerRefreshModeSchema = z.enum(['keep_phase', 'reset']);
+export const PeriodicDotEvaluationModeSchema = z.enum(['dynamic', 'snapshot_on_apply']);
+export const PeriodicDotApplierScopeSchema = z.enum(['self', 'any']);
+
+export const PeriodicDotSpecSchema = z.object({
+  id: z.string().min(1),
+  label: LocalizedTextSchema.optional(),
+  // どのマークが敵へ付与されている間ティックを自動生成するか
+  mark_tag: z.string().min(1),
+  // 紐付けるアクション ID（未指定時はマーク付与元コマンドの action_id を継承）
+  source_action_id: z.string().min(1).optional(),
+  // ティック周期（既定 15F = 1.0 秒）
+  tick_interval_f: z.number().int().min(1).default(15),
+  // 初回付与から 1 回目ティック発生までの遅延フレーム（既定 15F = 1.0 秒）
+  first_tick_delay_f: z.number().int().min(0).default(15),
+  // 再付与／スタック追加時のタイマー挙動（keep_phase: 既存周期位相を維持 / reset: 再付与から遅延リセット）
+  timer_refresh_mode: PeriodicDotTimerRefreshModeSchema.default('keep_phase'),
+  // 倍率定義（固定 mult / スキル Lv 連動 / 専属 Lv 連動 / スタック数連動式 mult_formula）
+  mult: z.number().min(0).default(1.0),
+  mult_formula: z.string().min(1).optional(),
+  skill_slot: SkillSlotSchema.optional(),
+  level_multipliers: z.array(z.number().min(0)).min(1).max(10).optional(),
+  ecb_multipliers: z.array(z.number().min(0)).min(1).max(3).optional(),
+  // true の場合（mult_formula 未指定時）にベース倍率 × 付与中スタック数でスケール
+  scale_by_stacks: z.boolean().default(false),
+  defense_kind: DefenseKindSchema.optional(),
+  damage_tags: z.array(z.string().min(1)).default(['dot']),
+  crit_mode: CritModeSchema.default('forbidden'),
+  // 同一 (abs_f, sub_f) 内の優先度（既存ダメージ優先度 20 と整合）
+  priority: z.number().int().default(20),
+  // ステータス評価方式（dynamic: 各ティック時点の動的評価 / snapshot_on_apply: 付与時点スナップショット）
+  evaluation_mode: PeriodicDotEvaluationModeSchema.default('dynamic'),
+  // self: 当該コンビクト自身が mark_tag を付与した敵のみティック / any: 誰の付与でもティック
+  applier_scope: PeriodicDotApplierScopeSchema.default('self'),
+  // 永続マーク等での暴走を防ぐ 1 付与セッションあたり最大ティック数上限
+  max_ticks_per_application: z.number().int().min(1).max(500).default(200),
+  requires: RequiresSchema,
+  // 実際にティックが発生した時のみ verification へ紐付ける pending_verifications ID 一覧
+  verification_ids: z.array(z.string().min(1)).optional(),
+  notes: LocalizedTextSchema.optional(),
+});
+
 // Event Bus 派生発火リスナー
 export const EventBusTopicSchema = z.enum([
   'BATTLE_INIT',
@@ -441,6 +486,10 @@ export type ModifierSpec = z.infer<typeof ModifierSpecSchema>;
 export type EffectAtom = z.infer<typeof EffectAtomSchema>;
 export type ActionEventStep = z.infer<typeof ActionEventStepSchema>;
 export type ActionSpec = z.infer<typeof ActionSpecSchema>;
+export type PeriodicDotTimerRefreshMode = z.infer<typeof PeriodicDotTimerRefreshModeSchema>;
+export type PeriodicDotEvaluationMode = z.infer<typeof PeriodicDotEvaluationModeSchema>;
+export type PeriodicDotApplierScope = z.infer<typeof PeriodicDotApplierScopeSchema>;
+export type PeriodicDotSpec = z.infer<typeof PeriodicDotSpecSchema>;
 export type EventBusTopic = z.infer<typeof EventBusTopicSchema>;
 export type ListenerSpec = z.infer<typeof ListenerSpecSchema>;
 export type ReconstructionPatch = z.infer<typeof ReconstructionPatchSchema>;

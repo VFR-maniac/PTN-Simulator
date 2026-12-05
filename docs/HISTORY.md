@@ -4,6 +4,22 @@
 
 ---
 
+## v0.28.0 — `[ステージ]` タブ新設（盤面タイル属性ペイント・敵ユニット CRUD ＆ スペック編集・Stage YAML 出力 GUI エディタ）
+
+- **純粋ステージ編集コントローラ ＆ 独立フック新設（`src/ui/stage_editor.ts`, `src/ui/useStageEditor.ts`, `vite.config.ts`）**：
+  - React/DOM 非依存の純粋モジュール `src/ui/stage_editor.ts` を新設し、`vite.config.ts` の `resolveManualChunk` にて `app-ui-logic` チャンクへ振り分け。
+  - 盤面タイルペイント 5 種ブラシ（`normal` / `blocked` / `ally_blocked` / `spawn` / `chief` ＋ `'none'`）の純粋操作 `applyStageTilePaint` を実装し、岩と味方不可の相互排他、`chief_pos` 上への `'blocked'` 塗布拒否による `TILE_CONFLICT` の構造的防止、`(y, x)` 決定論的整列・重複排除、連続ドラッグ 1 ストローク = 1 Undo（`finalizeStageDragEdit`）、および制限タイル一括クリア（`clearStageRestrictedTiles`）を保証。
+  - 敵ユニットの追加（`addStageEnemy`：一意 ID 自動採番・空きマス配置・既定 `1×1` / DEF 300 / MDF 300）、複製（`duplicateStageEnemy`）、削除（`removeStageEnemy`：`pending_verifications` 参照の安全掃除含む）、およびスペック更新（`updateStageEnemy`：HP `null` 切替・DEF/MDF・占有サイズ `W×H` と `spawn.pos` / 全 `path` 境界クランプ＆初期 `path[0]` 同期・`allow_ally_overlap`・`appear_f` / `targetable_f` / `despawn_f`・`core_spec` ＆ `expose_events` CRUD の `StageSchema` 不変条件維持）を実装。
+  - `serializeStageToYaml`（`js-yaml` `CORE_SCHEMA` ＋ `StageSchema.parse` 100% ラウンドトリップ通過）と `areStagesEqual`・Undo/Redo/Reset 履歴管理を提供し、状態管理フックを `src/ui/useStageEditor.ts` へ独立分離。
+- **インスペクタ `[ステージ]` タブ ＆ 2D 盤面ペイント連動（`src/ui/{StageEditorPane.tsx,InspectorPane.tsx,TacticalBoard.tsx,types.ts,styles.css}`, `src/App.tsx`, `src/i18n/locales/{ja,en}.ts`）**：
+  - `InspectorPane.tsx` を 6 タブ構成（`ログ` / `警告` / `計算式` / `編集` / `編成` / `ステージ`）へ拡張し、日英両言語・`--ui-scale` 100/115/130% で 2 段崩れしないタブバーと `.board-canvas-wrap` 0px レイアウトシフトを維持。
+  - `TacticalBoard.tsx` へクリック＆ドラッグ連続タイルペイント層および敵フットプリント境界プレビュー付き配置指定層（すべて共通 `useTooltip`、ネイティブ `title` ゼロ）を統合し、他タブ切替および `Escape` キーで誤爆防止の自動解除を実施。
+  - `App.tsx` で `draftStage` を作業用データセットへリアルタイム合成し、2D 盤面・計算式（敵 DEF/MDF 変更による即時ダメージ再計算）・リント（`ALLY_ON_BLOCKED_TILE` / `ENEMY_ON_BLOCKED_TILE` 即時再評価）・タイムライン・`Ctrl+Z` / `Ctrl+Y`・プリセット／YAML 切替を破綻なく結線。
+- **テスト拡充・バージョン更新・仕様書同期（`tests/ui/stage_editor.test.ts`, `tests/build/vite_config.test.ts`, `tests/ui/playback_and_filters.test.ts`, `package.json`, `package-lock.json`, `README.md`, `SPEC.md`, `docs/specs/engine_and_ui.md`）**：
+  - `tests/ui/stage_editor.test.ts` を新設してタイルペイント 5 種相互排他・`chief_pos` 保護・連続ドラッグ Undo/Redo・敵 CRUD＆クランプ＆`path[0]`同期・Stage YAML ラウンドトリップ＆`safety_guard` 通過・`evaluateDamageBreakdown` / `lintTimeline` リアルタイム連動を Vitest でロック（全 30 ファイル / 213 テスト合格・本番ビルド警告ゼロ）し、バージョンを `v0.28.0` へ更新。
+
+---
+
 ## v0.27.0 — 盤面タイル属性（通常／岩［完全侵入不可］／味方侵入不可［敵専用］）スキーマ・リント検証・2D 盤面描画＆GUI 移動ガード基盤
 
 - **ステージスキーマ拡張 ＆ 安全弁強化（`src/schema/stage.ts`, `src/safety/safety_guard.ts`）**：

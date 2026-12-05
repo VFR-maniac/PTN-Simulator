@@ -4,6 +4,19 @@
 
 ---
 
+## v0.31.1 — 局長権能【限界突破】外周ゲージ部分弧アーク化 ＆ 局長権能 HUD 大型化・盤面寄り配置修正
+
+- **【限界突破】外周ゲージの左上部分弧アーク化 ＆ 幾何学的非交差保証（`src/ui/board_hud.ts`, `src/ui/TacticalBoard.tsx`, `src/ui/styles.css`）**：
+  - 360° 全周リングが右下（4〜5時方向）の【深層狂瞳】スタック赤丸バッジ背後を横断して進捗が隠れる視認性不具合を解消するため、限界突破値（`0..100`）外周ゲージを **時計の 8時方向（`150°`）から 12時方向・真上（`270°`）へ時計回りに伸びる `120°` 部分弧アーク** へ変更。
+  - `computeOverlimitArcGeometry`・`getOverlimitBuffBadgeGeometry`・`doCircularAngleRangesOverlap` を `src/ui/board_hud.ts` の純粋関数として実装し、下地ダークレール＋赤〜橙グラデーション発光進捗弧（`10/10` 満タン時は紅金発光、`0%` 時は `progressPath: null` で丸点残留を防止）と右下【深層狂瞳】バッジ（4時半方向 `45°`）・直下 `◆ 数字` との完全分離を幾何学的に保証。編集モード時の `[F]` キーバッジも左上弧と干渉しない右上（1時半方向）へ再配置。
+- **局長権能 HUD の大型化 ＆ 8×5 盤面寄り配置・単一ソース回避矩形更新（`src/ui/board_hud.ts`, `src/ui/TacticalBoard.tsx`, `src/ui/styles.css`）**：
+  - コア直径を `72px` から **`86px × var(--ui-scale)`**（外周オーバーレイ SVG `112px × var(--ui-scale)`）へ拡大し、内部アイコン・ラベル・右下スタック丸バッジ・直下 `◆ 数字`／ひし形ドットの視認性を強化（`rem` 二重スケーリング回避を維持）。
+  - 純粋レイアウト算出関数 `computeChiefPotestasHudLayout` を導入し、8×5 盤面の実描画右外縁・下端を基準にワイド／4K 画面では盤面すぐ右脇（`board_right`）へ寄せて右端孤立を解消、縦長画面では盤面すぐ下・右端揃え（`board_below`）で右下マス `(7, 4)` 被りを回避、狭小画面・`130%` 倍率では `.board-canvas-wrap` 内へ安全クランプ（`corner_clamped`）。あわせてキャラ横スキルポップアップの `avoidRects` を単一ソース同期し、味方ドラッグ移動・ステージペイント・座標指定・移動パス追加中は透過パススルー（`.is-board-passthrough`）として `(7, 4)` 操作との競合および 0px レイアウトシフト不変条件を厳守。
+- **単体テスト拡充・バージョン更新・仕様書同期（`tests/ui/board_hud.test.ts`, `tests/ui/playback_and_filters.test.ts`, `package.json`, `package-lock.json`, `README.md`, `SPEC.md`, `docs/specs/engine_and_ui.md`）**：
+  - `tests/ui/board_hud.test.ts` へ `0% / 50% / 100%` 部分弧長・角度帯＆ユークリッド距離非交差検証およびワイド／縦長／狭小＋ポップアップ回避の盤面寄りレイアウト検証を追加し、全 33 ファイル / 233 テスト合格・型エラーゼロ・本番ビルド警告ゼロを確認してバージョンを `v0.31.1` へ更新。
+
+---
+
 ## v0.31.0 — 2D 盤面オンユニット常時リソース HUD・局長権能 2 モード常時表示 HUD・編集モード 0px レイアウト不変修正
 
 - **エンジン状態スナップショット拡張 ＆ 純粋盤面 HUD モジュール新設（`src/engine/state.ts`, `src/ui/board_hud.ts`, `vite.config.ts`）**：

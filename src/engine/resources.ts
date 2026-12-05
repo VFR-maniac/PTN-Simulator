@@ -7,6 +7,7 @@ import {
   type ChartFile,
   type Convict,
   type CostResource,
+  type CrimebrandOverlimitEnergyTriggerScope,
   type EnergyRecoveryBonusSpec,
   type GameDataset,
   type LocalizedText,
@@ -115,12 +116,14 @@ export interface ResourceGainEvent {
   isRetroactive?: boolean;
   retroactiveDelayF?: number;
   retroactiveWindowF?: number;
+  overlimitScope?: CrimebrandOverlimitEnergyTriggerScope;
   overlimitThreshold?: number;
   overlimitCooldownF?: number;
 }
 
 export interface OverlimitTriggerStatusSnapshot {
   crimebrandId: string;
+  scope: CrimebrandOverlimitEnergyTriggerScope;
   accumulated: number;
   threshold: number;
   energyGain: number;
@@ -343,6 +346,7 @@ interface TimedRegenBonusState {
 interface OverlimitCrimebrandRuntimeState {
   unitId: string;
   crimebrandId: string;
+  scope: CrimebrandOverlimitEnergyTriggerScope;
   threshold: number;
   energyGain: number;
   cooldownF: number;
@@ -760,7 +764,7 @@ export function analyzeBattleResources(
     unitValues[uid] = meta.initialValue;
     perUnitOverlimitGained[uid] = 0;
 
-    // 個人限界突破値累計エネルギー回復トリガー（例: 晴れ空の霧）の初期化（通常 EG 消費キャラのみ対象）
+    // 限界突破値累計エネルギー回復トリガー（例: 晴れ空の霧）の初期化（通常 EG 消費キャラのみ対象）
     if (usesStandardEg) {
       const unitTriggers: OverlimitCrimebrandRuntimeState[] = [];
       const seenTriggerCb = new Set<string>();
@@ -772,6 +776,7 @@ export function analyzeBattleResources(
         unitTriggers.push({
           unitId: uid,
           crimebrandId: cb.id,
+          scope: cb.overlimit_energy_trigger.scope ?? 'team',
           threshold: cb.overlimit_energy_trigger.threshold,
           energyGain: cb.overlimit_energy_trigger.energy_gain,
           cooldownF: cb.overlimit_energy_trigger.cooldown_f,
@@ -1037,9 +1042,10 @@ export function analyzeBattleResources(
       }
 
       // (b) 局長『限界突破』装備時：編成全員の限界突破値を単一共有プールへ加算し 100 点ごとに局長 EG +1
-      //     あわせて各ユニット個人獲得限界突破値の増分を時系列順で『晴れ空の霧』等トリガーへ反映する
+      //     あわせてチーム共有（既定）／個人累計の限界突破値増分を時系列順で『晴れ空の霧』等トリガーへ反映する
       if (isOverlimitEquipped) {
         let framePoolGain = 0;
+        const frameGainByUnit = new Map<string, number>();
         for (const uid of unitOrder) {
           const meta = unitMeta[uid]!;
           if (meta.overlimitGainPerSec <= 0) continue;
@@ -1048,14 +1054,29 @@ export function analyzeBattleResources(
           perUnitOverlimitGained[uid] = (perUnitOverlimitGained[uid] ?? 0) + delta;
           chiefOverlimitTotalGained += delta;
           framePoolGain += delta;
+          frameGainByUnit.set(uid, delta);
+        }
 
-          // 個人限界突破値累計トリガー（例: 晴れ空の霧 200点毎にエネ+4・CT 75F）
-          // 仕様：超過端数は次サイクルへ繰り越し、CT 中も個人累計は加算するが CT 明けまでは再発火を抑制する。
-          // 局長 EG 上限 10 による共有プール変換停止中も、個人獲得累計は継続加算される（pending_verifications 登録済み）。
-          const unitTriggers = overlimitTriggersByUnit.get(uid);
-          if (unitTriggers && meta.usesStandardEg) {
+        // 限界突破値累計トリガー（例: 晴れ空の霧 チーム累計200点毎に装備者エネ+4・CT 75F）
+        // 実機検証済み仕様：
+        // - scope: 'team'（既定）はチーム全体（共有プール）の獲得増分でカウントするため、
+        //   限界突破値を稼がない味方が装備していても別味方の獲得分で装備者自身の通常 EG が回復する。
+        // - 局長 EG 上限（10/10）到達で局長 EG への変換が停止している間も継続加算・発動する。
+        // - 複数味方が同時装備している場合も、各自独立の進捗カウンタ・CT 75F で動作する。
+        // 未実測仮置き（pending_verifications 登録済み）：
+        // - CT 75F 中に 200 点へ到達・超過した場合の端数繰り越しと CT 明け再発火タイミング細部。
+        if (framePoolGain > 0 && overlimitTriggersByUnit.size > 0) {
+          for (const uid of unitOrder) {
+            const meta = unitMeta[uid];
+            if (!meta || !meta.usesStandardEg) continue;
+            const unitTriggers = overlimitTriggersByUnit.get(uid);
+            if (!unitTriggers) continue;
+            const unitDelta = frameGainByUnit.get(uid) ?? 0;
+
             for (const trig of unitTriggers) {
-              trig.accumulated += delta;
+              const triggerDelta = trig.scope === 'self' ? unitDelta : framePoolGain;
+              if (triggerDelta <= 0) continue;
+              trig.accumulated += triggerDelta;
               const isOffCooldown =
                 trig.lastTriggerF === null || f - trig.lastTriggerF >= trig.cooldownF;
               if (trig.accumulated + 1e-9 >= trig.threshold && isOffCooldown) {
@@ -1075,6 +1096,7 @@ export function analyzeBattleResources(
                   amount: trig.energyGain,
                   appliedAmount: roundResource(applied),
                   crimebrandId: trig.crimebrandId,
+                  overlimitScope: trig.scope,
                   overlimitThreshold: trig.threshold,
                   overlimitCooldownF: trig.cooldownF,
                 });
@@ -1499,6 +1521,7 @@ export function analyzeBattleResources(
       for (const [uid, trigList] of overlimitTriggersByUnit.entries()) {
         overlimitTriggersSnap[uid] = trigList.map((trig) => ({
           crimebrandId: trig.crimebrandId,
+          scope: trig.scope,
           accumulated: roundResource(trig.accumulated),
           threshold: trig.threshold,
           energyGain: trig.energyGain,

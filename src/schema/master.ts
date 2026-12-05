@@ -90,8 +90,15 @@ export const CrimebrandSlotStatsSchema = z.object({
   '3': CrimebrandSlotStatSchema.optional(),
 });
 
-// 個人獲得限界突破値の累計閾値到達でエネルギーを回復する汎用トリガー定義（例: 『晴れ空の霧』200点毎 +4・CT 75F）
+// 獲得限界突破値の累計閾値到達で装備者のエネルギーを回復する汎用トリガー定義（例: 『晴れ空の霧』チーム累計200点毎 +4・CT 75F）
+export const CrimebrandOverlimitEnergyTriggerScopeSchema = z.enum(['team', 'self']);
+export type CrimebrandOverlimitEnergyTriggerScope = z.infer<
+  typeof CrimebrandOverlimitEnergyTriggerScopeSchema
+>;
+
 export const CrimebrandOverlimitEnergyTriggerSchema = z.object({
+  // カウント対象（既定 'team': チーム全体共有プールの累計獲得分、'self': 装備者個人の獲得分のみ）
+  scope: CrimebrandOverlimitEnergyTriggerScopeSchema.default('team'),
   threshold: z.number().positive(),
   energy_gain: z.number().positive(),
   cooldown_f: z.number().int().min(0).default(0),
@@ -110,7 +117,7 @@ export const CrimebrandSchema = z.object({
   opening_energy_gain: z.number().min(0).optional(),
   // セット成立時の常時エネルギー回復速度アップ加算値（部位 slot_stats の energy_regen とは独立に合算）
   energy_recovery_rate_bonus: z.number().optional(),
-  // 個人限界突破値累計トリガーによるエネルギー回復（権能『限界突破』選択時・通常 EG 消費キャラのみ適用）
+  // 限界突破値累計トリガーによるエネルギー回復（権能『限界突破』選択時・通常 EG 消費キャラのみ適用）
   overlimit_energy_trigger: CrimebrandOverlimitEnergyTriggerSchema.optional(),
   triggers: z.array(CrimebrandTriggerEntrySchema).default(['always']),
   // サポーター／デバッファー向け刻印の既定適用範囲（未指定時は 'self' 扱い）

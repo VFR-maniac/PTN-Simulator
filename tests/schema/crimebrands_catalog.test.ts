@@ -285,16 +285,18 @@ describe('Bundled Global Crimebrands Master Catalog (data/master/crimebrands.yam
       .sort();
     expect(openingEnergyIds).toEqual(['corridor_echo', 'hope']);
 
-    // 晴れ空の霧: 個人限界突破値累計 200 点 -> エネ +4・CT 75F および細部仮置き登録
+    // 晴れ空の霧: チーム共有限界突破値累計 200 点 -> 装備者エネ +4・CT 75F および CT 中繰り越し細部仮置き登録
     expect(cbs.mist_under_clear_sky?.overlimit_energy_trigger).toEqual({
+      scope: 'team',
       threshold: 200,
       energy_gain: 4,
       cooldown_f: 75,
     });
-    expect(
-      cbs.mist_under_clear_sky?.pending_verifications?.some(
-        (pv) => pv.id === 'mist_under_clear_sky_carryover' && pv.status === 'assumed'
-      )
-    ).toBe(true);
+    const mistPv = cbs.mist_under_clear_sky?.pending_verifications?.find(
+      (pv) => pv.id === 'mist_under_clear_sky_carryover'
+    );
+    expect(mistPv?.status).toBe('assumed');
+    expect(mistPv?.current_value).toContain('scope=team (verified)');
+    expect(mistPv?.current_value).toContain('counts_during_chief_cap=true (verified)');
   });
 });

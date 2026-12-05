@@ -299,9 +299,14 @@ export function ResourceHudStrip({
             for (const trig of unit.overlimitCrimebrandTriggers) {
               const cb = sim.dataset.crimebrands[trig.crimebrandId];
               const cbName = resolveText(cb?.name, trig.crimebrandId);
+              const scopeLabel =
+                trig.scope === 'self'
+                  ? t('resourceHud.overlimitScopeSelf')
+                  : t('resourceHud.overlimitScopeTeam');
               tipLines.push(
                 t('resourceHud.unitTipOverlimitCbLine', {
                   cb: cbName,
+                  scope: scopeLabel,
                   acc: formatNum(trig.accumulated),
                   th: formatNum(trig.threshold),
                   gain: formatNum(trig.energyGain),

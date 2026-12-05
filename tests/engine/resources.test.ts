@@ -244,7 +244,7 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
     expect(snap1700.chiefOverlimitPausedByCap).toBe(true);
     expect(snap1750.chiefEnergy).toBe(10);
     expect(snap1750.chiefOverlimitConversions).toBe(snap1700.chiefOverlimitConversions);
-    // キャラ別累計は満タン中も追跡継続（将来の『晴れ空の霧』個人 200 点判定用）
+    // キャラ別・チーム累計は局長 EG 満タン中も追跡継続（『晴れ空の霧』チーム 200 点判定等に使用）
     expect(snap1750.perUnitOverlimitGained.jichuan).toBeGreaterThan(
       snap1700.perUnitOverlimitGained.jichuan!
     );
@@ -587,41 +587,177 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
     ).toHaveLength(0);
   });
 
-  it('triggers Mist Under Clear Sky (+4 energy per 200 personal overlimit pts, 75F CD suppression & re-trigger, standard energy only)', () => {
+  it('triggers Mist Under Clear Sky on team-shared Overlimit gain (non-generator bearer, multi-bearer independent CT/clamping, standard energy only, and continues while Chief EG is capped at 10/10)', () => {
     const ds = loadClonedSampleDataset();
-    ds.rosters.sample_roster!.chief_potestas = 'overlimit';
-    // テスト用に requiem へ 60点/秒 (= 4点/F, 50F で 200点到達) を設定し、CT 75F の抑制＆明け再発火を厳密検証
-    ds.convicts.requiem!.overlimit_gain_per_sec = 60;
-    ds.convicts.requiem!.max_energy = 100;
-    ds.convicts.falulu!.ult_resource = 'inspiration';
-    ds.convicts.falulu!.overlimit_gain_per_sec = 60;
+    const roster = ds.rosters.yakuzo_requiem6_roster!;
+    roster.chief_potestas = 'overlimit';
+    // 開始時から局長 EG 満タン (10/10) にし、局長 EG 変換停止中でもチーム累計で継続発動することを同時検証
+    const stageId = ds.charts.yakuzo_requiem6_sample.stage_id;
+    ds.stages[stageId]!.initial_chief_energy = 10;
 
-    const reqEntry = ds.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!;
-    const falEntry = ds.rosters.sample_roster!.entries.find((e) => e.convict_id === 'falulu')!;
+    // 霽川のみ限界突破値を獲得（6/s × 1.9x = 11.4/s = 0.76/F -> 264F で 200.64 到達、527F で 400.52 到達）
+    const jicEntry = roster.entries.find((e) => e.convict_id === 'jichuan')!;
+    const reqEntry = roster.entries.find((e) => e.convict_id === 'requiem')!;
+    const falEntry = roster.entries.find((e) => e.convict_id === 'falulu')!;
+    const licEntry = roster.entries.find((e) => e.convict_id === 'lichen')!;
+    const celEntry = roster.entries.find((e) => e.convict_id === 'celine')!;
+
+    jicEntry.shackle = 0;
+    jicEntry.skills = [10, 10, 10, 10];
+    jicEntry.crimebrands = []; // 深化 0.10 + P2 0.60 + 人道陣 0.20 = +0.90 (1.9x)
+
+    // 限界突破値を一切生成しない通常エネルギー型 2 名（自前＋助戦想定）へ同時装備
+    ds.convicts.requiem!.max_energy = 100;
     reqEntry.shackle = 0;
     reqEntry.crimebrands = ['mist_under_clear_sky'];
+
+    // falulu は max_energy=23 とし、264F (自然回復 264/15×1.2=21.12 + 4 = 25.12 -> 23 クランプ) で装備者ごとの独立クランプも検証
+    ds.convicts.falulu!.max_energy = 23;
     falEntry.shackle = 0;
+    falEntry.owner_id = 'assist:friend';
     falEntry.crimebrands = ['mist_under_clear_sky'];
 
-    ds.charts.yakuzo_sample.commands = [];
-    const sim = buildTimeline(ds, 'yakuzo_sample');
+    // 非標準エネルギー型（inspiration / mark）へ装備しても発火・誤加算されないこと
+    licEntry.ecb_level = 0;
+    licEntry.crimebrands = ['mist_under_clear_sky'];
+    celEntry.shackle = 0;
+    celEntry.crimebrands = ['mist_under_clear_sky'];
+
+    ds.charts.yakuzo_requiem6_sample.commands = [];
+    const sim = buildTimeline(ds, 'yakuzo_requiem6_sample');
     const res = analyzeBattleResources(sim);
 
+    // 局長 EG は 10/10 満タンのまま変換停止中（変換回数 0）でも、晴れ空の霧は 264F・527F で正常発動すること
+    const snap263 = getResourceSnapshotAt(res, 263);
+    const snap264 = getResourceSnapshotAt(res, 264);
+    const snap527 = getResourceSnapshotAt(res, 527);
+    expect(snap264.chiefEnergy).toBe(10);
+    expect(snap264.chiefOverlimitPausedByCap).toBe(true);
+    expect(snap264.chiefOverlimitConversions).toBe(0);
+    expect(snap527.chiefOverlimitPausedByCap).toBe(true);
+    expect(snap527.chiefOverlimitConversions).toBe(0);
+
+    // 限界突破値 0/s の装備者 requiem へ、霽川が稼いだチーム累計 200 点毎に +4 回復が発動すること
+    // （霽川【人道陣】基礎により味方全体の自然回復倍率は 1.2x）
     const mistEventsReq = res.gainEvents.filter(
       (e) => e.kind === 'overlimit_crimebrand' && e.targetUnitId === 'requiem'
     );
-    // 50F (1回目) -> 100F で 200 到達するが CT 75F 中のため抑制 -> 125F (50+75, 2回目) -> 200F (125+75, 3回目)
-    expect(mistEventsReq.slice(0, 3).map((e) => e.abs_f)).toEqual([50, 125, 200]);
+    expect(mistEventsReq.slice(0, 2).map((e) => e.abs_f)).toEqual([264, 527]);
+    expect(mistEventsReq[0]?.crimebrandId).toBe('mist_under_clear_sky');
+    expect(mistEventsReq[0]?.overlimitScope).toBe('team');
     expect(mistEventsReq[0]?.amount).toBe(4);
     expect(mistEventsReq[0]?.appliedAmount).toBe(4);
-    expect(mistEventsReq[0]?.crimebrandId).toBe('mist_under_clear_sky');
+    expect(snap263.units.requiem?.overlimitGainedCumulative).toBe(0);
+    expect(snap263.units.requiem?.current).toBeCloseTo((263 / 15) * 1.2, 3);
+    expect(snap264.units.requiem?.current).toBeCloseTo((264 / 15) * 1.2 + 4, 3);
+    expect(snap264.units.requiem?.overlimitCrimebrandTriggers[0]?.scope).toBe('team');
+    expect(snap264.units.requiem?.overlimitCrimebrandTriggers[0]?.triggerCount).toBe(1);
+    expect(snap527.units.requiem?.overlimitCrimebrandTriggers[0]?.triggerCount).toBe(2);
+    expect(snap527.units.requiem?.current).toBeCloseTo((527 / 15) * 1.2 + 8, 3);
 
-    // 49F 未発火 / 50F 発火 (+4) / 100F CT 中抑制 / 125F 再発火 (+4)
+    // 同時装備者 falulu も独立して発動し、自身の上限 23 で正しくクランプされること
+    const mistEventsFal = res.gainEvents.filter(
+      (e) => e.kind === 'overlimit_crimebrand' && e.targetUnitId === 'falulu'
+    );
+    expect(mistEventsFal.slice(0, 2).map((e) => e.abs_f)).toEqual([264, 527]);
+    expect(mistEventsFal[0]?.amount).toBe(4);
+    expect(mistEventsFal[0]?.appliedAmount).toBeCloseTo(23 - (264 / 15) * 1.2, 3);
+    expect(snap264.units.falulu?.current).toBe(23);
+    expect(snap264.units.falulu?.overlimitCrimebrandTriggers[0]?.triggerCount).toBe(1);
+
+    // 装備していない供給元（jichuan）および非標準 EG キャラ（lichen / celine）には誤発動しないこと
+    expect(
+      res.gainEvents.filter((e) => e.kind === 'overlimit_crimebrand' && e.targetUnitId === 'jichuan')
+    ).toHaveLength(0);
+    expect(
+      res.gainEvents.filter((e) => e.kind === 'overlimit_crimebrand' && e.targetUnitId === 'lichen')
+    ).toHaveLength(0);
+    expect(
+      res.gainEvents.filter((e) => e.kind === 'overlimit_crimebrand' && e.targetUnitId === 'celine')
+    ).toHaveLength(0);
+    expect(snap527.units.lichen?.current).toBe(0);
+    expect(snap527.units.celine?.current).toBe(2);
+  });
+
+  it('enforces 75F CD suppression & re-trigger, independent per-bearer CDs, scope=self isolation, and potestas gating for overlimit_energy_trigger', () => {
+    const ds = loadClonedSampleDataset();
+    const roster = ds.rosters.yakuzo_requiem6_roster!;
+    roster.chief_potestas = 'overlimit';
+    // 初期局長 EG 3 -> 700点 (175F) で 10/10 満タン到達後も継続発火することを連続タイムラインで確認
+    const stageId = ds.charts.yakuzo_requiem6_sample.stage_id;
+    ds.stages[stageId]!.initial_chief_energy = 3;
+
+    // 供給元 jichuan のみ 60点/秒 (= 4点/F, 50F で 200点到達、回能ボーナスなしに固定)
+    ds.convicts.jichuan!.overlimit_gain_per_sec = 60;
+    ds.convicts.jichuan!.energy_recovery_bonuses = [];
+    ds.convicts.requiem!.max_energy = 100;
+    ds.convicts.yao!.max_energy = 100;
+    ds.convicts.jichuan!.max_energy = 100;
+
+    // 独立 CT 検証用カスタム刻印（チーム累計・CT 30F）と個人限定検証用カスタム刻印（scope: 'self'）
+    ds.crimebrands.custom_team_short_cd = {
+      id: 'custom_team_short_cd',
+      name: { ja: 'チーム短CT検証', en: 'Team Short CD Test' },
+      rarity: 'S',
+      set_size: 3,
+      slots: [1, 2, 3],
+      triggers: ['always'],
+      overlimit_energy_trigger: {
+        scope: 'team',
+        threshold: 200,
+        energy_gain: 4,
+        cooldown_f: 30,
+      },
+      modifiers: [],
+      listeners: [],
+    };
+    ds.crimebrands.custom_self_only = {
+      id: 'custom_self_only',
+      name: { ja: '個人限定検証', en: 'Self Only Test' },
+      rarity: 'S',
+      set_size: 3,
+      slots: [1, 2, 3],
+      triggers: ['always'],
+      overlimit_energy_trigger: {
+        scope: 'self',
+        threshold: 200,
+        energy_gain: 4,
+        cooldown_f: 75,
+      },
+      modifiers: [],
+      listeners: [],
+    };
+
+    const jicEntry = roster.entries.find((e) => e.convict_id === 'jichuan')!;
+    const reqEntry = roster.entries.find((e) => e.convict_id === 'requiem')!;
+    const yaoEntry = roster.entries.find((e) => e.convict_id === 'yao')!;
+    const falEntry = roster.entries.find((e) => e.convict_id === 'falulu')!;
+
+    jicEntry.shackle = 0;
+    jicEntry.crimebrands = ['custom_self_only'];
+    reqEntry.shackle = 0;
+    reqEntry.crimebrands = ['mist_under_clear_sky']; // team, 200点, CT 75F
+    yaoEntry.shackle = 0;
+    yaoEntry.crimebrands = ['custom_team_short_cd']; // team, 200点, CT 30F
+    falEntry.shackle = 0;
+    falEntry.crimebrands = ['custom_self_only']; // self, 獲得 0/s -> 不発
+
+    ds.charts.yakuzo_requiem6_sample.commands = [];
+    const sim = buildTimeline(ds, 'yakuzo_requiem6_sample');
+    const res = analyzeBattleResources(sim);
+
+    // requiem (晴れ空の霧 CT 75F): 50F (1回目) -> 100F CT中抑制 -> 125F (2回目) -> 200F (局長EG満タン到達後 3回目) -> 275F (4回目)
+    const mistEventsReq = res.gainEvents.filter(
+      (e) => e.kind === 'overlimit_crimebrand' && e.targetUnitId === 'requiem'
+    );
+    expect(mistEventsReq.slice(0, 4).map((e) => e.abs_f)).toEqual([50, 125, 200, 275]);
+
     const snap49 = getResourceSnapshotAt(res, 49);
     const snap50 = getResourceSnapshotAt(res, 50);
     const snap100 = getResourceSnapshotAt(res, 100);
     const snap124 = getResourceSnapshotAt(res, 124);
     const snap125 = getResourceSnapshotAt(res, 125);
+    const snap200 = getResourceSnapshotAt(res, 200);
     expect(snap49.units.requiem?.current).toBeCloseTo(49 / 15, 3);
     expect(snap50.units.requiem?.current).toBeCloseTo(50 / 15 + 4, 3);
     expect(snap50.units.requiem?.overlimitCrimebrandTriggers[0]?.triggerCount).toBe(1);
@@ -630,17 +766,33 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
     expect(snap124.units.requiem?.overlimitCrimebrandTriggers[0]?.triggerCount).toBe(1);
     expect(snap125.units.requiem?.overlimitCrimebrandTriggers[0]?.triggerCount).toBe(2);
     expect(snap125.units.requiem?.current).toBeCloseTo(125 / 15 + 8, 3);
+    // 175F で局長 EG 10/10 満タン到達後、200F でも晴れ空の霧は 3 回目が継続発火していること
+    expect(snap200.chiefEnergy).toBe(10);
+    expect(snap200.chiefOverlimitPausedByCap).toBe(true);
+    expect(snap200.units.requiem?.overlimitCrimebrandTriggers[0]?.triggerCount).toBe(3);
 
-    // 通常エネルギー非使用キャラ（inspiration）には発火・誤加算されないこと
+    // yao (team, CT 30F): 50F, 100F, 150F, 200F と requiem の CT 75F に干渉されず独立動作すること
+    const yaoEvents = res.gainEvents.filter(
+      (e) => e.kind === 'overlimit_crimebrand' && e.targetUnitId === 'yao'
+    );
+    expect(yaoEvents.slice(0, 4).map((e) => e.abs_f)).toEqual([50, 100, 150, 200]);
+    expect(snap100.units.yao?.overlimitCrimebrandTriggers[0]?.triggerCount).toBe(2);
+    expect(snap100.units.yao?.overlimitCrimebrandTriggers[0]?.remainingCooldownF).toBe(30);
+
+    // scope: 'self' は個人獲得分のみカウント（jichuan は発火、0/s の falulu は不発）
+    const jicSelfEvents = res.gainEvents.filter(
+      (e) => e.kind === 'overlimit_crimebrand' && e.targetUnitId === 'jichuan'
+    );
+    expect(jicSelfEvents.slice(0, 3).map((e) => e.abs_f)).toEqual([50, 125, 200]);
+    expect(jicSelfEvents[0]?.overlimitScope).toBe('self');
     expect(
       res.gainEvents.filter((e) => e.kind === 'overlimit_crimebrand' && e.targetUnitId === 'falulu')
     ).toHaveLength(0);
-    expect(snap125.units.falulu?.current).toBe(0);
 
     // overlimit 以外の権能装備時は不発であること
     const dsEmp = structuredClone(ds);
-    dsEmp.rosters.sample_roster!.chief_potestas = 'empower';
-    const simEmp = buildTimeline(dsEmp, 'yakuzo_sample');
+    dsEmp.rosters.yakuzo_requiem6_roster!.chief_potestas = 'empower';
+    const simEmp = buildTimeline(dsEmp, 'yakuzo_requiem6_sample');
     const resEmp = analyzeBattleResources(simEmp);
     expect(resEmp.gainEvents.filter((e) => e.kind === 'overlimit_crimebrand')).toHaveLength(0);
   });

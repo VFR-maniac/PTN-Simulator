@@ -545,11 +545,11 @@ describe('Verification Registry & Per-Hit Pending Verification Tracer (v0.23.0)'
     expect(activeRetro?.affectedUnitIds).toContain('jichuan');
     expect(activeRetro?.affectedUnitIds).toContain('requiem');
 
-    // 3. 晴れ空の霧が実際に発火したチャートでは crimebrand pending_verification が activeItems へ計上されること
+    // 3. 晴れ空の霧が（限界突破値を稼がない味方への装備でもチーム累計で）実際に発火したチャートでは crimebrand pending_verification が activeItems へ計上されること
     const dsMist = structuredClone(base);
     dsMist.rosters.yakuzo_requiem6_roster!.chief_potestas = 'overlimit';
     dsMist.rosters.yakuzo_requiem6_roster!.entries.find(
-      (e) => e.convict_id === 'jichuan'
+      (e) => e.convict_id === 'requiem'
     )!.crimebrands = ['mist_under_clear_sky'];
     dsMist.charts.yakuzo_requiem6_sample!.commands = [];
     const simMist = buildTimeline(dsMist, 'yakuzo_requiem6_sample');
@@ -563,10 +563,10 @@ describe('Verification Registry & Per-Hit Pending Verification Tracer (v0.23.0)'
       ledgerMist,
       resMist
     );
-    expect(
-      verMist.activeItems.some(
-        (e) => e.item.itemKey === 'crimebrand:mist_under_clear_sky:mist_under_clear_sky_carryover'
-      )
-    ).toBe(true);
+    const activeMist = verMist.activeItems.find(
+      (e) => e.item.itemKey === 'crimebrand:mist_under_clear_sky:mist_under_clear_sky_carryover'
+    );
+    expect(activeMist).toBeDefined();
+    expect(activeMist?.affectedUnitIds).toContain('requiem');
   });
 });

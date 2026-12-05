@@ -4,6 +4,21 @@
 
 ---
 
+## v0.36.0 — S 級カタリシス『マルガリータ』新規収録（全 19 コンビクト）・敵扱い召喚物＆3モードダメージ転送・詠唱遅延＆移動キャンセル・【破綻】消去連動・地面ドロップ回収基盤
+
+- **4 つの汎用データ駆動エンジン基盤の実装（`src/schema/{common,convict,breakdown}.ts`, `src/safety/safety_guard.ts`, `src/engine/{timeline,state,breakdown,damage_ledger,crimebrand_finder,lint}.ts`）**：
+  - **敵扱い召喚物（Enemy-Faction Summon）＆ 3 モード `damage_routing` 基盤**：`EffectAtom` (`type: 'summon'`, `faction: 'enemy_targetable'`) へ `damage_routing: 'normal_enemy' | 'ignore_in_score' | 'transfer_to_linked_enemy'`・`max_active`（超過時最古置換）・`duration_frames`・`despawn_on_stack_zero`・`untargetable_by_normal_attack`・`cannot_summon_on_ally_tile`（リント警告 `SUMMON_ON_ALLY_TILE`）・`linked_enemy_mode`・追従オーラ力場（`aura_*`）を追加。生存中の敵扱い召喚物は範囲ヒット・マーク・`battle.alive_enemy_count`（刻印『審判』の単体敵条件無効化含む）へ自然に参加しつつ、`ignore_in_score` はヒット内訳を透明保持したまま台帳合計および `crimebrand_finder` スコアから完全除外、`transfer_to_linked_enemy` はリンク先敵の実効ダメージおよびファインダースコアへ転送計上（同時 AoE ヒットで 2 倍計上）を実現。
+  - **汎用詠唱遅延 ＆ 詠唱中移動キャンセル基盤**：`ActionSpec` へ `cast_delay_frames` と `cancel_on_move_during_cast` を追加。入力 `t0` から `[t0, t0 + cast_delay_frames)` 内に同一ユニットの移動が発生した場合は `cast_cancelled` イベント記録＋リント警告 `CAST_CANCELLED_BY_MOVE` を発報して召喚・着弾・マーク・初回トリガーを全キャンセルし、`t0 + cast_delay_frames` 以降の移動では正常確定。
+  - **13 マス菱形 AoE・【破綻】マーク消去トリガー ＆ スタック消費連動基盤**：`diamond` 範囲（マンハッタン距離 `<= 2` の 13 マス菱形）および枷範囲拡張 `area_shackle_overrides`・`mark_consume` 効果・15fps 端数繰越の周期自動マーク消去（`periodic_mark_consumers`：`Math.round(k * interval_frames)`）・`on_mark_consumed` リアクション（スタック消費＆0 到達即消滅・通常攻撃扱い `can_crit: true` 追撃＋マーク再付与＋枷倍率ポストデバフ・永続スタック累積・N 消費毎 EG 供給・同一フレーム無限再帰防止ガード）・宣言的マーク条件 `target_has_mark`・`state_markers.opening_auto_grant.fallback_to_self` を実装。
+  - **地面ドロップオブジェクト生成 ＆ 移動踏破回収トリガー基盤**：敵扱い召喚物の消滅（時間切れ・再召喚置換・スタック 0）で消滅マスへ地面オブジェクト（`on_despawn_drop`、専属 Lv 連動の同時上限 `max_active_by_ecb_level`）を生成し、対象味方の移動・滞在回収で現在露出コア数最多の生存敵（露出コア `> 0`、決定論的タイブレーク）1 体へコアダメージを発生させる汎用パイプラインを実装。
+- **S 級カタリシス『マルガリータ（`margaret` / `MBCC-S-029`）』新規収録（`data/master/convicts/margaret.yaml`, `data/rules/rules.yaml`）**：
+  - 全 19 コンビクト体制として Lv1/Lv90 白値・服従度（累計 `ATK +14, HP +203`）・特性（開幕正面【護衛者】化＆自身フォールバック、`2.5s`＝`37.5F` 自動【破綻】消去）・狂瞳深化『調停者』（回能 `+15%`）・最大 2 チャージ（消費 `30`・上限 `60`）・通常『停戦』・必殺『最後通牒』（`+5F` 召喚遅延・4F 以内移動キャンセル・【平和の彫像】`ignore_in_score`・【護衛】12 層・初回【護衛行動】）・P1『相互利益の局面』（クリ率 `+9.6%` → 24 層最大 `+24.0%`）・P2『平和的抑止』（0 枷 `+10% / +25%`・1 枷菱形＆追加 2 倍 `+40%`）・1〜5 枷（2/5 枷開幕 `+20 EG`、3 枷『諫言』`+24%` vs 【破綻】、4 枷『互恵』2 消費毎 `+1 EG`）・専属『平和』（【平和の羽】Lv1/2/3 上限 `1/2/3` 枚・回収 1 コアダメ）を完全データ駆動収録し、未実測細部 5 件を日英手順付きで `pending_verifications` へ登録。
+- **2D 盤面・タイムライン・計算式 UI・i18n・テスト・バージョン更新（`src/ui/{TacticalBoard,TimelinePane,FormulaInspector}.tsx`, `src/ui/{board_hud,chart_editor,view_helpers,types,styles}.*`, `src/i18n/locales/{ja,en}.ts`, `tests/engine/margaret_and_enemy_summon.test.ts` 新設, `package.json`, `package-lock.json`）**：
+  - 敵扱い召喚物の破線バイオレット区別描画＆ルーティングバッジ、地面ドロップ菱形マーカー、【護衛者】・【護衛×N】頭上チップ、【破綻】アンバーピル、タイムライン詠唱中断ピン装飾、および計算式インスペクタの集計除外／リンク転送バッジを統合（0px レイアウト不変・ネイティブ `title` ゼロ・日英 27 キー 1:1 追加）。
+  - 単体テスト `tests/engine/margaret_and_enemy_summon.test.ts`（5 テストスイート）を新設し、全 39 テストファイル / 264 テスト合格・`< 500ms` ベンチマーク維持・型エラーゼロ・本番ビルド警告ゼロを確認してバージョンを `v0.36.0` へ更新。
+
+---
+
 ## v0.35.0 — S 級カタリシス『イェレナ』新規収録（全 18 コンビクト）・15fps HP／自傷／吸血／溢れ回復トラッカー・術者合計クリダメ転送＆増幅キャップ・複数状態マーカー基盤
 
 - **汎用データ駆動エンジン基盤の拡張（`src/schema/{common,convict}.ts`, `src/safety/safety_guard.ts`, `src/engine/{hp_tracker,timeline,state,resources,breakdown,damage_ledger,crimebrand_finder,index}.ts`）**：

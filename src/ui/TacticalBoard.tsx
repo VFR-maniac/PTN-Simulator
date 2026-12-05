@@ -21,7 +21,13 @@ import {
 } from '../engine/index.ts';
 import { resolveMarkLabel } from '../i18n/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
-import type { DamageBreakdown, GridPos, GridSize } from '../schema/index.ts';
+import {
+  resolveEnemyFootprintDims,
+  type DamageBreakdown,
+  type EnemyInstance,
+  type GridPos,
+  type GridSize,
+} from '../schema/index.ts';
 import { BoardActionDock, getSkillCategoryTagKey } from './BoardActionDock.tsx';
 import {
   canMoveUnitToTile,
@@ -29,6 +35,8 @@ import {
   isAllyMoveCommand,
   resolveBoardOccupantAtTile,
 } from './chart_editor.ts';
+import { clampEnemyOriginPos, type StagePaintTool } from './stage_editor.ts';
+import { getStagePaintToolLabelKey } from './StageEditorPane.tsx';
 import { useTooltip } from './TooltipLayer.tsx';
 import type {
   BoardPopupInput,
@@ -110,6 +118,16 @@ export interface TacticalBoardProps {
   // かんたんリプレイ（左インスペクタ）ホバー／タップ連動ハイライトプレビュー
   highlightedActionPreview?: HighlightedActionPreview | null;
   damageDisplayMode?: DamageDisplayMode;
+  // [ステージ] タブ連動: 盤面タイルペイント ＆ 敵ユニット座標ピックアップ
+  stagePaintTool?: StagePaintTool;
+  onStageTilePaintStart?: (pos: GridPos) => void;
+  onStageTilePaintMove?: (pos: GridPos) => void;
+  onStageTilePaintEnd?: () => void;
+  onExitStagePaint?: () => void;
+  isPickingStageEnemyPos?: boolean;
+  pickingStageEnemy?: EnemyInstance | null;
+  onPickStageEnemyPos?: (pos: GridPos) => void;
+  onCancelPickStageEnemyPos?: () => void;
 }
 
 const UNIT_DRAG_THRESHOLD_PX = 3;
@@ -237,6 +255,15 @@ export function TacticalBoard({
   onEndLiveHold,
   highlightedActionPreview = null,
   damageDisplayMode = 'multiplier',
+  stagePaintTool = 'none',
+  onStageTilePaintStart,
+  onStageTilePaintMove,
+  onStageTilePaintEnd,
+  onExitStagePaint,
+  isPickingStageEnemyPos = false,
+  pickingStageEnemy = null,
+  onPickStageEnemyPos,
+  onCancelPickStageEnemyPos,
 }: TacticalBoardProps) {
   const { locale, t, resolveText } = useLocale();
   const tooltip = useTooltip();
@@ -245,11 +272,13 @@ export function TacticalBoard({
   const popupRef = useRef<HTMLDivElement | null>(null);
   const unitDragCleanupRef = useRef<(() => void) | null>(null);
   const skillDragCleanupRef = useRef<(() => void) | null>(null);
+  const stagePaintCleanupRef = useRef<(() => void) | null>(null);
   const suppressAllyClickUntilRef = useRef<number>(0);
   const suppressActionClickUntilRef = useRef<number>(0);
 
   const [hoveredPickTile, setHoveredPickTile] = useState<GridPos | null>(null);
   const [hoveredTargetTile, setHoveredTargetTile] = useState<GridPos | null>(null);
+  const [hoveredStageTile, setHoveredStageTile] = useState<GridPos | null>(null);
   const [unitDrag, setUnitDrag] = useState<ActiveUnitDragState | null>(null);
   const [skillDrag, setSkillDrag] = useState<BoardSkillDragState | null>(null);
   const [boardMetrics, setBoardMetrics] = useState<BoardCanvasMetrics | null>(null);
@@ -261,6 +290,8 @@ export function TacticalBoard({
       unitDragCleanupRef.current = null;
       skillDragCleanupRef.current?.();
       skillDragCleanupRef.current = null;
+      stagePaintCleanupRef.current?.();
+      stagePaintCleanupRef.current = null;
     };
   }, []);
 
@@ -269,6 +300,14 @@ export function TacticalBoard({
       setHoveredTargetTile(null);
     }
   }, [targetingAction]);
+
+  useEffect(() => {
+    if (stagePaintTool === 'none' && !isPickingStageEnemyPos) {
+      setHoveredStageTile(null);
+      stagePaintCleanupRef.current?.();
+      stagePaintCleanupRef.current = null;
+    }
+  }, [stagePaintTool, isPickingStageEnemyPos]);
 
   const formatMarkShort = (tag: string): string =>
     resolveMarkLabel(tag, locale, sim.dataset.rules.mark_labels);
@@ -372,13 +411,66 @@ export function TacticalBoard({
     [cols, rows, svgW, svgH]
   );
 
+  const isStageBoardModeActive = stagePaintTool !== 'none' || isPickingStageEnemyPos;
+
+  // [ステージ] タブの盤面タイル連続ペイント（クリック＆ドラッグで 1 ストローク = 1 Undo）
+  const handleStagePaintPointerDown = useCallback(
+    (e: React.PointerEvent<SVGGElement>, pos: GridPos) => {
+      if (stagePaintTool === 'none' || e.button !== 0) {
+        return;
+      }
+      e.stopPropagation();
+      e.preventDefault();
+      stagePaintCleanupRef.current?.();
+      onStageTilePaintStart?.(pos);
+
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerUp);
+        stagePaintCleanupRef.current = null;
+      };
+
+      const onPointerMove = (ev: PointerEvent) => {
+        const nextTile = resolveTileAtClientPoint(ev.clientX, ev.clientY);
+        setHoveredStageTile(nextTile);
+        if (nextTile) {
+          onStageTilePaintMove?.(nextTile);
+        }
+      };
+
+      const onPointerUp = () => {
+        cleanup();
+        onStageTilePaintEnd?.();
+      };
+
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerUp);
+      stagePaintCleanupRef.current = cleanup;
+    },
+    [
+      stagePaintTool,
+      onStageTilePaintStart,
+      onStageTilePaintMove,
+      onStageTilePaintEnd,
+      resolveTileAtClientPoint,
+    ]
+  );
+
   // 編集モード時の味方コマ直接ドラッグ＆ドロップ（3px 未満はタップ＝アクティブ切替／再タップ解除）
   const handleAllyPointerDown = (
     e: React.PointerEvent<SVGGElement>,
     unitId: string,
     fromPos: GridPos
   ) => {
-    if (!isEditMode || isPickingTile || targetingAction !== null || e.button !== 0) {
+    if (
+      !isEditMode ||
+      isPickingTile ||
+      targetingAction !== null ||
+      isStageBoardModeActive ||
+      e.button !== 0
+    ) {
       return;
     }
     e.stopPropagation();
@@ -577,7 +669,8 @@ export function TacticalBoard({
       !unitDrag &&
       !skillDrag &&
       !targetingAction &&
-      !isPickingTile
+      !isPickingTile &&
+      !isStageBoardModeActive
   );
 
   useLayoutEffect(() => {
@@ -1356,7 +1449,7 @@ export function TacticalBoard({
       <div
         ref={boardWrapRef}
         className={`board-stage board-canvas-wrap${
-          isPickingTile || targetingAction ? ' is-picking-tile' : ''
+          isPickingTile || targetingAction || isStageBoardModeActive ? ' is-picking-tile' : ''
         }${unitDrag ? ' is-unit-dragging' : ''}`}
       >
         <svg
@@ -3509,10 +3602,210 @@ export function TacticalBoard({
               })()}
             </g>
           )}
+          {/* 8.6. [ステージ] 盤面タイルペイント層（クリック＆ドラッグ連続塗布、chief_pos への岩塗布は保護） */}
+          {!isPickingTile && !targetingAction && stagePaintTool !== 'none' && (
+            <g
+              className="board-stage-paint-layer"
+              onMouseLeave={() => setHoveredStageTile(null)}
+            >
+              {(() => {
+                const toolLabel = t(getStagePaintToolLabelKey(stagePaintTool));
+                const brushStroke =
+                  stagePaintTool === 'blocked'
+                    ? '#94a3b8'
+                    : stagePaintTool === 'ally_blocked'
+                      ? '#c084fc'
+                      : stagePaintTool === 'spawn'
+                        ? '#fb7185'
+                        : stagePaintTool === 'chief'
+                          ? '#fbbf24'
+                          : '#38bdf8';
+                const brushFill =
+                  stagePaintTool === 'blocked'
+                    ? 'rgba(148, 163, 184, 0.32)'
+                    : stagePaintTool === 'ally_blocked'
+                      ? 'rgba(192, 132, 252, 0.30)'
+                      : stagePaintTool === 'spawn'
+                        ? 'rgba(251, 113, 133, 0.30)'
+                        : stagePaintTool === 'chief'
+                          ? 'rgba(251, 191, 36, 0.30)'
+                          : 'rgba(56, 189, 248, 0.28)';
+
+                return Array.from({ length: rows }).map((_, y) =>
+                  Array.from({ length: cols }).map((__, x) => {
+                    const rx = PAD_X + x * CELL_SIZE;
+                    const ry = PAD_TOP + y * CELL_SIZE;
+                    const isHovered = hoveredStageTile?.x === x && hoveredStageTile?.y === y;
+                    const isChiefProtected =
+                      stagePaintTool === 'blocked' &&
+                      chief_pos !== undefined &&
+                      chief_pos.x === x &&
+                      chief_pos.y === y;
+
+                    return (
+                      <g
+                        key={`paint-${x}-${y}`}
+                        style={{ cursor: isChiefProtected ? 'not-allowed' : 'crosshair' }}
+                        onMouseEnter={() => setHoveredStageTile({ x, y })}
+                        onPointerDown={(e) => handleStagePaintPointerDown(e, { x, y })}
+                        onClick={(e) => e.stopPropagation()}
+                        {...tooltip.bind(
+                          isChiefProtected
+                            ? {
+                                title: t('board.stagePaintChiefProtectedTip', { x, y }),
+                                lines: [t('board.stagePaintChiefProtectedDesc')],
+                                accent: 'dmg',
+                              }
+                            : {
+                                title: t('board.stagePaintTileTip', { tool: toolLabel, x, y }),
+                                accent:
+                                  stagePaintTool === 'blocked' || stagePaintTool === 'chief'
+                                    ? 'amber'
+                                    : stagePaintTool === 'ally_blocked'
+                                      ? 'violet'
+                                      : stagePaintTool === 'spawn'
+                                        ? 'dmg'
+                                        : 'cyan',
+                              },
+                          { stopPropagation: true, includeFocus: false }
+                        )}
+                      >
+                        <rect
+                          x={rx + 2}
+                          y={ry + 2}
+                          width={CELL_SIZE - 4}
+                          height={CELL_SIZE - 4}
+                          rx={6}
+                          fill={
+                            isChiefProtected
+                              ? isHovered
+                                ? 'rgba(244, 63, 94, 0.32)'
+                                : 'rgba(244, 63, 94, 0.12)'
+                              : isHovered
+                                ? brushFill
+                                : 'transparent'
+                          }
+                          stroke={
+                            isChiefProtected
+                              ? '#fb7185'
+                              : isHovered
+                                ? brushStroke
+                                : 'rgba(148, 163, 184, 0.22)'
+                          }
+                          strokeWidth={isHovered ? 2.4 : 0.9}
+                          strokeDasharray={isChiefProtected ? '4 3' : isHovered ? undefined : '3 3'}
+                        />
+                      </g>
+                    );
+                  })
+                );
+              })()}
+            </g>
+          )}
+
+          {/* 8.7. [ステージ] 敵ユニット初期配置マス指定オーバーレイ（フットプリント境界プレビュー付き） */}
+          {!isPickingTile && !targetingAction && stagePaintTool === 'none' && isPickingStageEnemyPos && pickingStageEnemy && (
+            <g
+              className="board-tile-picker-layer"
+              onMouseLeave={() => setHoveredStageTile(null)}
+            >
+              {(() => {
+                const dims = resolveEnemyFootprintDims(pickingStageEnemy);
+                const enemyName = resolveText(pickingStageEnemy.name, pickingStageEnemy.instance_id);
+                const clampedPreview = hoveredStageTile
+                  ? clampEnemyOriginPos(sim.stage, hoveredStageTile, dims)
+                  : null;
+                return (
+                  <>
+                    {Array.from({ length: rows }).map((_, y) =>
+                      Array.from({ length: cols }).map((__, x) => {
+                        const rx = PAD_X + x * CELL_SIZE;
+                        const ry = PAD_TOP + y * CELL_SIZE;
+                        const clamped = clampEnemyOriginPos(sim.stage, { x, y }, dims);
+                        const isInPreview =
+                          clampedPreview !== null &&
+                          x >= clampedPreview.x &&
+                          x < clampedPreview.x + dims.w &&
+                          y >= clampedPreview.y &&
+                          y < clampedPreview.y + dims.h;
+                        const isCurrentOrigin =
+                          pickingStageEnemy.spawn.pos.x === x &&
+                          pickingStageEnemy.spawn.pos.y === y;
+                        return (
+                          <g
+                            key={`stage-enemy-pick-${x}-${y}`}
+                            style={{ cursor: 'crosshair' }}
+                            onMouseEnter={() => setHoveredStageTile({ x, y })}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setHoveredStageTile(null);
+                              onPickStageEnemyPos?.(clamped);
+                            }}
+                            {...tooltip.bind(
+                              {
+                                title: t('board.stageEnemyPickTileTip', {
+                                  name: enemyName,
+                                  x: clamped.x,
+                                  y: clamped.y,
+                                }),
+                                accent: 'amber',
+                              },
+                              { stopPropagation: true, includeFocus: false }
+                            )}
+                          >
+                            <rect
+                              x={rx + 2}
+                              y={ry + 2}
+                              width={CELL_SIZE - 4}
+                              height={CELL_SIZE - 4}
+                              rx={6}
+                              fill={
+                                isInPreview
+                                  ? 'rgba(251, 191, 36, 0.28)'
+                                  : isCurrentOrigin
+                                    ? 'rgba(56, 189, 248, 0.22)'
+                                    : 'rgba(15, 23, 42, 0.14)'
+                              }
+                              stroke={
+                                isInPreview
+                                  ? '#fbbf24'
+                                  : isCurrentOrigin
+                                    ? '#38bdf8'
+                                    : 'rgba(148, 163, 184, 0.28)'
+                              }
+                              strokeWidth={isInPreview ? 2.2 : isCurrentOrigin ? 1.8 : 0.9}
+                              strokeDasharray={isInPreview ? undefined : '4 3'}
+                            />
+                          </g>
+                        );
+                      })
+                    )}
+                    {clampedPreview && (
+                      <rect
+                        x={PAD_X + clampedPreview.x * CELL_SIZE + 3}
+                        y={PAD_TOP + clampedPreview.y * CELL_SIZE + 3}
+                        width={dims.w * CELL_SIZE - 6}
+                        height={dims.h * CELL_SIZE - 6}
+                        rx={8}
+                        fill="none"
+                        stroke="#fde047"
+                        strokeWidth={2.5}
+                        style={{ pointerEvents: 'none' }}
+                      />
+                    )}
+                  </>
+                );
+              })()}
+            </g>
+          )}
         </svg>
 
-        {/* オーバーレイ層 1: 上端中央フローティング案内バナー（座標指定 / ターゲティング / 操作中ポーズ） */}
-        {(isPickingTile || targetingAction !== null || isAutoHoldPaused) && (
+        {/* オーバーレイ層 1: 上端中央フローティング案内バナー（座標指定 / ターゲティング / ステージペイント / 操作中ポーズ） */}
+        {(isPickingTile ||
+          targetingAction !== null ||
+          stagePaintTool !== 'none' ||
+          isPickingStageEnemyPos ||
+          isAutoHoldPaused) && (
           <div className="board-overlay-top" role="status" aria-live="polite">
             {isPickingTile && (
               <div className="board-floating-pill is-pick">
@@ -3527,6 +3820,49 @@ export function TacticalBoard({
                 )}
               </div>
             )}
+
+            {!isPickingTile && !targetingAction && stagePaintTool !== 'none' && (
+              <div className="board-floating-pill is-stage-paint">
+                <span className="badge badge-info">{t('board.stagePaintBannerBadge')}</span>
+                <span className="board-floating-text">
+                  {t('board.stagePaintBannerDesc', {
+                    tool: t(getStagePaintToolLabelKey(stagePaintTool)),
+                  })}
+                </span>
+                {onExitStagePaint && (
+                  <button type="button" className="btn btn-sm" onClick={onExitStagePaint}>
+                    {t('board.stagePaintExitBtn')}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!isPickingTile &&
+              !targetingAction &&
+              stagePaintTool === 'none' &&
+              isPickingStageEnemyPos &&
+              pickingStageEnemy && (
+                <div className="board-floating-pill is-pick">
+                  <span className="badge badge-warning">
+                    {t('board.stageEnemyPickBannerTitle')}
+                  </span>
+                  <span className="board-floating-text">
+                    {t('board.stageEnemyPickBannerDesc', {
+                      name: resolveText(pickingStageEnemy.name, pickingStageEnemy.instance_id),
+                      size: `${resolveEnemyFootprintDims(pickingStageEnemy).w}×${resolveEnemyFootprintDims(pickingStageEnemy).h}`,
+                    })}
+                  </span>
+                  {onCancelPickStageEnemyPos && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={onCancelPickStageEnemyPos}
+                    >
+                      {t('board.pickCancelBtn')}
+                    </button>
+                  )}
+                </div>
+              )}
 
             {!isPickingTile && targetingAction && (
               <div
@@ -3562,7 +3898,11 @@ export function TacticalBoard({
               </div>
             )}
 
-            {!isPickingTile && !targetingAction && isAutoHoldPaused && (
+            {!isPickingTile &&
+              !targetingAction &&
+              stagePaintTool === 'none' &&
+              !isPickingStageEnemyPos &&
+              isAutoHoldPaused && (
               <div
                 className="board-floating-pill is-autohold"
                 {...tooltip.bind(

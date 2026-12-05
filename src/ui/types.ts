@@ -5,7 +5,7 @@ import type { ActionSpec, ChartCommand, DefenseKind, GridPos, Tendency } from '.
 
 export type TimeDisplayMode = 'remaining' | 'elapsed' | 'frame';
 export type ResolutionMode = 1 | 2 | 3;
-export type InspectorTab = 'log' | 'lint' | 'formula' | 'edit' | 'roster';
+export type InspectorTab = 'log' | 'lint' | 'formula' | 'edit' | 'roster' | 'stage';
 export type RosterSubView = 'params' | 'finder';
 
 export interface CrimebrandFinderPresetRequest {

@@ -58,6 +58,8 @@ describe('Vite server/preview ports, relative base, and manualChunks (vite.confi
     expect(resolveManualChunk('src\\ui\\easy_replay_feed.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('/repo/src/ui/chart_editor.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('/repo/src/ui/roster_editor.ts')).toBe('app-ui-logic');
+    expect(resolveManualChunk('/repo/src/ui/stage_editor.ts')).toBe('app-ui-logic');
+    expect(resolveManualChunk('src\\ui\\stage_editor.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('/repo/src/ui/ownership_store.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('src\\ui\\ownership_store.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('/repo/src/ui/verification_ui.ts')).toBe('app-ui-logic');
@@ -69,6 +71,7 @@ describe('Vite server/preview ports, relative base, and manualChunks (vite.confi
     expect(resolveManualChunk('/repo/src/ui/TacticalBoard.tsx')).toBeUndefined();
     expect(resolveManualChunk('/repo/src/ui/TimelinePane.tsx')).toBeUndefined();
     expect(resolveManualChunk('/repo/src/ui/VerificationModal.tsx')).toBeUndefined();
+    expect(resolveManualChunk('/repo/src/ui/StageEditorPane.tsx')).toBeUndefined();
 
     // Parent directory containing /data/ must not misclassify non-data files
     expect(resolveManualChunk('/mnt/data/ptn_simulator/src/App.tsx')).toBeUndefined();

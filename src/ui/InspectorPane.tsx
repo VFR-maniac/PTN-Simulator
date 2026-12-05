@@ -13,7 +13,13 @@ import {
   type SimulationTimeline,
 } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
-import type { ChartFile, DamageBreakdown, RosterFile } from '../schema/index.ts';
+import type {
+  ChartFile,
+  DamageBreakdown,
+  EnemyExposeEvent,
+  RosterFile,
+  Stage,
+} from '../schema/index.ts';
 import type { CommandUpdatePatch } from './chart_editor.ts';
 import { CommandEditorPane } from './CommandEditorPane.tsx';
 import {
@@ -27,6 +33,8 @@ import type { OwnershipState } from './ownership_store.ts';
 import type { RosterUnitParamsPatch } from './roster_editor.ts';
 import { RosterEditorPane } from './RosterEditorPane.tsx';
 import { ResourceHudStrip } from './ResourceHudStrip.tsx';
+import type { EnemyUpdatePatch, StagePaintTool } from './stage_editor.ts';
+import { StageEditorPane } from './StageEditorPane.tsx';
 import { useTooltip } from './TooltipLayer.tsx';
 import type { VerificationModalOpenOptions } from './verification_ui.ts';
 import type {
@@ -166,6 +174,35 @@ export interface InspectorPaneProps {
     maxPriority?: number;
   }) => void;
   onOpenVerificationModal?: (options?: VerificationModalOpenOptions) => void;
+  // StageEditorPane 用
+  draftStage: Stage;
+  isStageDirty: boolean;
+  canUndoStage: boolean;
+  canRedoStage: boolean;
+  onUndoStage: () => void;
+  onRedoStage: () => void;
+  onResetStage: () => void;
+  onCopyStageYaml: () => void;
+  stageYamlCopied: boolean;
+  onDownloadStageYaml: () => void;
+  stagePaintTool: StagePaintTool;
+  onSelectStagePaintTool: (tool: StagePaintTool) => void;
+  onClearStageRestrictedTiles: () => void;
+  selectedStageEnemyId: string | null;
+  onSelectStageEnemy: (enemyId: string | null) => void;
+  isPickingStageEnemyPos: boolean;
+  onTogglePickStageEnemyPos: () => void;
+  onAddStageEnemy: () => void;
+  onDuplicateStageEnemy: (enemyId: string) => void;
+  onRemoveStageEnemy: (enemyId: string) => void;
+  onUpdateStageEnemy: (enemyId: string, patch: EnemyUpdatePatch) => void;
+  onAddStageEnemyExposeEvent: (enemyId: string) => void;
+  onUpdateStageEnemyExposeEvent: (
+    enemyId: string,
+    eventIndex: number,
+    patch: Partial<EnemyExposeEvent>
+  ) => void;
+  onRemoveStageEnemyExposeEvent: (enemyId: string, eventIndex: number) => void;
 }
 
 export function InspectorPane({
@@ -266,6 +303,30 @@ export function InspectorPane({
   finderPresetRequest,
   onOpenCrimebrandFinderForHit,
   onOpenVerificationModal,
+  draftStage,
+  isStageDirty,
+  canUndoStage,
+  canRedoStage,
+  onUndoStage,
+  onRedoStage,
+  onResetStage,
+  onCopyStageYaml,
+  stageYamlCopied,
+  onDownloadStageYaml,
+  stagePaintTool,
+  onSelectStagePaintTool,
+  onClearStageRestrictedTiles,
+  selectedStageEnemyId,
+  onSelectStageEnemy,
+  isPickingStageEnemyPos,
+  onTogglePickStageEnemyPos,
+  onAddStageEnemy,
+  onDuplicateStageEnemy,
+  onRemoveStageEnemy,
+  onUpdateStageEnemy,
+  onAddStageEnemyExposeEvent,
+  onUpdateStageEnemyExposeEvent,
+  onRemoveStageEnemyExposeEvent,
 }: InspectorPaneProps) {
   const tooltip = useTooltip();
   const { locale, t } = useLocale();
@@ -399,6 +460,22 @@ export function InspectorPane({
           <span className={`badge ${isRosterDirty ? 'badge-dirty' : 'badge-muted'}`}>
             {draftRoster.entries.length}
             {isRosterDirty ? '●' : ''}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'stage'}
+          className={`tab-btn${activeTab === 'stage' ? ' active' : ''}${
+            stagePaintTool !== 'none' || isPickingStageEnemyPos ? ' is-edit-tab-active' : ''
+          }`}
+          onClick={() => onSelectTab('stage')}
+        >
+          <span>{t('inspector.tabStage')}</span>
+          <span className={`badge ${isStageDirty ? 'badge-dirty' : 'badge-muted'}`}>
+            {draftStage.enemies.length}
+            {isStageDirty ? '●' : ''}
           </span>
         </button>
       </div>
@@ -1346,6 +1423,37 @@ export function InspectorPane({
             enemyMdfOverride={enemyMdfOverride}
             onChangeEnemyDefOverride={onChangeEnemyDefOverride}
             onChangeEnemyMdfOverride={onChangeEnemyMdfOverride}
+          />
+        )}
+
+        {/* [ステージ] タブ */}
+        {activeTab === 'stage' && (
+          <StageEditorPane
+            sim={sim}
+            draftStage={draftStage}
+            isStageDirty={isStageDirty}
+            canUndoStage={canUndoStage}
+            canRedoStage={canRedoStage}
+            onUndoStage={onUndoStage}
+            onRedoStage={onRedoStage}
+            onResetStage={onResetStage}
+            onCopyStageYaml={onCopyStageYaml}
+            stageYamlCopied={stageYamlCopied}
+            onDownloadStageYaml={onDownloadStageYaml}
+            paintTool={stagePaintTool}
+            onSelectPaintTool={onSelectStagePaintTool}
+            onClearRestrictedTiles={onClearStageRestrictedTiles}
+            selectedEnemyId={selectedStageEnemyId}
+            onSelectEnemy={onSelectStageEnemy}
+            isPickingEnemyPos={isPickingStageEnemyPos}
+            onTogglePickEnemyPos={onTogglePickStageEnemyPos}
+            onAddEnemy={onAddStageEnemy}
+            onDuplicateEnemy={onDuplicateStageEnemy}
+            onRemoveEnemy={onRemoveStageEnemy}
+            onUpdateEnemy={onUpdateStageEnemy}
+            onAddExposeEvent={onAddStageEnemyExposeEvent}
+            onUpdateExposeEvent={onUpdateStageEnemyExposeEvent}
+            onRemoveExposeEvent={onRemoveStageEnemyExposeEvent}
           />
         )}
       </div>

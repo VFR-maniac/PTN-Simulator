@@ -74,6 +74,7 @@ import {
   useChartEditor,
   type ChartEditorRuntimeContext,
 } from './ui/useChartEditor.ts';
+import { useStageEditor } from './ui/useStageEditor.ts';
 import {
   buildCommandCausalIndex,
   buildLogRows,
@@ -304,19 +305,44 @@ export function App() {
     onOpenEditTab: handleOpenEditTab,
   });
 
+  const stageEditor = useStageEditor({
+    dataset,
+    effectiveChartId,
+    activeTab,
+  });
+
+  // Draft Chart + Draft Roster + Draft Stage を統合した作業用データセット（全ペイン・計算式・リントへ即時反映）
+  const workingDataset = useMemo<GameDataset | null>(() => {
+    const base = editor.workingDataset;
+    if (!base || !stageEditor.activeStageState) {
+      return base;
+    }
+    const draftStage = stageEditor.activeStageState.draftStage;
+    if (base.stages[draftStage.id] === draftStage) {
+      return base;
+    }
+    return {
+      ...base,
+      stages: {
+        ...base.stages,
+        [draftStage.id]: draftStage,
+      },
+    };
+  }, [editor.workingDataset, stageEditor.activeStageState]);
+
   const charts = useMemo(
-    () => (editor.workingDataset ? Object.values(editor.workingDataset.charts) : []),
-    [editor.workingDataset]
+    () => (workingDataset ? Object.values(workingDataset.charts) : []),
+    [workingDataset]
   );
 
   const sim = useMemo(() => {
-    if (!editor.workingDataset || !effectiveChartId) return null;
+    if (!workingDataset || !effectiveChartId) return null;
     try {
-      return buildTimeline(editor.workingDataset, effectiveChartId, locale);
+      return buildTimeline(workingDataset, effectiveChartId, locale);
     } catch {
       return null;
     }
-  }, [editor.workingDataset, effectiveChartId, locale]);
+  }, [workingDataset, effectiveChartId, locale]);
 
   const diagnostics = useMemo(() => (sim ? lintTimeline(sim, locale) : []), [sim, locale]);
   const resourceAnalysis = useMemo(
@@ -586,9 +612,11 @@ export function App() {
       setManualFormulaAction(null);
       const nextChart = targetDataset?.charts[chartId];
       const nextRoster = nextChart ? targetDataset?.rosters[nextChart.roster_id] : undefined;
+      const nextStage = nextChart ? targetDataset?.stages[nextChart.stage_id] : undefined;
       editor.resetEditorForChart(nextChart, nextRoster);
+      stageEditor.resetStageEditorForStage(nextStage);
     },
-    [dataset, editor.resetEditorForChart]
+    [dataset, editor.resetEditorForChart, stageEditor.resetStageEditorForStage]
   );
 
   // シーク・コマ送りハンドラ群（明示的な再生操作時はオートホールド記憶とピン留めをクリーンにクリア）
@@ -803,6 +831,11 @@ export function App() {
           editor.setIsPickingTile(false);
           return;
         }
+        if (stageEditor.paintTool !== 'none' || stageEditor.isPickingEnemyPos) {
+          event.preventDefault();
+          stageEditor.clearStageBoardModes();
+          return;
+        }
         if (targetingActionRef.current || editor.activeEditorActorId) {
           event.preventDefault();
           if (targetingActionRef.current?.source === 'hotkey_f') {
@@ -860,6 +893,20 @@ export function App() {
       }
 
       if (match.action === 'undo_edit' || match.action === 'redo_edit') {
+        const stageState = stageEditor.activeStageStateRef.current;
+        if (
+          activeTab === 'stage' &&
+          stageState &&
+          (stageState.past.length > 0 || stageState.future.length > 0)
+        ) {
+          event.preventDefault();
+          if (match.action === 'undo_edit') {
+            stageEditor.handleUndoStageEdit();
+          } else {
+            stageEditor.handleRedoStageEdit();
+          }
+          return;
+        }
         const rosterState = editor.activeRosterStateRef.current;
         if (
           activeTab === 'roster' &&
@@ -992,6 +1039,12 @@ export function App() {
     editor.handleRedoEdit,
     editor.handleUndoRosterEdit,
     editor.handleRedoRosterEdit,
+    stageEditor.paintTool,
+    stageEditor.isPickingEnemyPos,
+    stageEditor.clearStageBoardModes,
+    stageEditor.activeStageStateRef,
+    stageEditor.handleUndoStageEdit,
+    stageEditor.handleRedoStageEdit,
     handleTogglePlay,
     handleStepBackward,
     handleStepForward,
@@ -1061,10 +1114,22 @@ export function App() {
         const keepRoster = keepChart
           ? mergeOutcome.result.data.rosters[keepChart.roster_id]
           : undefined;
+        const keepStage = keepChart
+          ? mergeOutcome.result.data.stages[keepChart.stage_id]
+          : undefined;
         editor.resetEditorForChart(keepChart, keepRoster);
+        stageEditor.resetStageEditorForStage(keepStage);
       }
     },
-    [rawFiles, handleSelectChart, effectiveChartId, editor.resetEditorForChart, locale, t]
+    [
+      rawFiles,
+      handleSelectChart,
+      effectiveChartId,
+      editor.resetEditorForChart,
+      stageEditor.resetStageEditorForStage,
+      locale,
+      t,
+    ]
   );
 
   const handleResetBundledData = useCallback(() => {
@@ -1082,8 +1147,9 @@ export function App() {
       setDataset(null);
       setFatalIssues(res.issues);
       editor.resetEditorForChart(undefined);
+      stageEditor.resetStageEditorForStage(undefined);
     }
-  }, [handleSelectChart, editor.resetEditorForChart, locale]);
+  }, [handleSelectChart, editor.resetEditorForChart, stageEditor.resetStageEditorForStage, locale]);
 
   // 盤面ユニット選択連動
   const handleSelectEnemyFromBoard = useCallback((enemyId: string) => {
@@ -1114,6 +1180,7 @@ export function App() {
     !dataset ||
     !editor.activeEditorState ||
     !editor.activeRosterState ||
+    !stageEditor.activeStageState ||
     !sim ||
     !boardSnapshot ||
     !evalSnapshot ||
@@ -1363,6 +1430,42 @@ export function App() {
             finderPresetRequest={finderPresetRequest}
             onOpenCrimebrandFinderForHit={handleOpenCrimebrandFinderForHit}
             onOpenVerificationModal={handleOpenVerificationModal}
+            draftStage={stageEditor.activeStageState.draftStage}
+            isStageDirty={stageEditor.activeStageState.isDirty}
+            canUndoStage={stageEditor.activeStageState.past.length > 0}
+            canRedoStage={stageEditor.activeStageState.future.length > 0}
+            onUndoStage={stageEditor.handleUndoStageEdit}
+            onRedoStage={stageEditor.handleRedoStageEdit}
+            onResetStage={stageEditor.handleResetStageEdits}
+            onCopyStageYaml={stageEditor.handleCopyStageYaml}
+            stageYamlCopied={stageEditor.stageYamlCopied}
+            onDownloadStageYaml={stageEditor.handleDownloadStageYaml}
+            stagePaintTool={stageEditor.paintTool}
+            onSelectStagePaintTool={(tool) => {
+              if (tool !== 'none') {
+                editor.setIsPickingTile(false);
+                editor.deactivateEditorActor();
+              }
+              stageEditor.handleSelectPaintTool(tool);
+            }}
+            onClearStageRestrictedTiles={stageEditor.handleClearRestrictedTiles}
+            selectedStageEnemyId={stageEditor.selectedStageEnemyId}
+            onSelectStageEnemy={stageEditor.setSelectedStageEnemyId}
+            isPickingStageEnemyPos={stageEditor.isPickingEnemyPos}
+            onTogglePickStageEnemyPos={() => {
+              if (!stageEditor.isPickingEnemyPos) {
+                editor.setIsPickingTile(false);
+                editor.deactivateEditorActor();
+              }
+              stageEditor.handleTogglePickEnemyPos();
+            }}
+            onAddStageEnemy={stageEditor.handleAddStageEnemy}
+            onDuplicateStageEnemy={stageEditor.handleDuplicateStageEnemy}
+            onRemoveStageEnemy={stageEditor.handleRemoveStageEnemy}
+            onUpdateStageEnemy={stageEditor.handleUpdateStageEnemy}
+            onAddStageEnemyExposeEvent={stageEditor.handleAddEnemyExposeEvent}
+            onUpdateStageEnemyExposeEvent={stageEditor.handleUpdateEnemyExposeEvent}
+            onRemoveStageEnemyExposeEvent={stageEditor.handleRemoveEnemyExposeEvent}
           />
 
           <TacticalBoard
@@ -1404,6 +1507,21 @@ export function App() {
             onEndLiveHold={editor.endLiveHold}
             highlightedActionPreview={highlightedActionPreview}
             damageDisplayMode={damageDisplayMode}
+            stagePaintTool={stageEditor.paintTool}
+            onStageTilePaintStart={stageEditor.handleStageTilePaintStart}
+            onStageTilePaintMove={stageEditor.handleStageTilePaintMove}
+            onStageTilePaintEnd={stageEditor.handleStageTilePaintEnd}
+            onExitStagePaint={() => stageEditor.setPaintTool('none')}
+            isPickingStageEnemyPos={stageEditor.isPickingEnemyPos}
+            pickingStageEnemy={
+              stageEditor.selectedStageEnemyId
+                ? (stageEditor.activeStageState.draftStage.enemies.find(
+                    (e) => e.instance_id === stageEditor.selectedStageEnemyId
+                  ) ?? null)
+                : null
+            }
+            onPickStageEnemyPos={stageEditor.handlePickStageEnemyPos}
+            onCancelPickStageEnemyPos={() => stageEditor.setIsPickingEnemyPos(false)}
           />
         </main>
 

@@ -278,6 +278,12 @@ input {
   color: #fecdd3;
 }
 
+.btn-xs {
+  padding: 0.16rem 0.42rem;
+  font-size: 0.76rem;
+  border-radius: 5px;
+}
+
 .btn-dmg {
   background: rgba(244, 63, 94, 0.18);
   border-color: rgba(251, 113, 133, 0.65);
@@ -551,7 +557,7 @@ input {
   border: 1px dashed #f472b6;
 }
 
-/* 右ペイン：タブ切替インスペクタ（5タブ・日英両言語・--ui-scale 130% でも2段崩れしないコンパクト設計） */
+/* 右ペイン：タブ切替インスペクタ（6タブ・日英両言語・--ui-scale 130% でも2段崩れしないコンパクト設計） */
 .tab-bar {
   display: flex;
   align-items: stretch;
@@ -564,18 +570,18 @@ input {
 }
 
 .tab-btn {
-  flex: 1 1 auto;
+  flex: 1 0 auto;
   min-width: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.28rem;
-  padding: 0.5rem 0.36rem;
+  gap: 0.22rem;
+  padding: 0.46rem 0.28rem;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 0.92rem;
+  font-size: 0.86rem;
   font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
@@ -583,8 +589,8 @@ input {
 }
 
 .tab-btn .badge {
-  padding: 0.08rem 0.34rem;
-  font-size: 0.78rem;
+  padding: 0.06rem 0.28rem;
+  font-size: 0.74rem;
 }
 
 .tab-btn:hover {
@@ -6487,4 +6493,481 @@ input {
   font-size: 1rem;
   font-weight: 700;
   color: #a7f3d0;
+}
+
+/* =====================================================================
+ * Stage Editor Tab ([ステージ]) & Board Tile Paint Controls
+ * ===================================================================== */
+
+.stage-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.stage-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.65rem 0.75rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+
+.stage-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.stage-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.stage-title {
+  font-size: 0.98rem;
+  color: var(--text-primary);
+}
+
+.stage-live-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.stage-action-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.stage-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.stage-section-title {
+  font-size: 0.9rem;
+  color: #bae6fd;
+}
+
+.stage-tile-stats {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.stage-paint-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.stage-paint-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.34rem;
+  padding: 0.32rem 0.56rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-panel-alt);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.12s, background-color 0.12s, color 0.12s;
+}
+
+.stage-paint-pill:hover {
+  color: var(--text-primary);
+  border-color: var(--accent-cyan);
+}
+
+.stage-paint-pill.active {
+  color: #f8fafc;
+  background: rgba(56, 189, 248, 0.22);
+  border-color: var(--accent-cyan);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+}
+
+.stage-paint-pill.is-blocked.active {
+  background: rgba(148, 163, 184, 0.26);
+  border-color: #cbd5e1;
+}
+
+.stage-paint-pill.is-ally-blocked.active {
+  background: rgba(192, 132, 252, 0.24);
+  border-color: #c084fc;
+}
+
+.stage-paint-pill.is-spawn.active {
+  background: rgba(251, 113, 133, 0.24);
+  border-color: #fb7185;
+}
+
+.stage-paint-pill.is-chief.active {
+  background: rgba(251, 191, 36, 0.24);
+  border-color: #fbbf24;
+}
+
+.stage-paint-dot {
+  width: 0.56rem;
+  height: 0.56rem;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.stage-paint-dot.is-none {
+  background: #64748b;
+}
+.stage-paint-dot.is-normal {
+  background: #38bdf8;
+}
+.stage-paint-dot.is-blocked {
+  background: #94a3b8;
+  border: 1px solid #e2e8f0;
+}
+.stage-paint-dot.is-ally-blocked {
+  background: #c084fc;
+}
+.stage-paint-dot.is-spawn {
+  background: #fb7185;
+}
+.stage-paint-dot.is-chief {
+  background: #fbbf24;
+}
+
+.stage-paint-active-hint {
+  font-size: 0.8rem;
+  color: #bae6fd;
+  padding: 0.38rem 0.55rem;
+  border-radius: 6px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.stage-paint-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.stage-enemy-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.stage-enemy-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.4rem;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-panel-alt);
+  transition: border-color 0.12s, background-color 0.12s;
+}
+
+.stage-enemy-row.is-selected {
+  border-color: var(--accent-cyan);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.stage-enemy-select-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  flex-wrap: wrap;
+  border: none;
+  background: transparent;
+  padding: 0.12rem 0.15rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.stage-class-badge {
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 0.08rem 0.34rem;
+  border-radius: 4px;
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
+}
+
+.stage-class-badge.is-boss {
+  background: rgba(251, 113, 133, 0.22);
+  color: #fda4af;
+  border: 1px solid rgba(251, 113, 133, 0.5);
+}
+
+.stage-class-badge.is-elite {
+  background: rgba(251, 191, 36, 0.2);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+}
+
+.stage-class-badge.is-normal {
+  background: rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+}
+
+.stage-class-badge.is-summon {
+  background: rgba(192, 132, 252, 0.2);
+  color: #e9d5ff;
+  border: 1px solid rgba(192, 132, 252, 0.45);
+}
+
+.stage-enemy-name {
+  font-weight: 700;
+  font-size: 0.86rem;
+  color: var(--text-primary);
+}
+
+.stage-enemy-meta {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.stage-enemy-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.stage-empty-note {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  padding: 0.3rem 0.2rem;
+}
+
+.stage-enemy-id-chip {
+  font-size: 0.76rem;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  padding: 0.1rem 0.42rem;
+  border-radius: 4px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+}
+
+.stage-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.48rem 0.6rem;
+}
+
+.stage-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  min-width: 0;
+}
+
+.stage-field-span2 {
+  grid-column: 1 / -1;
+}
+
+.stage-field-compact {
+  width: 4.5rem;
+  flex-shrink: 0;
+}
+
+.stage-field-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.stage-field-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.stage-muted-inline {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.stage-input,
+.stage-select {
+  width: 100%;
+  min-width: 0;
+  padding: 0.3rem 0.46rem;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 0.86rem;
+}
+
+.stage-input:focus,
+.stage-select:focus {
+  outline: none;
+  border-color: var(--accent-cyan);
+}
+
+.stage-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.stage-input-frame {
+  width: 6.2rem;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.stage-input-mini {
+  width: 4.8rem;
+  padding: 0.22rem 0.36rem;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.stage-input-tiny {
+  width: 3.6rem;
+  padding: 0.22rem 0.36rem;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.stage-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.stage-subsection-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+.stage-checkbox-inline,
+.stage-checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  font-size: 0.82rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.stage-pos-row,
+.stage-footprint-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.stage-pick-btn {
+  margin-bottom: 0.05rem;
+}
+
+.stage-preset-pills {
+  display: flex;
+  align-items: center;
+  gap: 0.26rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.08rem;
+}
+
+.stage-wave-note {
+  font-size: 0.76rem;
+  color: #fde68a;
+}
+
+.stage-timing-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.stage-timing-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.stage-timing-label {
+  flex: 1 1 8.5rem;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.stage-frame-readout {
+  font-size: 0.78rem;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: #7dd3fc;
+  min-width: 5.5rem;
+}
+
+.stage-expose-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  margin-top: 0.25rem;
+}
+
+.stage-expose-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.stage-expose-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  padding: 0.35rem 0.45rem;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-panel-alt);
+}
+
+.stage-expose-clock {
+  width: auto;
+  min-width: 6.4rem;
+  padding: 0.22rem 0.36rem;
+  font-size: 0.8rem;
+}
+
+.stage-expose-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.board-floating-pill.is-stage-paint {
+  border-color: rgba(56, 189, 248, 0.75);
+  background: rgba(14, 23, 38, 0.94);
 }

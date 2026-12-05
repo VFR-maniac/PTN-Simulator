@@ -4,6 +4,22 @@
 
 ---
 
+## v0.26.0 — 汎用データ駆動「周期 DoT（Periodic DoT）」ティック自動生成基盤 ＆ 離塵『離火』15F 燃焼 DoT 接続
+
+- **汎用 Periodic DoT スキーマ ＆ 離塵『離火』マスタ接続（`src/schema/{common,convict,rules,stage,roster_chart,breakdown}.ts`, `src/safety/safety_guard.ts`, `data/master/convicts/lichen.yaml`）**：
+  - 特定キャラ ID やマーク名をハードコードせず燃焼・流血・感電等へ横展開できる `PeriodicDotSpecSchema`（`id`, `mark_tag`, `source_action_id`, `tick_interval_f`, `first_tick_delay_f`, `timer_refresh_mode: 'keep_phase' | 'reset'`, `mult` / `mult_formula` / `skill_slot` + `level_multipliers` / `ecb_multipliers`, `scale_by_stacks`, `defense_kind`, `damage_tags`, `crit_mode`, `priority`, `evaluation_mode: 'dynamic' | 'snapshot_on_apply'`, `applier_scope: 'self' | 'any'`, `max_ticks_per_application`, `verification_ids`）を新設し、`ConvictSchema.periodic_dots` および `RulesFileSchema.periodic_dots` へ追加。
+  - あわせて `EnemyInstanceSchema.spawn.despawn_f`、`ChartSchema.duration_f`、`PendingVerificationScopeSchema.periodic_dot_ids`、および `DamageBreakdown` / `DamageHitRecord` の周期 DoT 識別メタデータ（`isPeriodicDot`, `dotId`, `dotSourceMark`, `dotTickIndex`, `dotEvaluationMode`）を定義し、`safety_guard.ts` へ `periodic_dots[*].source_action_id` 参照整合検証を追加。
+  - 第 1 号として `data/master/convicts/lichen.yaml` へ離塵の『離火』毎秒（`15F`）燃焼 DoT（`lichen_departing_flame_dot`、`burn_mark` 連動、`scale_by_stacks: true`、`damage_tags: [burn, burn_mark_dot, dot]`、`applier_scope: self`）を接続し、実機 15fps 録画未検証細部（初回 15F 遅延・再付与位相維持 `keep_phase`・【破禁】白値入替に対する `dynamic` vs `snapshot_on_apply` 評価）を `pending_verifications`（`lichen_dot_tick_phase`, `lichen_dot_unsealed_stat_eval`、日英検証手順ヒント付き）へ正式登録。
+- **タイムライン展開・ダメージ計算・検証レジストリ連携・ファインダー高速化（`src/engine/{timeline,breakdown,damage_ledger,lint,verification,crimebrand_finder}.ts`）**：
+  - `buildTimeline` に二分探索キュー挿入と汎用 Periodic DoT セッション展開を実装し、マーク付与から期限切れ・敵撃破・消滅（`despawn_f`）・チャート終端（`duration_f` / `time_limit_f`）まで `tick_interval_f` 間隔で `effect_hit` を自動生成（未出現・`targetable_f` 未到達・撃破済み敵への非生成、および `on_normal_attack` 誤発火・`MISSING_SYNERGY_MARK` 警告連打の抑止を徹底）。
+  - `evaluateDamageBreakdown` および `buildDamageLedger` で `mult_formula`（安全 AST 評価）、`dynamic` / `snapshot_on_apply` の両評価方式、マーク失効境界フレームでの最終ティック評価コンテキスト保持、および `traceDamageVerification` の DoT 実発生時限定スコープ計上を実装。
+  - `crimebrand_finder.ts` および `breakdown.ts` へ同一戦闘状態ヒット集約・他味方／本人影響サブセット別キャッシュ・遅延トレースサマリ構築・式評価コンテキストの遅延生成を導入し、大量の 15F DoT ティックを含む 6 名編成の全 104 刻印探索でもローカル `< 500ms` ＆手動フル再シミュレーション完全一致を死守。
+- **UI 識別表示・日英 i18n・単体テスト・仕様書同期・バージョン更新（`src/App.tsx`, `src/ui/{FormulaInspector.tsx,TimelinePane.tsx,view_helpers.ts,types.ts,styles.css}`, `src/i18n/locales/{ja,en}.ts`, `tests/engine/periodic_dot.test.ts`, `package.json`, `package-lock.json`）**：
+  - `FormulaInspector.tsx`（履歴一覧・サマリヘッダ）へコンパクトな `DoT` バッジとマーク名／ティック番号／評価方式ツールチップを、また `TimelinePane.tsx` へ主要スキルピンを埋め尽くさない軽量破線 DoT ピンと低ズーム自動コンパクト化を盤面 0px 不変・ネイティブ `title` ゼロ・日英 1:1 i18n（追加 10 キー）で整備。
+  - `tests/engine/periodic_dot.test.ts` を新設して 15F ティック展開・各停止境界・スタック＆位相モード・離塵【破禁】白値入替 `814`／4 枷 `x1.5`／MDF 減算／5% 保底手計算検算・`verification.ts` 厳密スコープ・大量 DoT 下のファインダー `< 500ms` ＆手動一致・UI 連携を Vitest でロック（全 29 ファイル / 202 テスト合格・本番ビルド警告ゼロ）し、バージョンを `v0.26.0` へ更新。
+
+---
+
 ## v0.25.1 — 刻印『晴れ空の霧』のチーム共有限界突破値カウント仕様修正 ＆ 実機検証済み項目の反映
 
 - **スキーマ・マスタ定義の更新（`src/schema/master.ts`, `data/master/crimebrands.yaml`）**：

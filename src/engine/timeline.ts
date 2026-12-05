@@ -5,6 +5,7 @@ import { getFootprintTiles } from '../safety/safety_guard.ts';
 import {
   getStructuredCrimebrandTriggers,
   resolveActionCostResource,
+  resolveEffectiveStateMarkerMaxBearers,
   type ActionSpec,
   type ChartCommand,
   type ChartFile,
@@ -28,13 +29,21 @@ import {
   type RosterFile,
   type RulesFile,
   type Stage,
+  type StateMarkerMassPromoteAction,
+  type StateMarkerSpec,
   type Timing,
 } from '../schema/index.ts';
+import {
+  hasHpTrackerMechanics,
+  simulateBattleHpAndOverflow,
+  type HpSimulationResult,
+} from './hp_tracker.ts';
 import {
   computeBattleResources,
   type RejectedCommandRecord,
   type ResourceAnalysisResult,
 } from './resources.ts';
+import { resolveConvictEffectiveBaseStats } from './stats.ts';
 import { compareEventOrder, type EventOrderKey } from './time.ts';
 import {
   resolveStageWaves,
@@ -266,6 +275,9 @@ export type TimelineEvent =
       transferTargetUnitId?: string;
       mobileTokenId?: string;
       isTokenLinger?: boolean;
+      stateMarkerId?: string;
+      isMarkerPromoted?: boolean;
+      isMarkerDrainTrigger?: boolean;
     })
   | (EventOrderKey & {
       id: string;
@@ -278,6 +290,9 @@ export type TimelineEvent =
       isEnemyDebuff: boolean;
       force?: boolean;
       mobileTokenId?: string;
+      stateMarkerId?: string;
+      isMarkerPromoted?: boolean;
+      isMarkerDrainTrigger?: boolean;
     })
   | (EventOrderKey & {
       id: string;
@@ -336,6 +351,8 @@ export interface SimulationTimeline {
   rejectedCommands: RejectedCommandRecord[];
   /** buildTimeline 内で収束解決済みのリソース解析キャッシュ */
   resourceAnalysis?: ResourceAnalysisResult;
+  /** HP 自傷・吸血・溢れ回復トラッカー稼働編成の 15fps シミュレーション結果（非対象編成は undefined） */
+  hpSimulation?: HpSimulationResult;
 }
 
 export function checkRequires(
@@ -776,7 +793,38 @@ function buildTimelineSinglePass(
     castAbsF: number;
     castSubF: number;
   };
-  type PendingQueueItem = TimelineEvent | InternalDotTickItem | InternalMobileTokenTransferItem;
+  type InternalStateMarkerGrantItem = EventOrderKey & {
+    kind: '__state_marker_grant';
+    markerStateKey: string;
+    targetUnitId?: string;
+    targetPos?: GridPos;
+    excludeSelf: boolean;
+    commandId: string;
+    actionId: string;
+    castAbsF: number;
+    castSubF: number;
+  };
+  type InternalStateMarkerMassPromoteItem = EventOrderKey & {
+    kind: '__state_marker_mass_promote';
+    markerStateKey: string;
+    massSpec: StateMarkerMassPromoteAction;
+    commandId: string;
+    actionId: string;
+    castAbsF: number;
+    castSubF: number;
+  };
+  type InternalStateMarkerMassClearItem = EventOrderKey & {
+    kind: '__state_marker_mass_clear';
+    markerStateKey: string;
+    massPromoteSeq: number;
+  };
+  type PendingQueueItem =
+    | TimelineEvent
+    | InternalDotTickItem
+    | InternalMobileTokenTransferItem
+    | InternalStateMarkerGrantItem
+    | InternalStateMarkerMassPromoteItem
+    | InternalStateMarkerMassClearItem;
 
   const pendingQueue: PendingQueueItem[] = [];
   const skippedSteps: SkippedStepRecord[] = [];
@@ -964,6 +1012,317 @@ function buildTimelineSinglePass(
             priority: 5,
             seqOrder: allocSeq(),
           });
+        }
+      }
+    }
+  }
+
+  // 2c. 複数所持上限付き永続状態マーカー（state_markers、例: イェレナ【雨滴】／【活性化】／専属【解放】）の初期化＆開幕自動付与
+  interface StateMarkerRuntimeState {
+    key: string;
+    ownerUnitId: string;
+    marker: StateMarkerSpec;
+    rosterEntry: RosterEntry;
+    maxBearers: number;
+    /** 挿入順（最古が先頭）の現在保持者 ID 配列 */
+    bearers: string[];
+    /** 保持者ごとの昇格失効フレーム（null は未昇格） */
+    promotedUntilByBearer: Map<string, number>;
+    /** 一括昇格（専属【解放】等）の有効終了フレーム（null は非発動） */
+    massPromoteUntilF: number | null;
+    massPromoteAutoGrant: boolean;
+    massPromoteSeq: number;
+  }
+  const stateMarkerStates = new Map<string, StateMarkerRuntimeState>();
+  const stateMarkersByOwner = new Map<string, StateMarkerRuntimeState[]>();
+
+  const pushMarkerEvent = (
+    targetQueue: PendingQueueItem[],
+    item: PendingQueueItem,
+    useInsertSorted?: (ev: PendingQueueItem) => void
+  ): void => {
+    if (useInsertSorted) {
+      useInsertSorted(item);
+    } else {
+      targetQueue.push(item);
+    }
+  };
+
+  const removeStateMarkerFromBearer = (
+    rt: StateMarkerRuntimeState,
+    bearerId: string,
+    absF: number,
+    subF: number,
+    priority: number,
+    useInsertSorted?: (ev: PendingQueueItem) => void
+  ): void => {
+    const idx = rt.bearers.indexOf(bearerId);
+    if (idx < 0) return;
+    rt.bearers.splice(idx, 1);
+    rt.promotedUntilByBearer.delete(bearerId);
+
+    // マーカー本体・昇格バフ・P2 閾値スタックバフを一括解除
+    for (const mod of rt.marker.modifiers) {
+      pushMarkerEvent(
+        pendingQueue,
+        {
+          id: allocId('mk_rem'),
+          kind: 'buff_expire',
+          sourceUnitId: rt.ownerUnitId,
+          modifierId: mod.id,
+          targetUnitId: bearerId,
+          isEnemyDebuff: false,
+          force: true,
+          stateMarkerId: rt.marker.id,
+          isMarkerPromoted: false,
+          abs_f: absF,
+          sub_f: subF,
+          priority,
+          seqOrder: allocSeq(),
+        },
+        useInsertSorted
+      );
+    }
+    if (rt.marker.promote) {
+      for (const mod of rt.marker.promote.modifiers) {
+        pushMarkerEvent(
+          pendingQueue,
+          {
+            id: allocId('mk_prom_rem'),
+            kind: 'buff_expire',
+            sourceUnitId: rt.ownerUnitId,
+            modifierId: mod.id,
+            targetUnitId: bearerId,
+            isEnemyDebuff: false,
+            force: true,
+            stateMarkerId: rt.marker.id,
+            isMarkerPromoted: true,
+            abs_f: absF,
+            sub_f: subF,
+            priority,
+            seqOrder: allocSeq(),
+          },
+          useInsertSorted
+        );
+      }
+    }
+    if (rt.marker.hp_drain_trigger?.bearer_stack_modifier) {
+      pushMarkerEvent(
+        pendingQueue,
+        {
+          id: allocId('mk_drain_rem'),
+          kind: 'buff_expire',
+          sourceUnitId: rt.ownerUnitId,
+          modifierId: rt.marker.hp_drain_trigger.bearer_stack_modifier.id,
+          targetUnitId: bearerId,
+          isEnemyDebuff: false,
+          force: true,
+          stateMarkerId: rt.marker.id,
+          isMarkerDrainTrigger: true,
+          abs_f: absF,
+          sub_f: subF,
+          priority,
+          seqOrder: allocSeq(),
+        },
+        useInsertSorted
+      );
+    }
+  };
+
+  const promoteStateMarkerBearer = (
+    rt: StateMarkerRuntimeState,
+    bearerId: string,
+    absF: number,
+    subF: number,
+    expF: number,
+    meta: { commandId?: string; actionId?: string; castAbsF?: number; castSubF?: number; priority: number },
+    useInsertSorted?: (ev: PendingQueueItem) => void
+  ): void => {
+    const promote = rt.marker.promote;
+    if (!promote) return;
+    const prevExp = rt.promotedUntilByBearer.get(bearerId) ?? 0;
+    const effectiveExpF = promote.refresh_on_reapply ? Math.max(prevExp, expF) : (prevExp > absF ? prevExp : expF);
+    rt.promotedUntilByBearer.set(bearerId, effectiveExpF);
+
+    for (const mod of promote.modifiers) {
+      if (!checkRequires(mod.requires, rt.rosterEntry).satisfied) continue;
+      // 3枷等の昇格終了後永続化フラグを持つ溢れ回復変換バフはマーカー消去まで expiresAtF: null を維持
+      const persistsUntilMarkerRemoved =
+        mod.overflow_heal_persist_min_shackle !== undefined &&
+        rt.rosterEntry.shackle >= mod.overflow_heal_persist_min_shackle;
+      const modExpF = persistsUntilMarkerRemoved ? null : effectiveExpF;
+      pushMarkerEvent(
+        pendingQueue,
+        {
+          id: allocId('mk_prom'),
+          kind: 'buff_apply',
+          commandId: meta.commandId,
+          actionId: meta.actionId,
+          castAbsF: meta.castAbsF,
+          castSubF: meta.castSubF,
+          sourceUnitId: rt.ownerUnitId,
+          sourceType: mod.source_type ?? 'convict',
+          targetScope: 'ally',
+          targetUnitIds: [bearerId],
+          modifier: mod,
+          expiresAtF: modExpF,
+          transferTargetUnitId: mod.stat_transfer?.source === 'caster' ? rt.ownerUnitId : undefined,
+          stateMarkerId: rt.marker.id,
+          isMarkerPromoted: true,
+          abs_f: absF,
+          sub_f: subF,
+          priority: meta.priority,
+          seqOrder: allocSeq(),
+        },
+        useInsertSorted
+      );
+      if (modExpF !== null) {
+        pushMarkerEvent(
+          pendingQueue,
+          {
+            id: allocId('mk_prom_exp'),
+            kind: 'buff_expire',
+            sourceUnitId: rt.ownerUnitId,
+            modifierId: mod.id,
+            targetUnitId: bearerId,
+            isEnemyDebuff: false,
+            force: false,
+            stateMarkerId: rt.marker.id,
+            isMarkerPromoted: true,
+            abs_f: modExpF,
+            sub_f: 0,
+            priority: 9,
+            seqOrder: allocSeq(),
+          },
+          useInsertSorted
+        );
+      }
+    }
+  };
+
+  const grantStateMarkerToBearer = (
+    rt: StateMarkerRuntimeState,
+    bearerId: string,
+    absF: number,
+    subF: number,
+    meta: { commandId?: string; actionId?: string; castAbsF?: number; castSubF?: number; priority: number },
+    useInsertSorted?: (ev: PendingQueueItem) => void
+  ): void => {
+    const alreadyBearing = rt.bearers.includes(bearerId);
+    if (alreadyBearing) {
+      if (rt.marker.promote) {
+        let expF = absF + rt.marker.promote.duration_f;
+        if (rt.massPromoteUntilF !== null && absF < rt.massPromoteUntilF) {
+          expF = Math.max(expF, rt.massPromoteUntilF);
+        }
+        promoteStateMarkerBearer(rt, bearerId, absF, subF, expF, meta, useInsertSorted);
+      }
+      return;
+    }
+
+    if (rt.bearers.length >= rt.maxBearers) {
+      if (rt.marker.overflow === 'reject') {
+        return;
+      }
+      const oldestBearer = rt.bearers[0];
+      if (oldestBearer !== undefined) {
+        removeStateMarkerFromBearer(rt, oldestBearer, absF, subF, Math.max(1, meta.priority - 1), useInsertSorted);
+      }
+    }
+
+    rt.bearers.push(bearerId);
+    for (const mod of rt.marker.modifiers) {
+      if (!checkRequires(mod.requires, rt.rosterEntry).satisfied) continue;
+      pushMarkerEvent(
+        pendingQueue,
+        {
+          id: allocId('mk_grant'),
+          kind: 'buff_apply',
+          commandId: meta.commandId,
+          actionId: meta.actionId,
+          castAbsF: meta.castAbsF,
+          castSubF: meta.castSubF,
+          sourceUnitId: rt.ownerUnitId,
+          sourceType: mod.source_type ?? 'convict',
+          targetScope: 'ally',
+          targetUnitIds: [bearerId],
+          modifier: mod,
+          expiresAtF: null,
+          transferTargetUnitId: mod.stat_transfer?.source === 'caster' ? rt.ownerUnitId : undefined,
+          stateMarkerId: rt.marker.id,
+          isMarkerPromoted: false,
+          abs_f: absF,
+          sub_f: subF,
+          priority: meta.priority,
+          seqOrder: allocSeq(),
+        },
+        useInsertSorted
+      );
+    }
+
+    // 専属【解放】等の期間中であれば、新規付与された保持者も即座に自動昇格
+    if (
+      rt.massPromoteUntilF !== null &&
+      absF < rt.massPromoteUntilF &&
+      rt.massPromoteAutoGrant &&
+      rt.marker.promote
+    ) {
+      const expF = Math.max(absF + rt.marker.promote.duration_f, rt.massPromoteUntilF);
+      promoteStateMarkerBearer(rt, bearerId, absF, subF, expF, meta, useInsertSorted);
+    }
+  };
+
+  for (const entry of roster.entries) {
+    const uid = entry.convict_id;
+    const convict = dataset.convicts[uid];
+    if (!convict || !convict.state_markers || convict.state_markers.length === 0) continue;
+    for (const mk of convict.state_markers) {
+      if (!checkRequires(mk.requires, entry).satisfied) continue;
+      const key = `${uid}:${mk.id}`;
+      const maxBearers = resolveEffectiveStateMarkerMaxBearers(mk, entry.shackle);
+      const rt: StateMarkerRuntimeState = {
+        key,
+        ownerUnitId: uid,
+        marker: mk,
+        rosterEntry: entry,
+        maxBearers,
+        bearers: [],
+        promotedUntilByBearer: new Map(),
+        massPromoteUntilF: null,
+        massPromoteAutoGrant: false,
+        massPromoteSeq: 0,
+      };
+      stateMarkerStates.set(key, rt);
+      const list = stateMarkersByOwner.get(uid) ?? [];
+      list.push(rt);
+      stateMarkersByOwner.set(uid, list);
+
+      // 0F 開幕隣接自動付与（例: イェレナ 1 枷の正面／両側最高 ATK 味方へ自動付与）
+      if (mk.opening_auto_grant && checkRequires(mk.opening_auto_grant.requires, entry).satisfied) {
+        const casterInitPos = chart.initial_positions[uid];
+        if (casterInitPos) {
+          let bestAllyId: string | null = null;
+          let bestAtk = -1;
+          for (const allyEntry of roster.entries) {
+            const allyId = allyEntry.convict_id;
+            if (mk.opening_auto_grant.exclude_self && allyId === uid) continue;
+            const allyPos = chart.initial_positions[allyId];
+            if (!allyPos) continue;
+            const isAdjacent = mk.opening_auto_grant.relative_offsets.some(
+              (off) => allyPos.x === casterInitPos.x + off.dx && allyPos.y === casterInitPos.y + off.dy
+            );
+            if (!isAdjacent) continue;
+            const allyConvict = dataset.convicts[allyId];
+            const allyStats = resolveConvictEffectiveBaseStats(allyConvict, allyEntry);
+            const atk = allyStats?.base.atk ?? allyConvict?.base_stats_lv90?.atk ?? 0;
+            if (atk > bestAtk) {
+              bestAtk = atk;
+              bestAllyId = allyId;
+            }
+          }
+          if (bestAllyId !== null) {
+            grantStateMarkerToBearer(rt, bestAllyId, 0, 0, { priority: 5 });
+          }
         }
       }
     }
@@ -1216,6 +1575,55 @@ function buildTimelineSinglePass(
               castSubF: cmd.sub_f,
               abs_f: transferF,
               sub_f: transferSubF,
+              priority: 39,
+              seqOrder: allocSeq(),
+            });
+          }
+        }
+      }
+    }
+
+    // 複数所持上限付き永続状態マーカー（state_markers）の付与・昇格・一括昇格アクション予約
+    if (cmd.actor !== 'chief' && rosterEntry) {
+      const ownerMarkers = stateMarkersByOwner.get(cmd.actor);
+      if (ownerMarkers && ownerMarkers.length > 0) {
+        for (const rt of ownerMarkers) {
+          for (const ga of rt.marker.grant_actions) {
+            if (ga.action_id !== cmd.action_id) continue;
+            if (!checkRequires(ga.requires, rosterEntry).satisfied) continue;
+            const grantF = cmd.input_f + ga.offset_f;
+            const grantSubF = ga.offset_f === 0 ? cmd.sub_f : 0;
+            pendingQueue.push({
+              kind: '__state_marker_grant',
+              markerStateKey: rt.key,
+              targetUnitId: cmd.target_unit,
+              targetPos: cmd.target_pos ? { ...cmd.target_pos } : undefined,
+              excludeSelf: ga.exclude_self,
+              commandId: cmd.id,
+              actionId: cmd.action_id,
+              castAbsF: cmd.input_f,
+              castSubF: cmd.sub_f,
+              abs_f: grantF,
+              sub_f: grantSubF,
+              priority: 40,
+              seqOrder: allocSeq(),
+            });
+          }
+          for (const mp of rt.marker.mass_promote_actions) {
+            if (mp.action_id !== cmd.action_id) continue;
+            if (!checkRequires(mp.requires, rosterEntry).satisfied) continue;
+            const mpF = cmd.input_f + mp.offset_f;
+            const mpSubF = mp.offset_f === 0 ? cmd.sub_f : 0;
+            pendingQueue.push({
+              kind: '__state_marker_mass_promote',
+              markerStateKey: rt.key,
+              massSpec: mp,
+              commandId: cmd.id,
+              actionId: cmd.action_id,
+              castAbsF: cmd.input_f,
+              castSubF: cmd.sub_f,
+              abs_f: mpF,
+              sub_f: mpSubF,
               priority: 39,
               seqOrder: allocSeq(),
             });
@@ -2135,6 +2543,135 @@ function buildTimelineSinglePass(
       continue;
     }
 
+    if (ev.kind === '__state_marker_grant') {
+      const rt = stateMarkerStates.get(ev.markerStateKey);
+      if (!rt) continue;
+      let resolvedTargetId: string | undefined =
+        ev.targetUnitId && rosterMap.has(ev.targetUnitId) ? ev.targetUnitId : undefined;
+      if (!resolvedTargetId && ev.targetPos) {
+        for (const [allyId, pos] of liveAllyPosMap.entries()) {
+          if (pos.x === ev.targetPos.x && pos.y === ev.targetPos.y) {
+            resolvedTargetId = allyId;
+            break;
+          }
+        }
+      }
+      if (!resolvedTargetId) continue;
+      if (ev.excludeSelf && resolvedTargetId === rt.ownerUnitId) continue;
+      grantStateMarkerToBearer(
+        rt,
+        resolvedTargetId,
+        ev.abs_f,
+        ev.sub_f,
+        {
+          commandId: ev.commandId,
+          actionId: ev.actionId,
+          castAbsF: ev.castAbsF,
+          castSubF: ev.castSubF,
+          priority: 40,
+        },
+        insertSorted
+      );
+      continue;
+    }
+
+    if (ev.kind === '__state_marker_mass_promote') {
+      const rt = stateMarkerStates.get(ev.markerStateKey);
+      if (!rt) continue;
+      const mp = ev.massSpec;
+      let durationF = mp.duration_f;
+      if (mp.duration_by_ecb_level && mp.duration_by_ecb_level.length > 0) {
+        const ecbLv = rt.rosterEntry.ecb_level;
+        if (ecbLv <= 0) continue;
+        const idx = Math.max(0, Math.min(mp.duration_by_ecb_level.length - 1, ecbLv - 1));
+        durationF = mp.duration_by_ecb_level[idx] ?? durationF;
+      }
+      const endF = ev.abs_f + durationF;
+      rt.massPromoteUntilF = endF;
+      rt.massPromoteAutoGrant = mp.auto_promote_new_grants;
+      rt.massPromoteSeq += 1;
+      const currentSeq = rt.massPromoteSeq;
+
+      if (mp.state_buff && checkRequires(mp.state_buff.requires, rt.rosterEntry).satisfied) {
+        insertSorted({
+          id: allocId('mk_mass_state'),
+          kind: 'buff_apply',
+          commandId: ev.commandId,
+          actionId: ev.actionId,
+          castAbsF: ev.castAbsF,
+          castSubF: ev.castSubF,
+          sourceUnitId: rt.ownerUnitId,
+          sourceType: mp.state_buff.source_type ?? 'ecb',
+          targetScope: 'self',
+          targetUnitIds: [rt.ownerUnitId],
+          modifier: mp.state_buff,
+          expiresAtF: endF,
+          stateMarkerId: rt.marker.id,
+          isMarkerPromoted: false,
+          abs_f: ev.abs_f,
+          sub_f: ev.sub_f,
+          priority: 39,
+          seqOrder: allocSeq(),
+        });
+        insertSorted({
+          id: allocId('mk_mass_state_exp'),
+          kind: 'buff_expire',
+          sourceUnitId: rt.ownerUnitId,
+          modifierId: mp.state_buff.id,
+          targetUnitId: rt.ownerUnitId,
+          isEnemyDebuff: false,
+          force: false,
+          stateMarkerId: rt.marker.id,
+          abs_f: endF,
+          sub_f: 0,
+          priority: 9,
+          seqOrder: allocSeq(),
+        });
+      }
+
+      for (const bearerId of [...rt.bearers]) {
+        promoteStateMarkerBearer(
+          rt,
+          bearerId,
+          ev.abs_f,
+          ev.sub_f,
+          endF,
+          {
+            commandId: ev.commandId,
+            actionId: ev.actionId,
+            castAbsF: ev.castAbsF,
+            castSubF: ev.castSubF,
+            priority: 40,
+          },
+          insertSorted
+        );
+      }
+
+      if (mp.clear_all_bearers_on_end) {
+        insertSorted({
+          kind: '__state_marker_mass_clear',
+          markerStateKey: rt.key,
+          massPromoteSeq: currentSeq,
+          abs_f: endF,
+          sub_f: 0,
+          priority: 9,
+          seqOrder: allocSeq(),
+        });
+      }
+      continue;
+    }
+
+    if (ev.kind === '__state_marker_mass_clear') {
+      const rt = stateMarkerStates.get(ev.markerStateKey);
+      if (!rt || rt.massPromoteSeq !== ev.massPromoteSeq) continue;
+      for (const bearerId of [...rt.bearers]) {
+        removeStateMarkerFromBearer(rt, bearerId, ev.abs_f, ev.sub_f, 9, insertSorted);
+      }
+      rt.massPromoteUntilF = null;
+      rt.massPromoteAutoGrant = false;
+      continue;
+    }
+
     if (ev.kind === 'command_input') {
       finalEvents.push(ev);
       if (ev.command.actor === 'chief') {
@@ -2173,6 +2710,18 @@ function buildTimelineSinglePass(
     if (ev.kind === 'unit_move') {
       liveAllyPosMap.set(ev.actor, { x: ev.toPos.x, y: ev.toPos.y });
       finalEvents.push(ev);
+      // 状態マーカー保持者の後方移動消去（例: newX < casterX へ移動したフレームで【雨滴】＆連動バフを消去）
+      for (const rt of stateMarkerStates.values()) {
+        if (
+          rt.marker.remove_on_bearer_move?.condition === 'behind_caster' &&
+          rt.bearers.includes(ev.actor)
+        ) {
+          const casterPos = liveAllyPosMap.get(rt.ownerUnitId);
+          if (casterPos && ev.toPos.x < casterPos.x) {
+            removeStateMarkerFromBearer(rt, ev.actor, ev.abs_f, ev.sub_f, 11, insertSorted);
+          }
+        }
+      }
       fireCrimebrandTriggers(
         'on_move',
         ev.abs_f,
@@ -2624,7 +3173,7 @@ function buildTimelineSinglePass(
 
   finalEvents.sort(compareEventOrder);
 
-  return {
+  const sim: SimulationTimeline = {
     chartId: chart.id,
     stageId: stage.id,
     rosterId: roster.id,
@@ -2641,4 +3190,15 @@ function buildTimelineSinglePass(
     cancelledOpeningSummons,
     rejectedCommands: [],
   };
+
+  // HP 自傷・吸血・溢れ回復トラッカー稼働編成のみ 15fps 決定論的シミュレーションを実行（非対象編成はゼロコスト通過）
+  if (hasHpTrackerMechanics(dataset, roster)) {
+    const hpSim = simulateBattleHpAndOverflow(sim, { locale });
+    if (hpSim.generatedEvents.length > 0) {
+      sim.events = [...sim.events, ...hpSim.generatedEvents].sort(compareEventOrder);
+    }
+    sim.hpSimulation = hpSim;
+  }
+
+  return sim;
 }

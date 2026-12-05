@@ -230,12 +230,30 @@ export const ShackleDeltaModifierSchema = z.object({
 });
 
 export const StatTransferSchema = z.object({
-  stat_basis: z.enum(['base_atk', 'current_atk', 'base_hp', 'current_hp']),
+  stat_basis: z.enum(['base_atk', 'current_atk', 'base_hp', 'current_hp', 'crit_dmg_total']),
   eval_mode: z.enum(['snapshot_on_cast', 'dynamic']),
   ratio: z.number(),
+  // スキル Lv 1..10 連動の転送係数（未指定時は modifier の values_by_level / ratio を参照）
+  ratio_by_level: z.array(z.number()).min(1).max(10).optional(),
+  // 転送値と合算してから増幅・上限キャップを適用する固定加算（例: イェレナ【活性化】固定クリダメ+20%..+40%）
+  flat_bonus: z.number().optional(),
+  flat_bonus_by_level: z.array(z.number()).min(1).max(10).optional(),
   cap_ratio: z.number().optional(),
-  // ステータス参照元（既定 'target_unit': 曜『災祭』の飲み込み対象味方 / 'caster': 術者自身の ATK 等を付与先へ転送）
+  // ステータス参照元（既定 'target_unit': 曜『災祭』の飲み込み対象味方 / 'caster': 術者自身の ATK やクリダメ等を付与先へ転送）
   source: z.enum(['target_unit', 'caster']).default('target_unit'),
+});
+
+// 特定状態タグ／バフ有効時にモディファイア値を乗算増幅する汎用定義（例: イェレナ専属【解放】1.2x〜1.6x）
+export const ModifierAmplifierSpecSchema = z.object({
+  when_source_has_buff_id: z.string().min(1).optional(),
+  when_target_has_buff_id: z.string().min(1).optional(),
+  when_source_has_state_tag: z.string().min(1).optional(),
+  when_target_has_state_tag: z.string().min(1).optional(),
+  multiplier: z.number().min(0).optional(),
+  multipliers_by_ecb_level: z.array(z.number().min(0)).min(1).max(3).optional(),
+  multipliers_by_level: z.array(z.number().min(0)).min(1).max(10).optional(),
+  skill_slot: SkillSlotSchema.optional(),
+  requires: RequiresSchema,
 });
 
 export const StackSpecSchema = z.object({
@@ -276,6 +294,23 @@ export const ModifierSpecSchema = z.object({
   // 100% 超過クリティカル率（rawCritRate - 1.0）1% あたりのクリダメ変換係数（例: 1.0 = +1%、cap は変換加算の上限）
   overflow_crit_rate_to_crit_dmg_ratio: z.number().min(0).optional(),
   overflow_crit_rate_to_crit_dmg_cap: z.number().min(0).optional(),
+  // 状態連動の乗算増幅・上限キャップ・状態タグ（例: 専属【解放】中のクリダメ増幅＆+200%上限）
+  state_tags: z.array(z.string().min(1)).optional(),
+  amplifiers: z.array(ModifierAmplifierSpecSchema).optional(),
+  value_cap: z.number().optional(),
+  // 味方 HP・自傷消費・吸血・溢れ回復変換パラメータ（完全データ駆動）
+  lifesteal_rate: z.number().min(0).optional(),
+  hp_drain_pct_per_sec: z.number().min(0).optional(),
+  overflow_heal_to_atk_ratio: z.number().min(0).optional(),
+  overflow_heal_to_atk_ratios_by_level: z.array(z.number().min(0)).min(1).max(10).optional(),
+  cap_caster_atk_ratio: z.number().min(0).optional(),
+  cap_caster_atk_ratios_by_level: z.array(z.number().min(0)).min(1).max(10).optional(),
+  cap_caster_atk_shackle_modifiers: z.array(ShackleDeltaModifierSchema).optional(),
+  overflow_heal_skill_slot: SkillSlotSchema.optional(),
+  // 指定枷以上で親昇格バフ終了後もマーカー消去まで溢れ回復変換ATKを永続維持する（例: イェレナ3枷）
+  overflow_heal_persist_min_shackle: z.number().int().min(0).max(5).optional(),
+  // 状態フラグ専用バフ（ダメージ乗区ブレイクダウンへ+0%ノイズとして計上しない）
+  is_state_flag_only: z.boolean().optional(),
   // MAX 参照比較グループ（同一グループ内で最大値のみ採用し他を破棄記録）
   max_group: z.string().optional(),
   duration_f: z.number().int().optional(), // 未指定または 9999 は永続扱い
@@ -547,6 +582,8 @@ export type ModifierSourceType = z.infer<typeof ModifierSourceTypeSchema>;
 export type Timing = z.infer<typeof TimingSchema>;
 export type Requires = z.infer<typeof RequiresSchema>;
 export type ShackleDeltaModifier = z.infer<typeof ShackleDeltaModifierSchema>;
+export type StatTransfer = z.infer<typeof StatTransferSchema>;
+export type ModifierAmplifierSpec = z.infer<typeof ModifierAmplifierSpecSchema>;
 export type ModifierSpec = z.infer<typeof ModifierSpecSchema>;
 export type EffectAtom = z.infer<typeof EffectAtomSchema>;
 export type ActionEventStep = z.infer<typeof ActionEventStepSchema>;

@@ -1,0 +1,383 @@
+id: jelena
+name: { ja: "イェレナ", en: "Jelena" }
+code: "MBCC-S-016"
+rarity: S
+tendency: catalyst
+combat_tags: [support, crit_support, magic, lifesteal]
+ult_resource: energy
+max_energy: 22
+max_charges: 2
+profile:
+  height_cm: null
+  gender: female
+base_stats:
+  lv1: { hp: 1073, atk: 131, def: 54, mdf: 54 }
+  lv90: { hp: 4613, atk: 562, def: 231, mdf: 231 }
+  attack_speed: 0.77
+  block: 1
+base_stats_lv90:
+  hp: 4613
+  atk: 562
+  def: 231
+  mdf: 231
+  block: 1
+  max_energy: 22
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, hp: 42, atk: 2 }
+  - { pct: 20, hp: 43, atk: 2 }
+  - { pct: 30, hp: 43, atk: 3 }
+  - { pct: 40, hp: 43, atk: 3 }
+  - { pct: 50, hp: 43, atk: 3 }
+frame_accuracy: provisional
+frame_notes:
+  ja: "通常『墜落』着弾 F・必殺『悲しき涙』付与 F・専属『寒雨侵心』発動 F・攻速・専属 Lv2 秒数＆増幅倍率等は暫定値（pending_verifications 登録済み）。"
+  en: "Hit/apply frames for Normal 'Fall', Ult 'Sorrowful Tears', ECB 'Chilling Rain Pierces the Heart', attack speed, and ECB Lv2 duration/multiplier are provisional (tracked in pending_verifications)."
+description:
+  ja: "最大2チャージ必殺『悲しき涙』で【雨滴】／【活性化】を付与し、クリ率・クリダメ（術者合計クリダメ参照＋専属【解放】増幅・上限+200%）・吸血溢れ回復ATK変換・自傷HP消費連動の与ダメ＆回能供給を操る S 級カタリシス。"
+  en: "S-rank Catalyst wielding 2-charge Ult 'Sorrowful Tears' ([Raindrop] / [Activation]) to grant Crit Rate, Crit DMG scaling off Jelena's total Crit DMG (amplified up to +200% during ECB [Liberation]), lifesteal overflow-heal ATK conversion, and HP-drain-triggered DMG Up & Energy gain."
+notes:
+  ja: "特性：【雨滴】所持者に吸血+4%。狂瞳深化：自身回能速度+15%。通常『墜落』：単体魔法 66%→132%。必殺『悲しき涙』：消費22・最大2チャージ。【雨滴】（クリ率+5%→+10%・毎秒1.5%自傷）を付与、既所持者への再発動で【活性化】150F（追加毎秒3.5%自傷・クリダメ固定+20%→+40%＋イェレナ合計クリダメ×20%→40%、上限+200%）。P1『慈悲深き者の哀鳴』：【活性化】中の溢れ回復の3.5%→7%をATK加算（上限：イェレナATKの12.5%→25%、3枷+15%＝40%＆【活性化】終了後も【雨滴】消去まで永続）。P2『陰雨』：【雨滴】累計HP消費600ごとにイェレナEG+1＆対象味方与ダメ+1.5%→+3%（最大10層=+30%）。枷：1枷 同時上限+1(計2名)＆開幕正面/両側の最高ATK味方へ自動付与 / 2枷 回能+10% / 3枷 P1上限+15%＆永続化 / 4枷 開幕EG+18 / 5枷 回能+10%。専属『寒雨侵心』：戦闘中1回・消費0。【解放】（Lv1 150F / Lv2 188F推定 / Lv3 225F）に入り全【雨滴】即時【活性化】＆新規付与も自動【活性化】＆クリダメ上昇量1.2x/1.4x/1.6x増幅（上限+200%）、終了時に全【雨滴】一括消去。"
+  en: "Trait: +4% Lifesteal for [Raindrop] bearers. Mania Intensify: +15% self Energy Regen. Normal 'Fall': 66%->132% single-target magic DMG. Ult 'Sorrowful Tears': 22 EG, max 2 charges; grants [Raindrop] (+5%->+10% Crit Rate, 1.5%/s HP drain), or promotes/refreshes [Activation] for 150F (+3.5%/s extra drain, +20%->+40% flat Crit DMG + 20%->40% of Jelena's total Crit DMG, capped at +200%). P1: converts 3.5%->7% of overflow heal during [Activation] into flat ATK (cap 12.5%->25% of Jelena's ATK; S3 +15% cap & persists until [Raindrop] ends). P2: every 600 HP drained by [Raindrop] grants Jelena +1 EG and bearer +1.5%->+3% DMG Up (max 10 stacks = +30%). Shackles: S1 +1 max bearers (total 2) & opening auto-grant to highest-ATK adjacent ally (front/sides); S2 +10% Regen; S3 P1 cap +15% & persistence; S4 +18 opening EG; S5 +10% Regen. ECB 'Chilling Rain Pierces the Heart': once per battle, 0 cost; enters [Liberation] (Lv1 150F / Lv2 188F est. / Lv3 225F), immediately activates all [Raindrop], auto-activates new grants, amplifies [Activation] Crit DMG by 1.2x/1.4x/1.6x (capped at +200%), and clears all [Raindrop] upon ending."
+
+ecb:
+  name: { ja: "寒雨侵心", en: "Chilling Rain Pierces the Heart" }
+  uses_per_battle: 1
+  action_id: jelena_ecb
+  effects_by_level:
+    1: { duration_f: 150, crit_dmg_amp: 1.2 }
+    2: { duration_f: 188, crit_dmg_amp: 1.4 }
+    3: { duration_f: 225, crit_dmg_amp: 1.6 }
+
+opening_resource_bonuses:
+  - id: jelena_s4_opening_energy
+    label: { ja: "4枷（開幕自身EG+18）", en: "S4 (Opening Self EG +18)" }
+    resource: energy
+    amount: 18
+    requires: { min_shackle: 4 }
+
+energy_recovery_bonuses:
+  - id: jelena_deepen_regen
+    label: { ja: "狂瞳深化（自身回能速度+15%）", en: "Mania Intensify (Self Energy Regen +15%)" }
+    scope: self
+    value: 0.15
+  - id: jelena_s2_regen
+    label: { ja: "2枷（自身回能速度+10%）", en: "S2 (Self Energy Regen +10%)" }
+    scope: self
+    value: 0.10
+    requires: { min_shackle: 2 }
+  - id: jelena_s5_regen
+    label: { ja: "5枷（自身回能速度+10%）", en: "S5 (Self Energy Regen +10%)" }
+    scope: self
+    value: 0.10
+    requires: { min_shackle: 5 }
+
+state_markers:
+  - id: raindrop
+    label: { ja: "【雨滴】", en: "[Raindrop]" }
+    max_bearers: 1
+    max_bearers_shackle_modifiers:
+      - { min_shackle: 1, delta: 1 }
+    overflow: replace_oldest
+    opening_auto_grant:
+      requires: { min_shackle: 1 }
+      relative_offsets:
+        - { dx: 1, dy: 0 }
+        - { dx: 0, dy: -1 }
+        - { dx: 0, dy: 1 }
+      selector: highest_atk
+      exclude_self: true
+    grant_actions:
+      - action_id: jelena_ult
+        offset_f: 0
+        exclude_self: false
+    remove_on_bearer_move:
+      condition: behind_caster
+    modifiers:
+      - id: jelena_raindrop_crit_rate
+        label: { ja: "【雨滴】（クリ率UP・吸血+4%・自傷1.5%/s）", en: "[Raindrop] (Crit Rate Up, +4% Lifesteal, 1.5%/s Drain)" }
+        source_type: convict
+        scope: ally
+        bucket: crit_rate
+        skill_slot: ult
+        value: 0.10
+        values_by_level: [0.05, 0.056, 0.061, 0.067, 0.072, 0.078, 0.083, 0.089, 0.094, 0.10]
+        lifesteal_rate: 0.04
+        hp_drain_pct_per_sec: 0.015
+        state_tags: [raindrop]
+        duration_f: 9999
+        description:
+          ja: "【雨滴】所持者のクリティカル率 +5%→+10%、特性により吸血 +4%、毎秒最大 HP の 1.5% を自傷消費（最低 1 HP 止め）。"
+          en: "Grants [Raindrop] bearer +5% to +10% Crit Rate, +4% Lifesteal (Trait), and drains 1.5% Max HP/s (stops at 1 HP)."
+    promote:
+      id: raindrop_activated
+      label: { ja: "【活性化】", en: "[Activation]" }
+      duration_f: 150
+      refresh_on_reapply: true
+      modifiers:
+        - id: jelena_raindrop_activated_crit_dmg
+          label: { ja: "【活性化】（クリダメUP・術者クリダメ転送・追加自傷3.5%/s）", en: "[Activation] (Crit DMG Up + Caster Crit DMG Transfer, +3.5%/s Drain)" }
+          source_type: convict
+          scope: ally
+          bucket: crit_dmg
+          skill_slot: ult
+          hp_drain_pct_per_sec: 0.035
+          state_tags: [raindrop_activated]
+          stat_transfer:
+            source: caster
+            stat_basis: crit_dmg_total
+            eval_mode: dynamic
+            ratio: 0.40
+            ratio_by_level: [0.20, 0.222, 0.244, 0.267, 0.289, 0.311, 0.333, 0.356, 0.378, 0.40]
+            flat_bonus: 0.40
+            flat_bonus_by_level: [0.20, 0.222, 0.244, 0.267, 0.289, 0.311, 0.333, 0.356, 0.378, 0.40]
+          amplifiers:
+            - when_source_has_state_tag: jelena_liberation
+              multipliers_by_ecb_level: [1.2, 1.4, 1.6]
+              requires: { min_ecb_level: 1 }
+          value_cap: 2.0
+          duration_f: 150
+          description:
+            ja: "【活性化】（150F）中、追加自傷 3.5%/s（計 5.0%/s）、クリダメ固定 +20%→+40% ＋ イェレナ合計クリダメ（基礎150%込み）×20%→40% を加算（専属【解放】中は 1.2x/1.4x/1.6x 増幅、上限 +200%）。"
+            en: "During [Activation] (150F): +3.5%/s extra HP drain (5.0%/s total) and +20%->+40% flat Crit DMG plus 20%->40% of Jelena's total Crit DMG (base 150% included), amplified 1.2x/1.4x/1.6x during ECB [Liberation], capped at +200%."
+        - id: jelena_p1_overflow_atk
+          label: { ja: "P1『慈悲深き者の哀鳴』（溢れ回復→固定ATK変換）", en: "P1 Lament of the Merciful (Overflow Heal -> Flat ATK)" }
+          source_type: convict
+          scope: ally
+          bucket: atk_flat
+          skill_slot: passive1
+          overflow_heal_skill_slot: passive1
+          overflow_heal_to_atk_ratio: 0.07
+          overflow_heal_to_atk_ratios_by_level: [0.035, 0.039, 0.043, 0.047, 0.051, 0.054, 0.058, 0.062, 0.066, 0.07]
+          cap_caster_atk_ratio: 0.25
+          cap_caster_atk_ratios_by_level: [0.125, 0.139, 0.153, 0.167, 0.181, 0.194, 0.208, 0.222, 0.236, 0.25]
+          cap_caster_atk_shackle_modifiers:
+            - { min_shackle: 3, delta: 0.15 }
+          overflow_heal_persist_min_shackle: 3
+          duration_f: 150
+          description:
+            ja: "【活性化】中、吸血等による溢れ回復 HP の 3.5%→7% を固定 ATK 加算（上限：イェレナ現在 ATK の 12.5%→25%、3枷で上限係数+15%＝40%＆【活性化】終了後も【雨滴】消去まで永続維持）。"
+            en: "During [Activation], converts 3.5%->7% of overflow healing into flat ATK (capped at 12.5%->25% of Jelena's current ATK; S3 adds +15% cap to 40% and persists after [Activation] ends until [Raindrop] is removed)."
+    mass_promote_actions:
+      - action_id: jelena_ecb
+        offset_f: 0
+        duration_f: 150
+        duration_by_ecb_level: [150, 188, 225]
+        auto_promote_new_grants: true
+        clear_all_bearers_on_end: true
+        requires: { min_ecb_level: 1 }
+        state_buff:
+          id: jelena_ecb_liberation
+          label: { ja: "専属『寒雨侵心』【解放】", en: "ECB Chilling Rain [Liberation]" }
+          source_type: ecb
+          scope: self
+          bucket: dmg_up
+          value: 0
+          is_state_flag_only: true
+          state_tags: [jelena_liberation]
+          duration_f: 225
+    hp_drain_trigger:
+      threshold_hp: 600
+      caster_energy_gain: 1
+      bearer_stack_modifier:
+        id: jelena_p2_gloom_rain_dmg
+        label: { ja: "P2『陰雨』（累計自傷600HPごと与ダメUP・最大10層）", en: "P2 Gloom Rain (DMG Up per 600 HP Drained, max 10)" }
+        source_type: convict
+        scope: ally
+        bucket: dmg_up
+        skill_slot: passive2
+        value: 0.03
+        values_by_level: [0.015, 0.017, 0.018, 0.020, 0.022, 0.023, 0.025, 0.027, 0.028, 0.03]
+        duration_f: 9999
+        stack: { max: 10, refresh_on_add: false }
+        description:
+          ja: "【雨滴】による累計 HP 消費 600 ごとにイェレナ EG+1 ＆ 対象味方の与ダメ +1.5%→+3%（最大 10 層 = +30%、【雨滴】消去まで継続）。"
+          en: "Every 600 cumulative HP drained by [Raindrop] grants Jelena +1 EG and the bearer +1.5%->+3% DMG Up (max 10 stacks = +30%, lasts until [Raindrop] is removed)."
+
+passives: []
+
+actions:
+  - id: jelena_normal
+    name: { ja: "通常『墜落』", en: "Normal (Fall)" }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    notes:
+      ja: "敵単体に ATK の 66%→132% 魔法ダメージ（通常攻撃のため既定クリティカル可）。"
+      en: "Single-target magic DMG scaling from 66% to 132% ATK (normal attack, crittable by default)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.32
+            skill_slot: normal
+            level_multipliers: [0.66, 0.733, 0.807, 0.88, 0.953, 1.027, 1.10, 1.173, 1.247, 1.32]
+            defense_kind: magic
+            damage_tags: [normal, magic]
+
+  - id: jelena_ult
+    name: { ja: "必殺『悲しき涙』（雨滴付与／活性化150F）", en: "Ult (Sorrowful Tears — Raindrop / Activation 150F)" }
+    category: ult
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    energy_cost: 22
+    max_charges: 2
+    notes:
+      ja: "消費 EG 22・最大 2 チャージ。指定味方 1 名へ【雨滴】付与（既に所持中なら【活性化】150F を付与／持続リフレッシュ）。同時上限は基本 1 名（1枷で 2 名）、超過時は最古の保持者から解除。"
+      en: "Costs 22 EG, max 2 charges. Grants [Raindrop] to 1 target ally (or promotes/refreshes [Activation] for 150F if already present). Max 1 bearer (2 at S1); exceeding cap evicts the oldest bearer."
+    events: []
+
+  - id: jelena_ecb
+    name: { ja: "専属『寒雨侵心』（解放・全雨滴活性化＆増幅）", en: "ECB (Chilling Rain — Mass Activation & Amp)" }
+    category: ecb
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    energy_cost: 0
+    cost_resource: none
+    reset_on_enter: false
+    uses_per_battle: 1
+    max_uses: 1
+    requires: { min_ecb_level: 1 }
+    notes:
+      ja: "戦闘中 1 回（EG 消費 0）。【解放】状態（Lv1 150F / Lv2 188F 推定 / Lv3 225F）に入り、戦場の全【雨滴】を即時【活性化】＆ 期間中の新規付与も自動【活性化】、さらに【活性化】のクリダメ上昇量を 1.2x/1.4x/1.6x へ増幅（上限 +200%）。終了時に全【雨滴】を一括消去。"
+      en: "Once per battle (0 EG). Enters [Liberation] (Lv1 150F / Lv2 188F est. / Lv3 225F), immediately activates all [Raindrop] and auto-activates newly granted ones while amplifying [Activation] Crit DMG by 1.2x/1.4x/1.6x (capped at +200%). Clears all [Raindrop] when ending."
+    events: []
+
+pending_verifications:
+  - id: jelena_attack_speed
+    field_path: base_stats.attack_speed
+    status: estimated
+    category: base_stat_curve
+    current_value: "0.77 (estimated)"
+    summary:
+      ja: "イェレナの基礎攻撃速度（0.77）は未実測の推定値です。"
+      en: "Jelena's base attack speed (0.77) is an unmeasured estimate."
+    how_to_verify:
+      ja: "グローバル版実機のイェレナ詳細ステータス画面で公式の攻撃速度表記を確認してください。"
+      en: "Verify the official attack speed value on Jelena's in-game status screen in Global."
+    scope:
+      affects_timing: true
+  - id: jelena_compliance_50_atk
+    field_path: compliance_bonuses[4].atk
+    status: estimated
+    category: base_stat_curve
+    current_value: "50%: atk +3 (estimated)"
+    summary:
+      ja: "イェレナの服従度 50% 段階の ATK 加算値（+3）は未確定の推定値です。"
+      en: "Jelena's 50% Compliance ATK bonus (+3) is an unconfirmed estimate."
+    how_to_verify:
+      ja: "実機の服従度報酬一覧画面で 50% 到達時の HP/ATK 加算値を確認してください。"
+      en: "Check the exact HP/ATK bonus at 50% Compliance in Jelena's in-game Compliance screen."
+    scope:
+      affects_damage: true
+  - id: jelena_ecb_lv2_values
+    field_path: ecb.effects_by_level.2
+    status: estimated
+    category: multiplier_or_formula
+    current_value: "Lv2: 188F (12.5s) / 1.4x (estimated)"
+    summary:
+      ja: "専属『寒雨侵心』Lv2 の持続時間（188F = 12.5秒）およびクリダメ増幅倍率（1.4x）は Lv1（10s / 1.2x）と Lv3（15s / 1.6x）の中間推定値です。"
+      en: "ECB Lv2 duration (188F / 12.5s) and Crit DMG amplification multiplier (1.4x) are linear estimates between Lv1 (10s / 1.2x) and Lv3 (15s / 1.6x)."
+    how_to_verify:
+      ja: "グローバル版実機の専属烙印強化画面で Lv2 の正確な秒数と増幅倍率を確認してください。"
+      en: "Check exact Lv2 duration and amplification multiplier on the in-game Exclusive Crimebrand upgrade screen."
+    scope:
+      skill_ids: [jelena_ecb]
+      modifier_ids: [jelena_raindrop_activated_crit_dmg]
+      affects_damage: true
+      affects_timing: true
+  - id: jelena_ecb_amp_cap_order
+    field_path: state_markers[0].promote.modifiers[0].value_cap
+    status: assumed
+    category: multiplier_or_formula
+    current_value: "cap +200% applied AFTER ECB 1.2x-1.6x amplification (assumed)"
+    summary:
+      ja: "専属【解放】の乗算増幅（1.2x〜1.6x）と【活性化】クリダメ上限 +200% クランプの適用順序は、現在「増幅後に +200% でクランプ」として実装していますが、実機で上限自体が 1.6x されるかは未実測です。"
+      en: "The order between ECB [Liberation] amplification (1.2x-1.6x) and the +200% Crit DMG cap is currently modeled as clamping to +200% AFTER amplification; whether the cap itself scales in-game is unverified."
+    how_to_verify:
+      ja: "イェレナへ高クリダメ刻印・外部クリダメバフを盛り、専属 Lv3 発動前後の対象味方クリダメ倍率変化を実測比較してください。"
+      en: "Stack high Crit DMG on Jelena and compare target ally critical hit multipliers with and without ECB Lv3 to confirm cap order."
+    scope:
+      modifier_ids: [jelena_raindrop_activated_crit_dmg]
+      affects_damage: true
+  - id: jelena_action_frames
+    field_path: actions[jelena_normal,jelena_ult,jelena_ecb].timing
+    status: assumed
+    category: frame_timing
+    current_value: "normal 3F / ult grant 0F / ecb 0F (assumed)"
+    summary:
+      ja: "通常『墜落』着弾フレーム（3F）・必殺『悲しき涙』【雨滴】付与フレーム（0F）・専属『寒雨侵心』発動フレーム（0F）は未実測の仮置きです。"
+      en: "Hit/apply frames for Normal 'Fall' (3F), Ult 'Sorrowful Tears' (0F), and ECB 'Chilling Rain' (0F) are unmeasured placeholders."
+    how_to_verify:
+      ja: "グローバル版 15fps 録画で各アクション入力からダメージ表示・【雨滴】／【活性化】アイコン点灯までのフレーム差を計測してください。"
+      en: "Record at 15fps in Global and measure frame offsets from input to DMG popup and [Raindrop]/[Activation] icon appearance."
+    scope:
+      skill_ids: [jelena_normal, jelena_ult, jelena_ecb]
+      affects_timing: true
+  - id: jelena_s1_opening_range
+    field_path: state_markers[0].opening_auto_grant.relative_offsets
+    status: assumed
+    category: resource_or_trigger
+    current_value: "front (x+1,y) and sides (x,y-1 / x,y+1), highest base ATK (assumed)"
+    summary:
+      ja: "1枷の開幕【雨滴】自動付与の対象マス範囲は現在「正面 (x+1,y) および上下隣接 (x,y±1) の最高基礎 ATK 味方」として仮置きしています（斜めや後方を含むか・同率タイブレーク基準は未実測）。"
+      en: "S1 opening [Raindrop] auto-grant target range is currently modeled as front (x+1,y) and top/bottom sides (x,y±1) picking highest base ATK; exact tile inclusion and tie-breaking are unmeasured."
+    how_to_verify:
+      ja: "1枷以上のイェレナの正面・上下・斜め・後方に味方を配置して戦闘開始し、どのマスが対象になるか確認してください。"
+      en: "Deploy allies on front, side, diagonal, and rear tiles around S1+ Jelena at battle start to verify eligible tiles."
+    scope:
+      modifier_ids: [jelena_raindrop_crit_rate]
+      affects_damage: true
+      affects_resource: true
+  - id: jelena_backward_move_removal
+    field_path: state_markers[0].remove_on_bearer_move
+    status: assumed
+    category: resource_or_trigger
+    current_value: "removed when bearer moves to newX < casterX (assumed)"
+    summary:
+      ja: "【雨滴】保持者の後方移動消去条件は現在「保持者がイェレナより左列（newX < casterX）へ移動したフレーム」で消去として仮置きしています（イェレナ本人の前進移動や同列移動時の挙動は未実測）。"
+      en: "Backward movement removal of [Raindrop] is currently modeled as triggering when the bearer moves to newX < casterX; exact behavior on same-column moves or when Jelena herself moves forward is unmeasured."
+    how_to_verify:
+      ja: "【雨滴】保持者をイェレナと同列・左列へ移動させた場合と、イェレナ本人を前方移動させた場合で【雨滴】が残るか実機検証してください。"
+      en: "Test moving a [Raindrop] bearer to same-column vs rear tiles, and moving Jelena forward, to verify exact removal conditions."
+    scope:
+      modifier_ids: [jelena_raindrop_crit_rate, jelena_raindrop_activated_crit_dmg]
+      affects_damage: true
+  - id: jelena_overflow_eviction_order
+    field_path: state_markers[0].overflow
+    status: assumed
+    category: resource_or_trigger
+    current_value: "replace_oldest (FIFO eviction, assumed)"
+    summary:
+      ja: "【雨滴】同時保持上限（1名 / 1枷 2名）を超えて別味方へ新規付与した際、最古の保持者から解除される挙動（FIFO 置換）は仕様記述に基づく仮置きです。"
+      en: "FIFO oldest-bearer eviction when granting [Raindrop] beyond the bearer cap (1 / 2 at S1) is modeled from skill text and awaits live confirmation."
+    how_to_verify:
+      ja: "1枷イェレナで味方 A→B→C の順に【雨滴】を付与し、A の【雨滴】および連動バフが消去されることを確認してください。"
+      en: "Grant [Raindrop] to allies A -> B -> C with S1 Jelena and confirm A loses [Raindrop] and linked buffs."
+    scope:
+      modifier_ids: [jelena_raindrop_crit_rate]
+      affects_damage: true
+  - id: jelena_hp_model_no_enemy_hits
+    field_path: state_markers[0].hp_drain_trigger
+    status: assumed
+    category: resource_or_trigger
+    current_value: "no enemy incoming damage modeled (self-drain + lifesteal only, assumed)"
+    summary:
+      ja: "味方 HP 収支は敵からの被ダメージを含まない「自傷 HP 消費＋吸血回復」のみの簡易決定論モデルです。実機で敵被弾により現在 HP が低下している場合は、溢れ回復（overflowHeal）の発生量および P1 固定 ATK 到達速度が低下する場合があります。"
+      en: "Ally HP tracking models self-drain and lifesteal only without incoming enemy attacks. In live play, enemy hits reducing current HP may lower overflow healing and slow P1 flat ATK ramp-up."
+    how_to_verify:
+      ja: "敵攻撃の無いサンドバッグ区間と被弾あり区間とで、吸血後の HP 満タン到達・P1 ATK 加算量の差を比較してください。"
+      en: "Compare P1 ATK accumulation between zero-incoming-damage windows and frames where the bearer takes enemy hits."
+    scope:
+      modifier_ids: [jelena_p1_overflow_atk, jelena_p2_gloom_rain_dmg]
+      affects_damage: true
+      affects_resource: true

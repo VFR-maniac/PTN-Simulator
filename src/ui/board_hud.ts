@@ -233,6 +233,8 @@ export interface SideGaugeModel {
 export type BoardHudTopBadgeKind =
   | 'mobile_token'
   | 'token_linger'
+  | 'state_marker'
+  | 'state_marker_promoted'
   | 'summon_cancelled'
   | 'form_buff'
   | 'stance_array';
@@ -802,6 +804,77 @@ function collectAllyTopBadges(input: ResolveAllyBoardHudInput, locale: Locale): 
         dashed: true,
         remainingF: buff.remainingF,
       });
+    }
+  }
+
+  // 2b. 複数所持上限付き永続状態マーカー（BattleSnapshot.stateMarkerBearers / stateMarkerPromotedBearers、例: 【雨滴】／【活性化】）
+  if (battleSnapshot?.stateMarkerBearers) {
+    for (const [mkKey, bearers] of Object.entries(battleSnapshot.stateMarkerBearers)) {
+      if (!bearers.includes(unitId)) continue;
+      const colonIdx = mkKey.indexOf(':');
+      const ownerId = colonIdx >= 0 ? mkKey.slice(0, colonIdx) : '';
+      const markerId = colonIdx >= 0 ? mkKey.slice(colonIdx + 1) : mkKey;
+      const ownerConvict = dataset?.convicts[ownerId];
+      const markerSpec = ownerConvict?.state_markers?.find((m) => m.id === markerId);
+      const promotedMap = battleSnapshot.stateMarkerPromotedBearers?.[mkKey];
+      const isPromoted = Boolean(promotedMap && unitId in promotedMap);
+      const promotedRemF = isPromoted ? (promotedMap?.[unitId] ?? null) : null;
+
+      if (isPromoted && markerSpec?.promote) {
+        const promLabel = resolveLocalizedText(
+          markerSpec.promote.label,
+          locale,
+          undefined,
+          markerSpec.promote.id
+        );
+        badges.push({
+          id: `marker_prom:${mkKey}`,
+          kind: 'state_marker_promoted',
+          shortLabel: `⚡${extractCompactChipLabel(promLabel, locale)}`,
+          fullLabel: promLabel,
+          color: '#fef08a',
+          bgColor: 'rgba(88, 28, 135, 0.94)',
+          borderColor: '#f59e0b',
+          remainingF: promotedRemF,
+        });
+      } else {
+        const baseLabel = markerSpec
+          ? resolveLocalizedText(markerSpec.label, locale, undefined, markerId)
+          : markerId;
+        badges.push({
+          id: `marker:${mkKey}`,
+          kind: 'state_marker',
+          shortLabel: `◈${extractCompactChipLabel(baseLabel, locale)}`,
+          fullLabel: baseLabel,
+          color: '#e0f2fe',
+          bgColor: 'rgba(12, 74, 110, 0.94)',
+          borderColor: '#38bdf8',
+        });
+      }
+    }
+  }
+
+  // 2c. 術者自身の状態フラグバフ（例: 専属【解放】等の is_state_flag_only バフ）
+  if (allySnapshot) {
+    for (const buff of allySnapshot.activeBuffs) {
+      if (buff.sourceUnitId === unitId && buff.modifier.is_state_flag_only) {
+        const fullLabel = resolveLocalizedText(
+          buff.modifier.label,
+          locale,
+          undefined,
+          buff.modifier.id
+        );
+        badges.push({
+          id: `state_flag:${buff.modifier.id}`,
+          kind: 'form_buff',
+          shortLabel: extractCompactChipLabel(fullLabel, locale),
+          fullLabel,
+          color: '#f5d0fe',
+          bgColor: 'rgba(88, 28, 135, 0.94)',
+          borderColor: '#e879f9',
+          remainingF: buff.remainingF,
+        });
+      }
     }
   }
 

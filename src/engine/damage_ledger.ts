@@ -20,6 +20,7 @@ import {
   type DamageEvalOptions,
   type PeriodicDotEvalContext,
 } from './breakdown.ts';
+import { simulateBattleHpAndOverflow, type HpSimulationResult } from './hp_tracker.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
 import { compareEventOrder, compareTimePoint, roundTo, type TimePoint } from './time.ts';
 import { expandDamageTags, type SimulationTimeline } from './timeline.ts';
@@ -199,6 +200,8 @@ export interface DamageLedger {
   enemyIds: string[];
   /** チャート全ヒットに対する厳密クリティカル確率サマリ */
   critSummary: CritProbabilitySummary;
+  /** HP 自傷・吸血・溢れ回復シミュレーション結果（評価オプション連動・非対象編成は undefined） */
+  hpSimulation?: HpSimulationResult;
 }
 
 export interface CasterDamageContribution {
@@ -254,6 +257,23 @@ export function buildDamageLedger(
   const damageFrameMap = new Map<string, TimePoint>();
   const critMode: CritEvalMode = evalOptions?.critMode ?? DEFAULT_CRIT_EVAL_MODE;
 
+  // HP トラッカー稼働編成では、現在評価オプション（critMode / 仮想DEF・MDF / 部位ステ）に同期した逐次溢れ回復 ATK を取得
+  let activeHpSim: HpSimulationResult | undefined = sim.hpSimulation;
+  if (
+    sim.hpSimulation &&
+    evalOptions &&
+    (critMode !== DEFAULT_CRIT_EVAL_MODE ||
+      evalOptions.enemyDefOverride !== undefined ||
+      evalOptions.enemyMdfOverride !== undefined ||
+      evalOptions.includeCrimebrandSlotStats === true)
+  ) {
+    activeHpSim = simulateBattleHpAndOverflow(sim, {
+      ...evalOptions,
+      locale,
+      skipGeneratedEvents: true,
+    });
+  }
+
   for (const ev of sortedEvents) {
     if (ev.kind !== 'effect_hit' || ev.effect.type !== 'dmg') {
       continue;
@@ -265,7 +285,11 @@ export function buildDamageLedger(
     let hitSnapshot = snapshotCache.get(snapCacheKey);
     if (!hitSnapshot) {
       // pri<=evalPriority（既定 20）で着弾瞬間の状態を厳密復元する
-      hitSnapshot = getStateAt(sim, ev.abs_f, ev.sub_f, { maxPriority: evalPriority, locale });
+      hitSnapshot = getStateAt(sim, ev.abs_f, ev.sub_f, {
+        maxPriority: evalPriority,
+        locale,
+        ...(activeHpSim ? { hpSnapshotsOverride: activeHpSim.frameSnapshots.get(ev.abs_f) } : {}),
+      });
       snapshotCache.set(snapCacheKey, hitSnapshot);
     }
 
@@ -305,6 +329,8 @@ export function buildDamageLedger(
         continue;
       }
 
+      const hitKey = `${ev.id}::${targetEnemyId}`;
+      const preHitOverflowAtk = activeHpSim?.preHitOverflowAtkByHitKey.get(hitKey);
       const breakdown = evaluateDamageBreakdown(
         hitSnapshot,
         rules,
@@ -328,6 +354,7 @@ export function buildDamageLedger(
             : {}),
           critModeSpecOverride: ev.effect.crit_mode,
           ...(periodicDotCtx ? { periodicDot: periodicDotCtx } : {}),
+          ...(preHitOverflowAtk ? { overflowHealAtkOverrides: preHitOverflowAtk } : {}),
         }
       );
 
@@ -392,6 +419,7 @@ export function buildDamageLedger(
     damageFrames,
     enemyIds,
     critSummary,
+    ...(activeHpSim ? { hpSimulation: activeHpSim } : {}),
   };
 }
 

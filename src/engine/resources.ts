@@ -1894,7 +1894,10 @@ export function computeBattleResources(
         }
 
         if (ev.kind === 'energy_gain') {
-          // 刻印イベント起動トリガー由来エネルギー回復（通常 EG 消費味方のみ加算）
+          // 刻印イベント起動トリガーおよびコンビクト由来（例: 自傷HP消費しきい値）のエネルギー回復
+          const gainKind: ResourceGainEventKind =
+            ev.sourceType === 'crimebrand' ? 'crimebrand_trigger' : 'effect_energy';
+          const idPrefix = ev.sourceType === 'crimebrand' ? 'cb_trig' : 'eff_eg';
           for (const targetUid of ev.targetUnitIds) {
             const applied = addStandardEnergy(targetUid, ev.amount, {
               frame: f,
@@ -1902,8 +1905,8 @@ export function computeBattleResources(
             });
             if (ev.amount > 0) {
               gainEvents.push({
-                id: nextGainEventId('cb_trig'),
-                kind: 'crimebrand_trigger',
+                id: nextGainEventId(idPrefix),
+                kind: gainKind,
                 abs_f: ev.abs_f,
                 sub_f: ev.sub_f,
                 priority: ev.priority,

@@ -583,8 +583,12 @@ export function App() {
   // 盤面描画用スナップショット（フレーム終了時点の全イベント反映状態）
   const boardSnapshot = useMemo(() => {
     if (!sim) return null;
-    return getStateAt(sim, timePoint.abs_f, timePoint.sub_f, { locale });
-  }, [sim, timePoint.abs_f, timePoint.sub_f, locale]);
+    const hpOverrides = damageLedger?.hpSimulation?.frameSnapshots.get(timePoint.abs_f);
+    return getStateAt(sim, timePoint.abs_f, timePoint.sub_f, {
+      locale,
+      ...(hpOverrides ? { hpSnapshotsOverride: hpOverrides } : {}),
+    });
+  }, [sim, damageLedger, timePoint.abs_f, timePoint.sub_f, locale]);
 
   // 編集フックが常に最新の sim / snapshot / 時刻 / 再生状態を参照できるよう同期更新
   editorRuntimeRef.current = {
@@ -645,15 +649,13 @@ export function App() {
   // 計算式評価用スナップショット（着弾Fでは pri≤20 相当で 92F未凍結→94F凍結＆ブレイク変化を観測可能にする）
   const evalSnapshot = useMemo(() => {
     if (!sim) return null;
-    return getStateAt(
-      sim,
-      timePoint.abs_f,
-      timePoint.sub_f,
-      evalMoment.maxPriority !== undefined
-        ? { maxPriority: evalMoment.maxPriority, locale }
-        : { locale }
-    );
-  }, [sim, timePoint.abs_f, timePoint.sub_f, evalMoment.maxPriority, locale]);
+    const hpOverrides = damageLedger?.hpSimulation?.frameSnapshots.get(timePoint.abs_f);
+    return getStateAt(sim, timePoint.abs_f, timePoint.sub_f, {
+      ...(evalMoment.maxPriority !== undefined ? { maxPriority: evalMoment.maxPriority } : {}),
+      locale,
+      ...(hpOverrides ? { hpSnapshotsOverride: hpOverrides } : {}),
+    });
+  }, [sim, damageLedger, timePoint.abs_f, timePoint.sub_f, evalMoment.maxPriority, locale]);
 
   const activeBreakdown = useMemo(() => {
     if (
@@ -670,6 +672,21 @@ export function App() {
       autoDot?.evaluationMode === 'snapshot_on_apply'
         ? getStateAt(sim, autoDot.appliedAtF, 0, { locale })
         : undefined;
+    const matchedLedgerHit =
+      !manualFormulaAction && damageLedger?.hpSimulation
+        ? damageLedger.hits.find(
+            (h) =>
+              h.absF === timePoint.abs_f &&
+              h.subF === timePoint.sub_f &&
+              h.casterId === activeFormulaCasterId &&
+              h.actionId === activeFormulaActionId &&
+              h.targetEnemyId === formulaTargetEnemyId &&
+              (autoFormulaTarget?.seq === undefined || h.seq === autoFormulaTarget.seq)
+          )
+        : undefined;
+    const preHitOverflowAtk = matchedLedgerHit
+      ? damageLedger?.hpSimulation?.preHitOverflowAtkByHitKey.get(matchedLedgerHit.hitId)
+      : undefined;
     return evaluateDamageBreakdown(
       evalSnapshot,
       sim.dataset.rules,
@@ -697,13 +714,21 @@ export function App() {
                   },
                 }
               : {}),
+            ...(preHitOverflowAtk ? { overflowHealAtkOverrides: preHitOverflowAtk } : {}),
             locale,
             ...damageEvalOptions,
           }
-        : { locale, ...damageEvalOptions }
+        : {
+            ...(preHitOverflowAtk ? { overflowHealAtkOverrides: preHitOverflowAtk } : {}),
+            locale,
+            ...damageEvalOptions,
+          }
     );
   }, [
     sim,
+    damageLedger,
+    timePoint.abs_f,
+    timePoint.sub_f,
     evalSnapshot,
     formulaTargetEnemyId,
     activeFormulaCasterId,

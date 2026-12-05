@@ -130,9 +130,9 @@ function buildLabTestDataset(options: {
 }
 
 describe('Labyrinth (B-Rank Umbra), Attack-Regen Energy, Core-Break Recharge, and Multi-Charge Shackle Scaling', () => {
-  it('validates Labyrinth Lv1/Lv90 base stats, compliance (+25 ATK), 17-unit catalog, and shackle cost scaling (20 -> 17 at S4)', () => {
+  it('validates Labyrinth Lv1/Lv90 base stats, compliance (+25 ATK), 18-unit catalog, and shackle cost scaling (20 -> 17 at S4)', () => {
     const ds = loadClonedSampleDataset();
-    expect(Object.keys(ds.convicts)).toHaveLength(17);
+    expect(Object.keys(ds.convicts)).toHaveLength(18);
 
     const lab = ds.convicts.labyrinth!;
     expect(lab).toBeDefined();

@@ -66,6 +66,27 @@ export interface ActiveBuffInstance {
   mobileTokenId?: string;
   /** 単一移動トークン離脱後の残余持続バフかどうか */
   isTokenLinger?: boolean;
+  /** 複数所持上限付き永続状態マーカー ID（例: 'raindrop'） */
+  stateMarkerId?: string;
+  /** 状態マーカーの昇格状態バフか（例: 【活性化】） */
+  isMarkerPromoted?: boolean;
+  /** 状態マーカーの累計 HP 消費しきい値トリガー由来バフか（例: P2『陰雨』） */
+  isMarkerDrainTrigger?: boolean;
+}
+
+export interface AllyHpSnapshot {
+  currentHp: number;
+  maxHp: number;
+  cumulativeHpDrained: number;
+  markerDrainedHp: number;
+  overflowHealTotal: number;
+  overflowHealAtkTotal: number;
+  /** modifier.id -> 累積溢れ回復変換固定 ATK */
+  overflowHealAtkByModifierId: Record<string, number>;
+  drainPctPerSec: number;
+  lifestealRate: number;
+  drainTriggerStacks: number;
+  drainTriggerMaxStacks: number;
 }
 
 export interface OverlimitBuffSnapshot {
@@ -110,6 +131,27 @@ export interface ActiveMarkInstance {
   mobileTokenId?: string;
   /** 単一移動トークン離脱後の残余持続バフかどうか */
   isTokenLinger?: boolean;
+  /** 複数所持上限付き永続状態マーカー ID（例: 'raindrop'） */
+  stateMarkerId?: string;
+  /** 状態マーカーの昇格状態バフか（例: 【活性化】） */
+  isMarkerPromoted?: boolean;
+  /** 状態マーカーの累計 HP 消費しきい値トリガー由来バフか（例: P2『陰雨』） */
+  isMarkerDrainTrigger?: boolean;
+}
+
+export interface AllyHpSnapshot {
+  currentHp: number;
+  maxHp: number;
+  cumulativeHpDrained: number;
+  markerDrainedHp: number;
+  overflowHealTotal: number;
+  overflowHealAtkTotal: number;
+  /** modifier.id -> 累積溢れ回復変換固定 ATK */
+  overflowHealAtkByModifierId: Record<string, number>;
+  drainPctPerSec: number;
+  lifestealRate: number;
+  drainTriggerStacks: number;
+  drainTriggerMaxStacks: number;
 }
 
 export interface OverlimitBuffSnapshot {
@@ -148,6 +190,8 @@ export interface AllySnapshot {
   activePassives: ModifierSpec[];
   inactivePassives: Array<{ modifier: ModifierSpec; reason: string }>;
   activeBuffs: ActiveBuffInstance[];
+  /** HP・自傷消費・吸血・溢れ回復スナップショット（HP トラッカー稼働編成のみ付与） */
+  hpState?: AllyHpSnapshot;
 }
 
 export interface EnemySnapshot {
@@ -202,6 +246,10 @@ export interface BattleSnapshot {
   expiredBuffs: ExpiredBuffRecord[];
   /** 単一移動トークンの現在所持者マップ（key = `${sourceUnitId}:${tokenId}`, value = bearerUnitId | null） */
   mobileTokenBearers: Record<string, string | null>;
+  /** 複数所持状態マーカーの現在所持者一覧（key = `${sourceUnitId}:${markerId}`, value = bearerUnitId[]） */
+  stateMarkerBearers: Record<string, string[]>;
+  /** 複数所持状態マーカーの昇格中保持者マップ（key = `${sourceUnitId}:${markerId}`, value = Record<bearerId, remainingF | null>） */
+  stateMarkerPromotedBearers: Record<string, Record<string, number | null>>;
   /** 局長権能【限界突破】消費バフ（深層狂瞳等）の現在スタック数・残り持続フレームスナップショット */
   overlimitBuff: OverlimitBuffSnapshot | null;
 }
@@ -210,6 +258,8 @@ export interface GetStateOptions {
   // 同一フレーム内の処理優先度上限（例: 20 を指定すると pri 30 破核・pri 40 マーク適用前の状態を復元）
   maxPriority?: number;
   locale?: Locale;
+  /** 外部（DamageLedger 等）で再評価したフレーム単位 HP スナップショットの上書き */
+  hpSnapshotsOverride?: Readonly<Record<string, AllyHpSnapshot>>;
 }
 
 interface MutableAllyState {
@@ -256,6 +306,9 @@ function upsertBuff(
     snapshotWhiteStatSwapped?: 'atk_mdf' | 'atk_def' | null;
     mobileTokenId?: string;
     isTokenLinger?: boolean;
+    stateMarkerId?: string;
+    isMarkerPromoted?: boolean;
+    isMarkerDrainTrigger?: boolean;
   }
 ): void {
   const key = makeBuffStateKey(sourceUnitId, modifier.id, meta?.uniqueGroupKey);
@@ -280,6 +333,9 @@ function upsertBuff(
       snapshotWhiteStatSwapped: meta?.snapshotWhiteStatSwapped,
       mobileTokenId: meta?.mobileTokenId,
       isTokenLinger: meta?.isTokenLinger,
+      stateMarkerId: meta?.stateMarkerId,
+      isMarkerPromoted: meta?.isMarkerPromoted,
+      isMarkerDrainTrigger: meta?.isMarkerDrainTrigger,
     });
     return;
   }
@@ -313,6 +369,13 @@ function upsertBuff(
     mobileTokenId: meta?.mobileTokenId ?? existing.mobileTokenId,
     isTokenLinger:
       meta?.isTokenLinger !== undefined ? meta.isTokenLinger : existing.isTokenLinger,
+    stateMarkerId: meta?.stateMarkerId ?? existing.stateMarkerId,
+    isMarkerPromoted:
+      meta?.isMarkerPromoted !== undefined ? meta.isMarkerPromoted : existing.isMarkerPromoted,
+    isMarkerDrainTrigger:
+      meta?.isMarkerDrainTrigger !== undefined
+        ? meta.isMarkerDrainTrigger
+        : existing.isMarkerDrainTrigger,
   });
 }
 
@@ -544,6 +607,9 @@ export function getStateAt(
       snapshotWhiteStatSwapped,
       mobileTokenId: ev.mobileTokenId,
       isTokenLinger: ev.isTokenLinger,
+      stateMarkerId: ev.stateMarkerId,
+      isMarkerPromoted: ev.isMarkerPromoted,
+      isMarkerDrainTrigger: ev.isMarkerDrainTrigger,
     };
     if (ev.mobileTokenId && !ev.isTokenLinger && ev.targetUnitIds.length > 0) {
       mobileTokenBearers[`${ev.sourceUnitId}:${ev.mobileTokenId}`] = ev.targetUnitIds[0]!;
@@ -1065,17 +1131,45 @@ export function getStateAt(
 
   // スナップショット時点での残F・現在座標・フットプリントを確定出力
   const allies: Record<string, AllySnapshot> = {};
+  const stateMarkerBearers: Record<string, string[]> = {};
+  const stateMarkerPromotedBearers: Record<string, Record<string, number | null>> = {};
+  const frameHpSnapshots =
+    options?.hpSnapshotsOverride ?? sim.hpSimulation?.frameSnapshots.get(absF);
+
   for (const [id, st] of allyStates.entries()) {
     const activeBuffs: ActiveBuffInstance[] = [];
     for (const buff of st.buffs.values()) {
       if (buff.expiresAtF !== null && buff.expiresAtF <= absF) {
         continue;
       }
+      const remainingF = buff.expiresAtF !== null ? Math.max(0, buff.expiresAtF - absF) : null;
       activeBuffs.push({
         ...buff,
-        remainingF: buff.expiresAtF !== null ? Math.max(0, buff.expiresAtF - absF) : null,
+        remainingF,
       });
+      if (buff.stateMarkerId && !buff.isMarkerDrainTrigger && !buff.modifier.is_state_flag_only) {
+        const mkKey = `${buff.sourceUnitId}:${buff.stateMarkerId}`;
+        if (!buff.isMarkerPromoted) {
+          const list = stateMarkerBearers[mkKey] ?? [];
+          if (!list.includes(id)) {
+            list.push(id);
+            stateMarkerBearers[mkKey] = list;
+          }
+        } else if (
+          buff.modifier.overflow_heal_to_atk_ratio === undefined &&
+          buff.modifier.overflow_heal_to_atk_ratios_by_level === undefined
+        ) {
+          // 昇格本体バフ（3枷永続化される溢れ回復変換バフ自身とは分離して昇格状態を判定）
+          const map = stateMarkerPromotedBearers[mkKey] ?? {};
+          const prev = map[id];
+          if (prev === undefined || (remainingF !== null && (prev === null || remainingF > prev))) {
+            map[id] = remainingF;
+          }
+          stateMarkerPromotedBearers[mkKey] = map;
+        }
+      }
     }
+    const hpState = frameHpSnapshots?.[id];
     allies[id] = {
       convictId: st.convictId,
       name: st.name,
@@ -1087,6 +1181,7 @@ export function getStateAt(
       activePassives: [...st.activePassives],
       inactivePassives: [...st.inactivePassives],
       activeBuffs,
+      ...(hpState ? { hpState } : {}),
     };
   }
 
@@ -1217,6 +1312,8 @@ export function getStateAt(
     teamProfessionCount,
     expiredBuffs,
     mobileTokenBearers,
+    stateMarkerBearers,
+    stateMarkerPromotedBearers,
     overlimitBuff,
   };
 }

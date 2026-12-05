@@ -308,6 +308,36 @@ function collectConvictModifiers(convict: Convict): Array<{ path: string; mod: M
       });
     });
   });
+  (convict.state_markers ?? []).forEach((mk, mkIdx) => {
+    mk.modifiers.forEach((mod, mIdx) => {
+      collected.push({
+        path: `state_markers[${mkIdx}].modifiers[${mIdx}]`,
+        mod,
+      });
+    });
+    if (mk.promote) {
+      mk.promote.modifiers.forEach((mod, mIdx) => {
+        collected.push({
+          path: `state_markers[${mkIdx}].promote.modifiers[${mIdx}]`,
+          mod,
+        });
+      });
+    }
+    mk.mass_promote_actions.forEach((mp, mpIdx) => {
+      if (mp.state_buff) {
+        collected.push({
+          path: `state_markers[${mkIdx}].mass_promote_actions[${mpIdx}].state_buff`,
+          mod: mp.state_buff,
+        });
+      }
+    });
+    if (mk.hp_drain_trigger?.bearer_stack_modifier) {
+      collected.push({
+        path: `state_markers[${mkIdx}].hp_drain_trigger.bearer_stack_modifier`,
+        mod: mk.hp_drain_trigger.bearer_stack_modifier,
+      });
+    }
+  });
   convict.reconstructions.forEach((rec, rIdx) => {
     rec.patches.forEach((patch, pIdx) => {
       if (patch.add_modifier) {
@@ -480,6 +510,35 @@ export function validateDatasetIntegrity(
             message: translate(locale, 'safety.missingListenerAction', {
               listenerId: tok.id,
               actionId: ta.action_id,
+            }),
+          });
+        }
+      });
+    });
+
+    (convict.state_markers ?? []).forEach((mk, mkIdx) => {
+      mk.grant_actions.forEach((ga, aIdx) => {
+        if (!actionIds.has(ga.action_id)) {
+          issues.push({
+            code: 'MISSING_REFERENCE',
+            source,
+            path: `state_markers[${mkIdx}].grant_actions[${aIdx}].action_id`,
+            message: translate(locale, 'safety.missingListenerAction', {
+              listenerId: mk.id,
+              actionId: ga.action_id,
+            }),
+          });
+        }
+      });
+      mk.mass_promote_actions.forEach((mp, aIdx) => {
+        if (!actionIds.has(mp.action_id)) {
+          issues.push({
+            code: 'MISSING_REFERENCE',
+            source,
+            path: `state_markers[${mkIdx}].mass_promote_actions[${aIdx}].action_id`,
+            message: translate(locale, 'safety.missingListenerAction', {
+              listenerId: mk.id,
+              actionId: mp.action_id,
             }),
           });
         }

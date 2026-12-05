@@ -1142,6 +1142,82 @@ function crimebrandHasAssumableCondition(
 
 // 事前枝刈り用の決定論的ヒューリスティック寄与見込みスコア
 // 現行チャートで発火不能な構造化トリガーの寄与を 0 とし（発動仮定 ON 時は仮定可能トリガーを加味）、
+const casterCritTransferCache = new WeakMap<Convict, boolean>();
+const casterAtkTransferCache = new WeakMap<Convict, boolean>();
+
+function convictHasCasterCritDmgTransfer(convict: Convict | undefined): boolean {
+  if (!convict) return false;
+  const cached = casterCritTransferCache.get(convict);
+  if (cached !== undefined) return cached;
+  const checkMod = (mod: ModifierSpec): boolean =>
+    mod.stat_transfer?.source === 'caster' && mod.stat_transfer?.stat_basis === 'crit_dmg_total';
+  let result = false;
+  for (const mk of convict.state_markers ?? []) {
+    if (mk.modifiers.some(checkMod) || mk.promote?.modifiers.some(checkMod)) {
+      result = true;
+      break;
+    }
+  }
+  if (!result) {
+    for (const tok of convict.mobile_tokens ?? []) {
+      if (tok.modifiers.some((m) => checkMod(m.modifier))) {
+        result = true;
+        break;
+      }
+    }
+  }
+  if (!result && convict.passives.some(checkMod)) {
+    result = true;
+  }
+  if (!result) {
+    for (const act of convict.actions) {
+      for (const step of act.events) {
+        for (const eff of step.effects) {
+          if (
+            (eff.type === 'buff' && checkMod(eff.modifier)) ||
+            (eff.type === 'field' && eff.modifiers.some(checkMod))
+          ) {
+            result = true;
+            break;
+          }
+        }
+        if (result) break;
+      }
+      if (result) break;
+    }
+  }
+  casterCritTransferCache.set(convict, result);
+  return result;
+}
+
+function convictHasCasterAtkTransferOrCap(convict: Convict | undefined): boolean {
+  if (!convict) return false;
+  const cached = casterAtkTransferCache.get(convict);
+  if (cached !== undefined) return cached;
+  const checkMod = (mod: ModifierSpec): boolean =>
+    (mod.stat_transfer?.source === 'caster' &&
+      (mod.stat_transfer.stat_basis === 'current_atk' || mod.stat_transfer.stat_basis === 'base_atk')) ||
+    mod.cap_caster_atk_ratio !== undefined ||
+    (mod.cap_caster_atk_ratios_by_level !== undefined && mod.cap_caster_atk_ratios_by_level.length > 0);
+  let result = false;
+  for (const mk of convict.state_markers ?? []) {
+    if (mk.modifiers.some(checkMod) || mk.promote?.modifiers.some(checkMod)) {
+      result = true;
+      break;
+    }
+  }
+  if (!result) {
+    for (const tok of convict.mobile_tokens ?? []) {
+      if (tok.modifiers.some((m) => checkMod(m.modifier))) {
+        result = true;
+        break;
+      }
+    }
+  }
+  casterAtkTransferCache.set(convict, result);
+  return result;
+}
+
 // 大規模カタログでも主要上位刻印の脱落を防ぐ
 function scoreCrimebrandPotential(
   cb: Crimebrand,
@@ -1172,6 +1248,8 @@ function scoreCrimebrandPotential(
   }
 
   let potential = 0;
+  const transfersOwnCritDmg = convictHasCasterCritDmgTransfer(convict);
+  const transfersOwnAtk = convictHasCasterAtkTransferOrCap(convict);
 
   const scoreMod = (
     mod: ModifierSpec,
@@ -1180,6 +1258,11 @@ function scoreCrimebrandPotential(
   ): void => {
     const isStatShredPen = STAT_SHRED_PEN_BUCKETS.has(mod.bucket);
     const isBearerStatSynergy = BEARER_STAT_SYNERGY_BUCKETS.has(mod.bucket);
+    const isCasterCritTransferSynergy = transfersOwnCritDmg && mod.bucket === 'crit_dmg';
+    const isCasterAtkTransferSynergy =
+      transfersOwnAtk &&
+      scoreMetric === 'estimated_damage' &&
+      (mod.bucket === 'atk_pct' || mod.bucket === 'atk_flat');
 
     // 倍率モードではステータス専用バケット（減防・貫通・固定ATK・装備者MDF/DEF）は倍率を変えないため 0 扱い
     if (scoreMetric === 'multiplier' && (isStatShredPen || isBearerStatSynergy)) {
@@ -1187,7 +1270,12 @@ function scoreCrimebrandPotential(
     }
 
     let scopeWeight = 1.0;
-    if (isBearerStatSynergy && scoreMetric === 'estimated_damage') {
+    if (isCasterCritTransferSynergy && evaluationScope !== 'self') {
+      // 術者クリダメ転送型サポーター（イェレナ等）は自身の crit_dmg 刻印が味方へ直結するため target_ally/team_total で保護
+      scopeWeight = 1.4;
+    } else if (isCasterAtkTransferSynergy && evaluationScope !== 'self') {
+      scopeWeight = 0.85;
+    } else if (isBearerStatSynergy && scoreMetric === 'estimated_damage') {
       // 暗濁の洞窟(+300 MDF)等、オアシス(装備者MDF×12%減防)とシナジーする装備者ステ刻印は team_total / target_ally でも枝刈り脱落を防ぐ
       scopeWeight = evaluationScope === 'self' ? 0.5 : 0.9;
     } else if (evaluationScope === 'self') {
@@ -1298,12 +1386,28 @@ function scoreCrimebrandPotential(
     }
   }
 
-  // 部位ステ合算有効時は、ATK% / 与ダメ% 等の部位ステータスを持つ 1〜2 枠刻印の枝刈り脱落を防ぐ
-  if (includeSlotStats && cb.slot_stats && evaluationScope !== 'target_ally') {
+  // 部位ステ合算有効時は、ATK% / 与ダメ% / 術者転送対象のクリダメ等の部位ステータスを持つ 1〜2 枠刻印の枝刈り脱落を防ぐ
+  if (
+    includeSlotStats &&
+    cb.slot_stats &&
+    (evaluationScope !== 'target_ally' || transfersOwnCritDmg || transfersOwnAtk)
+  ) {
     for (const slotKey of ['1', '2', '3'] as const) {
       const st = cb.slot_stats[slotKey];
       if (!st || !Number.isFinite(st.value) || st.value <= 0) continue;
       if (convict?.ignores_attack_speed === true && st.stat === 'atk_speed') continue;
+      if (evaluationScope === 'target_ally') {
+        if (transfersOwnCritDmg && st.stat === 'crit_dmg') {
+          potential += st.value * 1.3;
+        } else if (
+          transfersOwnAtk &&
+          scoreMetric === 'estimated_damage' &&
+          (st.stat === 'atk_pct' || st.stat === 'atk_flat')
+        ) {
+          potential += (st.stat === 'atk_flat' ? st.value / 500 : st.value) * 0.8;
+        }
+        continue;
+      }
       if (
         st.stat === 'atk_pct' ||
         st.stat === 'dmg_up' ||
@@ -2421,6 +2525,7 @@ export function findOptimalCrimebrands(
     repeatCount: number;
     groupedMults?: number[];
     periodicDot?: PeriodicDotEvalContext;
+    overflowHealAtkOverrides?: Readonly<Record<string, number>>;
   }
 
   // データセット内の式が参照する mark_stacks タグと core_state 細分（exposed/hidden/current_cores）を事前収集
@@ -2647,20 +2752,30 @@ export function findOptimalCrimebrands(
         if (!enemySnap || !enemySnap.appeared || !enemySnap.targetable || enemySnap.defeated) {
           continue;
         }
+        const hitKey = `${ev.id}::${targetEnemyId}`;
+        const preHitOverflow = simObj.hpSimulation?.preHitOverflowAtkByHitKey.get(hitKey);
+        const overflowKey = preHitOverflow
+          ? Object.entries(preHitOverflow)
+              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+              .map(([k, v]) => `${k}=${v}`)
+              .join(',')
+          : '';
         if (canGroupHit) {
           const canScaleDotMult = Boolean(
             periodicDot && ev.effect.mult > 0 && !stackSensitiveMarkTags.has(periodicDot.sourceMark)
           );
-          const eqKey = buildHitStateEquivKey(
-            snap,
-            ev.actor,
-            ev.actionId,
-            targetEnemyId,
-            ev.effect.defense_kind,
-            ev.effect.damage_tags,
-            canScaleDotMult ? 'scaled_dot' : ev.effect.mult,
-            periodicDot
-          ) + `|${ev.effect.can_crit ?? ''}|${ev.effect.guaranteed_crit ?? ''}|${ev.effect.crit_mode ?? ''}`;
+          const eqKey =
+            buildHitStateEquivKey(
+              snap,
+              ev.actor,
+              ev.actionId,
+              targetEnemyId,
+              ev.effect.defense_kind,
+              ev.effect.damage_tags,
+              canScaleDotMult ? 'scaled_dot' : ev.effect.mult,
+              periodicDot
+            ) +
+            `|${ev.effect.can_crit ?? ''}|${ev.effect.guaranteed_crit ?? ''}|${ev.effect.crit_mode ?? ''}|${overflowKey}`;
           const existingGroup = hitGroupByKey.get(eqKey);
           if (existingGroup) {
             existingGroup.repeatCount += 1;
@@ -2689,6 +2804,7 @@ export function findOptimalCrimebrands(
             repeatCount: 1,
             ...(canScaleDotMult ? { groupedMults: [ev.effect.mult] } : {}),
             ...(periodicDot ? { periodicDot } : {}),
+            ...(preHitOverflow ? { overflowHealAtkOverrides: preHitOverflow } : {}),
           };
           hitGroupByKey.set(eqKey, groupItem);
           hitsOut.push(groupItem);
@@ -2710,6 +2826,7 @@ export function findOptimalCrimebrands(
           critModeSpecOverride: ev.effect.crit_mode,
           repeatCount: 1,
           ...(periodicDot ? { periodicDot } : {}),
+          ...(preHitOverflow ? { overflowHealAtkOverrides: preHitOverflow } : {}),
         });
       }
     }
@@ -2867,6 +2984,7 @@ export function findOptimalCrimebrands(
     'def_flat',
     'mdf_pct',
     'mdf_flat',
+    'crit_dmg',
   ]);
   const BEARER_NON_OFFENSIVE_ONLY_BUCKETS = new Set([
     'def_pct',
@@ -2909,7 +3027,8 @@ export function findOptimalCrimebrands(
               s.stat === 'mdf_pct' ||
               s.stat === 'mdf_flat' ||
               s.stat === 'hp_pct' ||
-              s.stat === 'hp_flat')
+              s.stat === 'hp_flat' ||
+              s.stat === 'crit_dmg')
         )
     );
     if (hasBearerSlotStat || allMods.some((m) => BEARER_STAT_BUCKETS.has(m.bucket))) {
@@ -2956,9 +3075,13 @@ export function findOptimalCrimebrands(
     for (const ally of Object.values(item.snapshot.allies)) {
       for (const b of ally.activeBuffs) {
         if (
-          b.modifier.stat_transfer &&
-          (b.modifier.stat_transfer.stat_basis === 'current_atk' ||
-            b.modifier.stat_transfer.stat_basis === 'current_hp')
+          (b.modifier.stat_transfer &&
+            (b.modifier.stat_transfer.stat_basis === 'current_atk' ||
+              b.modifier.stat_transfer.stat_basis === 'current_hp' ||
+              b.modifier.stat_transfer.stat_basis === 'crit_dmg_total')) ||
+          b.modifier.overflow_heal_to_atk_ratio !== undefined ||
+          (b.modifier.overflow_heal_to_atk_ratios_by_level !== undefined &&
+            b.modifier.overflow_heal_to_atk_ratios_by_level.length > 0)
         ) {
           return true;
         }
@@ -2973,6 +3096,13 @@ export function findOptimalCrimebrands(
     !hasCbRequires &&
     !hasCurrentStatTransferFromUnit &&
     neutralChartHits.some((h) => h.casterId !== unitId);
+
+  const canUseSelfBearerCache =
+    mode === 'chart_total' &&
+    evaluationScope === 'self' &&
+    !hasCbRequires &&
+    !hasCurrentStatTransferFromUnit &&
+    neutralChartHits.length > 0;
 
   const mergeCritSummaries = (
     a: CritProbabilitySummary,
@@ -3340,6 +3470,9 @@ export function findOptimalCrimebrands(
               skipDependencies: true,
               skipVerification: true,
               ...(item.periodicDot ? { periodicDot: item.periodicDot } : {}),
+              ...(item.overflowHealAtkOverrides
+                ? { overflowHealAtkOverrides: item.overflowHealAtkOverrides }
+                : {}),
               ...mergedEvalOptions,
             }
           );
@@ -3392,6 +3525,104 @@ export function findOptimalCrimebrands(
       };
     }
 
+    if (canUseSelfBearerCache) {
+      const hasBearerFormula = loadout.crimebrandIds.some((id) => bearerStatFormulaCbIds.has(id));
+      const relevantBearerCbIds = loadout.crimebrandIds.filter(
+        (id) =>
+          bearerSelfAffectingCbIds.has(id) ||
+          otherAlliesUniqueCbIds.has(id) ||
+          (hasBearerFormula && bearerStatModifyingCbIds.has(id))
+      );
+      const assumedBearerTrigKey = (assumedConditions?.assumedTriggers ?? [])
+        .map((t) => `${t.crimebrandId}:${t.modifier.id}:${t.stacks}`)
+        .join(',');
+      const bearerCacheKey = `${needsRebuild ? simKey : ''}||${relevantBearerCbIds.join(',')}||${assumedBearerTrigKey}||${
+        assumedConditions
+          ? `${Number(assumedConditions.move)}${Number(assumedConditions.frontTile)}${Number(assumedConditions.reposition)}`
+          : ''
+      }`;
+      let bearerRes = bearerCacheByKey.get(bearerCacheKey);
+      if (!bearerRes) {
+        let bMult = 0;
+        let bEst = 0;
+        let bHasEst = false;
+        let bCount = 0;
+        const bBds: DamageBreakdown[] = [];
+        const bCritInputs: CritProbabilityHitInput[] = [];
+        for (const item of chartHitsToEval) {
+          const bd = evaluateDamageBreakdown(
+            item.snapshot,
+            candDataset.rules,
+            candDataset,
+            item.casterId,
+            item.actionId,
+            item.targetEnemyId,
+            {
+              seq: item.seq,
+              damageTagsOverride: item.damageTags,
+              defenseKindOverride: item.defenseKind,
+              baseMultiplierOverride: item.mult,
+              ...(item.canCritOverride !== undefined
+                ? { canCritOverride: item.canCritOverride }
+                : {}),
+              ...(item.guaranteedCritOverride !== undefined
+                ? { guaranteedCritOverride: item.guaranteedCritOverride }
+                : {}),
+              ...(item.critModeSpecOverride !== undefined
+                ? { critModeSpecOverride: item.critModeSpecOverride }
+                : {}),
+              locale,
+              skipDependencies: true,
+              skipVerification: true,
+              ...(item.periodicDot ? { periodicDot: item.periodicDot } : {}),
+              ...(item.overflowHealAtkOverrides
+                ? { overflowHealAtkOverrides: item.overflowHealAtkOverrides }
+                : {}),
+              ...mergedEvalOptions,
+            }
+          );
+          bBds.push(bd);
+          bCritInputs.push({
+            absF: item.snapshot.absF,
+            subF: item.snapshot.subF,
+            casterId: item.casterId,
+            actionId: item.actionId,
+            targetEnemyId: item.targetEnemyId,
+            critContext: bd.critContext,
+            repeatCount: item.repeatCount,
+          });
+          const gm = accumulateGroupedHitMetrics(item, bd);
+          bMult += gm.multDelta;
+          bCount += gm.countDelta;
+          if (gm.hasEst) {
+            bEst += gm.estDelta;
+            bHasEst = true;
+          }
+        }
+        bearerRes = {
+          multTotal: bMult,
+          estDmgSum: bEst,
+          hasAnyEstDmg: bHasEst,
+          hitCount: bCount,
+          breakdowns: bBds,
+          critSummary: summarizeCritProbabilities(bCritInputs, critMode),
+        };
+        bearerCacheByKey.set(bearerCacheKey, bearerRes);
+      }
+      const roundedMult = roundTo(bearerRes.multTotal, 6);
+      const roundedEstDmg = bearerRes.hasAnyEstDmg ? roundTo(bearerRes.estDmgSum, 2) : null;
+      const score = scoreMetric === 'estimated_damage' ? (roundedEstDmg ?? 0) : roundedMult;
+      return {
+        score,
+        multiplierScore: roundedMult,
+        estimatedDamage: roundedEstDmg,
+        breakdowns: bearerRes.breakdowns,
+        hitCount: bearerRes.hitCount,
+        critSummary: bearerRes.critSummary,
+        assumedTriggers: assumedConditions?.assumedTriggers,
+      };
+    }
+
     const breakdowns: DamageBreakdown[] = [];
     const chartCritInputs: CritProbabilityHitInput[] = [];
     let multTotal = 0;
@@ -3422,6 +3653,9 @@ export function findOptimalCrimebrands(
           skipDependencies: true,
           skipVerification: true,
           ...(item.periodicDot ? { periodicDot: item.periodicDot } : {}),
+          ...(item.overflowHealAtkOverrides
+            ? { overflowHealAtkOverrides: item.overflowHealAtkOverrides }
+            : {}),
           ...mergedEvalOptions,
         }
       );

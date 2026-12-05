@@ -21,7 +21,7 @@ import {
 import { canMoveUnitToTile, moveUnitOnBoard } from '../../src/ui/chart_editor.ts';
 import { loadDatasetWithLegacyFixtures } from '../fixtures/legacy_dataset.ts';
 
-const EXISTING_S_CONVICT_IDS = ['requiem', 'falulu', 'jichuan', 'lichen', 'celine', 'yao', 'll'] as const;
+const EXISTING_S_CONVICT_IDS = ['requiem', 'falulu', 'jichuan', 'lichen', 'celine', 'yao', 'll', 'jelena'] as const;
 const STARTER_9_CONVICT_IDS = [
   'hella',
   'hecate',
@@ -40,8 +40,8 @@ const EXPECTED_CONVICT_IDS = [
   ...GENERAL_B_CONVICT_IDS,
 ] as const;
 
-describe('Convicts catalog (17 units), starter6 sample, 4x5 Yakuzo overlap, and public presets', () => {
-  it('validates all 17 bundled convicts through ConvictSchema and safety_guard with consistent base_stats, rarity growth, and 2-axis resources', () => {
+describe('Convicts catalog (18 units), starter6 sample, 4x5 Yakuzo overlap, and public presets', () => {
+  it('validates all 18 bundled convicts through ConvictSchema and safety_guard with consistent base_stats, rarity growth, and 2-axis resources', () => {
     const loaded = loadBundledDataset();
     expect(loaded.ok).toBe(true);
     if (!loaded.ok) {
@@ -50,8 +50,8 @@ describe('Convicts catalog (17 units), starter6 sample, 4x5 Yakuzo overlap, and 
 
     const { data } = loaded;
     const convictIds = Object.keys(data.convicts);
-    expect(convictIds).toHaveLength(17);
-    expect(new Set(convictIds).size).toBe(17);
+    expect(convictIds).toHaveLength(18);
+    expect(new Set(convictIds).size).toBe(18);
 
     for (const id of EXPECTED_CONVICT_IDS) {
       const convict = data.convicts[id];
@@ -877,6 +877,7 @@ describe('Convicts catalog (17 units), starter6 sample, 4x5 Yakuzo overlap, and 
       celine: { maxPct: 100, hp: 254, atk: 20, def: 0, mdf: 0 },
       yao: { maxPct: 100, hp: 0, atk: 31, def: 0, mdf: 0 },
       ll: { maxPct: 100, hp: 211, atk: 12, def: 0, mdf: 0 },
+      jelena: { maxPct: 100, hp: 214, atk: 13, def: 0, mdf: 0 },
       hella: { maxPct: 200, hp: 0, atk: 39, def: 12, mdf: 10 },
       hecate: { maxPct: 100, hp: 0, atk: 23, def: 0, mdf: 15 },
       emp: { maxPct: 100, hp: 0, atk: 30, def: 0, mdf: 0 },
@@ -889,7 +890,7 @@ describe('Convicts catalog (17 units), starter6 sample, 4x5 Yakuzo overlap, and 
       labyrinth: { maxPct: 100, hp: 0, atk: 25, def: 0, mdf: 0 },
     };
 
-    expect(Object.keys(expectedMaxTable)).toHaveLength(17);
+    expect(Object.keys(expectedMaxTable)).toHaveLength(18);
 
     for (const [id, exp] of Object.entries(expectedMaxTable)) {
       const convict = loaded.data.convicts[id];

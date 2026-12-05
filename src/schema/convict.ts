@@ -186,6 +186,72 @@ export const MobileTokenSpecSchema = z.object({
   requires: RequiresSchema,
 });
 
+// 複数所持上限付き永続状態マーカー仕様（最古置換／後方移動消去／再付与昇格／開幕隣接自動付与／専属一括昇格＆終了時一括消去／自傷HP閾値トリガー）
+export const StateMarkerOffsetSchema = z.object({
+  dx: z.number().int(),
+  dy: z.number().int(),
+});
+
+export const StateMarkerOpeningAutoGrantSchema = z.object({
+  requires: RequiresSchema,
+  relative_offsets: z.array(StateMarkerOffsetSchema).min(1),
+  selector: z.enum(['highest_atk']).default('highest_atk'),
+  exclude_self: z.boolean().default(true),
+});
+
+export const StateMarkerGrantActionSchema = z.object({
+  action_id: z.string().min(1),
+  offset_f: z.number().int().min(0).default(0),
+  exclude_self: z.boolean().default(false),
+  requires: RequiresSchema,
+});
+
+export const StateMarkerPromoteSpecSchema = z.object({
+  id: z.string().min(1),
+  label: LocalizedTextSchema,
+  duration_f: z.number().int().min(1),
+  refresh_on_reapply: z.boolean().default(true),
+  modifiers: z.array(ModifierSpecSchema).min(1),
+});
+
+export const StateMarkerMoveRemovalSchema = z.object({
+  condition: z.enum(['behind_caster']),
+});
+
+export const StateMarkerMassPromoteActionSchema = z.object({
+  action_id: z.string().min(1),
+  offset_f: z.number().int().min(0).default(0),
+  duration_f: z.number().int().min(1),
+  duration_by_ecb_level: z.array(z.number().int().min(1)).min(1).max(3).optional(),
+  state_buff: ModifierSpecSchema.optional(),
+  auto_promote_new_grants: z.boolean().default(true),
+  clear_all_bearers_on_end: z.boolean().default(true),
+  requires: RequiresSchema,
+});
+
+export const StateMarkerHpDrainTriggerSchema = z.object({
+  threshold_hp: z.number().positive(),
+  caster_energy_gain: z.number().min(0).default(0),
+  bearer_stack_modifier: ModifierSpecSchema.optional(),
+  requires: RequiresSchema,
+});
+
+export const StateMarkerSpecSchema = z.object({
+  id: z.string().min(1),
+  label: LocalizedTextSchema,
+  max_bearers: z.number().int().min(1).default(1),
+  max_bearers_shackle_modifiers: z.array(ShackleDeltaModifierSchema).optional(),
+  overflow: z.enum(['replace_oldest', 'reject']).default('replace_oldest'),
+  opening_auto_grant: StateMarkerOpeningAutoGrantSchema.optional(),
+  grant_actions: z.array(StateMarkerGrantActionSchema).default([]),
+  modifiers: z.array(ModifierSpecSchema).min(1),
+  promote: StateMarkerPromoteSpecSchema.optional(),
+  remove_on_bearer_move: StateMarkerMoveRemovalSchema.optional(),
+  mass_promote_actions: z.array(StateMarkerMassPromoteActionSchema).default([]),
+  hp_drain_trigger: StateMarkerHpDrainTriggerSchema.optional(),
+  requires: RequiresSchema,
+});
+
 // 開幕召喚ロック窓仕様（cancel_until_f 以前の移動コマンドで開幕召喚が消滅する実機仕様の汎用表現）
 export const OpeningSummonGuardSpecSchema = z.object({
   summon_id: z.string().min(1),
@@ -289,6 +355,7 @@ export const ConvictSchema = z.object({
   ult_energy_refund: UltEnergyRefundSpecSchema.optional(),
   overflow_energy_collector: OverflowEnergyCollectorSpecSchema.optional(),
   mobile_tokens: z.array(MobileTokenSpecSchema).default([]),
+  state_markers: z.array(StateMarkerSpecSchema).optional(),
   opening_summon_guard: OpeningSummonGuardSpecSchema.optional(),
   passives: z.array(ModifierSpecSchema).default([]),
   actions: z.array(ActionSpecSchema).default([]),
@@ -318,6 +385,17 @@ export const ConvictSchema = z.object({
       });
     }
     seenTokenIds.add(tok.id);
+  });
+  const seenMarkerIds = new Set<string>();
+  (convict.state_markers ?? []).forEach((mk, idx) => {
+    if (seenMarkerIds.has(mk.id)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['state_markers', idx, 'id'],
+        message: `Duplicate state_markers id '${mk.id}'`,
+      });
+    }
+    seenMarkerIds.add(mk.id);
   });
   if (!convict.compliance_bonuses) return;
   const maxPct = convict.compliance_max_pct ?? DEFAULT_COMPLIANCE_MAX_PCT;
@@ -349,6 +427,14 @@ export type OverflowEnergyCollectorSpec = z.infer<typeof OverflowEnergyCollector
 export type MobileTokenModifierEntry = z.infer<typeof MobileTokenModifierEntrySchema>;
 export type MobileTokenTransferAction = z.infer<typeof MobileTokenTransferActionSchema>;
 export type MobileTokenSpec = z.infer<typeof MobileTokenSpecSchema>;
+export type StateMarkerOffset = z.infer<typeof StateMarkerOffsetSchema>;
+export type StateMarkerOpeningAutoGrant = z.infer<typeof StateMarkerOpeningAutoGrantSchema>;
+export type StateMarkerGrantAction = z.infer<typeof StateMarkerGrantActionSchema>;
+export type StateMarkerPromoteSpec = z.infer<typeof StateMarkerPromoteSpecSchema>;
+export type StateMarkerMoveRemoval = z.infer<typeof StateMarkerMoveRemovalSchema>;
+export type StateMarkerMassPromoteAction = z.infer<typeof StateMarkerMassPromoteActionSchema>;
+export type StateMarkerHpDrainTrigger = z.infer<typeof StateMarkerHpDrainTriggerSchema>;
+export type StateMarkerSpec = z.infer<typeof StateMarkerSpecSchema>;
 export type OpeningSummonGuardSpec = z.infer<typeof OpeningSummonGuardSpecSchema>;
 export type UltEnergyRefundTriggerAction = z.infer<typeof UltEnergyRefundTriggerActionSchema>;
 export type UltEnergyRefundActivationRegen = z.infer<typeof UltEnergyRefundActivationRegenSchema>;
@@ -370,6 +456,20 @@ export function resolvePassiveEnergyRegenPerSec(
     return rate;
   }
   return 1;
+}
+
+// 編成の枷段階に応じた状態マーカーの同時保持上限を解決する純粋ヘルパ
+export function resolveEffectiveStateMarkerMaxBearers(
+  marker: Pick<StateMarkerSpec, 'max_bearers' | 'max_bearers_shackle_modifiers'>,
+  shackle = 0
+): number {
+  let delta = 0;
+  for (const mod of marker.max_bearers_shackle_modifiers ?? []) {
+    if (shackle >= mod.min_shackle) {
+      delta += mod.delta;
+    }
+  }
+  return Math.max(1, Math.round(marker.max_bearers + delta));
 }
 
 // 編成の枷段階に応じた実効最大チャージ数を単一ソース解決する純粋ヘルパ

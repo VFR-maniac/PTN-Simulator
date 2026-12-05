@@ -2631,8 +2631,56 @@ export function TacticalBoard({
                     sec: (remF / Math.max(1, sim.fps)).toFixed(1),
                   })
                 );
+              } else if (topBadge.kind === 'state_marker') {
+                allyTipLines.push(t('board.allyHudMarkerLine', { label: topBadge.fullLabel }));
+              } else if (topBadge.kind === 'state_marker_promoted') {
+                const remF = topBadge.remainingF ?? 0;
+                allyTipLines.push(
+                  t('board.allyHudMarkerPromotedLine', {
+                    label: topBadge.fullLabel,
+                    remF,
+                    sec: (remF / Math.max(1, sim.fps)).toFixed(1),
+                  })
+                );
               } else {
                 allyTipLines.push(t('board.allyHudStatusLine', { label: topBadge.fullLabel }));
+              }
+            }
+            if (ally.hpState) {
+              const hp = ally.hpState;
+              const showHpDetails =
+                hp.drainPctPerSec > 0 ||
+                hp.cumulativeHpDrained > 0 ||
+                hp.overflowHealAtkTotal > 0 ||
+                hp.overflowHealTotal > 0 ||
+                hp.drainTriggerStacks > 0 ||
+                allyHud.topBadges.some(
+                  (b) => b.kind === 'state_marker' || b.kind === 'state_marker_promoted'
+                );
+              if (showHpDetails) {
+                allyTipLines.push(
+                  t('board.allyHudHpLine', {
+                    current: Math.round(hp.currentHp).toLocaleString(),
+                    max: Math.round(hp.maxHp).toLocaleString(),
+                    drained: Math.round(hp.cumulativeHpDrained).toLocaleString(),
+                  })
+                );
+                if (hp.drainTriggerStacks > 0 || hp.drainTriggerMaxStacks > 0) {
+                  allyTipLines.push(
+                    t('board.allyHudDrainStackLine', {
+                      stacks: hp.drainTriggerStacks,
+                      max: hp.drainTriggerMaxStacks || 10,
+                    })
+                  );
+                }
+                if (hp.overflowHealAtkTotal > 0 || hp.overflowHealTotal > 0) {
+                  allyTipLines.push(
+                    t('board.allyHudOverflowAtkLine', {
+                      atk: hp.overflowHealAtkTotal.toFixed(1),
+                      overflow: Math.round(hp.overflowHealTotal).toLocaleString(),
+                    })
+                  );
+                }
               }
             }
             allyTipLines.push(

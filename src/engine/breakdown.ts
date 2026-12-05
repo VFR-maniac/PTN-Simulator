@@ -91,9 +91,12 @@ export interface UnitCombatStats {
   baseAtk: number;
   baseDef: number;
   baseMdf: number;
+  effectiveHp: number;
   effectiveAtk: number;
   effectiveDef: number;
   effectiveMdf: number;
+  /** 基礎 1.50 + 装備刻印/パッシブ/バフのクリダメ加算総計（循環防止のため crit_dmg_total 転送自身は除外） */
+  critDmgTotal: number;
   whiteStatSwapped: boolean;
 }
 
@@ -231,6 +234,131 @@ export function resolveModifierValue(
   return modifier.value ?? 0;
 }
 
+function resolveArrayBySkillLevel(
+  values: readonly number[],
+  rosterEntry: RosterEntry | undefined,
+  slot: SkillSlot
+): number {
+  const skillLv = getSkillLevelFromRoster(rosterEntry, slot);
+  const idx = Math.max(0, Math.min(values.length - 1, Math.round(skillLv) - 1));
+  return values[idx] ?? 0;
+}
+
+// 特定状態タグ／バフ有効時の乗算増幅係数（例: イェレナ専属【解放】1.2x〜1.6x）をデータ駆動で解決する純粋ヘルパ
+export function resolveModifierAmplifierMultiplier(
+  modifier: ModifierSpec,
+  sourceAllySnap: AllySnapshot | undefined,
+  targetAllySnap: AllySnapshot | undefined,
+  sourceRosterEntry: RosterEntry | undefined
+): number {
+  const amps = modifier.amplifiers;
+  if (!amps || amps.length === 0) return 1;
+  let factor = 1;
+  for (const amp of amps) {
+    if (!checkRequires(amp.requires, sourceRosterEntry).satisfied) continue;
+    if (
+      amp.when_source_has_buff_id &&
+      !sourceAllySnap?.activeBuffs.some((b) => b.modifier.id === amp.when_source_has_buff_id)
+    ) {
+      continue;
+    }
+    if (
+      amp.when_target_has_buff_id &&
+      !targetAllySnap?.activeBuffs.some((b) => b.modifier.id === amp.when_target_has_buff_id)
+    ) {
+      continue;
+    }
+    if (
+      amp.when_source_has_state_tag &&
+      !sourceAllySnap?.activeBuffs.some((b) =>
+        b.modifier.state_tags?.includes(amp.when_source_has_state_tag!)
+      )
+    ) {
+      continue;
+    }
+    if (
+      amp.when_target_has_state_tag &&
+      !targetAllySnap?.activeBuffs.some((b) =>
+        b.modifier.state_tags?.includes(amp.when_target_has_state_tag!)
+      )
+    ) {
+      continue;
+    }
+
+    let m = 1;
+    if (amp.multipliers_by_ecb_level && amp.multipliers_by_ecb_level.length > 0) {
+      const ecbLv = sourceRosterEntry?.ecb_level ?? 0;
+      if (ecbLv <= 0) continue;
+      const idx = Math.max(0, Math.min(amp.multipliers_by_ecb_level.length - 1, ecbLv - 1));
+      m = amp.multipliers_by_ecb_level[idx] ?? 1;
+    } else if (amp.multipliers_by_level && amp.multipliers_by_level.length > 0) {
+      const slot: SkillSlot = amp.skill_slot ?? modifier.skill_slot ?? 'ult';
+      m = resolveArrayBySkillLevel(amp.multipliers_by_level, sourceRosterEntry, slot);
+    } else if (amp.multiplier !== undefined) {
+      m = amp.multiplier;
+    }
+    factor *= m;
+  }
+  return factor;
+}
+
+export interface ResolvedOverflowHealParams {
+  ratio: number;
+  capCasterAtkRatio: number | null;
+  persistsAfterPromote: boolean;
+}
+
+// 溢れ回復→ATK変換モディファイアの変換率・術者ATK上限係数（枷加算込み）・昇格終了後永続化フラグを解決する純粋ヘルパ
+export function resolveOverflowHealParams(
+  modifier: ModifierSpec,
+  sourceRosterEntry: RosterEntry | undefined
+): ResolvedOverflowHealParams | null {
+  const hasRatio =
+    modifier.overflow_heal_to_atk_ratio !== undefined ||
+    (modifier.overflow_heal_to_atk_ratios_by_level !== undefined &&
+      modifier.overflow_heal_to_atk_ratios_by_level.length > 0);
+  if (!hasRatio) return null;
+  const slot: SkillSlot = modifier.overflow_heal_skill_slot ?? modifier.skill_slot ?? 'passive1';
+  const ratio =
+    modifier.overflow_heal_to_atk_ratios_by_level &&
+    modifier.overflow_heal_to_atk_ratios_by_level.length > 0
+      ? resolveArrayBySkillLevel(modifier.overflow_heal_to_atk_ratios_by_level, sourceRosterEntry, slot)
+      : (modifier.overflow_heal_to_atk_ratio ?? 0);
+
+  let capCasterAtkRatio: number | null = null;
+  if (
+    modifier.cap_caster_atk_ratios_by_level &&
+    modifier.cap_caster_atk_ratios_by_level.length > 0
+  ) {
+    capCasterAtkRatio = resolveArrayBySkillLevel(
+      modifier.cap_caster_atk_ratios_by_level,
+      sourceRosterEntry,
+      slot
+    );
+  } else if (modifier.cap_caster_atk_ratio !== undefined) {
+    capCasterAtkRatio = modifier.cap_caster_atk_ratio;
+  }
+  const shackle = sourceRosterEntry?.shackle ?? 0;
+  if (capCasterAtkRatio !== null && modifier.cap_caster_atk_shackle_modifiers) {
+    for (const sm of modifier.cap_caster_atk_shackle_modifiers) {
+      if (shackle >= sm.min_shackle) {
+        capCasterAtkRatio += sm.delta;
+      }
+    }
+    capCasterAtkRatio = Math.max(0, capCasterAtkRatio);
+  }
+
+  const persistsAfterPromote =
+    modifier.overflow_heal_persist_min_shackle !== undefined &&
+    shackle >= modifier.overflow_heal_persist_min_shackle;
+
+  return {
+    ratio: Math.max(0, ratio),
+    capCasterAtkRatio,
+    persistsAfterPromote,
+  };
+}
+
 export interface ExtraModifierInput {
   sourceUnitId: string;
   sourceType: ModifierSourceType;
@@ -316,6 +444,8 @@ export interface DamageBreakdownOptions extends DamageEvalOptions {
   canCritOverride?: boolean;
   guaranteedCritOverride?: boolean;
   critModeSpecOverride?: CritMode;
+  /** ヒット直前時点の溢れ回復変換固定 ATK 上書き（modifierId -> flat ATK、逐次因果評価用） */
+  overflowHealAtkOverrides?: Readonly<Record<string, number>>;
 }
 
 type CandidateOriginKind =
@@ -354,6 +484,11 @@ const STAT_CONTEXT_BUCKETS = new Set<string>([
   'def_flat',
   'mdf_pct',
   'mdf_flat',
+]);
+
+const COMBAT_STATS_COLLECT_BUCKETS = new Set<string>([
+  ...STAT_CONTEXT_BUCKETS,
+  'crit_dmg',
 ]);
 
 const PHYSICAL_ONLY_STAT_BUCKETS = new Set<string>([
@@ -447,6 +582,8 @@ export function resolveUnitCombatStats(
   if (!resolved) return null;
 
   // 眼目の鍵（充溢）緑値は 4 ステータス（HP / ATK / DEF / MDF）すべてに掛かる
+  let hpPctUp = resolved.overflowBonusPct;
+  let hpFlat = 0;
   let atkPctUp = resolved.overflowBonusPct;
   let atkPctDown = 0;
   let atkFlat = 0;
@@ -454,13 +591,17 @@ export function resolveUnitCombatStats(
   let defFlat = 0;
   let mdfPctUp = resolved.overflowBonusPct;
   let mdfFlat = 0;
+  let critDmgBonus = 0;
 
   if (includeSlotStats && rosterEntry) {
     const equippedSlotStats = collectEquippedCrimebrandSlotStats(rosterEntry, dataset.crimebrands);
     for (const item of equippedSlotStats.entries) {
-      if (item.stat === 'atk_pct') atkPctUp += item.value;
+      if (item.stat === 'hp_pct') hpPctUp += item.value;
+      else if (item.stat === 'hp_flat') hpFlat += item.value;
+      else if (item.stat === 'atk_pct') atkPctUp += item.value;
       else if (item.stat === 'def_pct') defPctUp += item.value;
       else if (item.stat === 'mdf_pct') mdfPctUp += item.value;
+      else if (item.stat === 'crit_dmg') critDmgBonus += item.value;
     }
   }
 
@@ -469,9 +610,11 @@ export function resolveUnitCombatStats(
     baseAtk: resolved.base.atk,
     baseDef: resolved.base.def,
     baseMdf: resolved.base.mdf,
+    effectiveHp: resolved.base.hp,
     effectiveAtk: resolved.base.atk,
     effectiveDef: resolved.base.def,
     effectiveMdf: resolved.base.mdf,
+    critDmgTotal: BASE_CRIT_DMG_MULT,
     whiteStatSwapped: resolved.whiteStatSwapped,
   };
   const selfBuffStacks = buildBuffStacksMap(allySnap);
@@ -499,14 +642,23 @@ export function resolveUnitCombatStats(
     transferTargetUnitId?: string,
     snapshotWhiteStatSwapped?: WhiteStatSwapKind | null
   ): void => {
-    if (!STAT_CONTEXT_BUCKETS.has(mod.bucket)) return;
+    if (mod.is_state_flag_only) return;
+    if (!COMBAT_STATS_COLLECT_BUCKETS.has(mod.bucket)) return;
+    // crit_dmg_total 転送自身の再帰参照を物理遮断
+    if (mod.bucket === 'crit_dmg' && mod.stat_transfer?.stat_basis === 'crit_dmg_total') return;
     if (mod.condition !== undefined) {
       const cRes = evaluateCondition(mod.condition, evalEnv);
       if (!cRes.ok || !cRes.value) return;
     }
 
     let val = 0;
-    if (mod.stat_transfer) {
+    if (
+      mod.overflow_heal_to_atk_ratio !== undefined ||
+      (mod.overflow_heal_to_atk_ratios_by_level !== undefined &&
+        mod.overflow_heal_to_atk_ratios_by_level.length > 0)
+    ) {
+      val = allySnap?.hpState?.overflowHealAtkByModifierId?.[mod.id] ?? 0;
+    } else if (mod.stat_transfer) {
       const effectiveTransferUid =
         transferTargetUnitId ??
         (mod.stat_transfer.source === 'caster' ? srcConvict?.id : undefined);
@@ -520,23 +672,49 @@ export function resolveUnitCombatStats(
       const tStats = resolveConvictEffectiveBaseStats(tConvict, tEntry, { swapWhiteStats: tSwap });
       if (!tStats) return;
       const ratio =
-        mod.value !== undefined ||
-        mod.values_by_level !== undefined ||
-        mod.values_by_ecb_level !== undefined ||
-        mod.ecb_effect_key !== undefined
-          ? resolveModifierValue(mod, srcRoster, srcConvict)
-          : mod.stat_transfer.ratio;
+        mod.stat_transfer.ratio_by_level && mod.stat_transfer.ratio_by_level.length > 0
+          ? resolveArrayBySkillLevel(
+              mod.stat_transfer.ratio_by_level,
+              srcRoster,
+              mod.skill_slot ?? 'ult'
+            )
+          : mod.value !== undefined ||
+              mod.values_by_level !== undefined ||
+              mod.values_by_ecb_level !== undefined ||
+              mod.ecb_effect_key !== undefined
+            ? resolveModifierValue(mod, srcRoster, srcConvict)
+            : mod.stat_transfer.ratio;
+      const flatBonus =
+        mod.stat_transfer.flat_bonus_by_level && mod.stat_transfer.flat_bonus_by_level.length > 0
+          ? resolveArrayBySkillLevel(
+              mod.stat_transfer.flat_bonus_by_level,
+              srcRoster,
+              mod.skill_slot ?? 'ult'
+            )
+          : (mod.stat_transfer.flat_bonus ?? 0);
       const basisVal =
         mod.stat_transfer.stat_basis === 'base_hp' || mod.stat_transfer.stat_basis === 'current_hp'
           ? tStats.base.hp
           : tStats.base.atk;
-      val = basisVal * ratio * stacks;
+      val = (flatBonus + basisVal * ratio) * stacks;
     } else if (mod.formula !== undefined) {
       const fRes = evaluateFormula(mod.formula, evalEnv);
       if (!fRes.ok) return;
       val = fRes.value * stacks;
     } else {
       val = resolveModifierValue(mod, srcRoster, srcConvict) * stacks;
+    }
+
+    if (mod.amplifiers && mod.amplifiers.length > 0) {
+      val *= resolveModifierAmplifierMultiplier(
+        mod,
+        srcConvict ? state.allies[srcConvict.id] : undefined,
+        allySnap,
+        srcRoster
+      );
+    }
+    if (mod.value_cap !== undefined) {
+      val = Math.min(val, mod.value_cap);
     }
 
     switch (mod.bucket) {
@@ -562,6 +740,9 @@ export function resolveUnitCombatStats(
       case 'mdf_flat':
         mdfFlat += val;
         break;
+      case 'crit_dmg':
+        critDmgBonus += val;
+        break;
     }
   };
 
@@ -575,7 +756,7 @@ export function resolveUnitCombatStats(
     const srcConvict = dataset.convicts[ally.convictId];
 
     for (const passive of ally.activePassives) {
-      if (!STAT_CONTEXT_BUCKETS.has(passive.bucket)) continue;
+      if (!COMBAT_STATS_COLLECT_BUCKETS.has(passive.bucket)) continue;
       const applies =
         (isSelf && passive.scope !== 'other_allies') ||
         (!isSelf && passive.scope === 'other_allies') ||
@@ -594,7 +775,7 @@ export function resolveUnitCombatStats(
         const cbDefaultScope = cb.scope ?? 'self';
         let appliedAny = false;
         for (const mod of cb.modifiers) {
-          if (!STAT_CONTEXT_BUCKETS.has(mod.bucket)) continue;
+          if (!COMBAT_STATS_COLLECT_BUCKETS.has(mod.bucket)) continue;
           if (
             coreBreakTriggerModIds &&
             (isCoreBreakCondition(mod.condition) || coreBreakTriggerModIds.has(mod.id))
@@ -621,7 +802,7 @@ export function resolveUnitCombatStats(
 
     if (isSelf) {
       for (const buff of ally.activeBuffs) {
-        if (!STAT_CONTEXT_BUCKETS.has(buff.modifier.bucket)) continue;
+        if (!COMBAT_STATS_COLLECT_BUCKETS.has(buff.modifier.bucket)) continue;
         if (
           coreBreakTriggerModIds &&
           buff.sourceType === 'crimebrand' &&
@@ -650,7 +831,7 @@ export function resolveUnitCombatStats(
       const fRoster = roster?.entries.find((e) => e.convict_id === field.sourceUnitId);
       const fConvict = dataset.convicts[field.sourceUnitId];
       for (const mod of field.modifiers) {
-        if (!STAT_CONTEXT_BUCKETS.has(mod.bucket)) continue;
+        if (!COMBAT_STATS_COLLECT_BUCKETS.has(mod.bucket)) continue;
         if (mod.scope === 'enemy' || mod.scope === 'all_enemies' || mod.scope === 'target') continue;
         applyStatModifier(mod, 1, fRoster, fConvict);
       }
@@ -660,7 +841,7 @@ export function resolveUnitCombatStats(
   // 発動仮定モードで未発火トリガーが装備者ステ（例: 暗濁の洞窟 on_ult MDF+150）を強化する場合の純粋反映
   if (assumedConditions?.assumedTriggers && assumedConditions.assumedTriggers.length > 0) {
     for (const trig of assumedConditions.assumedTriggers) {
-      if (!STAT_CONTEXT_BUCKETS.has(trig.modifier.bucket)) continue;
+      if (!COMBAT_STATS_COLLECT_BUCKETS.has(trig.modifier.bucket)) continue;
       if (
         coreBreakTriggerModIds &&
         (trig.requirement === 'core_break' ||
@@ -697,12 +878,14 @@ export function resolveUnitCombatStats(
     baseAtk: resolved.base.atk,
     baseDef: resolved.base.def,
     baseMdf: resolved.base.mdf,
+    effectiveHp: roundTo(Math.max(1, resolved.base.hp * (1 + hpPctUp) + hpFlat), 4),
     effectiveAtk: roundTo(
       Math.max(0, resolved.base.atk * (1 + atkPctUp) * Math.max(0, 1 - atkPctDown) + atkFlat),
       4
     ),
     effectiveDef: roundTo(Math.max(0, resolved.base.def * (1 + defPctUp) + defFlat), 4),
     effectiveMdf: roundTo(Math.max(0, resolved.base.mdf * (1 + mdfPctUp) + mdfFlat), 4),
+    critDmgTotal: roundTo(Math.max(1.0, BASE_CRIT_DMG_MULT + critDmgBonus), 6),
     whiteStatSwapped: resolved.whiteStatSwapped,
   };
 }
@@ -1744,6 +1927,9 @@ export function evaluateDamageBreakdown(
   };
 
   for (const cand of candidates) {
+    if (cand.modifier.is_state_flag_only) {
+      continue;
+    }
     const bucketList = evaluatedByBucket.get(cand.modifier.bucket);
     if (!bucketList) {
       continue;
@@ -1851,11 +2037,21 @@ export function evaluateDamageBreakdown(
       return cachedCandExprEnv;
     };
 
-    // 数値解決（stat_transfer 優先 → formula → Lv 別スケール／既存 value * stacks）
+    // 数値解決（溢れ回復変換 / stat_transfer 優先 → formula → Lv 別スケール／既存 value * stacks、さらに増幅＆上限キャップ適用）
     let rawValue = 0;
     let formulaError: string | undefined;
     let statTransferMissingReason: string | undefined;
-    if (cand.modifier.stat_transfer !== undefined) {
+    const isOverflowHealMod =
+      cand.modifier.overflow_heal_to_atk_ratio !== undefined ||
+      (cand.modifier.overflow_heal_to_atk_ratios_by_level !== undefined &&
+        cand.modifier.overflow_heal_to_atk_ratios_by_level.length > 0);
+    if (isOverflowHealMod) {
+      const val =
+        options.overflowHealAtkOverrides !== undefined
+          ? (options.overflowHealAtkOverrides[cand.modifier.id] ?? 0)
+          : (casterSnap?.hpState?.overflowHealAtkByModifierId?.[cand.modifier.id] ?? 0);
+      rawValue = roundTo(Math.max(0, val), 4);
+    } else if (cand.modifier.stat_transfer !== undefined) {
       const st = cand.modifier.stat_transfer;
       const targetUid =
         cand.transferTargetUnitId ?? (st.source === 'caster' ? cand.sourceUnitId : undefined);
@@ -1872,30 +2068,61 @@ export function evaluateDamageBreakdown(
             swapWhiteStats: targetSwap,
           })
         : null;
-      if (!targetUid || !targetBaseStats) {
+      if (!targetUid || (st.stat_basis !== 'crit_dmg_total' && !targetBaseStats)) {
         statTransferMissingReason = translate(locale, 'engine.bd.statTransferNoTarget');
       } else {
         const ratio =
-          cand.modifier.value !== undefined ||
-          cand.modifier.values_by_level !== undefined ||
-          cand.modifier.values_by_ecb_level !== undefined ||
-          cand.modifier.ecb_effect_key !== undefined
-            ? resolveModifierValue(cand.modifier, sourceRosterEntry, sourceConvict)
-            : st.ratio;
-        let basisVal = targetBaseStats.base.atk;
-        if (st.stat_basis === 'base_hp') {
-          basisVal = targetBaseStats.base.hp;
+          st.ratio_by_level && st.ratio_by_level.length > 0
+            ? resolveArrayBySkillLevel(
+                st.ratio_by_level,
+                sourceRosterEntry,
+                cand.modifier.skill_slot ?? 'ult'
+              )
+            : cand.modifier.value !== undefined ||
+                cand.modifier.values_by_level !== undefined ||
+                cand.modifier.values_by_ecb_level !== undefined ||
+                cand.modifier.ecb_effect_key !== undefined
+              ? resolveModifierValue(cand.modifier, sourceRosterEntry, sourceConvict)
+              : st.ratio;
+        const flatBonus =
+          st.flat_bonus_by_level && st.flat_bonus_by_level.length > 0
+            ? resolveArrayBySkillLevel(
+                st.flat_bonus_by_level,
+                sourceRosterEntry,
+                cand.modifier.skill_slot ?? 'ult'
+              )
+            : (st.flat_bonus ?? 0);
+        let basisVal = targetBaseStats?.base.atk ?? 0;
+        if (st.stat_basis === 'crit_dmg_total') {
+          basisVal = getUnitCombatStats(targetUid)?.critDmgTotal ?? BASE_CRIT_DMG_MULT;
+        } else if (st.stat_basis === 'base_hp') {
+          basisVal = targetBaseStats?.base.hp ?? 0;
         } else if (st.stat_basis === 'current_atk') {
-          basisVal = getUnitCombatStats(targetUid)?.effectiveAtk ?? targetBaseStats.base.atk;
+          basisVal = getUnitCombatStats(targetUid)?.effectiveAtk ?? targetBaseStats?.base.atk ?? 0;
         } else if (st.stat_basis === 'current_hp') {
-          basisVal = targetBaseStats.base.hp;
+          basisVal =
+            state.allies[targetUid]?.hpState?.currentHp ??
+            getUnitCombatStats(targetUid)?.effectiveHp ??
+            targetBaseStats?.base.hp ??
+            0;
         }
-        let transferred = basisVal * ratio * cand.stacks;
+        let transferred = (flatBonus + basisVal * ratio) * cand.stacks;
+        if (cand.modifier.amplifiers && cand.modifier.amplifiers.length > 0) {
+          transferred *= resolveModifierAmplifierMultiplier(
+            cand.modifier,
+            state.allies[cand.sourceUnitId],
+            casterSnap,
+            sourceRosterEntry
+          );
+        }
         if (st.cap_ratio !== undefined && resolvedStats) {
           const capVal = resolvedStats.base.atk * st.cap_ratio;
           transferred = Math.min(transferred, capVal);
         }
-        rawValue = roundTo(transferred, 4);
+        if (cand.modifier.value_cap !== undefined) {
+          transferred = Math.min(transferred, cand.modifier.value_cap);
+        }
+        rawValue = roundTo(transferred, 6);
       }
     } else if (cand.modifier.formula !== undefined) {
       const fRes = evaluateFormula(cand.modifier.formula, getCandExprEnv());
@@ -1905,11 +2132,35 @@ export function evaluateDamageBreakdown(
         // 非アクティブ表示用の参考値として静的な value があればフォールバック保持する
         rawValue = roundTo((cand.modifier.value ?? 0) * cand.stacks, 6);
       } else {
-        rawValue = roundTo(fRes.value * cand.stacks, 6);
+        let v = fRes.value * cand.stacks;
+        if (cand.modifier.amplifiers && cand.modifier.amplifiers.length > 0) {
+          v *= resolveModifierAmplifierMultiplier(
+            cand.modifier,
+            state.allies[cand.sourceUnitId],
+            casterSnap,
+            sourceRosterEntry
+          );
+        }
+        if (cand.modifier.value_cap !== undefined) {
+          v = Math.min(v, cand.modifier.value_cap);
+        }
+        rawValue = roundTo(v, 6);
       }
     } else {
       const resolvedVal = resolveModifierValue(cand.modifier, sourceRosterEntry, sourceConvict);
-      rawValue = roundTo(resolvedVal * cand.stacks, 6);
+      let v = resolvedVal * cand.stacks;
+      if (cand.modifier.amplifiers && cand.modifier.amplifiers.length > 0) {
+        v *= resolveModifierAmplifierMultiplier(
+          cand.modifier,
+          state.allies[cand.sourceUnitId],
+          casterSnap,
+          sourceRosterEntry
+        );
+      }
+      if (cand.modifier.value_cap !== undefined) {
+        v = Math.min(v, cand.modifier.value_cap);
+      }
+      rawValue = roundTo(v, 6);
     }
 
     // 0 コア速攻モード（ignoreCoreBreakEffects）：刻印のコアブレイク依存効果のみ無効化し、複合刻印の非ブレイク効果は正当評価する

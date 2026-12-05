@@ -33,9 +33,19 @@ import type { OwnershipState } from './ownership_store.ts';
 import type { RosterUnitParamsPatch } from './roster_editor.ts';
 import { RosterEditorPane } from './RosterEditorPane.tsx';
 import { ResourceHudStrip } from './ResourceHudStrip.tsx';
-import type { EnemyUpdatePatch, StagePaintTool } from './stage_editor.ts';
+import type {
+  CreateBlankStageOptions,
+  EnemyPathPointInput,
+  EnemyPathPointPatch,
+  EnemyUpdatePatch,
+  StageMetaUpdatePatch,
+  StagePaintTool,
+  StageWaveAddOptions,
+  StageWaveUpdatePatch,
+} from './stage_editor.ts';
 import { StageEditorPane } from './StageEditorPane.tsx';
 import { useTooltip } from './TooltipLayer.tsx';
+import type { StageOptionItem } from './useStageEditor.ts';
 import type { VerificationModalOpenOptions } from './verification_ui.ts';
 import type {
   CommandCausalIndex,
@@ -176,6 +186,11 @@ export interface InspectorPaneProps {
   onOpenVerificationModal?: (options?: VerificationModalOpenOptions) => void;
   // StageEditorPane 用
   draftStage: Stage;
+  availableStages: readonly StageOptionItem[];
+  isActiveStageCustom: boolean;
+  onSelectStage: (stageId: string) => void;
+  onCreateBlankStage: (options?: CreateBlankStageOptions) => void;
+  onUpdateStageMeta: (patch: StageMetaUpdatePatch) => void;
   isStageDirty: boolean;
   canUndoStage: boolean;
   canRedoStage: boolean;
@@ -192,10 +207,20 @@ export interface InspectorPaneProps {
   onSelectStageEnemy: (enemyId: string | null) => void;
   isPickingStageEnemyPos: boolean;
   onTogglePickStageEnemyPos: () => void;
+  isPickingStagePathPoint: boolean;
+  onTogglePickStagePathPoint: () => void;
   onAddStageEnemy: () => void;
   onDuplicateStageEnemy: (enemyId: string) => void;
   onRemoveStageEnemy: (enemyId: string) => void;
   onUpdateStageEnemy: (enemyId: string, patch: EnemyUpdatePatch) => void;
+  onAddStageEnemyPathPoint: (enemyId: string, input?: EnemyPathPointInput) => void;
+  onUpdateStageEnemyPathPoint: (
+    enemyId: string,
+    pointIndex: number,
+    patch: EnemyPathPointPatch
+  ) => void;
+  onRemoveStageEnemyPathPoint: (enemyId: string, pointIndex: number) => void;
+  onClearStageEnemyPath: (enemyId: string) => void;
   onAddStageEnemyExposeEvent: (enemyId: string) => void;
   onUpdateStageEnemyExposeEvent: (
     enemyId: string,
@@ -203,6 +228,10 @@ export interface InspectorPaneProps {
     patch: Partial<EnemyExposeEvent>
   ) => void;
   onRemoveStageEnemyExposeEvent: (enemyId: string, eventIndex: number) => void;
+  onAddStageWave: (options?: StageWaveAddOptions) => void;
+  onUpdateStageWave: (waveId: string, patch: StageWaveUpdatePatch) => void;
+  onMoveStageWave: (waveId: string, direction: 'up' | 'down') => void;
+  onRemoveStageWave: (waveId: string) => void;
 }
 
 export function InspectorPane({
@@ -304,6 +333,11 @@ export function InspectorPane({
   onOpenCrimebrandFinderForHit,
   onOpenVerificationModal,
   draftStage,
+  availableStages,
+  isActiveStageCustom,
+  onSelectStage,
+  onCreateBlankStage,
+  onUpdateStageMeta,
   isStageDirty,
   canUndoStage,
   canRedoStage,
@@ -320,13 +354,23 @@ export function InspectorPane({
   onSelectStageEnemy,
   isPickingStageEnemyPos,
   onTogglePickStageEnemyPos,
+  isPickingStagePathPoint,
+  onTogglePickStagePathPoint,
   onAddStageEnemy,
   onDuplicateStageEnemy,
   onRemoveStageEnemy,
   onUpdateStageEnemy,
+  onAddStageEnemyPathPoint,
+  onUpdateStageEnemyPathPoint,
+  onRemoveStageEnemyPathPoint,
+  onClearStageEnemyPath,
   onAddStageEnemyExposeEvent,
   onUpdateStageEnemyExposeEvent,
   onRemoveStageEnemyExposeEvent,
+  onAddStageWave,
+  onUpdateStageWave,
+  onMoveStageWave,
+  onRemoveStageWave,
 }: InspectorPaneProps) {
   const tooltip = useTooltip();
   const { locale, t } = useLocale();
@@ -468,7 +512,9 @@ export function InspectorPane({
           role="tab"
           aria-selected={activeTab === 'stage'}
           className={`tab-btn${activeTab === 'stage' ? ' active' : ''}${
-            stagePaintTool !== 'none' || isPickingStageEnemyPos ? ' is-edit-tab-active' : ''
+            stagePaintTool !== 'none' || isPickingStageEnemyPos || isPickingStagePathPoint
+              ? ' is-edit-tab-active'
+              : ''
           }`}
           onClick={() => onSelectTab('stage')}
         >
@@ -1431,6 +1477,11 @@ export function InspectorPane({
           <StageEditorPane
             sim={sim}
             draftStage={draftStage}
+            availableStages={availableStages}
+            isActiveStageCustom={isActiveStageCustom}
+            onSelectStage={onSelectStage}
+            onCreateBlankStage={onCreateBlankStage}
+            onUpdateStageMeta={onUpdateStageMeta}
             isStageDirty={isStageDirty}
             canUndoStage={canUndoStage}
             canRedoStage={canRedoStage}
@@ -1447,13 +1498,23 @@ export function InspectorPane({
             onSelectEnemy={onSelectStageEnemy}
             isPickingEnemyPos={isPickingStageEnemyPos}
             onTogglePickEnemyPos={onTogglePickStageEnemyPos}
+            isPickingPathPoint={isPickingStagePathPoint}
+            onTogglePickPathPoint={onTogglePickStagePathPoint}
             onAddEnemy={onAddStageEnemy}
             onDuplicateEnemy={onDuplicateStageEnemy}
             onRemoveEnemy={onRemoveStageEnemy}
             onUpdateEnemy={onUpdateStageEnemy}
+            onAddEnemyPathPoint={onAddStageEnemyPathPoint}
+            onUpdateEnemyPathPoint={onUpdateStageEnemyPathPoint}
+            onRemoveEnemyPathPoint={onRemoveStageEnemyPathPoint}
+            onClearEnemyPath={onClearStageEnemyPath}
             onAddExposeEvent={onAddStageEnemyExposeEvent}
             onUpdateExposeEvent={onUpdateStageEnemyExposeEvent}
             onRemoveExposeEvent={onRemoveStageEnemyExposeEvent}
+            onAddWave={onAddStageWave}
+            onUpdateWave={onUpdateStageWave}
+            onMoveWave={onMoveStageWave}
+            onRemoveWave={onRemoveStageWave}
           />
         )}
       </div>

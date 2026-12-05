@@ -72,6 +72,8 @@ describe('Vite server/preview ports, relative base, and manualChunks (vite.confi
     expect(resolveManualChunk('/repo/src/ui/TimelinePane.tsx')).toBeUndefined();
     expect(resolveManualChunk('/repo/src/ui/VerificationModal.tsx')).toBeUndefined();
     expect(resolveManualChunk('/repo/src/ui/StageEditorPane.tsx')).toBeUndefined();
+    expect(resolveManualChunk('/repo/src/ui/StageWaveEditorSection.tsx')).toBeUndefined();
+    expect(resolveManualChunk('/repo/src/ui/StageEnemyPathSection.tsx')).toBeUndefined();
 
     // Parent directory containing /data/ must not misclassify non-data files
     expect(resolveManualChunk('/mnt/data/ptn_simulator/src/App.tsx')).toBeUndefined();

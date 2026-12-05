@@ -35,7 +35,11 @@ import {
   isAllyMoveCommand,
   resolveBoardOccupantAtTile,
 } from './chart_editor.ts';
-import { clampEnemyOriginPos, type StagePaintTool } from './stage_editor.ts';
+import {
+  checkEnemyPathBlockedCollision,
+  clampEnemyOriginPos,
+  type StagePaintTool,
+} from './stage_editor.ts';
 import { getStagePaintToolLabelKey } from './StageEditorPane.tsx';
 import { useTooltip } from './TooltipLayer.tsx';
 import type {
@@ -118,7 +122,7 @@ export interface TacticalBoardProps {
   // かんたんリプレイ（左インスペクタ）ホバー／タップ連動ハイライトプレビュー
   highlightedActionPreview?: HighlightedActionPreview | null;
   damageDisplayMode?: DamageDisplayMode;
-  // [ステージ] タブ連動: 盤面タイルペイント ＆ 敵ユニット座標ピックアップ
+  // [ステージ] タブ連動: 盤面タイルペイント ＆ 敵ユニット座標・移動経路ピックアップ
   stagePaintTool?: StagePaintTool;
   onStageTilePaintStart?: (pos: GridPos) => void;
   onStageTilePaintMove?: (pos: GridPos) => void;
@@ -128,6 +132,10 @@ export interface TacticalBoardProps {
   pickingStageEnemy?: EnemyInstance | null;
   onPickStageEnemyPos?: (pos: GridPos) => void;
   onCancelPickStageEnemyPos?: () => void;
+  stagePreviewEnemy?: EnemyInstance | null;
+  isPickingStagePathPoint?: boolean;
+  onPickStagePathPoint?: (pos: GridPos) => void;
+  onCancelPickStagePathPoint?: () => void;
 }
 
 const UNIT_DRAG_THRESHOLD_PX = 3;
@@ -264,6 +272,10 @@ export function TacticalBoard({
   pickingStageEnemy = null,
   onPickStageEnemyPos,
   onCancelPickStageEnemyPos,
+  stagePreviewEnemy = null,
+  isPickingStagePathPoint = false,
+  onPickStagePathPoint,
+  onCancelPickStagePathPoint,
 }: TacticalBoardProps) {
   const { locale, t, resolveText } = useLocale();
   const tooltip = useTooltip();
@@ -302,12 +314,12 @@ export function TacticalBoard({
   }, [targetingAction]);
 
   useEffect(() => {
-    if (stagePaintTool === 'none' && !isPickingStageEnemyPos) {
+    if (stagePaintTool === 'none' && !isPickingStageEnemyPos && !isPickingStagePathPoint) {
       setHoveredStageTile(null);
       stagePaintCleanupRef.current?.();
       stagePaintCleanupRef.current = null;
     }
-  }, [stagePaintTool, isPickingStageEnemyPos]);
+  }, [stagePaintTool, isPickingStageEnemyPos, isPickingStagePathPoint]);
 
   const formatMarkShort = (tag: string): string =>
     resolveMarkLabel(tag, locale, sim.dataset.rules.mark_labels);
@@ -411,7 +423,8 @@ export function TacticalBoard({
     [cols, rows, svgW, svgH]
   );
 
-  const isStageBoardModeActive = stagePaintTool !== 'none' || isPickingStageEnemyPos;
+  const isStageBoardModeActive =
+    stagePaintTool !== 'none' || isPickingStageEnemyPos || isPickingStagePathPoint;
 
   // [ステージ] タブの盤面タイル連続ペイント（クリック＆ドラッグで 1 ストローク = 1 Undo）
   const handleStagePaintPointerDown = useCallback(
@@ -1561,6 +1574,17 @@ export function TacticalBoard({
               orient="auto-start-reverse"
             >
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24" />
+            </marker>
+            <marker
+              id="arrow-path-danger"
+              viewBox="0 0 10 10"
+              refX="8"
+              refY="5"
+              markerWidth="6"
+              markerHeight="6"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171" />
             </marker>
           </defs>
 
@@ -3798,13 +3822,250 @@ export function TacticalBoard({
               })()}
             </g>
           )}
+
+          {/* 8.75. [ステージ] 選択中の敵ユニット移動パス（path）2D ルートプレビュー */}
+          {!isPickingTile && !targetingAction && stagePreviewEnemy && (
+            <g className="board-stage-path-preview" style={{ pointerEvents: 'none' }}>
+              {(() => {
+                const dims = resolveEnemyFootprintDims(stagePreviewEnemy);
+                const sortedPath = [...stagePreviewEnemy.path].sort((a, b) => a.f - b.f);
+                const routePoints =
+                  sortedPath.length > 0
+                    ? sortedPath
+                    : [{ f: stagePreviewEnemy.spawn.appear_f, pos: stagePreviewEnemy.spawn.pos }];
+                const blockedCheck = checkEnemyPathBlockedCollision(sim.stage, stagePreviewEnemy);
+                const blockedPointSet = new Set(blockedCheck.blockedPointIndices);
+                const blockedSegSet = new Set(blockedCheck.blockedSegmentIndices);
+
+                const toCenter = (pos: GridPos) => ({
+                  cx: PAD_X + (pos.x + dims.w / 2) * CELL_SIZE,
+                  cy: PAD_TOP + (pos.y + dims.h / 2) * CELL_SIZE,
+                });
+
+                const centers = routePoints.map((pt) => toCenter(pt.pos));
+                const showSingleMarker = sortedPath.length > 0 || isPickingStagePathPoint;
+                if (!showSingleMarker) {
+                  return null;
+                }
+
+                const hoverClamped =
+                  isPickingStagePathPoint && hoveredStageTile
+                    ? clampEnemyOriginPos(sim.stage, hoveredStageTile, dims)
+                    : null;
+                const hoverCenter = hoverClamped ? toCenter(hoverClamped) : null;
+                const lastCenter = centers[centers.length - 1] ?? null;
+
+                return (
+                  <>
+                    {/* 区間折れ線矢印（i -> i + 1） */}
+                    {centers.map((c0, idx) => {
+                      const c1 = centers[idx + 1];
+                      if (!c1) return null;
+                      const dx = c1.cx - c0.cx;
+                      const dy = c1.cy - c0.cy;
+                      const dist = Math.hypot(dx, dy);
+                      if (dist < 1) return null;
+                      const trimStart = Math.min(12, dist * 0.2);
+                      const trimEnd = Math.min(16, dist * 0.28);
+                      const ux = dx / dist;
+                      const uy = dy / dist;
+                      const x1 = c0.cx + ux * trimStart;
+                      const y1 = c0.cy + uy * trimStart;
+                      const x2 = c1.cx - ux * trimEnd;
+                      const y2 = c1.cy - uy * trimEnd;
+                      const isBlockedSeg = blockedSegSet.has(idx);
+                      return (
+                        <g key={`stage-path-seg-${idx}`}>
+                          <line
+                            x1={x1}
+                            y1={y1}
+                            x2={x2}
+                            y2={y2}
+                            stroke="rgba(15, 23, 42, 0.85)"
+                            strokeWidth={6}
+                            strokeLinecap="round"
+                          />
+                          <line
+                            x1={x1}
+                            y1={y1}
+                            x2={x2}
+                            y2={y2}
+                            stroke={isBlockedSeg ? '#f87171' : '#38bdf8'}
+                            strokeWidth={3.2}
+                            strokeLinecap="round"
+                            markerEnd={isBlockedSeg ? 'url(#arrow-path-danger)' : 'url(#arrow-cyan)'}
+                          />
+                        </g>
+                      );
+                    })}
+
+                    {/* 盤面クリック経由地追加中のライブ予測矢印 */}
+                    {hoverCenter && lastCenter && (
+                      <line
+                        x1={lastCenter.cx}
+                        y1={lastCenter.cy}
+                        x2={hoverCenter.cx}
+                        y2={hoverCenter.cy}
+                        stroke="#fbbf24"
+                        strokeWidth={2.6}
+                        strokeDasharray="6 4"
+                        strokeLinecap="round"
+                        markerEnd="url(#arrow-preview-gold)"
+                      />
+                    )}
+
+                    {/* 経由番号ドット（1, 2, 3...） */}
+                    {centers.map((c, idx) => {
+                      const isOrigin = idx === 0;
+                      const isBlockedPt = sortedPath.length > 0 && blockedPointSet.has(idx);
+                      const fillColor = isBlockedPt
+                        ? '#ef4444'
+                        : isOrigin
+                          ? '#f59e0b'
+                          : '#0ea5e9';
+                      const strokeColor = isBlockedPt
+                        ? '#fecaca'
+                        : isOrigin
+                          ? '#fef3c7'
+                          : '#e0f2fe';
+                      return (
+                        <g key={`stage-path-node-${idx}`}>
+                          <circle
+                            cx={c.cx}
+                            cy={c.cy}
+                            r={12}
+                            fill="rgba(15, 23, 42, 0.88)"
+                          />
+                          <circle
+                            cx={c.cx}
+                            cy={c.cy}
+                            r={10}
+                            fill={fillColor}
+                            stroke={strokeColor}
+                            strokeWidth={2}
+                          />
+                          <text
+                            x={c.cx}
+                            y={c.cy + 4}
+                            textAnchor="middle"
+                            fontSize={11}
+                            fontWeight={800}
+                            fill="#0f172a"
+                          >
+                            {idx + 1}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </>
+                );
+              })()}
+            </g>
+          )}
+
+          {/* 8.8. [ステージ] 敵移動パス（path）盤面クリック経由地追加オーバーレイ */}
+          {!isPickingTile &&
+            !targetingAction &&
+            stagePaintTool === 'none' &&
+            !isPickingStageEnemyPos &&
+            isPickingStagePathPoint &&
+            stagePreviewEnemy && (
+              <g
+                className="board-tile-picker-layer"
+                onMouseLeave={() => setHoveredStageTile(null)}
+              >
+                {(() => {
+                  const dims = resolveEnemyFootprintDims(stagePreviewEnemy);
+                  const enemyName = resolveText(
+                    stagePreviewEnemy.name,
+                    stagePreviewEnemy.instance_id
+                  );
+                  const clampedPreview = hoveredStageTile
+                    ? clampEnemyOriginPos(sim.stage, hoveredStageTile, dims)
+                    : null;
+                  return (
+                    <>
+                      {Array.from({ length: rows }).map((_, y) =>
+                        Array.from({ length: cols }).map((__, x) => {
+                          const rx = PAD_X + x * CELL_SIZE;
+                          const ry = PAD_TOP + y * CELL_SIZE;
+                          const clamped = clampEnemyOriginPos(sim.stage, { x, y }, dims);
+                          const isInPreview =
+                            clampedPreview !== null &&
+                            x >= clampedPreview.x &&
+                            x < clampedPreview.x + dims.w &&
+                            y >= clampedPreview.y &&
+                            y < clampedPreview.y + dims.h;
+                          return (
+                            <g
+                              key={`stage-path-pick-${x}-${y}`}
+                              style={{ cursor: 'crosshair' }}
+                              onMouseEnter={() => setHoveredStageTile({ x, y })}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onPickStagePathPoint?.(clamped);
+                              }}
+                              {...tooltip.bind(
+                                {
+                                  title: t('board.stagePathPickTileTip', {
+                                    name: enemyName,
+                                    x: clamped.x,
+                                    y: clamped.y,
+                                  }),
+                                  accent: 'cyan',
+                                },
+                                { stopPropagation: true, includeFocus: false }
+                              )}
+                            >
+                              <rect
+                                x={rx + 2}
+                                y={ry + 2}
+                                width={CELL_SIZE - 4}
+                                height={CELL_SIZE - 4}
+                                rx={6}
+                                fill={
+                                  isInPreview
+                                    ? 'rgba(56, 189, 248, 0.24)'
+                                    : 'rgba(15, 23, 42, 0.12)'
+                                }
+                                stroke={
+                                  isInPreview
+                                    ? '#38bdf8'
+                                    : 'rgba(148, 163, 184, 0.24)'
+                                }
+                                strokeWidth={isInPreview ? 2.2 : 0.85}
+                                strokeDasharray={isInPreview ? undefined : '4 3'}
+                              />
+                            </g>
+                          );
+                        })
+                      )}
+                      {clampedPreview && (
+                        <rect
+                          x={PAD_X + clampedPreview.x * CELL_SIZE + 3}
+                          y={PAD_TOP + clampedPreview.y * CELL_SIZE + 3}
+                          width={dims.w * CELL_SIZE - 6}
+                          height={dims.h * CELL_SIZE - 6}
+                          rx={8}
+                          fill="none"
+                          stroke="#38bdf8"
+                          strokeWidth={2.5}
+                          style={{ pointerEvents: 'none' }}
+                        />
+                      )}
+                    </>
+                  );
+                })()}
+              </g>
+            )}
         </svg>
 
-        {/* オーバーレイ層 1: 上端中央フローティング案内バナー（座標指定 / ターゲティング / ステージペイント / 操作中ポーズ） */}
+        {/* オーバーレイ層 1: 上端中央フローティング案内バナー（座標指定 / ターゲティング / ステージペイント / 経路追加 / 操作中ポーズ） */}
         {(isPickingTile ||
           targetingAction !== null ||
           stagePaintTool !== 'none' ||
           isPickingStageEnemyPos ||
+          isPickingStagePathPoint ||
           isAutoHoldPaused) && (
           <div className="board-overlay-top" role="status" aria-live="polite">
             {isPickingTile && (
@@ -3864,6 +4125,34 @@ export function TacticalBoard({
                 </div>
               )}
 
+            {!isPickingTile &&
+              !targetingAction &&
+              stagePaintTool === 'none' &&
+              !isPickingStageEnemyPos &&
+              isPickingStagePathPoint &&
+              stagePreviewEnemy && (
+                <div className="board-floating-pill is-stage-paint">
+                  <span className="badge badge-info">
+                    {t('board.stagePathPickBannerTitle')}
+                  </span>
+                  <span className="board-floating-text">
+                    {t('board.stagePathPickBannerDesc', {
+                      name: resolveText(stagePreviewEnemy.name, stagePreviewEnemy.instance_id),
+                      count: stagePreviewEnemy.path.length,
+                    })}
+                  </span>
+                  {onCancelPickStagePathPoint && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={onCancelPickStagePathPoint}
+                    >
+                      {t('board.stagePaintExitBtn')}
+                    </button>
+                  )}
+                </div>
+              )}
+
             {!isPickingTile && targetingAction && (
               <div
                 className={`board-floating-pill${
@@ -3902,6 +4191,7 @@ export function TacticalBoard({
               !targetingAction &&
               stagePaintTool === 'none' &&
               !isPickingStageEnemyPos &&
+              !isPickingStagePathPoint &&
               isAutoHoldPaused && (
               <div
                 className="board-floating-pill is-autohold"

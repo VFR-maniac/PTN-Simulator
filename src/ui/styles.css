@@ -6971,3 +6971,231 @@ input {
   border-color: rgba(56, 189, 248, 0.75);
   background: rgba(14, 23, 38, 0.94);
 }
+
+/* ステージ切替・白紙ステージ作成・メタ編集 */
+.stage-switcher-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.stage-switcher-field {
+  flex: 1 1 11rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.stage-new-blank-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.stage-blank-options {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  padding: 0.28rem 0.48rem;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px dashed var(--border-subtle);
+}
+
+.stage-blank-options-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.stage-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.42rem 0.55rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.stage-meta-chief-toggle {
+  align-self: end;
+  padding-bottom: 0.35rem;
+}
+
+/* Wave ＆ トリガー設定セクション */
+.stage-wave-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.stage-wave-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.38rem;
+  padding: 0.45rem 0.52rem;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-panel-alt);
+}
+
+.stage-wave-item-head {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.stage-wave-order-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2rem;
+  padding: 0.12rem 0.36rem;
+  border-radius: 4px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  font-family: var(--font-mono);
+  color: #ddd6fe;
+  background: rgba(139, 92, 246, 0.24);
+  border: 1px solid rgba(167, 139, 250, 0.45);
+}
+
+.stage-wave-name-input {
+  flex: 1 1 7.5rem;
+  padding: 0.22rem 0.4rem;
+  font-size: 0.82rem;
+}
+
+.stage-wave-count-chip {
+  font-size: 0.74rem;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  padding: 0.12rem 0.38rem;
+  border-radius: 4px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.stage-wave-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  flex-shrink: 0;
+}
+
+.stage-wave-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.stage-wave-controls > .stage-field:not(.stage-field-compact) {
+  flex: 1 1 9.5rem;
+}
+
+.stage-wave-controls > .stage-field-compact {
+  width: 6.4rem;
+}
+
+.stage-wave-final-note {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.stage-wave-status-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.stage-wave-id-code {
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+
+/* 敵移動パス（path）セクション */
+.stage-path-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.stage-path-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  flex-wrap: wrap;
+}
+
+.stage-path-warning {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #fecaca;
+  padding: 0.32rem 0.5rem;
+  border-radius: 5px;
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  background: rgba(127, 29, 29, 0.36);
+}
+
+.stage-path-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+}
+
+.stage-path-row {
+  display: flex;
+  align-items: center;
+  gap: 0.34rem;
+  flex-wrap: wrap;
+  padding: 0.32rem 0.44rem;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-panel-alt);
+}
+
+.stage-path-row.is-origin {
+  border-color: rgba(245, 158, 11, 0.42);
+}
+
+.stage-path-row.is-blocked-hit {
+  border-color: rgba(248, 113, 113, 0.7);
+  background: rgba(127, 29, 29, 0.2);
+}
+
+.stage-path-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.45rem;
+  height: 1.45rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  font-family: var(--font-mono);
+  color: #0f172a;
+  background: #38bdf8;
+  flex-shrink: 0;
+}
+
+.stage-path-index.is-origin {
+  background: #fbbf24;
+}
+
+.stage-path-index.is-blocked-hit {
+  background: #f87171;
+}

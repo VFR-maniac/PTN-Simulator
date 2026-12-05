@@ -19,14 +19,29 @@ import {
   getEnemyMaxCoreCount,
   summarizeStageTiles,
   updateEnemyLocalizedName,
+  updateLocalizedOptionalText,
+  type CreateBlankStageOptions,
+  type EnemyPathPointInput,
+  type EnemyPathPointPatch,
   type EnemyUpdatePatch,
+  type StageMetaUpdatePatch,
   type StagePaintTool,
+  type StageWaveAddOptions,
+  type StageWaveUpdatePatch,
 } from './stage_editor.ts';
+import { StageEnemyPathSection } from './StageEnemyPathSection.tsx';
+import { StageWaveEditorSection } from './StageWaveEditorSection.tsx';
 import { useTooltip } from './TooltipLayer.tsx';
+import type { StageOptionItem } from './useStageEditor.ts';
 
 export interface StageEditorPaneProps {
   sim: SimulationTimeline;
   draftStage: Stage;
+  availableStages: readonly StageOptionItem[];
+  isActiveStageCustom: boolean;
+  onSelectStage: (stageId: string) => void;
+  onCreateBlankStage: (options?: CreateBlankStageOptions) => void;
+  onUpdateStageMeta: (patch: StageMetaUpdatePatch) => void;
   isStageDirty: boolean;
   canUndoStage: boolean;
   canRedoStage: boolean;
@@ -43,10 +58,16 @@ export interface StageEditorPaneProps {
   onSelectEnemy: (enemyId: string | null) => void;
   isPickingEnemyPos: boolean;
   onTogglePickEnemyPos: () => void;
+  isPickingPathPoint: boolean;
+  onTogglePickPathPoint: () => void;
   onAddEnemy: () => void;
   onDuplicateEnemy: (enemyId: string) => void;
   onRemoveEnemy: (enemyId: string) => void;
   onUpdateEnemy: (enemyId: string, patch: EnemyUpdatePatch) => void;
+  onAddEnemyPathPoint: (enemyId: string, input?: EnemyPathPointInput) => void;
+  onUpdateEnemyPathPoint: (enemyId: string, pointIndex: number, patch: EnemyPathPointPatch) => void;
+  onRemoveEnemyPathPoint: (enemyId: string, pointIndex: number) => void;
+  onClearEnemyPath: (enemyId: string) => void;
   onAddExposeEvent: (enemyId: string) => void;
   onUpdateExposeEvent: (
     enemyId: string,
@@ -54,6 +75,10 @@ export interface StageEditorPaneProps {
     patch: Partial<EnemyExposeEvent>
   ) => void;
   onRemoveExposeEvent: (enemyId: string, eventIndex: number) => void;
+  onAddWave: (options?: StageWaveAddOptions) => void;
+  onUpdateWave: (waveId: string, patch: StageWaveUpdatePatch) => void;
+  onMoveWave: (waveId: string, direction: 'up' | 'down') => void;
+  onRemoveWave: (waveId: string) => void;
 }
 
 const PAINT_TOOL_DEFS: ReadonlyArray<{
@@ -134,6 +159,11 @@ export function getStagePaintToolLabelKey(tool: StagePaintTool): MessageKey {
 export function StageEditorPane({
   sim,
   draftStage,
+  availableStages,
+  isActiveStageCustom,
+  onSelectStage,
+  onCreateBlankStage,
+  onUpdateStageMeta,
   isStageDirty,
   canUndoStage,
   canRedoStage,
@@ -150,16 +180,43 @@ export function StageEditorPane({
   onSelectEnemy,
   isPickingEnemyPos,
   onTogglePickEnemyPos,
+  isPickingPathPoint,
+  onTogglePickPathPoint,
   onAddEnemy,
   onDuplicateEnemy,
   onRemoveEnemy,
   onUpdateEnemy,
+  onAddEnemyPathPoint,
+  onUpdateEnemyPathPoint,
+  onRemoveEnemyPathPoint,
+  onClearEnemyPath,
   onAddExposeEvent,
   onUpdateExposeEvent,
   onRemoveExposeEvent,
+  onAddWave,
+  onUpdateWave,
+  onMoveWave,
+  onRemoveWave,
 }: StageEditorPaneProps) {
   const { locale, t, resolveText } = useLocale();
   const tooltip = useTooltip();
+
+  const [blankIncludeSpawns, setBlankIncludeSpawns] = useState<boolean>(true);
+  const [blankIncludeDummyEnemy, setBlankIncludeDummyEnemy] = useState<boolean>(true);
+
+  const resolvedStageName = resolveText(draftStage.name, draftStage.id);
+  const [stageNameDraft, setStageNameDraft] = useState<string>(resolvedStageName);
+  useEffect(() => {
+    setStageNameDraft(resolvedStageName);
+  }, [draftStage.id, locale, resolvedStageName]);
+
+  const resolvedStageDesc = draftStage.description
+    ? resolveText(draftStage.description, '')
+    : '';
+  const [stageDescDraft, setStageDescDraft] = useState<string>(resolvedStageDesc);
+  useEffect(() => {
+    setStageDescDraft(resolvedStageDesc);
+  }, [draftStage.id, locale, resolvedStageDesc]);
 
   const tileSummary = useMemo(() => summarizeStageTiles(draftStage), [draftStage]);
   const selectedEnemy = useMemo<EnemyInstance | null>(() => {
@@ -197,19 +254,157 @@ export function StageEditorPane({
 
   return (
     <div className="stage-pane" aria-label={t('stageEditor.aria')}>
-      {/* 1. ヘッダツールバー */}
+      {/* 1. ヘッダツールバー・ステージ切替・白紙新規作成・基本メタ編集 */}
       <div className="stage-card stage-header-card">
         <div className="stage-header-top">
           <div className="stage-title-wrap">
-            <strong className="stage-title">{resolveText(draftStage.name, draftStage.id)}</strong>
+            <strong className="stage-title">{resolvedStageName}</strong>
             <span className="badge badge-muted">
               {t('stageEditor.gridBadge', { cols, rows })}
             </span>
+            {isActiveStageCustom && (
+              <span className="badge badge-info">{t('stageEditor.customStageBadge')}</span>
+            )}
             {isStageDirty && (
               <span className="badge badge-dirty">{t('stageEditor.dirtyBadge')}</span>
             )}
           </div>
         </div>
+
+        {/* ステージ切替 ＆ 白紙ステージ新規作成 */}
+        <div className="stage-switcher-bar">
+          <label className="stage-switcher-field">
+            <span className="stage-field-label">{t('stageEditor.stageSelectLabel')}</span>
+            <select
+              className="stage-select"
+              value={draftStage.id}
+              onChange={(e) => onSelectStage(e.target.value)}
+            >
+              {availableStages.map((item) => {
+                const displayName = resolveText(item.stage.name, item.id);
+                const prefix = item.isCustom ? `[${t('stageEditor.customStageBadge')}] ` : '';
+                const dirtyMark = item.isDirty ? ' *' : '';
+                return (
+                  <option key={item.id} value={item.id}>
+                    {prefix}
+                    {displayName}
+                    {dirtyMark}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary stage-new-blank-btn"
+            onClick={() =>
+              onCreateBlankStage({
+                includeDefaultSpawns: blankIncludeSpawns,
+                includeDummyEnemy: blankIncludeDummyEnemy,
+              })
+            }
+            {...tooltip.bind({
+              title: t('stageEditor.newBlankStageBtn'),
+              lines: [t('stageEditor.newBlankStageTip')],
+              accent: 'emerald',
+            })}
+          >
+            {t('stageEditor.newBlankStageBtn')}
+          </button>
+        </div>
+
+        <div className="stage-blank-options">
+          <span className="stage-blank-options-label">{t('stageEditor.blankOptionsLabel')}</span>
+          <label className="stage-checkbox-inline">
+            <input
+              type="checkbox"
+              checked={blankIncludeSpawns}
+              onChange={(e) => setBlankIncludeSpawns(e.target.checked)}
+            />
+            <span>{t('stageEditor.blankOptionSpawns')}</span>
+          </label>
+          <label className="stage-checkbox-inline">
+            <input
+              type="checkbox"
+              checked={blankIncludeDummyEnemy}
+              onChange={(e) => setBlankIncludeDummyEnemy(e.target.checked)}
+            />
+            <span>{t('stageEditor.blankOptionDummyEnemy')}</span>
+          </label>
+        </div>
+
+        {/* ステージ基本メタ編集（ステージ名・説明・制限時間・局長権能有効） */}
+        <div className="stage-meta-grid">
+          <label className="stage-field stage-field-span2">
+            <span className="stage-field-label">
+              {t('stageEditor.stageNameLabel', { locale: locale.toUpperCase() })}
+            </span>
+            <input
+              type="text"
+              className="stage-input"
+              value={stageNameDraft}
+              onChange={(e) => {
+                const val = e.target.value;
+                setStageNameDraft(val);
+                const nextName = updateEnemyLocalizedName(draftStage.name, locale, val);
+                if (nextName !== draftStage.name) {
+                  onUpdateStageMeta({ name: nextName });
+                }
+              }}
+              onBlur={() => {
+                if (stageNameDraft.trim().length === 0) {
+                  setStageNameDraft(resolvedStageName);
+                }
+              }}
+            />
+          </label>
+
+          <label className="stage-field stage-field-span2">
+            <span className="stage-field-label">{t('stageEditor.stageDescLabel')}</span>
+            <input
+              type="text"
+              className="stage-input"
+              placeholder={t('stageEditor.stageDescPlaceholder')}
+              value={stageDescDraft}
+              onChange={(e) => {
+                const val = e.target.value;
+                setStageDescDraft(val);
+                const nextDesc = updateLocalizedOptionalText(draftStage.description, locale, val);
+                onUpdateStageMeta({ description: nextDesc });
+              }}
+            />
+          </label>
+
+          <label className="stage-field">
+            <span className="stage-field-label">
+              {t('stageEditor.timeLimitLabel')}{' '}
+              <span className="stage-muted-inline">
+                ({formatRemainingTime(0, timeLimitF, fps)})
+              </span>
+            </span>
+            <input
+              type="number"
+              min={15}
+              max={99999}
+              step={15}
+              className="stage-input"
+              value={timeLimitF}
+              onChange={(e) =>
+                onUpdateStageMeta({ time_limit_f: Number(e.target.value) })
+              }
+            />
+          </label>
+
+          <label className="stage-checkbox-row stage-meta-chief-toggle">
+            <input
+              type="checkbox"
+              checked={draftStage.chief_enabled}
+              onChange={(e) => onUpdateStageMeta({ chief_enabled: e.target.checked })}
+            />
+            <span>{t('stageEditor.chiefEnabledLabel')}</span>
+          </label>
+        </div>
+
         <p className="stage-live-hint">{t('stageEditor.liveHint')}</p>
         <div className="stage-action-bar">
           <button
@@ -325,6 +520,16 @@ export function StageEditorPane({
           </button>
         </div>
       </div>
+
+      {/* 2.5. Wave ＆ トリガー設定 */}
+      <StageWaveEditorSection
+        sim={sim}
+        draftStage={draftStage}
+        onAddWave={onAddWave}
+        onUpdateWave={onUpdateWave}
+        onMoveWave={onMoveWave}
+        onRemoveWave={onRemoveWave}
+      />
 
       {/* 3. 敵ユニット一覧 */}
       <div className="stage-card stage-enemy-list-card">
@@ -468,21 +673,22 @@ export function StageEditorPane({
               </select>
             </label>
 
-            {draftStage.waves && draftStage.waves.length > 0 && (
-              <label className="stage-field">
-                <span className="stage-field-label">{t('stageEditor.waveLabel')}</span>
-                <select
-                  className="stage-select"
-                  value={selectedEnemy.wave_id ?? ''}
-                  onChange={(e) =>
-                    onUpdateEnemy(selectedEnemy.instance_id, {
-                      wave_id: e.target.value === '' ? null : e.target.value,
-                    })
-                  }
-                >
-                  <option value="">{t('stageEditor.waveNone')}</option>
-                  {draftStage.waves.map((wave) => {
-                    const resolved = sim.waveResolution.waves.find((w) => w.id === wave.id);
+            <label className="stage-field">
+              <span className="stage-field-label">{t('stageEditor.waveLabel')}</span>
+              <select
+                className="stage-select"
+                value={selectedEnemy.wave_id ?? ''}
+                onChange={(e) =>
+                  onUpdateEnemy(selectedEnemy.instance_id, {
+                    wave_id: e.target.value === '' ? null : e.target.value,
+                  })
+                }
+              >
+                <option value="">{t('stageEditor.waveNone')}</option>
+                {[...(draftStage.waves ?? [])]
+                  .sort((a, b) => a.order - b.order)
+                  .map((wave) => {
+                    const resolved = sim.waveResolution.waveById[wave.id];
                     const waveLabel = resolved
                       ? resolveWaveDisplayName(resolved, locale)
                       : resolveText(wave.name, wave.id);
@@ -492,9 +698,8 @@ export function StageEditorPane({
                       </option>
                     );
                   })}
-                </select>
-              </label>
-            )}
+              </select>
+            </label>
           </div>
 
           {/* ステータス（HP / DEF / MDF） */}
@@ -803,6 +1008,19 @@ export function StageEditorPane({
               </div>
             </div>
           </div>
+
+          {/* 移動パス（path キーフレーム） */}
+          <StageEnemyPathSection
+            sim={sim}
+            draftStage={draftStage}
+            enemy={selectedEnemy}
+            isPickingPathPoint={isPickingPathPoint}
+            onTogglePickPathPoint={onTogglePickPathPoint}
+            onAddPathPoint={onAddEnemyPathPoint}
+            onUpdatePathPoint={onUpdateEnemyPathPoint}
+            onRemovePathPoint={onRemoveEnemyPathPoint}
+            onClearPath={onClearEnemyPath}
+          />
 
           {/* コア仕様 ＆ コア露出スケジュール */}
           <div className="stage-subsection">

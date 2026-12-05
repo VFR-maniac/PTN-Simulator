@@ -16,6 +16,7 @@ export interface YamlUploadMergeResult {
   result: SafetyResult<GameDataset>;
   mergedRawFiles: Record<string, string>;
   preferredChartId?: string;
+  preferredStageId?: string;
   appliedLabels: string[];
 }
 
@@ -136,6 +137,7 @@ export function applyUploadedYamlFiles(
 
   const appliedLabels: string[] = [];
   let preferredChartId: string | undefined;
+  let preferredStageId: string | undefined;
   const sourceRenameMap = new Map<string, string>();
 
   for (const file of uploadedFiles) {
@@ -162,6 +164,8 @@ export function applyUploadedYamlFiles(
 
     if (inferred.category === 'chart' && inferred.parsedId) {
       preferredChartId = inferred.parsedId;
+    } else if (inferred.category === 'stage' && inferred.parsedId) {
+      preferredStageId = inferred.parsedId;
     }
   }
 
@@ -176,6 +180,7 @@ export function applyUploadedYamlFiles(
       result: { ok: false, issues: mappedIssues },
       mergedRawFiles: merged,
       preferredChartId,
+      preferredStageId,
       appliedLabels,
     };
   }
@@ -184,6 +189,7 @@ export function applyUploadedYamlFiles(
     result: rawResult,
     mergedRawFiles: merged,
     preferredChartId,
+    preferredStageId,
     appliedLabels,
   };
 }

@@ -3,8 +3,10 @@
 import yaml from 'js-yaml';
 import type { Locale } from '../i18n/index.ts';
 import {
+  canEnemyOccupyTile,
   isStageTileInBounds,
   resolveEnemyFootprintDims,
+  type ChartFile,
   type EnemyCoreSpec,
   type EnemyExposeEvent,
   type EnemyInstance,
@@ -12,14 +14,23 @@ import {
   type GridPos,
   type LocalizedText,
   type Stage,
+  type StageWave,
 } from '../schema/index.ts';
 
 // React / DOM に一切依存しない純粋 TypeScript のステージ編集コントローラ。
 // 盤面タイル属性ペイント（相互排他・chief_pos 保護・決定論的整列）、
 // 敵ユニット CRUD ＆スペック更新（コア露出スケジュール・占有フットプリント境界クランプ・path[0] 同期）、
+// 敵移動パス（path キーフレーム）CRUD ＆ 岩衝突検出、Wave 定義・移行トリガー CRUD ＆ 参照クリーンアップ、
+// 白紙ステージ生成（8×5 固定）・メタ情報更新・クロスエディタ安全整合ヘルパ、
 // Undo / Redo 履歴管理、および StageSchema 100% ラウンドトリップ保証 YAML シリアライザを一元提供する。
 
 export const DEFAULT_MAX_STAGE_HISTORY = 60;
+export const DEFAULT_PATH_STEP_F = 30;
+export const DEFAULT_BLANK_STAGE_COLS = 8;
+export const DEFAULT_BLANK_STAGE_ROWS = 5;
+export const DEFAULT_BLANK_STAGE_TIME_LIMIT_F = 2250;
+export const DEFAULT_WAVE_TIMEOUT_F = 180;
+export const DEFAULT_WAVE_NEXT_DELAY_F = 15;
 
 export type StagePaintTool = 'none' | 'normal' | 'blocked' | 'ally_blocked' | 'spawn' | 'chief';
 
@@ -85,6 +96,74 @@ export interface EnemyMutationResult {
 export interface EnemyAddResult {
   stage: Stage;
   enemy: EnemyInstance;
+}
+
+export interface EnemyPathPoint {
+  f: number;
+  pos: GridPos;
+}
+
+export interface EnemyPathPointInput {
+  f?: number;
+  pos?: GridPos;
+  /** path が空の状態で最初の経由地を追加する際、spawn.pos / appear_f を始点として自動固定するか（既定 true） */
+  seedOrigin?: boolean;
+}
+
+export interface EnemyPathPointPatch {
+  f?: number;
+  pos?: GridPos;
+}
+
+export interface EnemyPathBlockedCheck {
+  blockedPointIndices: number[];
+  blockedSegmentIndices: number[];
+  hasBlockedCollision: boolean;
+}
+
+/** 正本 StageWaveSchema の次 Wave 移行方式（timeout_f 数値あり＝全滅湧き早め＋タイムアウト上限、null＝全滅待ちのみ） */
+export type StageWaveTriggerMode = 'clear_or_timeout' | 'clear_only';
+
+export interface StageWaveAddOptions {
+  name?: LocalizedText;
+  initial_delay_f?: number;
+  triggerMode?: StageWaveTriggerMode;
+  timeout_f?: number | null;
+  next_wave_delay_f?: number;
+}
+
+export interface StageWaveAddResult {
+  stage: Stage;
+  wave: StageWave;
+}
+
+export interface StageWaveUpdatePatch {
+  name?: LocalizedText | null;
+  initial_delay_f?: number;
+  triggerMode?: StageWaveTriggerMode;
+  timeout_f?: number | null;
+  next_wave_delay_f?: number;
+}
+
+export interface StageMetaUpdatePatch {
+  name?: LocalizedText;
+  description?: LocalizedText | null;
+  time_limit_f?: number;
+  chief_enabled?: boolean;
+  initial_chief_energy?: number | null;
+}
+
+export interface CreateBlankStageOptions {
+  idPrefix?: string;
+  name?: LocalizedText;
+  description?: LocalizedText;
+  /** 右端標準湧き口 (7,1)-(7,3) を配置するか（既定 true。false で完全白紙） */
+  includeDefaultSpawns?: boolean;
+  /** 編集開始用の初期ダミー敵 1 体を配置するか（既定 false） */
+  includeDummyEnemy?: boolean;
+  timeLimitF?: number;
+  chiefEnabled?: boolean;
+  initialChiefEnergy?: number;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -941,6 +1020,769 @@ export function getEnemyMaxCoreCount(enemy: EnemyInstance): number {
   return maxCores;
 }
 
+// ---- 3.5. 敵移動パス（path キーフレーム）CRUD ＆ 岩衝突判定 ----
+
+function findNearestFreeFrame(
+  usedFrames: ReadonlySet<number>,
+  desiredF: number,
+  preferDirection: 1 | -1 = 1
+): number {
+  const clamped = clampInt(desiredF, 0, 99999, 0);
+  if (!usedFrames.has(clamped)) {
+    return clamped;
+  }
+  if (preferDirection < 0) {
+    for (let f = clamped - 1; f >= 0; f -= 1) {
+      if (!usedFrames.has(f)) {
+        return f;
+      }
+    }
+  }
+  for (let f = clamped + 1; f <= 99999; f += 1) {
+    if (!usedFrames.has(f)) {
+      return f;
+    }
+  }
+  for (let f = clamped - 1; f >= 0; f -= 1) {
+    if (!usedFrames.has(f)) {
+      return f;
+    }
+  }
+  return clamped;
+}
+
+/**
+ * 敵の移動パスを盤面内へクランプし、フレーム昇順・重複フレームなしの正規配列へ整列する。
+ */
+export function normalizeEnemyPath(
+  stage: Pick<Stage, 'grid'>,
+  path: ReadonlyArray<EnemyPathPoint>,
+  footprint: FootprintDims
+): EnemyPathPoint[] {
+  if (path.length === 0) {
+    return [];
+  }
+  const indexed = path.map((kf, idx) => ({
+    idx,
+    f: clampInt(kf.f, 0, 99999, 0),
+    pos: clampEnemyOriginPos(stage, kf.pos, footprint),
+  }));
+  indexed.sort((a, b) => (a.f !== b.f ? a.f - b.f : a.idx - b.idx));
+
+  const out: EnemyPathPoint[] = [];
+  let prevF = -1;
+  for (const item of indexed) {
+    const f = item.f <= prevF ? Math.min(99999, prevF + 1) : item.f;
+    prevF = f;
+    out.push({ f, pos: item.pos });
+  }
+  return out;
+}
+
+export function addEnemyPathPoint(
+  stage: Stage,
+  enemyId: string,
+  input: EnemyPathPointInput = {}
+): EnemyMutationResult {
+  const idx = stage.enemies.findIndex((e) => e.instance_id === enemyId);
+  if (idx < 0) {
+    return { stage, changed: false };
+  }
+
+  const next = cloneStage(stage);
+  const enemy = next.enemies[idx]!;
+  const dims = resolveEnemyFootprintDims(enemy);
+  const existing = normalizeEnemyPath(next, enemy.path, dims);
+  const spawnPos = clampEnemyOriginPos(next, enemy.spawn.pos, dims);
+
+  const lastPoint = existing.length > 0 ? existing[existing.length - 1]! : null;
+  const basePos = lastPoint ? lastPoint.pos : spawnPos;
+  const defaultNextPos = clampEnemyOriginPos(
+    next,
+    { x: Math.max(0, basePos.x - 1), y: basePos.y },
+    dims
+  );
+  const targetPos = input.pos ? clampEnemyOriginPos(next, input.pos, dims) : defaultNextPos;
+
+  const working: EnemyPathPoint[] = [...existing];
+  const shouldSeedOrigin = input.seedOrigin !== false && working.length === 0;
+
+  const defaultF =
+    lastPoint !== null
+      ? Math.min(99999, lastPoint.f + DEFAULT_PATH_STEP_F)
+      : Math.min(99999, enemy.spawn.appear_f + DEFAULT_PATH_STEP_F);
+  const rawTargetF =
+    input.f !== undefined ? clampInt(input.f, 0, 99999, defaultF) : defaultF;
+
+  if (shouldSeedOrigin && rawTargetF > enemy.spawn.appear_f) {
+    // getEnemyPositionAt は path.length > 0 で path[0] を最優先するため、
+    // 空パスへの最初の経由地追加時は spawn.pos / appear_f を始点として自動アンカーする
+    working.push({
+      f: clampInt(enemy.spawn.appear_f, 0, 99999, 0),
+      pos: spawnPos,
+    });
+  }
+
+  const usedFrames = new Set(working.map((kf) => kf.f));
+  const targetF = findNearestFreeFrame(usedFrames, rawTargetF, 1);
+  working.push({ f: targetF, pos: targetPos });
+
+  const normalized = normalizeEnemyPath(next, working, dims);
+  enemy.path = normalized;
+  if (normalized.length > 0) {
+    // path[0].pos と spawn.pos の不整合（getEnemyPositionAt との乖離）を構造的に防止
+    enemy.spawn.pos = { ...normalized[0]!.pos };
+  }
+
+  if (areStagesEqual(stage, next)) {
+    return { stage, changed: false };
+  }
+  return { stage: next, changed: true };
+}
+
+export function updateEnemyPathPoint(
+  stage: Stage,
+  enemyId: string,
+  pointIndex: number,
+  patch: EnemyPathPointPatch
+): EnemyMutationResult {
+  const idx = stage.enemies.findIndex((e) => e.instance_id === enemyId);
+  if (idx < 0) {
+    return { stage, changed: false };
+  }
+  const origEnemy = stage.enemies[idx]!;
+  if (pointIndex < 0 || pointIndex >= origEnemy.path.length) {
+    return { stage, changed: false };
+  }
+
+  const next = cloneStage(stage);
+  const enemy = next.enemies[idx]!;
+  const dims = resolveEnemyFootprintDims(enemy);
+  const current = enemy.path[pointIndex]!;
+
+  const otherFrames = new Set<number>();
+  enemy.path.forEach((kf, i) => {
+    if (i !== pointIndex) {
+      otherFrames.add(kf.f);
+    }
+  });
+
+  let nextF = current.f;
+  if (patch.f !== undefined) {
+    const desired = clampInt(patch.f, 0, 99999, current.f);
+    const dir: 1 | -1 = desired >= current.f ? 1 : -1;
+    nextF = findNearestFreeFrame(otherFrames, desired, dir);
+  }
+  const nextPos =
+    patch.pos !== undefined
+      ? clampEnemyOriginPos(next, patch.pos, dims)
+      : clampEnemyOriginPos(next, current.pos, dims);
+
+  const updated = enemy.path.map((kf, i) =>
+    i === pointIndex ? { f: nextF, pos: nextPos } : { f: kf.f, pos: { ...kf.pos } }
+  );
+  const normalized = normalizeEnemyPath(next, updated, dims);
+  enemy.path = normalized;
+  if (normalized.length > 0) {
+    enemy.spawn.pos = { ...normalized[0]!.pos };
+  }
+
+  if (areStagesEqual(stage, next)) {
+    return { stage, changed: false };
+  }
+  return { stage: next, changed: true };
+}
+
+export function removeEnemyPathPoint(
+  stage: Stage,
+  enemyId: string,
+  pointIndex: number
+): EnemyMutationResult {
+  const idx = stage.enemies.findIndex((e) => e.instance_id === enemyId);
+  if (idx < 0) {
+    return { stage, changed: false };
+  }
+  const origEnemy = stage.enemies[idx]!;
+  if (pointIndex < 0 || pointIndex >= origEnemy.path.length) {
+    return { stage, changed: false };
+  }
+
+  const next = cloneStage(stage);
+  const enemy = next.enemies[idx]!;
+  const dims = resolveEnemyFootprintDims(enemy);
+  const remaining = enemy.path.filter((_, i) => i !== pointIndex);
+  const normalized = normalizeEnemyPath(next, remaining, dims);
+  enemy.path = normalized;
+  if (normalized.length > 0 && pointIndex === 0) {
+    enemy.spawn.pos = { ...normalized[0]!.pos };
+  }
+
+  if (areStagesEqual(stage, next)) {
+    return { stage, changed: false };
+  }
+  return { stage: next, changed: true };
+}
+
+export function clearEnemyPath(stage: Stage, enemyId: string): EnemyMutationResult {
+  const idx = stage.enemies.findIndex((e) => e.instance_id === enemyId);
+  if (idx < 0) {
+    return { stage, changed: false };
+  }
+  const origEnemy = stage.enemies[idx]!;
+  if (origEnemy.path.length === 0) {
+    return { stage, changed: false };
+  }
+  const next = cloneStage(stage);
+  next.enemies[idx]!.path = [];
+  return { stage: next, changed: true };
+}
+
+/**
+ * 敵の path キーフレームおよび区間補間が blocked_tiles（岩）へ侵入するかを軽量判定する。
+ * lint.ts の ENEMY_ON_BLOCKED_TILE と同一の単一ソース canEnemyOccupyTile を使用する。
+ */
+export function checkEnemyPathBlockedCollision(
+  stage: Pick<Stage, 'grid'>,
+  enemy: EnemyInstance
+): EnemyPathBlockedCheck {
+  const dims = resolveEnemyFootprintDims(enemy);
+  const sorted = [...enemy.path].sort((a, b) => a.f - b.f);
+  const overlapsBlocked = (basePos: GridPos): boolean => {
+    for (let dy = 0; dy < dims.h; dy += 1) {
+      for (let dx = 0; dx < dims.w; dx += 1) {
+        const tx = basePos.x + dx;
+        const ty = basePos.y + dy;
+        if (isStageTileInBounds(stage, tx, ty) && !canEnemyOccupyTile(stage, tx, ty)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const blockedPointIndices: number[] = [];
+  const blockedSegmentIndices: number[] = [];
+
+  for (let i = 0; i < sorted.length; i += 1) {
+    if (overlapsBlocked(sorted[i]!.pos)) {
+      blockedPointIndices.push(i);
+    }
+  }
+
+  for (let i = 0; i < sorted.length - 1; i += 1) {
+    const k0 = sorted[i]!;
+    const k1 = sorted[i + 1]!;
+    if (overlapsBlocked(k0.pos) || overlapsBlocked(k1.pos)) {
+      blockedSegmentIndices.push(i);
+      continue;
+    }
+    if (k1.f <= k0.f) continue;
+    const dx = k1.pos.x - k0.pos.x;
+    const dy = k1.pos.y - k0.pos.y;
+    if (dx === 0 && dy === 0) continue;
+    const steps = Math.max(Math.abs(dx), Math.abs(dy)) * 2;
+    let hit = false;
+    for (let step = 1; step < steps; step += 1) {
+      const t = step / steps;
+      const midPos = { x: Math.round(k0.pos.x + dx * t), y: Math.round(k0.pos.y + dy * t) };
+      if (overlapsBlocked(midPos)) {
+        hit = true;
+        break;
+      }
+    }
+    if (hit) {
+      blockedSegmentIndices.push(i);
+    }
+  }
+
+  return {
+    blockedPointIndices,
+    blockedSegmentIndices,
+    hasBlockedCollision: blockedPointIndices.length > 0 || blockedSegmentIndices.length > 0,
+  };
+}
+
+// ---- 3.6. Wave 定義・移行トリガー CRUD ＆ 敵 Wave 帰属操作 ----
+
+export function getStageWaveTriggerMode(wave: StageWave): StageWaveTriggerMode {
+  return wave.timeout_f !== undefined && wave.timeout_f !== null
+    ? 'clear_or_timeout'
+    : 'clear_only';
+}
+
+export function normalizeStageWaves(
+  waves: ReadonlyArray<StageWave> | undefined
+): StageWave[] | undefined {
+  if (!waves || waves.length === 0) {
+    return undefined;
+  }
+  const sorted = waves
+    .map((w, idx) => ({ w, idx }))
+    .sort((a, b) => (a.w.order !== b.w.order ? a.w.order - b.w.order : a.idx - b.idx));
+
+  return sorted.map(({ w }, idx) => {
+    const normalized: StageWave = {
+      id: w.id,
+      ...(w.name !== undefined ? { name: w.name } : {}),
+      order: idx + 1,
+    };
+    if (idx === 0) {
+      normalized.initial_delay_f = clampInt(w.initial_delay_f ?? 0, 0, 99999, 0);
+    }
+    if (w.timeout_f !== undefined) {
+      normalized.timeout_f =
+        w.timeout_f === null ? null : clampInt(w.timeout_f, 0, 99999, DEFAULT_WAVE_TIMEOUT_F);
+    }
+    if (w.next_wave_delay_f !== undefined) {
+      normalized.next_wave_delay_f = clampInt(w.next_wave_delay_f, 0, 99999, 0);
+    }
+    return normalized;
+  });
+}
+
+export function generateUniqueWaveId(stage: Stage, basePrefix = 'wave'): string {
+  const existing = new Set((stage.waves ?? []).map((w) => w.id));
+  const cleanPrefix = basePrefix.trim().replace(/[^a-zA-Z0-9_-]/g, '_') || 'wave';
+  let seq = 1;
+  while (existing.has(`${cleanPrefix}_${seq}`)) {
+    seq += 1;
+  }
+  return `${cleanPrefix}_${seq}`;
+}
+
+export function addStageWave(
+  stage: Stage,
+  options: StageWaveAddOptions = {}
+): StageWaveAddResult {
+  const next = cloneStage(stage);
+  const existing = normalizeStageWaves(next.waves) ?? [];
+  const waveId = generateUniqueWaveId(next, 'wave');
+  const nextOrder = existing.length + 1;
+
+  let timeoutF: number | null;
+  if (options.triggerMode === 'clear_only') {
+    timeoutF = null;
+  } else if (options.triggerMode === 'clear_or_timeout') {
+    timeoutF = clampInt(
+      options.timeout_f ?? DEFAULT_WAVE_TIMEOUT_F,
+      0,
+      99999,
+      DEFAULT_WAVE_TIMEOUT_F
+    );
+  } else if (options.timeout_f !== undefined) {
+    timeoutF =
+      options.timeout_f === null
+        ? null
+        : clampInt(options.timeout_f, 0, 99999, DEFAULT_WAVE_TIMEOUT_F);
+  } else {
+    // 末尾 Wave 既定は全滅待機（タイムアウトなし）
+    timeoutF = null;
+  }
+
+  const newWave: StageWave = {
+    id: waveId,
+    name: options.name ?? {
+      ja: `Wave ${nextOrder}`,
+      en: `Wave ${nextOrder}`,
+    },
+    order: nextOrder,
+    ...(nextOrder === 1
+      ? { initial_delay_f: clampInt(options.initial_delay_f ?? 0, 0, 99999, 0) }
+      : {}),
+    timeout_f: timeoutF,
+    next_wave_delay_f: clampInt(options.next_wave_delay_f ?? 0, 0, 99999, 0),
+  };
+
+  const normalized = normalizeStageWaves([...existing, newWave])!;
+  next.waves = normalized;
+  const created = normalized.find((w) => w.id === waveId) ?? newWave;
+  return { stage: next, wave: created };
+}
+
+export function updateStageWave(
+  stage: Stage,
+  waveId: string,
+  patch: StageWaveUpdatePatch
+): EnemyMutationResult {
+  const existing = normalizeStageWaves(stage.waves);
+  if (!existing) {
+    return { stage, changed: false };
+  }
+  const targetIdx = existing.findIndex((w) => w.id === waveId);
+  if (targetIdx < 0) {
+    return { stage, changed: false };
+  }
+
+  const next = cloneStage(stage);
+  const updatedWaves = existing.map((w, idx) => {
+    if (idx !== targetIdx) {
+      return w;
+    }
+    const copy: StageWave = { ...w };
+    if (patch.name !== undefined) {
+      if (patch.name === null) {
+        delete copy.name;
+      } else {
+        copy.name = patch.name;
+      }
+    }
+    if (patch.initial_delay_f !== undefined && idx === 0) {
+      copy.initial_delay_f = clampInt(patch.initial_delay_f, 0, 99999, copy.initial_delay_f ?? 0);
+    }
+    if (patch.triggerMode !== undefined) {
+      if (patch.triggerMode === 'clear_only') {
+        copy.timeout_f = null;
+      } else {
+        const baseTimeout =
+          patch.timeout_f !== undefined && patch.timeout_f !== null
+            ? patch.timeout_f
+            : copy.timeout_f !== undefined && copy.timeout_f !== null
+              ? copy.timeout_f
+              : DEFAULT_WAVE_TIMEOUT_F;
+        copy.timeout_f = clampInt(baseTimeout, 0, 99999, DEFAULT_WAVE_TIMEOUT_F);
+      }
+    } else if (patch.timeout_f !== undefined) {
+      copy.timeout_f =
+        patch.timeout_f === null
+          ? null
+          : clampInt(patch.timeout_f, 0, 99999, DEFAULT_WAVE_TIMEOUT_F);
+    }
+    if (patch.next_wave_delay_f !== undefined) {
+      copy.next_wave_delay_f = clampInt(patch.next_wave_delay_f, 0, 99999, 0);
+    }
+    return copy;
+  });
+
+  next.waves = normalizeStageWaves(updatedWaves);
+  if (areStagesEqual(stage, next)) {
+    return { stage, changed: false };
+  }
+  return { stage: next, changed: true };
+}
+
+export function moveStageWave(
+  stage: Stage,
+  waveId: string,
+  direction: 'up' | 'down'
+): EnemyMutationResult {
+  const existing = normalizeStageWaves(stage.waves);
+  if (!existing || existing.length < 2) {
+    return { stage, changed: false };
+  }
+  const idx = existing.findIndex((w) => w.id === waveId);
+  if (idx < 0) {
+    return { stage, changed: false };
+  }
+  const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+  if (swapIdx < 0 || swapIdx >= existing.length) {
+    return { stage, changed: false };
+  }
+
+  const next = cloneStage(stage);
+  const reordered = [...existing];
+  const a = reordered[idx]!;
+  const b = reordered[swapIdx]!;
+  reordered[idx] = { ...b, order: idx + 1 };
+  reordered[swapIdx] = { ...a, order: swapIdx + 1 };
+  next.waves = normalizeStageWaves(reordered);
+
+  if (areStagesEqual(stage, next)) {
+    return { stage, changed: false };
+  }
+  return { stage: next, changed: true };
+}
+
+export function removeStageWave(stage: Stage, waveId: string): EnemyMutationResult {
+  const existing = normalizeStageWaves(stage.waves);
+  if (!existing || !existing.some((w) => w.id === waveId)) {
+    return { stage, changed: false };
+  }
+
+  const next = cloneStage(stage);
+  const remaining = existing.filter((w) => w.id !== waveId);
+  if (remaining.length === 0) {
+    delete next.waves;
+  } else {
+    next.waves = normalizeStageWaves(remaining);
+  }
+
+  // 削除した Wave を参照していた敵の wave_id を安全に解除し、MISSING_REFERENCE を構造的に防止する
+  for (const enemy of next.enemies) {
+    if (enemy.wave_id === waveId) {
+      delete enemy.wave_id;
+    }
+  }
+
+  return { stage: next, changed: true };
+}
+
+export function setStageEnemyWave(
+  stage: Stage,
+  enemyId: string,
+  waveId: string | null
+): EnemyMutationResult {
+  return updateStageEnemy(stage, enemyId, { wave_id: waveId });
+}
+
+// ---- 3.7. 白紙ステージ生成・ステージ基本メタ編集・クロスエディタ安全整合 ----
+
+export function generateUniqueStageId(
+  existingStageIds: Iterable<string>,
+  basePrefix = 'custom_stage'
+): string {
+  const existing = new Set(existingStageIds);
+  const cleanPrefix = basePrefix.trim().replace(/[^a-zA-Z0-9_-]/g, '_') || 'custom_stage';
+  let seq = 1;
+  while (existing.has(`${cleanPrefix}_${seq}`)) {
+    seq += 1;
+  }
+  return `${cleanPrefix}_${seq}`;
+}
+
+export function createBlankStage(
+  existingStageIds: Iterable<string>,
+  options: CreateBlankStageOptions = {}
+): Stage {
+  const id = generateUniqueStageId(existingStageIds, options.idPrefix ?? 'custom_stage');
+  const seqMatch = /(\d+)$/.exec(id);
+  const seqNum = seqMatch ? seqMatch[1] : '1';
+  const includeDefaultSpawns = options.includeDefaultSpawns ?? true;
+  const includeDummyEnemy = options.includeDummyEnemy ?? false;
+  const timeLimitF = clampInt(
+    options.timeLimitF ?? DEFAULT_BLANK_STAGE_TIME_LIMIT_F,
+    15,
+    99999,
+    DEFAULT_BLANK_STAGE_TIME_LIMIT_F
+  );
+
+  const stage: Stage = {
+    id,
+    name: options.name ?? {
+      ja: `カスタムステージ ${seqNum}`,
+      en: `Custom Stage ${seqNum}`,
+    },
+    ...(options.description !== undefined ? { description: options.description } : {}),
+    grid: {
+      cols: DEFAULT_BLANK_STAGE_COLS,
+      rows: DEFAULT_BLANK_STAGE_ROWS,
+      blocked_tiles: [],
+      ally_blocked_tiles: [],
+      spawn_tiles: includeDefaultSpawns
+        ? [
+            { x: 7, y: 1 },
+            { x: 7, y: 2 },
+            { x: 7, y: 3 },
+          ]
+        : [],
+      chief_pos: { x: 0, y: 2 },
+    },
+    time_limit_f: timeLimitF,
+    chief_enabled: options.chiefEnabled ?? true,
+    ...(options.initialChiefEnergy !== undefined
+      ? { initial_chief_energy: Math.max(0, Math.min(10, options.initialChiefEnergy)) }
+      : {}),
+    stage_modifiers: [],
+    enemies: [],
+  };
+
+  if (includeDummyEnemy) {
+    const withEnemy = addStageEnemy(stage, {
+      classification: 'normal',
+      name: { ja: 'テスト敵 1', en: 'Test Enemy 1' },
+    });
+    return withEnemy.stage;
+  }
+  return stage;
+}
+
+export function updateLocalizedOptionalText(
+  current: LocalizedText | undefined,
+  locale: Locale,
+  nextValue: string
+): LocalizedText | null {
+  const trimmed = nextValue.trim();
+  if (trimmed.length === 0) {
+    if (!current || typeof current === 'string') {
+      return null;
+    }
+    const rest: Record<string, string> = {};
+    for (const [k, v] of Object.entries(current)) {
+      if (k !== locale && v.trim().length > 0) {
+        rest[k] = v;
+      }
+    }
+    return Object.keys(rest).length > 0 ? rest : null;
+  }
+  if (!current) {
+    return { [locale]: trimmed };
+  }
+  if (typeof current === 'string') {
+    return trimmed;
+  }
+  return {
+    ...current,
+    [locale]: trimmed,
+  };
+}
+
+export function updateStageMeta(
+  stage: Stage,
+  patch: StageMetaUpdatePatch
+): EnemyMutationResult {
+  const next = cloneStage(stage);
+
+  if (patch.name !== undefined) {
+    next.name = patch.name;
+  }
+  if (patch.description !== undefined) {
+    if (patch.description === null) {
+      delete next.description;
+    } else {
+      next.description = patch.description;
+    }
+  }
+  if (patch.time_limit_f !== undefined) {
+    next.time_limit_f = clampInt(patch.time_limit_f, 15, 99999, next.time_limit_f);
+  }
+  if (patch.chief_enabled !== undefined) {
+    next.chief_enabled = Boolean(patch.chief_enabled);
+  }
+  if (patch.initial_chief_energy !== undefined) {
+    if (patch.initial_chief_energy === null) {
+      delete next.initial_chief_energy;
+    } else if (Number.isFinite(patch.initial_chief_energy)) {
+      next.initial_chief_energy = Math.max(0, Math.min(10, Math.round(patch.initial_chief_energy * 100) / 100));
+    }
+  }
+
+  if (areStagesEqual(stage, next)) {
+    return { stage, changed: false };
+  }
+  return { stage: next, changed: true };
+}
+
+/**
+ * ステージ側での敵削除・Wave削除・白紙ステージ切替時に、チャート側に残存する旧ステージ参照
+ * （stage_id / enemy_defeats / wave_clears / target_unit / 盤面外 initial_positions）を
+ * 非破壊で安全整合した作業用 ChartFile を返す純粋ヘルパ。
+ * 元のベースチャートを書き換えないため、元ステージへ戻した際や Undo 時にデータ消失しない。
+ */
+export function reconcileChartForStage(
+  chart: ChartFile,
+  stage: Stage,
+  validAllyIds?: ReadonlySet<string>
+): ChartFile {
+  const stageEnemyIds = new Set(stage.enemies.map((e) => e.instance_id));
+  const stageWaveIds = new Set((stage.waves ?? []).map((w) => w.id));
+  const allyIds = validAllyIds ?? new Set(Object.keys(chart.initial_positions));
+
+  let changed = chart.stage_id !== stage.id;
+
+  // 1. enemy_defeats の存在しない敵 ID を安全除去
+  let nextEnemyDefeats: Record<string, number> | undefined = chart.enemy_defeats;
+  if (chart.enemy_defeats) {
+    const kept: Record<string, number> = {};
+    let removedAny = false;
+    for (const [enemyId, f] of Object.entries(chart.enemy_defeats)) {
+      if (stageEnemyIds.has(enemyId)) {
+        kept[enemyId] = f;
+      } else {
+        removedAny = true;
+      }
+    }
+    if (removedAny) {
+      changed = true;
+      nextEnemyDefeats = Object.keys(kept).length > 0 ? kept : undefined;
+    }
+  }
+
+  // 2. wave_clears の存在しない Wave ID を安全除去
+  let nextWaveClears: Record<string, number> | undefined = chart.wave_clears;
+  if (chart.wave_clears) {
+    const kept: Record<string, number> = {};
+    let removedAny = false;
+    for (const [waveId, f] of Object.entries(chart.wave_clears)) {
+      if (stageWaveIds.has(waveId)) {
+        kept[waveId] = f;
+      } else {
+        removedAny = true;
+      }
+    }
+    if (removedAny) {
+      changed = true;
+      nextWaveClears = Object.keys(kept).length > 0 ? kept : undefined;
+    }
+  }
+
+  // 3. initial_positions の盤面範囲外クランプ
+  let nextInitialPositions = chart.initial_positions;
+  const clampedInitial: Record<string, GridPos> = {};
+  let clampedAnyInit = false;
+  for (const [unitId, pos] of Object.entries(chart.initial_positions)) {
+    const cx = clampInt(pos.x, 0, Math.max(0, stage.grid.cols - 1), 0);
+    const cy = clampInt(pos.y, 0, Math.max(0, stage.grid.rows - 1), 0);
+    if (cx !== pos.x || cy !== pos.y) {
+      clampedAnyInit = true;
+    }
+    clampedInitial[unitId] = { x: cx, y: cy };
+  }
+  if (clampedAnyInit) {
+    changed = true;
+    nextInitialPositions = clampedInitial;
+  }
+
+  // 4. commands[*].target_unit に削除済み敵 ID が残っている場合は非破壊で解除
+  let nextCommands = chart.commands;
+  let updatedCommands = false;
+  const mappedCommands = chart.commands.map((cmd) => {
+    let nextCmd = cmd;
+    if (
+      cmd.target_unit !== undefined &&
+      !stageEnemyIds.has(cmd.target_unit) &&
+      !allyIds.has(cmd.target_unit)
+    ) {
+      updatedCommands = true;
+      const { target_unit: _removed, ...rest } = nextCmd;
+      nextCmd = rest;
+    }
+    if (nextCmd.target_pos !== undefined) {
+      const tx = clampInt(nextCmd.target_pos.x, 0, Math.max(0, stage.grid.cols - 1), 0);
+      const ty = clampInt(nextCmd.target_pos.y, 0, Math.max(0, stage.grid.rows - 1), 0);
+      if (tx !== nextCmd.target_pos.x || ty !== nextCmd.target_pos.y) {
+        updatedCommands = true;
+        nextCmd = { ...nextCmd, target_pos: { x: tx, y: ty } };
+      }
+    }
+    return nextCmd;
+  });
+  if (updatedCommands) {
+    changed = true;
+    nextCommands = mappedCommands;
+  }
+
+  if (!changed) {
+    return chart;
+  }
+
+  const nextChart: ChartFile = {
+    ...chart,
+    stage_id: stage.id,
+    initial_positions: nextInitialPositions,
+    commands: nextCommands,
+  };
+  if (nextEnemyDefeats !== undefined) {
+    nextChart.enemy_defeats = nextEnemyDefeats;
+  } else {
+    delete nextChart.enemy_defeats;
+  }
+  if (nextWaveClears !== undefined) {
+    nextChart.wave_clears = nextWaveClears;
+  } else {
+    delete nextChart.wave_clears;
+  }
+  return nextChart;
+}
+
 // ---- 4. ラウンドトリップ保証 Stage YAML シリアライザ ----
 
 export function serializeStageToYaml(stage: Stage): string {
@@ -979,8 +1821,9 @@ export function serializeStageToYaml(stage: Stage): string {
   if (stage.initial_chief_energy !== undefined) {
     payload.initial_chief_energy = stage.initial_chief_energy;
   }
-  if (stage.waves && stage.waves.length > 0) {
-    payload.waves = stage.waves.map((wave) => {
+  const normalizedWaves = normalizeStageWaves(stage.waves);
+  if (normalizedWaves && normalizedWaves.length > 0) {
+    payload.waves = normalizedWaves.map((wave) => {
       const wRow: Record<string, unknown> = {
         id: wave.id,
       };
@@ -1048,7 +1891,8 @@ export function serializeStageToYaml(stage: Stage): string {
     row.core_spec = coreRow;
 
     if (enemy.path && enemy.path.length > 0) {
-      row.path = enemy.path.map((kf) => ({
+      const normalizedPath = normalizeEnemyPath(stage, enemy.path, dims);
+      row.path = normalizedPath.map((kf) => ({
         f: kf.f,
         pos: { x: kf.pos.x, y: kf.pos.y },
       }));

@@ -31,7 +31,10 @@ import {
 } from '../schema/index.ts';
 import { BoardActionDock, getSkillCategoryTagKey } from './BoardActionDock.tsx';
 import {
+  computeChiefPotestasHudLayout,
   formatHudNumber,
+  getOverlimitBuffBadgeGeometry,
+  OVERLIMIT_HUD_VIEWBOX_SIZE,
   resolveAllyBoardHudModel,
   resolveChiefPotestasHudModel,
   type AllyBoardHudModel,
@@ -700,6 +703,23 @@ export function TacticalBoard({
     [activePotestas, resourceSnapshot, snapshot, locale]
   );
 
+  const chiefPotestasHudLayout = useMemo(() => {
+    if (!showPotestasOrb || !boardMetrics) return null;
+    return computeChiefPotestasHudLayout({
+      wrapW: boardMetrics.wrapW,
+      wrapH: boardMetrics.wrapH,
+      offsetX: boardMetrics.offsetX,
+      offsetY: boardMetrics.offsetY,
+      scale: boardMetrics.scale,
+      cols,
+      rows,
+      cellSize: CELL_SIZE,
+      padX: PAD_X,
+      padTop: PAD_TOP,
+      uiScale,
+    });
+  }, [showPotestasOrb, boardMetrics, cols, rows, uiScale]);
+
   // キャラ横ポップアップの盤面ラッパー内ピクセル座標算出（右端左反転・上下クランプ・右下権能HUD回避）
   const unitSkillPopupPos = useMemo(() => {
     if (!shouldShowUnitSkillPopup || !activePopupAlly) {
@@ -719,18 +739,24 @@ export function TacticalBoard({
     const estWidth = popupSize?.width ?? Math.round(188 * uiScale);
     const estHeight =
       popupSize?.height ?? Math.round((38 + Math.max(1, activePopupSkills.length) * 34) * uiScale);
-    const hudBoxW = Math.round(92 * uiScale);
-    const hudBoxH = Math.round(112 * uiScale);
-    const avoidRects: BoardRect[] = showPotestasOrb
-      ? [
-          {
-            x: metrics.wrapW - 12 - hudBoxW - 6,
-            y: metrics.wrapH - 10 - hudBoxH - 6,
-            width: hudBoxW + 12,
-            height: hudBoxH + 12,
-          },
-        ]
-      : [];
+    const hudLayout =
+      chiefPotestasHudLayout ??
+      (showPotestasOrb
+        ? computeChiefPotestasHudLayout({
+            wrapW: metrics.wrapW,
+            wrapH: metrics.wrapH,
+            offsetX: metrics.offsetX,
+            offsetY: metrics.offsetY,
+            scale: metrics.scale,
+            cols,
+            rows,
+            cellSize: CELL_SIZE,
+            padX: PAD_X,
+            padTop: PAD_TOP,
+            uiScale,
+          })
+        : null);
+    const avoidRects: BoardRect[] = hudLayout ? [hudLayout.avoidRect] : [];
 
     return computeBoardUnitPopupPosition({
       unitX,
@@ -750,10 +776,13 @@ export function TacticalBoard({
     boardMetrics,
     svgW,
     svgH,
+    cols,
+    rows,
     popupSize,
     uiScale,
     activePopupSkills.length,
     showPotestasOrb,
+    chiefPotestasHudLayout,
   ]);
 
   // 現在フレームのアクター状態（新規発動 casting / 遅延着弾 resolving_hit / 重複 both）を純粋算出で明確分離
@@ -4695,9 +4724,29 @@ export function TacticalBoard({
             </div>
           )}
 
-        {/* オーバーレイ層 3: 右下固定・局長権能 HUD（閲覧・編集モード共通常時表示／0px シフト・通常＆限界突破の 2 モード自動切替） */}
+        {/* オーバーレイ層 3: 盤面右下寄り・大型丸型局長権能 HUD（閲覧・編集モード共通常時表示／0px シフト・通常＆限界突破の 2 モード自動切替） */}
         {showPotestasOrb && activePotestas && chiefPotestasHud && (
-          <div className={`board-potestas-orb-wrap${isEditMode ? ' is-edit-mode' : ' is-view-mode'}`}>
+          <div
+            className={`board-potestas-orb-wrap${isEditMode ? ' is-edit-mode' : ' is-view-mode'}${
+              unitDrag ||
+              isStageBoardModeActive ||
+              isPickingTile ||
+              (targetingAction && targetingAction.actorId !== 'chief')
+                ? ' is-board-passthrough'
+                : ''
+            }`}
+            style={
+              chiefPotestasHudLayout
+                ? {
+                    left: `${chiefPotestasHudLayout.left}px`,
+                    top: `${chiefPotestasHudLayout.top}px`,
+                    width: `${chiefPotestasHudLayout.width}px`,
+                    right: 'auto',
+                    bottom: 'auto',
+                  }
+                : undefined
+            }
+          >
             {(() => {
               const chiefName = resolveActorName(sim.dataset, 'chief', locale);
               const potName = chiefPotestasHud.fullName;
@@ -4765,13 +4814,12 @@ export function TacticalBoard({
                 potTooltipLines.push(t('board.potestasHudViewHint'));
               }
 
-              // 外周 SVG ゲージ計算（限界突破 0..100 赤弧 & 右下赤丸バフ残り時間リング）
-              const outerR = 40;
-              const outerCirc = 2 * Math.PI * outerR;
-              const outerOffset = ol ? outerCirc * (1 - ol.gaugeRatio) : outerCirc;
-              const buffR = 12.5;
-              const buffCirc = 2 * Math.PI * buffR;
-              const buffOffset = ol ? buffCirc * (1 - ol.buffRemainingRatio) : buffCirc;
+              // 左上〜真上の限界突破部分弧アーク＆右下【深層狂瞳】バッジの純粋ジオメトリ参照
+              const olArc = ol?.arc ?? null;
+              const buffGeo = getOverlimitBuffBadgeGeometry();
+              const buffOffset = ol
+                ? buffGeo.ringCircumference * (1 - ol.buffRemainingRatio)
+                : buffGeo.ringCircumference;
 
               return (
                 <div className={`board-potestas-hud${isOverlimit ? ' is-overlimit' : ' is-standard'}`}>
@@ -4819,83 +4867,134 @@ export function TacticalBoard({
                           : 'amber',
                     })}
                   >
-                    {/* 外周リング＆右下赤丸バフ SVG オーバーレイ（限界突破モード専用） */}
-                    {isOverlimit && ol && (
+                    {/* 左上部分弧（8時→12時）＆右下赤丸バフ SVG オーバーレイ（限界突破モード専用・幾何学的非交差） */}
+                    {isOverlimit && ol && olArc && (
                       <svg
                         className="board-potestas-overlimit-svg"
-                        viewBox="0 0 92 92"
+                        viewBox={`0 0 ${OVERLIMIT_HUD_VIEWBOX_SIZE} ${OVERLIMIT_HUD_VIEWBOX_SIZE}`}
                         aria-hidden="true"
                       >
-                        {/* 0..100 外周トラック */}
-                        <circle
-                          cx="46"
-                          cy="46"
-                          r={outerR}
+                        <defs>
+                          <linearGradient
+                            id="overlimit-arc-grad"
+                            gradientUnits="userSpaceOnUse"
+                            x1={olArc.startPoint.x.toFixed(2)}
+                            y1={olArc.startPoint.y.toFixed(2)}
+                            x2={olArc.endPoint.x.toFixed(2)}
+                            y2={olArc.endPoint.y.toFixed(2)}
+                          >
+                            {ol.isEnergyCapReached ? (
+                              <>
+                                <stop offset="0%" stopColor="#f97316" />
+                                <stop offset="55%" stopColor="#fbbf24" />
+                                <stop offset="100%" stopColor="#fef08a" />
+                              </>
+                            ) : (
+                              <>
+                                <stop offset="0%" stopColor="#dc2626" />
+                                <stop offset="48%" stopColor="#ef4444" />
+                                <stop offset="82%" stopColor="#f97316" />
+                                <stop offset="100%" stopColor="#fbbf24" />
+                              </>
+                            )}
+                          </linearGradient>
+                        </defs>
+                        {/* 0..100 部分弧ベース（暗色ベゼル＋半透明ダークトラックで始点〜終点レールを明示） */}
+                        <path
+                          d={olArc.trackPath}
                           fill="none"
-                          stroke="rgba(127, 29, 29, 0.55)"
-                          strokeWidth="4.5"
-                        />
-                        {/* 0..100 外周赤い円弧進捗 */}
-                        <circle
-                          cx="46"
-                          cy="46"
-                          r={outerR}
-                          fill="none"
-                          stroke={ol.isEnergyCapReached ? '#fbbf24' : '#ef4444'}
-                          strokeWidth="4.5"
+                          stroke="rgba(9, 13, 22, 0.9)"
+                          strokeWidth="9.2"
                           strokeLinecap="round"
-                          strokeDasharray={`${outerCirc.toFixed(2)} ${outerCirc.toFixed(2)}`}
-                          strokeDashoffset={
-                            ol.isEnergyCapReached ? '0' : outerOffset.toFixed(2)
-                          }
-                          transform="rotate(-90 46 46)"
                         />
-                        {/* 満タン到達時の内側紅金ハイライト */}
-                        {ol.isEnergyCapReached && (
-                          <circle
-                            cx="46"
-                            cy="46"
-                            r={outerR - 3.2}
-                            fill="none"
-                            stroke="rgba(248, 113, 113, 0.72)"
-                            strokeWidth="1.4"
-                          />
+                        <path
+                          d={olArc.trackPath}
+                          fill="none"
+                          stroke="rgba(127, 29, 29, 0.54)"
+                          strokeWidth="6.4"
+                          strokeLinecap="round"
+                        />
+                        {/* 始点（0%・8時方向）と終点（100%・12時方向）の極小アンカー目盛り */}
+                        <circle
+                          cx={olArc.startPoint.x}
+                          cy={olArc.startPoint.y}
+                          r="1.6"
+                          fill="rgba(254, 202, 202, 0.55)"
+                        />
+                        <circle
+                          cx={olArc.endPoint.x}
+                          cy={olArc.endPoint.y}
+                          r="1.6"
+                          fill="rgba(254, 240, 138, 0.65)"
+                        />
+                        {/* 0..100 部分弧進捗（発光ベース＋赤〜橙グラデーション本体＋先端ハイライト） */}
+                        {olArc.progressPath && (
+                          <>
+                            <path
+                              d={olArc.progressPath}
+                              fill="none"
+                              stroke={
+                                ol.isEnergyCapReached
+                                  ? 'rgba(251, 191, 36, 0.42)'
+                                  : 'rgba(248, 113, 113, 0.44)'
+                              }
+                              strokeWidth="10.2"
+                              strokeLinecap="round"
+                            />
+                            <path
+                              d={olArc.progressPath}
+                              fill="none"
+                              stroke="url(#overlimit-arc-grad)"
+                              strokeWidth="6.2"
+                              strokeLinecap="round"
+                            />
+                            <circle
+                              cx={olArc.progressEndPoint.x}
+                              cy={olArc.progressEndPoint.y}
+                              r="2.2"
+                              fill={ol.isEnergyCapReached ? '#fef9c3' : '#ffedd5'}
+                            />
+                          </>
                         )}
-                        {/* 右下赤丸バフバッジ＋外周残り時間リング（【深層狂瞳】） */}
-                        <g transform="translate(75, 75)">
+                        {/* 右下赤丸バフバッジ＋外周残り時間リング（【深層狂瞳】・4時半方向で部分弧と完全分離） */}
+                        <g transform={`translate(${buffGeo.cx.toFixed(2)}, ${buffGeo.cy.toFixed(2)})`}>
                           <circle
                             cx="0"
                             cy="0"
-                            r="14"
+                            r={buffGeo.outerRadius}
                             fill="#090d16"
                           />
                           <circle
                             cx="0"
                             cy="0"
-                            r={buffR}
+                            r={buffGeo.ringRadius}
                             fill={ol.isBuffActive ? '#b91c1c' : '#1e293b'}
-                            stroke={ol.isBuffActive ? 'rgba(254, 202, 202, 0.35)' : 'rgba(148, 163, 184, 0.3)'}
-                            strokeWidth="2.4"
+                            stroke={
+                              ol.isBuffActive
+                                ? 'rgba(254, 202, 202, 0.38)'
+                                : 'rgba(148, 163, 184, 0.34)'
+                            }
+                            strokeWidth="2.6"
                           />
                           {ol.isBuffActive && (
                             <circle
                               cx="0"
                               cy="0"
-                              r={buffR}
+                              r={buffGeo.ringRadius}
                               fill="none"
                               stroke="#fde047"
-                              strokeWidth="2.6"
+                              strokeWidth="2.8"
                               strokeLinecap="round"
-                              strokeDasharray={`${buffCirc.toFixed(2)} ${buffCirc.toFixed(2)}`}
+                              strokeDasharray={`${buffGeo.ringCircumference.toFixed(2)} ${buffGeo.ringCircumference.toFixed(2)}`}
                               strokeDashoffset={buffOffset.toFixed(2)}
                               transform="rotate(-90)"
                             />
                           )}
                           <text
                             x="0"
-                            y="4.2"
+                            y="4.8"
                             textAnchor="middle"
-                            fontSize="11.5"
+                            fontSize="13.5"
                             fontWeight="800"
                             fill={ol.isBuffActive ? '#ffffff' : '#94a3b8'}
                           >

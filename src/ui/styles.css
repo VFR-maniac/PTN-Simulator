@@ -3501,12 +3501,22 @@ input {
   white-space: nowrap;
 }
 
-/* オーバーレイ層 3: 右下固定・大型丸型「局長権能」HUD（閲覧／編集共通常時表示・通常＆限界突破 2 モード） */
+/* オーバーレイ層 3: 盤面右下寄り・大型丸型「局長権能」HUD（閲覧／編集共通常時表示・通常＆限界突破 2 モード） */
 .board-potestas-orb-wrap {
   position: absolute;
   right: calc(12px * var(--ui-scale));
   bottom: calc(10px * var(--ui-scale));
   z-index: 24;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.board-potestas-orb-wrap.is-board-passthrough {
+  opacity: 0.42;
+}
+
+.board-potestas-orb-wrap.is-board-passthrough .board-potestas-orb,
+.board-potestas-orb-wrap.is-board-passthrough .board-potestas-eg-bar {
   pointer-events: none;
 }
 
@@ -3514,7 +3524,8 @@ input {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: calc(4px * var(--ui-scale));
+  gap: calc(5px * var(--ui-scale));
+  padding-top: calc(11px * var(--ui-scale));
   pointer-events: none;
 }
 
@@ -3531,13 +3542,13 @@ input {
 .board-potestas-orb {
   position: relative;
   pointer-events: auto;
-  width: calc(72px * var(--ui-scale));
-  height: calc(72px * var(--ui-scale));
+  width: calc(86px * var(--ui-scale));
+  height: calc(86px * var(--ui-scale));
   border-radius: 50%;
-  border: 2.2px solid rgba(251, 191, 36, 0.88);
+  border: 2.5px solid rgba(251, 191, 36, 0.9);
   background: radial-gradient(
     circle at 35% 30%,
-    rgba(217, 119, 6, 0.68) 0%,
+    rgba(217, 119, 6, 0.72) 0%,
     rgba(69, 39, 9, 0.96) 66%,
     rgba(19, 12, 5, 0.99) 100%
   );
@@ -3546,10 +3557,10 @@ input {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.06rem;
-  padding: 0 0.3rem;
+  gap: 0.08rem;
+  padding: 0 0.35rem;
   user-select: none;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(254, 240, 138, 0.42);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.76), inset 0 1px 0 rgba(254, 240, 138, 0.44);
   transition: transform 0.12s, border-color 0.12s, box-shadow 0.12s, filter 0.12s;
 }
 
@@ -3611,18 +3622,18 @@ input {
 
 .board-potestas-overlimit-svg {
   position: absolute;
-  inset: calc(-9px * var(--ui-scale));
-  width: calc(90px * var(--ui-scale));
-  height: calc(90px * var(--ui-scale));
+  inset: calc(-13px * var(--ui-scale));
+  width: calc(112px * var(--ui-scale));
+  height: calc(112px * var(--ui-scale));
   overflow: visible;
   pointer-events: none;
 }
 
 .board-potestas-orb-symbol {
-  font-size: 1.32rem;
+  font-size: 1.56rem;
   line-height: 1;
   color: #fde047;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.88);
 }
 
 .board-potestas-orb.is-overlimit .board-potestas-orb-symbol {
@@ -3630,35 +3641,36 @@ input {
 }
 
 .board-potestas-orb-label {
-  font-size: 0.84rem;
+  font-size: 0.92rem;
   font-weight: 800;
   line-height: 1.1;
   max-width: 92%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
 }
 
+/* 編集モード F キーバッジ: 左上（8時〜12時）の限界突破部分弧と重ならない右上（1時半方向）へ配置 */
 .board-potestas-orb-fkey {
   position: absolute;
-  top: calc(-4px * var(--ui-scale));
-  left: calc(-4px * var(--ui-scale));
+  top: calc(-3px * var(--ui-scale));
+  right: calc(-3px * var(--ui-scale));
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 1.35rem;
-  height: 1.15rem;
-  padding: 0 0.26rem;
+  min-width: 1.45rem;
+  height: 1.24rem;
+  padding: 0 0.28rem;
   border-radius: 999px;
   background: #0b0e15;
   border: 1.5px solid #fde047;
   color: #fef08a;
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.76rem;
   font-weight: 800;
   line-height: 1;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.78);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
 }
 
 .board-potestas-eg-bar {
@@ -3666,20 +3678,20 @@ input {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: calc(64px * var(--ui-scale));
-  padding: calc(2px * var(--ui-scale)) calc(8px * var(--ui-scale));
+  min-width: calc(76px * var(--ui-scale));
+  padding: calc(3px * var(--ui-scale)) calc(10px * var(--ui-scale));
   border-radius: 999px;
-  background: rgba(7, 11, 20, 0.94);
-  border: 1px solid rgba(251, 191, 36, 0.55);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
+  background: rgba(7, 11, 20, 0.95);
+  border: 1px solid rgba(251, 191, 36, 0.6);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.7);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
 }
 
 .board-potestas-eg-bar.is-overlimit {
-  border-color: rgba(248, 113, 113, 0.72);
-  margin-top: calc(3px * var(--ui-scale));
+  border-color: rgba(248, 113, 113, 0.76);
+  margin-top: calc(2px * var(--ui-scale));
 }
 
 .board-potestas-eg-bar.is-shortfall {
@@ -3690,8 +3702,8 @@ input {
 .board-potestas-dots {
   display: inline-flex;
   align-items: center;
-  gap: calc(2px * var(--ui-scale));
-  font-size: 0.76rem;
+  gap: calc(3px * var(--ui-scale));
+  font-size: 0.88rem;
   line-height: 1;
 }
 
@@ -3711,8 +3723,8 @@ input {
 .board-potestas-diamond-count {
   display: inline-flex;
   align-items: center;
-  gap: calc(3px * var(--ui-scale));
-  font-size: 0.86rem;
+  gap: calc(4px * var(--ui-scale));
+  font-size: 0.98rem;
   font-weight: 800;
   color: #fee2e2;
 }

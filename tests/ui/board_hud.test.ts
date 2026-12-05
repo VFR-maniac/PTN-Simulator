@@ -14,11 +14,26 @@ import {
 import type { ChartFile, RosterFile } from '../../src/schema/index.ts';
 import {
   classifySideGaugeResource,
+  computeChiefPotestasHudLayout,
+  computeOverlimitArcGeometry,
+  doCircularAngleRangesOverlap,
+  getOverlimitBuffBadgeGeometry,
   MAX_BOARD_HUD_TOP_BADGES,
+  OVERLIMIT_ARC_END_ANGLE_DEG,
+  OVERLIMIT_ARC_RADIUS,
+  OVERLIMIT_ARC_START_ANGLE_DEG,
+  OVERLIMIT_HUD_CENTER,
   resolveAllyBoardHudModel,
   resolveChiefPotestasHudModel,
   resolveResourceStripSummary,
 } from '../../src/ui/board_hud.ts';
+import {
+  BOARD_CELL_SIZE,
+  BOARD_PAD_BOTTOM,
+  BOARD_PAD_TOP,
+  BOARD_PAD_X,
+  computeBoardUnitPopupPosition,
+} from '../../src/ui/view_helpers.ts';
 
 function makeUnitResource(
   overrides: Partial<UnitResourceFrameData> & { unitId: string }
@@ -529,5 +544,170 @@ describe('Chief Potestas HUD dual-mode model (standard vs overlimit)', () => {
     expect(stripSummary.isOverlimitEquipped).toBe(true);
     expect(stripSummary.mistTriggers.length).toBeGreaterThanOrEqual(1);
     expect(stripSummary.mistTriggers[0]?.crimebrandId).toBe('mist_under_clear_sky');
+  });
+
+  it('computes upper-left partial-arc geometry for 0%/50%/100% with zero overlap against bottom-right Deep Mania badge', () => {
+    const arc0 = computeOverlimitArcGeometry(0);
+    const arc50 = computeOverlimitArcGeometry(0.5);
+    const arc100 = computeOverlimitArcGeometry(1);
+    const arcNeg = computeOverlimitArcGeometry(-0.25);
+    const arcOver = computeOverlimitArcGeometry(1.4);
+
+    // 8時方向 (150°) -> 12時方向・真上 (270°) の時計回り 120° 部分弧
+    expect(arc0.startAngleDeg).toBe(OVERLIMIT_ARC_START_ANGLE_DEG);
+    expect(arc0.endAngleDeg).toBe(OVERLIMIT_ARC_END_ANGLE_DEG);
+    expect(arc0.sweepAngleDeg).toBe(120);
+    expect(arc0.sweepAngleDeg).toBeGreaterThanOrEqual(110);
+    expect(arc0.sweepAngleDeg).toBeLessThanOrEqual(130);
+
+    const expectedTotalLen = OVERLIMIT_ARC_RADIUS * ((120 * Math.PI) / 180);
+    expect(arc0.totalLength).toBeCloseTo(expectedTotalLen, 4);
+
+    // 0% / 50% / 100% の進捗長および dashoffset 検証
+    expect(arc0.progressLength).toBe(0);
+    expect(arc0.strokeDashoffset).toBeCloseTo(expectedTotalLen, 4);
+    expect(arc0.progressPath).toBeNull();
+    expect(arc0.trackPath).toMatch(/^M .+ A .+ 0 0 1 /);
+
+    expect(arc50.progressLength).toBeCloseTo(expectedTotalLen * 0.5, 4);
+    expect(arc50.strokeDashoffset).toBeCloseTo(expectedTotalLen * 0.5, 4);
+    expect(arc50.progressPath).toMatch(/^M .+ A .+ 0 0 1 /);
+
+    expect(arc100.progressLength).toBeCloseTo(expectedTotalLen, 4);
+    expect(arc100.strokeDashoffset).toBeCloseTo(0, 4);
+    expect(arc100.progressPath).toMatch(/^M .+ A .+ 0 0 1 /);
+
+    // 範囲外入力の安全クランプ
+    expect(arcNeg.ratio).toBe(0);
+    expect(arcNeg.progressPath).toBeNull();
+    expect(arcOver.ratio).toBe(1);
+    expect(arcOver.progressLength).toBeCloseTo(expectedTotalLen, 4);
+
+    // 端点座標の象限検証（始点=左下寄り8時、中間=左上10時、終点=真上12時）
+    expect(arc0.startPoint.x).toBeLessThan(OVERLIMIT_HUD_CENTER);
+    expect(arc0.startPoint.y).toBeGreaterThan(OVERLIMIT_HUD_CENTER);
+    expect(arc50.progressEndPoint.x).toBeLessThan(OVERLIMIT_HUD_CENTER);
+    expect(arc50.progressEndPoint.y).toBeLessThan(OVERLIMIT_HUD_CENTER);
+    expect(arc100.endPoint.x).toBeCloseTo(OVERLIMIT_HUD_CENTER, 4);
+    expect(arc100.endPoint.y).toBeCloseTo(OVERLIMIT_HUD_CENTER - OVERLIMIT_ARC_RADIUS, 4);
+
+    // 右下【深層狂瞳】スタック赤丸バッジ角度帯（4〜5時方向: 30°〜80° および実占有角度帯）と完全非交差
+    const badgeGeo = getOverlimitBuffBadgeGeometry();
+    expect(
+      doCircularAngleRangesOverlap(
+        arc100.startAngleDeg,
+        arc100.endAngleDeg,
+        badgeGeo.occupiedStartAngleDeg,
+        badgeGeo.occupiedEndAngleDeg
+      )
+    ).toBe(false);
+    expect(doCircularAngleRangesOverlap(arc100.startAngleDeg, arc100.endAngleDeg, 30, 80)).toBe(
+      false
+    );
+    // 真下（6時方向: 70°〜110°）の `◆ 数字` 領域とも完全非交差
+    expect(doCircularAngleRangesOverlap(arc100.startAngleDeg, arc100.endAngleDeg, 70, 110)).toBe(
+      false
+    );
+
+    // 0%〜100% の全弧上ポイントが右下バッジ外周＋弧半幅から十分離れていることをユークリッド距離で物理検証
+    const minClearance = badgeGeo.outerRadius + 5.5;
+    for (let step = 0; step <= 20; step += 1) {
+      const sample = computeOverlimitArcGeometry(step / 20);
+      const dx = sample.progressEndPoint.x - badgeGeo.cx;
+      const dy = sample.progressEndPoint.y - badgeGeo.cy;
+      const dist = Math.hypot(dx, dy);
+      expect(dist).toBeGreaterThan(minClearance + 30);
+    }
+  });
+
+  it('anchors Chief Potestas HUD near the 8x5 board across wide/4K, tall, and compact viewports without overlapping tile popup', () => {
+    const cols = 8;
+    const rows = 5;
+    const svgW = BOARD_PAD_X * 2 + cols * BOARD_CELL_SIZE;
+    const svgH = BOARD_PAD_TOP + rows * BOARD_CELL_SIZE + BOARD_PAD_BOTTOM;
+
+    const makeMetrics = (wrapW: number, wrapH: number) => {
+      const innerW = wrapW - 16;
+      const innerH = wrapH - 16;
+      const scale = Math.min(innerW / svgW, innerH / svgH);
+      const offsetX = 8 + (innerW - svgW * scale) / 2;
+      const offsetY = 8 + (innerH - svgH * scale) / 2;
+      return { wrapW, wrapH, offsetX, offsetY, scale };
+    };
+
+    // 1. ワイド／4K 画面：盤面すぐ右脇へ寄り添い、右端孤立および (7,4) タイル被りを解消
+    const wideM = makeMetrics(1600, 780);
+    const wideHud = computeChiefPotestasHudLayout({
+      ...wideM,
+      cols,
+      rows,
+      cellSize: BOARD_CELL_SIZE,
+      padX: BOARD_PAD_X,
+      padTop: BOARD_PAD_TOP,
+      uiScale: 1.0,
+    });
+    const wideGridRight = wideM.offsetX + (BOARD_PAD_X + cols * BOARD_CELL_SIZE) * wideM.scale;
+    expect(wideHud.placement).toBe('board_right');
+    expect(wideHud.left).toBeGreaterThanOrEqual(Math.round(wideGridRight));
+    // 右端 (1600) に張り付かず盤面の近く（右端から十分内側）へ寄っていること
+    expect(wideM.wrapW - (wideHud.left + wideHud.width)).toBeGreaterThan(100);
+
+    // 2. 縦長画面：盤面すぐ下・右端揃えで配置され (7,4) タイルを塞がないこと
+    const tallM = makeMetrics(680, 760);
+    const tallHud = computeChiefPotestasHudLayout({
+      ...tallM,
+      cols,
+      rows,
+      cellSize: BOARD_CELL_SIZE,
+      padX: BOARD_PAD_X,
+      padTop: BOARD_PAD_TOP,
+      uiScale: 1.0,
+    });
+    const tallGridBottom = tallM.offsetY + (BOARD_PAD_TOP + rows * BOARD_CELL_SIZE) * tallM.scale;
+    expect(tallHud.placement).toBe('board_below');
+    expect(tallHud.top).toBeGreaterThanOrEqual(Math.round(tallGridBottom));
+    expect(tallHud.top + tallHud.height).toBeLessThanOrEqual(tallM.wrapH);
+
+    // 3. 狭小ウィンドウ＋130% スケール：コンテナ内へ安全クランプ（見切れゼロ）
+    const narrowM = makeMetrics(640, 460);
+    const narrowHud = computeChiefPotestasHudLayout({
+      ...narrowM,
+      cols,
+      rows,
+      cellSize: BOARD_CELL_SIZE,
+      padX: BOARD_PAD_X,
+      padTop: BOARD_PAD_TOP,
+      uiScale: 1.3,
+    });
+    expect(narrowHud.placement).toBe('corner_clamped');
+    expect(narrowHud.left).toBeGreaterThanOrEqual(0);
+    expect(narrowHud.top).toBeGreaterThanOrEqual(0);
+    expect(narrowHud.left + narrowHud.width).toBeLessThanOrEqual(narrowM.wrapW);
+    expect(narrowHud.top + narrowHud.height).toBeLessThanOrEqual(narrowM.wrapH);
+
+    // 4. 右下マス (7, 4) のスキルポップアップが新位置・新サイズの avoidRect と衝突しないこと
+    const cell74X = wideM.offsetX + (BOARD_PAD_X + 7.5 * BOARD_CELL_SIZE) * wideM.scale;
+    const cell74Y = wideM.offsetY + (BOARD_PAD_TOP + 4.5 * BOARD_CELL_SIZE) * wideM.scale;
+    const popupW = 188;
+    const popupH = 140;
+    const popupPos = computeBoardUnitPopupPosition({
+      unitX: cell74X,
+      unitY: cell74Y,
+      unitRadius: 30,
+      popupWidth: popupW,
+      popupHeight: popupH,
+      boardWidth: wideM.wrapW,
+      boardHeight: wideM.wrapH,
+      margin: 8,
+      gap: 10,
+      avoidRects: [wideHud.avoidRect],
+    });
+    const a = wideHud.avoidRect;
+    const overlaps =
+      popupPos.left < a.x + a.width &&
+      popupPos.left + popupW > a.x &&
+      popupPos.top < a.y + a.height &&
+      popupPos.top + popupH > a.y;
+    expect(overlaps).toBe(false);
   });
 });

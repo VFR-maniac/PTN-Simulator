@@ -18,6 +18,103 @@ import {
 
 export const MAX_BOARD_HUD_TOP_BADGES = 2;
 
+/**
+ * 局長権能【限界突破】外周オーバーレイ SVG の座標・角度定数（SVG 標準の時計回り度数法: 3時=0°, 6時=90°, 9時=180°, 12時=270°）。
+ * 限界突破ゲージを左上〜真上の部分弧（150°→270° / 時計の 8時→12時方向・120°区間）へ分離することで、
+ * 右下（45° / 4時半方向）の【深層狂瞳】スタック赤丸バッジおよび真下（90° / 6時方向）の `◆ 数字` との干渉を幾何学的にゼロ化する。
+ */
+export const OVERLIMIT_HUD_VIEWBOX_SIZE = 112;
+export const OVERLIMIT_HUD_CENTER = 56;
+export const OVERLIMIT_ARC_RADIUS = 49.5;
+export const OVERLIMIT_ARC_START_ANGLE_DEG = 150;
+export const OVERLIMIT_ARC_END_ANGLE_DEG = 270;
+export const OVERLIMIT_BUFF_BADGE_ANGLE_DEG = 45;
+export const OVERLIMIT_BUFF_BADGE_DISTANCE = 42;
+export const OVERLIMIT_BUFF_BADGE_OUTER_RADIUS = 16.5;
+export const OVERLIMIT_BUFF_BADGE_RING_RADIUS = 14.2;
+
+/** 局長権能 HUD 全体の基準サイズ（--ui-scale = 1.0 時の CSS px 相当） */
+export const CHIEF_POTESTAS_ORB_DIAMETER_PX = 86;
+export const CHIEF_POTESTAS_HUD_BOX_WIDTH_PX = 112;
+export const CHIEF_POTESTAS_HUD_BOX_HEIGHT_PX = 136;
+
+export interface OverlimitArcGeometryConfig {
+  cx?: number;
+  cy?: number;
+  radius?: number;
+  /** 始点角度（SVG 時計回り度数法: 3時=0°, 6時=90°, 9時=180°, 12時=270°）。既定 150°（8時方向） */
+  startAngleDeg?: number;
+  /** 終点角度（SVG 時計回り度数法）。既定 270°（12時方向・真上） */
+  endAngleDeg?: number;
+}
+
+export interface OverlimitArcPoint {
+  x: number;
+  y: number;
+  angleDeg: number;
+}
+
+export interface OverlimitArcGeometry {
+  cx: number;
+  cy: number;
+  radius: number;
+  startAngleDeg: number;
+  endAngleDeg: number;
+  sweepAngleDeg: number;
+  ratio: number;
+  totalLength: number;
+  progressLength: number;
+  strokeDasharray: string;
+  strokeDashoffset: number;
+  startPoint: OverlimitArcPoint;
+  endPoint: OverlimitArcPoint;
+  progressEndPoint: OverlimitArcPoint;
+  /** 下地トラック弧（0%→100%）の SVG path d 属性 */
+  trackPath: string;
+  /** 現在進捗弧（ratio > 0 のみ非 null。0% 時の round cap 点残留を防止） */
+  progressPath: string | null;
+}
+
+export interface OverlimitBuffBadgeGeometry {
+  cx: number;
+  cy: number;
+  angleDeg: number;
+  distance: number;
+  outerRadius: number;
+  ringRadius: number;
+  ringCircumference: number;
+  /** 中心から見たバッジ占有角度帯の開始角（度） */
+  occupiedStartAngleDeg: number;
+  /** 中心から見たバッジ占有角度帯の終了角（度） */
+  occupiedEndAngleDeg: number;
+}
+
+export type ChiefPotestasHudPlacement = 'board_right' | 'board_below' | 'corner_clamped';
+
+export interface ChiefPotestasHudLayoutInput {
+  wrapW: number;
+  wrapH: number;
+  offsetX: number;
+  offsetY: number;
+  scale: number;
+  cols: number;
+  rows: number;
+  cellSize: number;
+  padX: number;
+  padTop: number;
+  uiScale: number;
+}
+
+export interface ChiefPotestasHudLayout {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  placement: ChiefPotestasHudPlacement;
+  /** キャラ横スキルポップアップ回避用の余白付き矩形 */
+  avoidRect: { x: number; y: number; width: number; height: number };
+}
+
 export type SideGaugeKind = 'circle' | 'stack';
 
 export interface SecondaryResourceVisualInput {
@@ -152,6 +249,8 @@ export interface ChiefOverlimitHudDetail {
   isBuffActive: boolean;
   /** アイコン直下の数値表記（例: '◆ 3', '◆ 10'） */
   diamondCountText: string;
+  /** 左上〜真上の部分弧（150°→270°）ジオメトリ算出結果 */
+  arc: OverlimitArcGeometry;
 }
 
 export interface ChiefPotestasHudModel {
@@ -211,6 +310,226 @@ export function formatHudNumber(value: number): string {
   if (!Number.isFinite(value)) return '0';
   const rounded = Math.round(value * 10) / 10;
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+function normalizeAngleDeg(angleDeg: number): number {
+  const mod = angleDeg % 360;
+  return mod < 0 ? mod + 360 : mod;
+}
+
+/**
+ * SVG 標準の時計回り度数法（3時=0°, 6時=90°, 9時=180°, 12時=270°）から直交座標 (x, y) を算出する。
+ */
+export function polarToCartesian(
+  cx: number,
+  cy: number,
+  radius: number,
+  angleDeg: number
+): OverlimitArcPoint {
+  const rad = (angleDeg * Math.PI) / 180;
+  return {
+    x: cx + radius * Math.cos(rad),
+    y: cy + radius * Math.sin(rad),
+    angleDeg: normalizeAngleDeg(angleDeg),
+  };
+}
+
+/**
+ * SVG の時計回り円弧パス（`sweep-flag = 1`）を生成する純粋関数。
+ * `sweepAngleDeg <= 0` の場合は描画不要として null を返す。
+ */
+export function buildClockwiseSvgArcPath(
+  cx: number,
+  cy: number,
+  radius: number,
+  startAngleDeg: number,
+  sweepAngleDeg: number
+): string | null {
+  if (!Number.isFinite(radius) || radius <= 0 || !Number.isFinite(sweepAngleDeg) || sweepAngleDeg <= 1e-6) {
+    return null;
+  }
+  const clampedSweep = Math.min(359.999, sweepAngleDeg);
+  const start = polarToCartesian(cx, cy, radius, startAngleDeg);
+  const end = polarToCartesian(cx, cy, radius, startAngleDeg + clampedSweep);
+  const largeArcFlag = clampedSweep > 180 ? 1 : 0;
+  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${radius.toFixed(2)} ${radius.toFixed(2)} 0 ${largeArcFlag} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
+}
+
+/**
+ * 【限界突破】外周ゲージ部分弧（既定: 8時方向 150° → 12時方向 270° の時計回り 120° アーク）の
+ * 弧長・SVG パス・stroke-dasharray / stroke-dashoffset・端点を純粋算出する。
+ */
+export function computeOverlimitArcGeometry(
+  ratio: number,
+  config: OverlimitArcGeometryConfig = {}
+): OverlimitArcGeometry {
+  const cx = config.cx ?? OVERLIMIT_HUD_CENTER;
+  const cy = config.cy ?? OVERLIMIT_HUD_CENTER;
+  const radius = Math.max(1, config.radius ?? OVERLIMIT_ARC_RADIUS);
+  const startAngleDeg = normalizeAngleDeg(config.startAngleDeg ?? OVERLIMIT_ARC_START_ANGLE_DEG);
+  const endAngleDeg = normalizeAngleDeg(config.endAngleDeg ?? OVERLIMIT_ARC_END_ANGLE_DEG);
+  const rawSweep = normalizeAngleDeg(endAngleDeg - startAngleDeg);
+  const sweepAngleDeg = rawSweep > 1e-6 ? rawSweep : 120;
+
+  const clampedRatio = clamp01(ratio);
+  const totalLength = radius * ((sweepAngleDeg * Math.PI) / 180);
+  const progressLength = totalLength * clampedRatio;
+  const strokeDashoffset = Math.max(0, totalLength - progressLength);
+  const strokeDasharray = `${totalLength.toFixed(2)} ${totalLength.toFixed(2)}`;
+
+  const startPoint = polarToCartesian(cx, cy, radius, startAngleDeg);
+  const endPoint = polarToCartesian(cx, cy, radius, startAngleDeg + sweepAngleDeg);
+  const progressSweepDeg = sweepAngleDeg * clampedRatio;
+  const progressEndPoint = polarToCartesian(cx, cy, radius, startAngleDeg + progressSweepDeg);
+
+  const trackPath = buildClockwiseSvgArcPath(cx, cy, radius, startAngleDeg, sweepAngleDeg) ?? '';
+  const progressPath =
+    clampedRatio > 1e-6
+      ? buildClockwiseSvgArcPath(cx, cy, radius, startAngleDeg, progressSweepDeg)
+      : null;
+
+  return {
+    cx,
+    cy,
+    radius,
+    startAngleDeg,
+    endAngleDeg,
+    sweepAngleDeg,
+    ratio: clampedRatio,
+    totalLength,
+    progressLength,
+    strokeDasharray,
+    strokeDashoffset,
+    startPoint,
+    endPoint,
+    progressEndPoint,
+    trackPath,
+    progressPath,
+  };
+}
+
+/**
+ * 右下（4〜5時方向・既定 45°）【深層狂瞳】スタック赤丸バッジの座標および占有角度帯を純粋算出する。
+ */
+export function getOverlimitBuffBadgeGeometry(
+  centerX: number = OVERLIMIT_HUD_CENTER,
+  centerY: number = OVERLIMIT_HUD_CENTER
+): OverlimitBuffBadgeGeometry {
+  const angleDeg = normalizeAngleDeg(OVERLIMIT_BUFF_BADGE_ANGLE_DEG);
+  const distance = OVERLIMIT_BUFF_BADGE_DISTANCE;
+  const outerRadius = OVERLIMIT_BUFF_BADGE_OUTER_RADIUS;
+  const ringRadius = OVERLIMIT_BUFF_BADGE_RING_RADIUS;
+  const pos = polarToCartesian(centerX, centerY, distance, angleDeg);
+  const halfAngleRad = Math.asin(Math.min(1, outerRadius / distance));
+  const halfAngleDeg = (halfAngleRad * 180) / Math.PI;
+  return {
+    cx: pos.x,
+    cy: pos.y,
+    angleDeg,
+    distance,
+    outerRadius,
+    ringRadius,
+    ringCircumference: 2 * Math.PI * ringRadius,
+    occupiedStartAngleDeg: normalizeAngleDeg(angleDeg - halfAngleDeg),
+    occupiedEndAngleDeg: normalizeAngleDeg(angleDeg + halfAngleDeg),
+  };
+}
+
+function splitCircularRange(startDeg: number, endDeg: number): Array<[number, number]> {
+  const s = normalizeAngleDeg(startDeg);
+  const e = normalizeAngleDeg(endDeg);
+  if (s <= e) {
+    return [[s, e]];
+  }
+  return [
+    [s, 360],
+    [0, e],
+  ];
+}
+
+/**
+ * 円周上の 2 つの時計回り角度区間 [aStartDeg, aEndDeg] と [bStartDeg, bEndDeg] が
+ * 交差（重複または端点接触）するかを厳密判定する。
+ */
+export function doCircularAngleRangesOverlap(
+  aStartDeg: number,
+  aEndDeg: number,
+  bStartDeg: number,
+  bEndDeg: number
+): boolean {
+  const aSegs = splitCircularRange(aStartDeg, aEndDeg);
+  const bSegs = splitCircularRange(bStartDeg, bEndDeg);
+  for (const [as, ae] of aSegs) {
+    for (const [bs, be] of bSegs) {
+      if (as <= be + 1e-6 && bs <= ae + 1e-6) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * 盤面ラッパー（`.board-canvas-wrap`）内における局長権能 HUD の盤面寄り配置座標を純粋算出する。
+ * - 横長・ワイド／4K 画面：8×5 グリッド右外縁のすぐ右脇へ寄り添わせ、右端孤立と右下タイル被りを同時に解消する。
+ * - 縦長画面：8×5 グリッド下端のすぐ下・右端揃えへ配置し、右下タイルとの重なりを避けつつ盤面へ寄り添わせる。
+ * - 狭小画面：盤面領域内で見切れない安全な右下クランプ配置を行う。
+ */
+export function computeChiefPotestasHudLayout(
+  input: ChiefPotestasHudLayoutInput
+): ChiefPotestasHudLayout {
+  const uiScale = Number.isFinite(input.uiScale) && input.uiScale > 0 ? input.uiScale : 1;
+  const width = Math.round(CHIEF_POTESTAS_HUD_BOX_WIDTH_PX * uiScale);
+  const height = Math.round(CHIEF_POTESTAS_HUD_BOX_HEIGHT_PX * uiScale);
+  const edgeMarginX = Math.round(10 * uiScale);
+  const edgeMarginY = Math.round(8 * uiScale);
+  const rightGap = Math.round(10 * uiScale);
+  const bottomGap = Math.round(6 * uiScale);
+
+  const gridRight = input.offsetX + (input.padX + input.cols * input.cellSize) * input.scale;
+  const gridBottom = input.offsetY + (input.padTop + input.rows * input.cellSize) * input.scale;
+
+  const maxLeft = Math.max(edgeMarginX, input.wrapW - width - edgeMarginX);
+  const maxTop = Math.max(edgeMarginY, input.wrapH - height - edgeMarginY);
+
+  const roomOnRight = input.wrapW - edgeMarginX - (gridRight + rightGap);
+  const roomBelow = input.wrapH - edgeMarginY - (gridBottom + bottomGap);
+
+  let placement: ChiefPotestasHudPlacement;
+  let rawLeft: number;
+  let rawTop: number;
+
+  if (roomOnRight >= width * 0.72) {
+    placement = 'board_right';
+    rawLeft = gridRight + rightGap;
+    rawTop = gridBottom - height + Math.round(14 * uiScale);
+  } else if (roomBelow >= height * 0.72) {
+    placement = 'board_below';
+    rawLeft = gridRight - width;
+    rawTop = gridBottom + bottomGap;
+  } else {
+    placement = 'corner_clamped';
+    rawLeft = Math.min(gridRight + rightGap, maxLeft);
+    rawTop = Math.min(gridBottom - height + Math.round(14 * uiScale), maxTop);
+  }
+
+  const left = Math.max(edgeMarginX, Math.min(maxLeft, Math.round(rawLeft)));
+  const top = Math.max(edgeMarginY, Math.min(maxTop, Math.round(rawTop)));
+  const avoidPad = Math.round(6 * uiScale);
+
+  return {
+    left,
+    top,
+    width,
+    height,
+    placement,
+    avoidRect: {
+      x: left - avoidPad,
+      y: top - avoidPad,
+      width: width + avoidPad * 2,
+      height: height + avoidPad * 2,
+    },
+  };
 }
 
 /**
@@ -730,6 +1049,7 @@ export function resolveChiefPotestasHudModel(
       buffRemainingRatio,
       isBuffActive,
       diamondCountText: `◆ ${formatHudNumber(currentEnergy)}`,
+      arc: computeOverlimitArcGeometry(isEnergyCapReached ? 1 : gaugeRatio),
     };
   }
 

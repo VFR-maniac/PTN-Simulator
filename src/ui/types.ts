@@ -358,6 +358,14 @@ export interface TimelineBand {
   sourceUnitId?: string;
   targetUnitId?: string;
   crimebrandId?: string;
+  buffId?: string;
+  buffGroupKey?: string;
+  stackAdd?: number;
+  stackMax?: number;
+  resetStacksOnApply?: boolean;
+  stackCount?: number;
+  maxStackCount?: number;
+  refreshCount?: number;
   isConditionalCrimebrand?: boolean;
   isDebuff?: boolean;
   conditionKind?: ConditionalCrimebrandConditionKind;

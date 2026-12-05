@@ -1118,6 +1118,8 @@ export const jaMessages = {
   'timeline.condCbEffect': '効果: {effect}',
   'timeline.laneDebuffTip': 'デバフ「{label}」',
   'timeline.laneBuffSourceTarget': '付与元: {source} → 対象: {target}',
+  'timeline.laneBuffRefreshCount': '更新・リフレッシュ: {count}回',
+  'timeline.laneBuffStackRange': 'スタック推移: {start} → 最大 {max}層',
 
   // Roster Member Management (Add / Replace / Remove up to 6) & Frame Accuracy Badges
   'roster.deployedCountBadge': '出撃 {count} / {max}',

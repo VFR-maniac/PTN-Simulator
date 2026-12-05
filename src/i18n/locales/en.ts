@@ -1120,6 +1120,8 @@ export const enMessages: Record<MessageKey, string> = {
   'timeline.condCbEffect': 'Effect: {effect}',
   'timeline.laneDebuffTip': 'Debuff "{label}"',
   'timeline.laneBuffSourceTarget': 'Source: {source} → Target: {target}',
+  'timeline.laneBuffRefreshCount': 'Updates / refreshes: {count}x',
+  'timeline.laneBuffStackRange': 'Stacks: {start} → max {max}',
 
   // Roster Member Management (Add / Replace / Remove up to 6) & Frame Accuracy Badges
   'roster.deployedCountBadge': 'Deployed {count} / {max}',

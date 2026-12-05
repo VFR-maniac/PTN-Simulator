@@ -28,14 +28,17 @@ import {
   assignBuffBandSubRows,
   buildLogRows,
   buildPhaseFlowGroups,
+  buildTimelineBuffGroupKey,
   buildTimelineLanes,
   computeCausalMiniTimelineLayout,
+  consolidateTimelineBuffBands,
   deriveConditionalCrimebrandBuffSpans,
   filterLogRows,
   filterTimelineBandsForResolution,
   layoutTimelinePins,
   resolveBreakdownMaxPriority,
 } from '../../src/ui/view_helpers.ts';
+import type { TimelineBand } from '../../src/ui/types.ts';
 import { applyUploadedYamlFiles, formatUploadErrorReport } from '../../src/ui/yaml_upload.ts';
 import { loadClonedSampleDataset } from '../engine/fixtures.ts';
 
@@ -569,6 +572,190 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
     // 敵トラックの「心の早世」デバフバーも解像度 1 で非省略保持される
     const bossBandsRes1 = filterTimelineBandsForResolution(res1BossLane.bands, 1);
     expect(bossBandsRes1.some((b) => b.isDebuff && b.crimebrandId === 'early_demise')).toBe(true);
+  });
+
+  it('consolidates high-frequency repeated buff/debuff refreshes into a single lane without staircase stacking', () => {
+    const groupKey = buildTimelineBuffGroupKey('buff', false, 'bianca', 'bianca_zoom');
+    const repeatedBands: TimelineBand[] = [];
+    // 18回連続リフレッシュ（10F間隔で持続90F・最大10スタック）
+    for (let i = 0; i < 18; i += 1) {
+      const startF = i * 10;
+      repeatedBands.push({
+        id: `zoom_${i}`,
+        kind: 'buff',
+        startF,
+        endF: startF + 90,
+        label: 'ズーム',
+        tooltip: `バフ「ズーム」\n期間: ${startF}F 〜 ${startF + 90}F`,
+        sourceUnitId: 'bianca',
+        targetUnitId: 'bianca',
+        buffId: 'bianca_zoom',
+        buffGroupKey: groupKey,
+        stackAdd: 1,
+        stackMax: 10,
+      });
+    }
+    // 一度切れた後の再付与区間（400F..490F）
+    repeatedBands.push({
+      id: 'zoom_later',
+      kind: 'buff',
+      startF: 400,
+      endF: 490,
+      label: 'ズーム',
+      tooltip: 'バフ「ズーム」\n期間: 400F 〜 490F',
+      sourceUnitId: 'bianca',
+      targetUnitId: 'bianca',
+      buffId: 'bianca_zoom',
+      buffGroupKey: groupKey,
+      stackAdd: 1,
+      stackMax: 10,
+    });
+    // 別種のバフ（重なり回避で別サブ行に配置されるべき）
+    repeatedBands.push({
+      id: 'other_buff',
+      kind: 'buff',
+      startF: 30,
+      endF: 200,
+      label: '別種バフ',
+      tooltip: 'バフ「別種バフ」\n期間: 30F 〜 200F',
+      sourceUnitId: 'margaret',
+      targetUnitId: 'bianca',
+      buffId: 'margaret_p1_stack_crit_rate',
+      buffGroupKey: buildTimelineBuffGroupKey('buff', false, 'margaret', 'margaret_p1_stack_crit_rate'),
+    });
+
+    // 1. 直接 assignBuffBandSubRows へ重複 19 本を渡しても同一 buffId は 1 レーン固定（計 2 行）
+    const rawSubRows = assignBuffBandSubRows(repeatedBands);
+    const firstZoomRow = rawSubRows.get('zoom_0')!.row;
+    for (let i = 1; i < 18; i += 1) {
+      expect(rawSubRows.get(`zoom_${i}`)?.row).toBe(firstZoomRow);
+    }
+    expect(rawSubRows.get('zoom_later')?.row).toBe(firstZoomRow);
+    expect(rawSubRows.get('other_buff')?.row).not.toBe(firstZoomRow);
+    expect(rawSubRows.get('zoom_0')?.rowCount).toBe(2);
+
+    // 2. consolidateTimelineBuffBands で連続 18 回リフレッシュが 1 本へ連結され、スタック推移と更新回数が保持される
+    const consolidated = consolidateTimelineBuffBands(repeatedBands, 2700, 15, 'ja');
+    const zoomBands = consolidated.filter((b) => b.buffId === 'bianca_zoom');
+    expect(zoomBands).toHaveLength(2);
+    expect(zoomBands[0]?.startF).toBe(0);
+    expect(zoomBands[0]?.endF).toBe(17 * 10 + 90);
+    expect(zoomBands[0]?.refreshCount).toBe(18);
+    expect(zoomBands[0]?.maxStackCount).toBe(10);
+    expect(zoomBands[0]?.label).toContain('1→10');
+    expect(zoomBands[1]?.startF).toBe(400);
+    expect(zoomBands[1]?.endF).toBe(490);
+
+    const subRows = assignBuffBandSubRows(consolidated);
+    expect(subRows.get(zoomBands[0]!.id)?.row).toBe(subRows.get(zoomBands[1]!.id)?.row);
+    expect(subRows.get(zoomBands[0]!.id)?.rowCount).toBe(2);
+  });
+
+  it('keeps Margaret x Bianca high-frequency Weakspot buff/debuff lanes consolidated in real simulation', () => {
+    const dataset = loadClonedSampleDataset();
+    dataset.rosters.weakspot_test_roster = {
+      id: 'weakspot_test_roster',
+      name: { ja: '破綻タイムライン検証', en: 'Weakspot Timeline Test' },
+      entries: [
+        {
+          convict_id: 'margaret',
+          level: 90,
+          shackle: 5,
+          ecb_level: 3,
+          skills: [10, 10, 10, 10],
+          crimebrands: [],
+          reconstructions: [],
+        },
+        {
+          convict_id: 'bianca',
+          level: 90,
+          shackle: 5,
+          ecb_level: 3,
+          skills: [10, 10, 10, 10],
+          crimebrands: [],
+          reconstructions: [],
+        },
+      ],
+    };
+    dataset.charts.weakspot_test_chart = {
+      id: 'weakspot_test_chart',
+      name: { ja: '破綻高頻度テスト', en: 'Weakspot High-Freq Test' },
+      stage_id: 'black_abyss_yakuzo',
+      roster_id: 'weakspot_test_roster',
+      selected_buffs: [],
+      selected_modules: [],
+      initial_positions: {
+        margaret: { x: 2, y: 2 },
+        bianca: { x: 3, y: 2 },
+      },
+      commands: [
+        {
+          id: 'c1',
+          input_f: 5,
+          sub_f: 0,
+          actor: 'margaret',
+          action_id: 'margaret_ult',
+          target_pos: { x: 4, y: 2 },
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+        {
+          id: 'c2',
+          input_f: 15,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_ult',
+          target_pos: { x: 4, y: 2 },
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+        ...Array.from({ length: 16 }, (_, idx) => ({
+          id: `n_${idx}`,
+          input_f: 30 + idx * 15,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_focus',
+          target_pos: { x: 5, y: 2 },
+          purpose: 'action' as const,
+          depends_on: [] as string[],
+          tier: 'core' as const,
+        })),
+      ],
+      lint_config: dataset.charts.yakuzo_requiem6_sample!.lint_config,
+    };
+
+    const sim = buildTimeline(dataset, 'weakspot_test_chart', 'ja', { skipResourceFizzle: true });
+    const lanes = buildTimelineLanes(sim, sim.timeLimitF, undefined, undefined, 'ja');
+
+    let sawConsolidatedBand = false;
+    for (const lane of lanes) {
+      if (lane.kind !== 'ally' && lane.kind !== 'enemy') continue;
+      const buffBands = lane.bands.filter((b) => b.kind === 'buff' || b.kind === 'field');
+      if (buffBands.some((b) => (b.refreshCount ?? 1) >= 2)) {
+        sawConsolidatedBand = true;
+      }
+      const subRows = assignBuffBandSubRows(buffBands);
+      // 同一 buffGroupKey の全帯は必ず同一の 1 サブ行に収束すること
+      const rowByGroup = new Map<string, number>();
+      for (const band of buffBands) {
+        if (!band.buffGroupKey) continue;
+        const slot = subRows.get(band.id);
+        expect(slot).toBeDefined();
+        const prevRow = rowByGroup.get(band.buffGroupKey);
+        if (prevRow === undefined) {
+          rowByGroup.set(band.buffGroupKey, slot!.row);
+        } else {
+          expect(slot!.row).toBe(prevRow);
+        }
+      }
+      // 階段状増殖していないこと（同一トラックの総サブ行数が異なる buffGroupKey 数を決して超えない）
+      const uniqueGroups = new Set(buffBands.map((b) => b.buffGroupKey ?? b.id)).size;
+      const maxRowCount = buffBands.reduce((acc, b) => Math.max(acc, subRows.get(b.id)?.rowCount ?? 0), 0);
+      expect(maxRowCount).toBeLessThanOrEqual(Math.max(1, uniqueGroups));
+    }
+    expect(sawConsolidatedBand).toBe(true);
   });
 
   it('syncs APP_VERSION automatically from package.json', () => {

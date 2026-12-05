@@ -1646,39 +1646,278 @@ export interface TimelineBandSubRowSlot {
   rowCount: number;
 }
 
-// 同一トラック上で時間区間が重なるバフ／デバフ／力場帯を縦サブ行 (0, 1, ...) へ自動分離する純粋ヘルパ
+// 同一ユニットトラック内の同一バフ／デバフ／力場を識別する正規化グループキーを生成する。
+// リフレッシュ・スタック更新が同一キーへ集約されることで、破綻編成等の高頻度更新による階段状増殖を防止する。
+export function buildTimelineBuffGroupKey(
+  kind: TimelineBand['kind'],
+  isDebuff: boolean,
+  sourceUnitId: string | undefined,
+  buffId: string | undefined
+): string | undefined {
+  if (!buffId) return undefined;
+  return `${kind}:${isDebuff ? 'debuff' : 'buff'}:${sourceUnitId ?? ''}:${buffId}`;
+}
+
+export function resolveTimelineBandGroupKey(band: TimelineBand): string | undefined {
+  if (band.buffGroupKey) return band.buffGroupKey;
+  if (band.buffId) {
+    return buildTimelineBuffGroupKey(
+      band.kind,
+      Boolean(band.isDebuff),
+      band.sourceUnitId,
+      band.buffId
+    );
+  }
+  return undefined;
+}
+
+// 同一トラック内の同一 buffId（または同一 modifierId＋付与元）の連続／重複／リフレッシュ区間を
+// 1 本の連続帯へ統合（重複時は直前区間を次付与 F でクランプ・連続連結）し、更新回数・スタック推移を可視化する純粋ヘルパ。
+export function consolidateTimelineBuffBands(
+  bands: readonly TimelineBand[],
+  timeLimitF: number,
+  fps: number,
+  locale: Locale = DEFAULT_LOCALE
+): TimelineBand[] {
+  const passthrough: Array<{ order: number; band: TimelineBand }> = [];
+  const grouped = new Map<string, Array<{ order: number; band: TimelineBand }>>();
+
+  bands.forEach((band, order) => {
+    const isConsolidatable = band.kind === 'buff' || band.kind === 'field';
+    const groupKey = isConsolidatable ? resolveTimelineBandGroupKey(band) : undefined;
+    if (!isConsolidatable || !groupKey) {
+      passthrough.push({ order, band });
+      return;
+    }
+    const list = grouped.get(groupKey) ?? [];
+    list.push({ order, band });
+    grouped.set(groupKey, list);
+  });
+
+  if (grouped.size === 0) {
+    return [...bands];
+  }
+
+  const remPrefix = translate(locale, 'header.clockRemPrefix');
+  const fmtTipTime = (absF: number): string =>
+    `${remPrefix} ${formatRemainingTime(absF, timeLimitF, fps)} / ${absF}F`;
+
+  const mergedEntries: Array<{ order: number; band: TimelineBand }> = [...passthrough];
+
+  for (const [groupKey, items] of grouped.entries()) {
+    const sorted = [...items].sort((a, b) =>
+      a.band.startF !== b.band.startF
+        ? a.band.startF - b.band.startF
+        : a.band.endF !== b.band.endF
+          ? a.band.endF - b.band.endF
+          : a.order - b.order
+    );
+
+    const chains: Array<{ firstOrder: number; members: TimelineBand[] }> = [];
+    for (const item of sorted) {
+      const lastChain = chains[chains.length - 1];
+      if (!lastChain) {
+        chains.push({ firstOrder: item.order, members: [item.band] });
+        continue;
+      }
+      const chainMaxEndF = lastChain.members.reduce((acc, m) => Math.max(acc, m.endF), -Infinity);
+      // 重複または隣接リフレッシュ（next.startF <= prevEndF）は同一連続帯へ連結する
+      if (item.band.startF <= chainMaxEndF) {
+        lastChain.members.push(item.band);
+      } else {
+        chains.push({ firstOrder: item.order, members: [item.band] });
+      }
+    }
+
+    for (const chain of chains) {
+      const first = chain.members[0]!;
+      if (chain.members.length === 1) {
+        mergedEntries.push({
+          order: chain.firstOrder,
+          band: {
+            ...first,
+            buffGroupKey: groupKey,
+          },
+        });
+        continue;
+      }
+
+      const startF = first.startF;
+      const endF = chain.members.reduce((acc, m) => Math.max(acc, m.endF), first.endF);
+      const refreshCount = chain.members.length;
+
+      // スタック定義がある場合はチェーン内の推移（初期→最大スタック）を算出する
+      const stackMax = chain.members.reduce<number | undefined>(
+        (acc, m) => (m.stackMax !== undefined ? Math.max(acc ?? 0, m.stackMax) : acc),
+        undefined
+      );
+      let startStack = 1;
+      let curStack = 0;
+      let maxStack = 1;
+      const hasMultiStack = stackMax !== undefined && stackMax > 1;
+      if (hasMultiStack) {
+        chain.members.forEach((m, idx) => {
+          const add = m.stackAdd ?? 1;
+          if (idx === 0) {
+            curStack = Math.min(stackMax, m.resetStacksOnApply ? (m.stackAdd ?? stackMax) : add);
+            startStack = curStack;
+            maxStack = curStack;
+          } else if (m.resetStacksOnApply) {
+            curStack = Math.min(stackMax, m.stackAdd ?? stackMax);
+            maxStack = Math.max(maxStack, curStack);
+          } else {
+            curStack = Math.min(stackMax, curStack + add);
+            maxStack = Math.max(maxStack, curStack);
+          }
+        });
+      }
+
+      const baseLabel = first.label;
+      let mergedLabel = baseLabel;
+      if (hasMultiStack && maxStack > 1) {
+        mergedLabel =
+          startStack < maxStack
+            ? `${baseLabel} (${startStack}→${maxStack})`
+            : `${baseLabel} (×${maxStack})`;
+      } else if (refreshCount > 1) {
+        mergedLabel = `${baseLabel} (↻${refreshCount})`;
+      }
+
+      // 既存ツールチップのタイトル行（および任意の付与元→対象行）を保持し、統合後の期間・更新回数を提示する
+      const firstLines = first.tooltip.split('\n');
+      const headerLines: string[] = [];
+      if (firstLines[0]) {
+        headerLines.push(firstLines[0]);
+      }
+      if (
+        firstLines[1] &&
+        !firstLines[1].includes(':') === false &&
+        (firstLines[1].includes('→') || firstLines[1].includes('->'))
+      ) {
+        headerLines.push(firstLines[1]);
+      }
+
+      const tipLines = [
+        ...headerLines,
+        translate(locale, 'timeline.lanePeriod', {
+          start: fmtTipTime(startF),
+          end: fmtTipTime(endF),
+        }),
+        translate(locale, 'timeline.laneDuration', { frames: Math.max(0, endF - startF) }),
+        translate(locale, 'timeline.laneBuffRefreshCount', { count: refreshCount }),
+        ...(hasMultiStack && maxStack > 1
+          ? [
+              translate(locale, 'timeline.laneBuffStackRange', {
+                start: startStack,
+                max: maxStack,
+              }),
+            ]
+          : []),
+      ];
+
+      mergedEntries.push({
+        order: chain.firstOrder,
+        band: {
+          ...first,
+          startF,
+          endF,
+          label: mergedLabel,
+          tooltip: tipLines.join('\n'),
+          buffGroupKey: groupKey,
+          refreshCount,
+          ...(hasMultiStack ? { stackCount: curStack, maxStackCount: maxStack } : {}),
+        },
+      });
+    }
+  }
+
+  mergedEntries.sort((a, b) => a.order - b.order);
+  return mergedEntries.map((entry) => entry.band);
+}
+
+// 同一トラック上で時間区間が重なる異なるバフ／デバフ／力場帯を縦サブ行 (0, 1, ...) へ自動分離する純粋ヘルパ。
+// 同一 buffGroupKey（同一 buffId＋付与元）の帯はリフレッシュ／断続再付与を含め必ず同一の 1 サブ行へ固定集約する。
 export function assignBuffBandSubRows(
   bands: readonly TimelineBand[]
 ): Map<string, TimelineBandSubRowSlot> {
   const result = new Map<string, TimelineBandSubRowSlot>();
-  const stackable = bands
-    .filter((b) => b.kind === 'buff' || b.kind === 'field')
-    .sort((a, b) => (a.startF !== b.startF ? a.startF - b.startF : b.endF - a.endF));
+  const stackable = bands.filter((b) => b.kind === 'buff' || b.kind === 'field');
 
   if (stackable.length === 0) {
     return result;
   }
 
-  const rowEndFrames: number[] = [];
-  const assignedRow = new Map<string, number>();
+  interface SubRowGroup {
+    key: string;
+    bands: TimelineBand[];
+    intervals: Array<{ startF: number; endF: number }>;
+    minStartF: number;
+    maxEndF: number;
+  }
+
+  const groupMap = new Map<string, SubRowGroup>();
+  let anonymousSeq = 0;
 
   for (const band of stackable) {
+    const resolvedKey = resolveTimelineBandGroupKey(band);
+    const key = resolvedKey ? `g:${resolvedKey}` : `u:${anonymousSeq++}:${band.id}`;
+    let group = groupMap.get(key);
+    if (!group) {
+      group = {
+        key,
+        bands: [],
+        intervals: [],
+        minStartF: band.startF,
+        maxEndF: band.endF,
+      };
+      groupMap.set(key, group);
+    }
+    group.bands.push(band);
+    group.intervals.push({ startF: band.startF, endF: band.endF });
+    if (band.startF < group.minStartF) group.minStartF = band.startF;
+    if (band.endF > group.maxEndF) group.maxEndF = band.endF;
+  }
+
+  const groups = Array.from(groupMap.values()).sort((a, b) =>
+    a.minStartF !== b.minStartF ? a.minStartF - b.minStartF : b.maxEndF - a.maxEndF
+  );
+
+  const rowIntervals: Array<Array<{ startF: number; endF: number }>> = [];
+  const assignedRow = new Map<string, number>();
+
+  const overlapsAny = (
+    existing: ReadonlyArray<{ startF: number; endF: number }>,
+    candidates: ReadonlyArray<{ startF: number; endF: number }>
+  ): boolean => {
+    for (const c of candidates) {
+      for (const e of existing) {
+        if (c.startF < e.endF && e.startF < c.endF) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  for (const group of groups) {
     let placedRow = -1;
-    for (let r = 0; r < rowEndFrames.length; r += 1) {
-      if (rowEndFrames[r]! <= band.startF) {
+    for (let r = 0; r < rowIntervals.length; r += 1) {
+      if (!overlapsAny(rowIntervals[r]!, group.intervals)) {
         placedRow = r;
-        rowEndFrames[r] = band.endF;
+        rowIntervals[r]!.push(...group.intervals);
         break;
       }
     }
     if (placedRow < 0) {
-      placedRow = rowEndFrames.length;
-      rowEndFrames.push(band.endF);
+      placedRow = rowIntervals.length;
+      rowIntervals.push([...group.intervals]);
     }
-    assignedRow.set(band.id, placedRow);
+    for (const band of group.bands) {
+      assignedRow.set(band.id, placedRow);
+    }
   }
 
-  const totalRows = Math.max(1, rowEndFrames.length);
+  const totalRows = Math.max(1, rowIntervals.length);
   for (const band of stackable) {
     result.set(band.id, {
       row: assignedRow.get(band.id) ?? 0,
@@ -2192,6 +2431,11 @@ export function buildTimelineLanes(
             sourceUnitId: ev.sourceUnitId,
             targetUnitId: enemy.instance_id,
             crimebrandId: ev.crimebrandId,
+            buffId: ev.modifier.id,
+            buffGroupKey: buildTimelineBuffGroupKey('buff', true, ev.sourceUnitId, ev.modifier.id),
+            stackAdd: ev.modifier.stack?.add_stacks,
+            stackMax: ev.modifier.stack?.max,
+            resetStacksOnApply: ev.modifier.stack?.reset_stacks_on_apply,
             isDebuff: true,
           });
         } else if (ev.kind === 'effect_hit' && ev.effect.type === 'buff') {
@@ -2233,6 +2477,11 @@ export function buildTimelineLanes(
             ].join('\n'),
             sourceUnitId: ev.actor,
             targetUnitId: enemy.instance_id,
+            buffId: ev.effect.modifier.id,
+            buffGroupKey: buildTimelineBuffGroupKey('buff', true, ev.actor, ev.effect.modifier.id),
+            stackAdd: ev.effect.modifier.stack?.add_stacks,
+            stackMax: ev.effect.modifier.stack?.max,
+            resetStacksOnApply: ev.effect.modifier.stack?.reset_stacks_on_apply,
             isDebuff: true,
           });
         }
@@ -2253,7 +2502,7 @@ export function buildTimelineLanes(
       label: enemyName,
       sublabel: subParts.join(' · '),
       accentColor: enemy.classification === 'boss' ? '#f43f5e' : '#fb923c',
-      bands,
+      bands: consolidateTimelineBuffBands(bands, sim.timeLimitF, sim.fps, locale),
       pins,
     });
   }
@@ -2480,6 +2729,11 @@ export function buildTimelineLanes(
               ].join('\n'),
               sourceUnitId: 'chief',
               targetUnitId: ev.targetUnit,
+              buffId: eff.modifier.id,
+              buffGroupKey: buildTimelineBuffGroupKey('buff', false, 'chief', eff.modifier.id),
+              stackAdd: eff.modifier.stack?.add_stacks,
+              stackMax: eff.modifier.stack?.max,
+              resetStacksOnApply: eff.modifier.stack?.reset_stacks_on_apply,
             });
           }
         }
@@ -2502,6 +2756,8 @@ export function buildTimelineLanes(
               translate(locale, 'timeline.laneDuration', { frames: endF - ev.abs_f }),
             ].join('\n'),
             sourceUnitId: 'chief',
+            buffId: eff.field_id,
+            buffGroupKey: buildTimelineBuffGroupKey('field', false, 'chief', eff.field_id),
           });
         }
       }
@@ -2514,7 +2770,7 @@ export function buildTimelineLanes(
       label: translate(locale, 'actor.chief'),
       sublabel: translate(locale, 'timeline.laneChiefSub'),
       accentColor: '#eab308',
-      bands: chiefBands,
+      bands: consolidateTimelineBuffBands(chiefBands, sim.timeLimitF, sim.fps, locale),
       pins: chiefPins,
     });
   }
@@ -2834,6 +3090,8 @@ export function buildTimelineLanes(
               translate(locale, 'timeline.laneDuration', { frames: endF - ev.abs_f }),
             ].join('\n'),
             sourceUnitId: entry.convict_id,
+            buffId: eff.field_id,
+            buffGroupKey: buildTimelineBuffGroupKey('field', false, entry.convict_id, eff.field_id),
           });
         } else if (eff.type === 'buff') {
           const effScope = eff.modifier.scope;
@@ -2859,6 +3117,16 @@ export function buildTimelineLanes(
               ].join('\n'),
               sourceUnitId: entry.convict_id,
               targetUnitId: entry.convict_id,
+              buffId: eff.modifier.id,
+              buffGroupKey: buildTimelineBuffGroupKey(
+                'buff',
+                false,
+                entry.convict_id,
+                eff.modifier.id
+              ),
+              stackAdd: eff.modifier.stack?.add_stacks,
+              stackMax: eff.modifier.stack?.max,
+              resetStacksOnApply: eff.modifier.stack?.reset_stacks_on_apply,
             });
           }
         }
@@ -2915,6 +3183,16 @@ export function buildTimelineLanes(
               sourceUnitId: ev.sourceUnitId,
               targetUnitId: entry.convict_id,
               crimebrandId: ev.crimebrandId,
+              buffId: ev.modifier.id,
+              buffGroupKey: buildTimelineBuffGroupKey(
+                'buff',
+                false,
+                ev.sourceUnitId,
+                ev.modifier.id
+              ),
+              stackAdd: ev.modifier.stack?.add_stacks,
+              stackMax: ev.modifier.stack?.max,
+              resetStacksOnApply: ev.modifier.stack?.reset_stacks_on_apply,
             });
           }
         }
@@ -2992,9 +3270,18 @@ export function buildTimelineLanes(
         sourceUnitId: span.bearerUnitId,
         targetUnitId: span.targetUnitId,
         crimebrandId: span.crimebrandId,
+        buffId: span.modifierId,
+        buffGroupKey: buildTimelineBuffGroupKey('buff', false, span.bearerUnitId, span.modifierId),
         isConditionalCrimebrand: true,
         conditionKind: span.conditionKind,
       });
+    }
+  }
+
+  // 全味方レーンの同一バフ／力場帯を連続連結統合する（高頻度リフレッシュによる階段状増殖を防止）
+  for (const lane of lanes) {
+    if (lane.kind === 'ally') {
+      lane.bands = consolidateTimelineBuffBands(lane.bands, sim.timeLimitF, sim.fps, locale);
     }
   }
 

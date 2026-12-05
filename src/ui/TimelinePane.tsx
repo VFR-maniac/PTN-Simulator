@@ -638,6 +638,46 @@ export function TimelinePane({
               !isWaveLane && !isDamageSummaryLane && hoveredSourceUnitId === lane.unitId;
             const visibleBands = filterTimelineBandsForResolution(lane.bands, resolutionMode);
             const bandSubRows = assignBuffBandSubRows(visibleBands);
+            let maxBandSubRowCount = 1;
+            for (const slot of bandSubRows.values()) {
+              if (slot.rowCount > maxBandSubRowCount) {
+                maxBandSubRowCount = slot.rowCount;
+              }
+            }
+            const bandBaseTop =
+              lane.kind === 'enemy'
+                ? 34 * uiScale
+                : resolutionMode === 2
+                  ? 8 * uiScale
+                  : 30 * uiScale;
+            const bandAvailH =
+              lane.kind === 'enemy'
+                ? 22 * uiScale
+                : resolutionMode === 2
+                  ? 44 * uiScale
+                  : 26 * uiScale;
+            const bandRowGap = Math.max(1, Math.round(1.5 * uiScale));
+            const minBandRowH = Math.max(8, Math.round(9 * uiScale));
+            const computedBandRowH =
+              maxBandSubRowCount > 1
+                ? Math.max(
+                    minBandRowH,
+                    (bandAvailH - bandRowGap * (maxBandSubRowCount - 1)) / maxBandSubRowCount
+                  )
+                : bandAvailH;
+            const neededBandBottom =
+              maxBandSubRowCount > 1
+                ? Math.ceil(
+                    bandBaseTop +
+                      maxBandSubRowCount * computedBandRowH +
+                      (maxBandSubRowCount - 1) * bandRowGap +
+                      4 * uiScale
+                  )
+                : 0;
+            const extraLaneHeightStyle =
+              neededBandBottom > laneHeightPx
+                ? { minHeight: `${neededBandBottom}px`, height: `${neededBandBottom}px` }
+                : undefined;
 
             const visiblePins = lane.pins.filter((p) => {
               if (isDamageSummaryLane || p.kind === 'enemy_defeat') {
@@ -793,6 +833,7 @@ export function TimelinePane({
                 }${isDamageSummaryLane ? ' lane-damage-summary' : ''}${
                   resolutionMode === 2 ? ' mode-buff' : ''
                 }`}
+                style={extraLaneHeightStyle}
                 onMouseEnter={() => {
                   if (!isWaveLane && !isDamageSummaryLane) {
                     onHoverSource(lane.unitId);
@@ -878,26 +919,9 @@ export function TimelinePane({
                     const subRowSlot = bandSubRows.get(band.id);
                     let bandVerticalStyle: { top?: string; height?: string } = {};
                     if (subRowSlot && subRowSlot.rowCount > 1) {
-                      const baseTop =
-                        lane.kind === 'enemy'
-                          ? 34 * uiScale
-                          : resolutionMode === 2
-                            ? 8 * uiScale
-                            : 30 * uiScale;
-                      const availH =
-                        lane.kind === 'enemy'
-                          ? 22 * uiScale
-                          : resolutionMode === 2
-                            ? 44 * uiScale
-                            : 26 * uiScale;
-                      const gap = Math.max(1, Math.round(1.5 * uiScale));
-                      const rowH = Math.max(
-                        8,
-                        (availH - gap * (subRowSlot.rowCount - 1)) / subRowSlot.rowCount
-                      );
                       bandVerticalStyle = {
-                        top: `${(baseTop + subRowSlot.row * (rowH + gap)).toFixed(1)}px`,
-                        height: `${rowH.toFixed(1)}px`,
+                        top: `${(bandBaseTop + subRowSlot.row * (computedBandRowH + bandRowGap)).toFixed(1)}px`,
+                        height: `${computedBandRowH.toFixed(1)}px`,
                       };
                     }
 

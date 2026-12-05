@@ -4,6 +4,23 @@
 
 ---
 
+## v0.25.0 — 開幕エネルギー刻印データ駆動化・『晴れ空の霧』個人限界突破トリガー・霽川専属【活性化-人印】必殺エネ返還＆後出し猶予検証連携
+
+- **開幕エネルギー刻印 ＆ 『晴れ空の霧』スキーマ・マスタ整備（`src/schema/master.ts`, `data/master/crimebrands.yaml`）**：
+  - `CrimebrandSchema` へ `opening_energy_gain`（非負開幕エネルギー加算）、`energy_recovery_rate_bonus`（セット常時回能速度加算）、および `overlimit_energy_trigger`（`{ threshold, energy_gain, cooldown_f }`）を追加。
+  - 全 104 刻印を精査し、`hope`（`+5`）および `corridor_echo`（`+8`）へ `opening_energy_gain` を、`mist_under_clear_sky`（晴れ空の霧）へ `{ threshold: 200, energy_gain: 4, cooldown_f: 75 }` および未実測の超過繰り越し・CT／局長 EG 上限停止中挙動を `pending_verifications`（`mist_under_clear_sky_carryover`, `status: 'assumed'`）として登録。
+- **霽川 専属【活性化-人印】＆ 回能速度アップの完全データ駆動化（`src/schema/convict.ts`, `data/master/convicts/jichuan.yaml`）**：
+  - `ConvictSchema` へ `energy_recovery_bonuses`（深化・枷・パッシブ・法陣切替の回能速度加算）および `ult_energy_refund`（活性化アクション・4 枷同時活性化・P1 時限回能バフ・専属 Lv 倍率・対象選出・通常／局長 EG 対象・`retroactive_window_f`）を追加。
+  - `jichuan.yaml` へ狂瞳深化 `+10%`・2 枷 `+10%`・P2【三才同息-人】Lv1〜10 `+30%..+60%`・【人道陣】基礎 Lv1〜10 `+10%..+20%`（4 枷常駐）・P1 活性化 150F `+10%..+20%`・専属 Lv1/2/3（`50/75/100%`）および後出し猶予 `retroactive_window_f: 6` を設定し、`jichuan_ecb_retroactive_window`（`assumed`）と `jichuan_p2_human_regen`（`estimated`）を `pending_verifications` へ正式登録。
+- **15fps リソース収支エンジン・信頼度レジストリ連携・HUD 可視化（`src/engine/{resources,verification}.ts`, `src/App.tsx`, `src/ui/{ResourceHudStrip.tsx,styles.css}`, `src/i18n/locales/{ja,en}.ts`）**：
+  - `src/engine/resources.ts` から刻印 ID 直書きおよび霽川固有回能ハードコードを完全撤去し、動的エネルギー回復速度合算、`opening_energy_gain` 加算（`usesStandardEnergy` 限定）、『晴れ空の霧』個人 200 点到達→エネ `+4`・CT `75F` 抑制＆再発火、および霽川【活性化-人印】返還（正本式 `refund = ultCost × bearerEnergyRecoveryRateBonus × ecbScale`、通常 EG・局長 EG 上限クランプ、1 活性化 1 回限定、同一 `abs_f` および `+6F` 以内の後出し返還 `isRetroactive: true`）を実装。
+  - `analyzeChartVerifications` へ `resourceAnalysis`（`import type` 循環依存ゼロ）を接続し、後出し返還実発生時の `retroactive_window_f` 仮置きや『晴れ空の霧』実発火を `activeItems` へ厳密計上（先出しのみ／未発火時は非水増し）。
+  - `ResourceHudStrip.tsx` および日英 i18n（1:1 追加 11 キー）へ『晴れ空の霧』進捗／CT・返還チャージ・先出し／後出し返還履歴（回能速度連動値・後出し仮置き注記）を盤面 0px レイアウトシフト・ネイティブ `title` ゼロで統合。
+- **テスト拡充・バージョン更新（`tests/`, `package.json`, `package-lock.json`）**：
+  - 開幕エネデータ駆動＆非標準 EG 除外、『晴れ空の霧』200 点・CT 75F 抑制＆再発火、霽川専属 Lv1/2/3 × 回能速度合計（刻印込み）・通常／局長 EG クランプ・1 回限定・4 枷他陣同時活性化・後出し `0F / +6F` 成立 vs `+7F` 不成立境界＆不足リント非誤爆、`analyzeChartVerifications` 連動を Vitest でロック（全 28 ファイル / 195 テスト合格・本番ビルド警告ゼロ）し、バージョンを `v0.25.0` へ更新。
+
+---
+
 ## v0.24.0 — データ信頼度バッジ・ダメージ計算項別「仮置き解除条件」可視化・『データ検証状況 ＆ 情報募集中』モーダル Web UI 統合
 
 - **ヘッダ信頼度バッジ ＆ モーダル状態管理・背面ショートカット抑止（`src/App.tsx`, `src/ui/HeaderBar.tsx`, `src/ui/shortcuts.ts`）**：

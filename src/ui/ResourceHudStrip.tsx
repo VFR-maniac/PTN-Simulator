@@ -266,6 +266,30 @@ export function ResourceHudStrip({
           </span>
         )}
 
+        {stripSummary.coreBreakRefundCount > 0 && (
+          <span
+            className="resource-hud-summary-chip is-refund"
+            {...tooltip.bind({
+              title: t('resourceHud.coreBreakRefundSummaryTitle'),
+              lines: snapshot.gainEventsUpToFrame
+                .filter((ev) => ev.kind === 'core_break_refund')
+                .slice(-4)
+                .map((ev) =>
+                  t('resourceHud.unitTipCoreBreakRefundEvent', {
+                    frame: ev.abs_f,
+                    applied: formatNum(ev.appliedAmount),
+                    amount: formatNum(ev.amount),
+                  })
+                ),
+              accent: 'emerald',
+            })}
+          >
+            {t('resourceHud.summaryCoreBreakRefundChip', {
+              count: stripSummary.coreBreakRefundCount,
+            })}
+          </span>
+        )}
+
         {stripSummary.cancelledSummonCount > 0 && (
           <span className="resource-hud-summary-chip is-violation">
             {t('resourceHud.summarySummonLostChip', {
@@ -290,6 +314,7 @@ export function ResourceHudStrip({
           !primaryMistSummary &&
           stripSummary.activeRefundChargeCount === 0 &&
           stripSummary.refundEventCount === 0 &&
+          stripSummary.coreBreakRefundCount === 0 &&
           stripSummary.cancelledSummonCount === 0 &&
           !anyViolation &&
           !anyShortfall && (
@@ -437,9 +462,46 @@ export function ResourceHudStrip({
               );
             }
             if (unit.resource === 'energy' || unit.overlimitGainPerSec > 0) {
+              if (unit.resource === 'energy' && unit.passiveEnergyRegenPerSec === 0) {
+                tipLines.push(
+                  unit.energyGainOnNormalAttack > 0
+                    ? t('resourceHud.unitTipAttackRegen', {
+                        gain: formatNum(unit.energyGainOnNormalAttack),
+                      })
+                    : t('resourceHud.unitTipNoPassiveRegen')
+                );
+              } else {
+                tipLines.push(
+                  t('resourceHud.unitTipRegen', {
+                    regen: unit.energyRegenMultiplier.toFixed(2),
+                  })
+                );
+              }
+            }
+            const unitNormalAttackGainEvents = snapshot.gainEventsUpToFrame.filter(
+              (ev) => ev.kind === 'normal_attack_energy' && ev.targetUnitId === unit.unitId
+            );
+            if (unitNormalAttackGainEvents.length > 0) {
+              const totalApplied = unitNormalAttackGainEvents.reduce(
+                (acc, ev) => acc + ev.appliedAmount,
+                0
+              );
               tipLines.push(
-                t('resourceHud.unitTipRegen', {
-                  regen: unit.energyRegenMultiplier.toFixed(2),
+                t('resourceHud.unitTipNormalAttackGainTotal', {
+                  count: unitNormalAttackGainEvents.length,
+                  applied: formatNum(totalApplied),
+                })
+              );
+            }
+            const unitCoreBreakRefundEvents = snapshot.gainEventsUpToFrame.filter(
+              (ev) => ev.kind === 'core_break_refund' && ev.targetUnitId === unit.unitId
+            );
+            for (const ev of unitCoreBreakRefundEvents.slice(-3)) {
+              tipLines.push(
+                t('resourceHud.unitTipCoreBreakRefundEvent', {
+                  frame: ev.abs_f,
+                  applied: formatNum(ev.appliedAmount),
+                  amount: formatNum(ev.amount),
                 })
               );
             }

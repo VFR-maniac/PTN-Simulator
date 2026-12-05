@@ -886,7 +886,7 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
     ).toEqual(['ariel', 'countess_chelsea', 'hecate', 'ninety_nine']);
     expect(
       filterConvicts(allConvicts, { rarityFilter: 'B' }, 'en').map((c) => c.id)
-    ).toEqual(['che', 'demolia', 'emp', 'hella', 'kk']);
+    ).toEqual(['che', 'demolia', 'emp', 'hella', 'kk', 'labyrinth']);
     const unowned = new Set<string>(['yao', 'celine']);
     const ownedOnly = filterConvicts(
       allConvicts,

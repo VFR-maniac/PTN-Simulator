@@ -6,6 +6,11 @@ tendency: endura
 combat_tags: [tank, physical, self_heal]
 ult_resource: energy
 max_energy: 35
+max_charges: 1
+max_charges_shackle_modifiers:
+  - { min_shackle: 1, delta: 1 }
+cost_shackle_modifiers:
+  - { min_shackle: 4, delta: -3 }
 profile:
   height_cm: 156
   gender: female

@@ -6,6 +6,8 @@ tendency: arcane
 combat_tags: [core_break, summon, magic, support, skill_dmg]
 ult_resource: energy
 max_energy: 30
+cost_shackle_modifiers:
+  - { min_shackle: 4, delta: -3 }
 profile:
   height_cm: 162
   gender: female

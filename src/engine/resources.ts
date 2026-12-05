@@ -2,10 +2,14 @@
 
 import {
   resolveActionCostResource,
+  resolveEffectiveMaxCharges,
+  resolveEffectiveUltCost,
+  resolvePassiveEnergyRegenPerSec,
   usesStandardEnergy,
   type ActionSpec,
   type ChartFile,
   type Convict,
+  type CoreBreakEnergyRefundSpec,
   type CostResource,
   type CrimebrandOverlimitEnergyTriggerScope,
   type EffectAtom,
@@ -30,10 +34,6 @@ export const OVERLIMIT_CHIEF_MAX_ENERGY = 10;
 export const OVERLIMIT_GAUGE_PER_EG = 100;
 export const DEFAULT_OVERLIMIT_SPEND_EG = 3;
 export const CORE_BREAK_CHIEF_ENERGY_REWARD = 1;
-
-// コンビクト 4 枷開幕通常エネルギーボーナス（収録の通常 EG 消費 4 体共通 +18）
-const SHACKLE4_INITIAL_ENERGY_BONUS = 18;
-const S4_ENERGY_BONUS_CONVICT_IDS = new Set(['requiem', 'yao', 'jichuan', 'falulu']);
 
 // シーリン【書籍】周期回復・上限仕様（開幕 2 層、上限 2 / 1 枷 3、周期 450F / 4 枷 375F）
 const CELINE_INITIAL_TOME_STACKS = 2;
@@ -81,7 +81,9 @@ export type ResourceGainEventKind =
   | 'overlimit_crimebrand'
   | 'ult_energy_refund'
   | 'crimebrand_trigger'
-  | 'effect_energy';
+  | 'effect_energy'
+  | 'normal_attack_energy'
+  | 'core_break_refund';
 
 export interface EnergyRecoveryBonusBreakdownItem {
   id: string;
@@ -114,6 +116,8 @@ export interface ResourceGainEvent {
   specId?: string;
   triggerCommandId?: string;
   triggerActionId?: string;
+  /** コア破壊リチャージや通常攻撃ヒットで対象となった敵 ID */
+  triggerEnemyId?: string;
   activationCommandId?: string;
   activationActionId?: string;
   ultCost?: number;
@@ -211,6 +215,10 @@ export interface UnitResourceFrameData {
   /** 現在時点で発動可能なチャージ数 */
   chargesAvailable: number;
   initialValue: number;
+  /** 毎秒の自然回復レート（既定 1、攻撃回復型は 0） */
+  passiveEnergyRegenPerSec: number;
+  /** 通常攻撃ヒット 1 回あたりの獲得 EG（既定 0、攻撃回復型は 1 等） */
+  energyGainOnNormalAttack: number;
   energyRegenMultiplier: number;
   energyRecoveryRateBonus: number;
   overlimitGainPerSec: number;
@@ -264,6 +272,8 @@ interface UnitResourceMeta {
   chargeCost: number;
   maxCharges: number;
   initialValue: number;
+  passiveEnergyRegenPerSec: number;
+  energyGainOnNormalAttack: number;
   initialEnergyRegenMultiplier: number;
   overlimitGainPerSec: number;
   markPeriodicIntervalF: number | null;
@@ -374,15 +384,11 @@ function resolveLevelScaledValue(
 
 export function resolveActionEnergyCost(
   action: ActionSpec | undefined,
-  entry: RosterEntry | undefined
+  entry: RosterEntry | undefined,
+  convict?: Convict
 ): number {
   if (!action) return 0;
-  if (action.cost_by_level && action.cost_by_level.length > 0) {
-    const slot: SkillSlot =
-      action.cost_skill_slot ?? (action.category === 'ult' ? 'ult' : 'normal');
-    return resolveLevelScaledValue(action.energy_cost ?? 0, action.cost_by_level, slot, entry);
-  }
-  return action.energy_cost ?? 0;
+  return resolveEffectiveUltCost(convict, entry, action);
 }
 
 function resolveEnergyEffectAmount(
@@ -783,6 +789,7 @@ export function analyzeBattleResources(
   const triggeredTimedRegenMap = new Map<string, TriggeredTimedRegenRecord>();
   const ultRefundStates: UltEnergyRefundRuntimeState[] = [];
   const ultRefundByBearer = new Map<string, UltEnergyRefundRuntimeState>();
+  const coreBreakRefundEntries: Array<{ unitId: string; spec: CoreBreakEnergyRefundSpec }> = [];
 
   for (const entry of roster.entries) {
     const uid = entry.convict_id;
@@ -805,45 +812,36 @@ export function analyzeBattleResources(
       : undefined;
 
     let meta: UnitResourceMeta;
+    const passiveRegenPerSec = resolvePassiveEnergyRegenPerSec(convict);
+    const energyGainOnNormalAttack = Math.max(0, convict?.energy_gain_on_normal_attack ?? 0);
+
     if (usesStandardEg) {
-      const primaryUlt = convict?.actions.find((a) => a.category === 'ult');
-      const chargeCost =
-        primaryUlt?.cost_by_level && primaryUlt.cost_by_level.length > 0
-          ? resolveActionEnergyCost(primaryUlt, entry)
-          : (convict?.max_energy ?? convict?.base_stats_lv90?.max_energy ?? 30);
-      const maxCharges = convict?.max_charges ?? primaryUlt?.max_charges ?? 1;
+      const chargeCost = resolveEffectiveUltCost(convict, entry);
+      const maxCharges = resolveEffectiveMaxCharges(convict, entry.shackle);
       const max = chargeCost * maxCharges;
       let initial = convict?.initial_energy ?? 0;
 
-      // 開幕自身 EG 獲得：opening_resource_bonuses が定義されている場合は完全データ駆動で加算し、
-      // 未定義の既存コンビクトのみ従来の 4 枷 +18 フォールバックを維持する（二重計上防止）
-      if (convict?.opening_resource_bonuses !== undefined) {
-        for (const bonus of convict.opening_resource_bonuses) {
-          if (bonus.resource !== 'energy') continue;
-          if (!matchesEntryRequires(bonus.requires, entry)) continue;
-          if (bonus.amount === 0) continue;
-          const before = max > 0 ? Math.min(max, Math.max(0, initial)) : Math.max(0, initial);
-          initial += bonus.amount;
-          const after = max > 0 ? Math.min(max, Math.max(0, initial)) : Math.max(0, initial);
-          gainEvents.push({
-            id: nextGainEventId('open_unit'),
-            kind: 'opening_convict',
-            abs_f: 0,
-            sub_f: 0,
-            priority: 50,
-            sourceUnitId: uid,
-            targetUnitId: uid,
-            resource: 'energy',
-            amount: roundResource(bonus.amount),
-            appliedAmount: roundResource(Math.max(0, after - before)),
-            specId: bonus.id,
-          });
-        }
-      } else if (
-        entry.shackle >= 4 &&
-        (S4_ENERGY_BONUS_CONVICT_IDS.has(uid) || convict?.initial_energy === undefined)
-      ) {
-        initial += SHACKLE4_INITIAL_ENERGY_BONUS;
+      // 開幕自身 EG 獲得：全コンビクトで opening_resource_bonuses による完全データ駆動へ統一
+      for (const bonus of convict?.opening_resource_bonuses ?? []) {
+        if (bonus.resource !== 'energy') continue;
+        if (!matchesEntryRequires(bonus.requires, entry)) continue;
+        if (bonus.amount === 0) continue;
+        const before = max > 0 ? Math.min(max, Math.max(0, initial)) : Math.max(0, initial);
+        initial += bonus.amount;
+        const after = max > 0 ? Math.min(max, Math.max(0, initial)) : Math.max(0, initial);
+        gainEvents.push({
+          id: nextGainEventId('open_unit'),
+          kind: 'opening_convict',
+          abs_f: 0,
+          sub_f: 0,
+          priority: 50,
+          sourceUnitId: uid,
+          targetUnitId: uid,
+          resource: 'energy',
+          amount: roundResource(bonus.amount),
+          appliedAmount: roundResource(Math.max(0, after - before)),
+          specId: bonus.id,
+        });
       }
 
       // 開幕エネルギー刻印の完全データ駆動加算（通常 EG 消費キャラ usesStandardEnergy のみ適用）
@@ -881,6 +879,8 @@ export function analyzeBattleResources(
         chargeCost,
         maxCharges,
         initialValue: clampedInit,
+        passiveEnergyRegenPerSec: passiveRegenPerSec,
+        energyGainOnNormalAttack,
         initialEnergyRegenMultiplier: initialRegen.multiplier,
         overlimitGainPerSec,
         markPeriodicIntervalF: null,
@@ -904,6 +904,8 @@ export function analyzeBattleResources(
         chargeCost: max,
         maxCharges: 1,
         initialValue: max > 0 ? Math.min(max, Math.max(0, initial)) : Math.max(0, initial),
+        passiveEnergyRegenPerSec: 0,
+        energyGainOnNormalAttack: 0,
         initialEnergyRegenMultiplier: initialRegen.multiplier,
         overlimitGainPerSec,
         markPeriodicIntervalF: null,
@@ -932,6 +934,8 @@ export function analyzeBattleResources(
         chargeCost: 1,
         maxCharges: max,
         initialValue: initial,
+        passiveEnergyRegenPerSec: 0,
+        energyGainOnNormalAttack: 0,
         initialEnergyRegenMultiplier: initialRegen.multiplier,
         overlimitGainPerSec,
         markPeriodicIntervalF: intervalF,
@@ -949,12 +953,23 @@ export function analyzeBattleResources(
         chargeCost: max,
         maxCharges: 1,
         initialValue: max > 0 ? Math.min(max, Math.max(0, initial)) : Math.max(0, initial),
+        passiveEnergyRegenPerSec: 0,
+        energyGainOnNormalAttack: 0,
         initialEnergyRegenMultiplier: initialRegen.multiplier,
         overlimitGainPerSec,
         markPeriodicIntervalF: null,
         usesStandardEg: false,
         openingSummonCancelled,
       };
+    }
+
+    // コア破壊時エネルギーリチャージ（例: ラビリンス狂瞳深化『契約終了』）の登録
+    if (usesStandardEg && convict?.core_break_energy_refund) {
+      const cbSpec = convict.core_break_energy_refund;
+      const minShackleOk = cbSpec.min_shackle === undefined || entry.shackle >= cbSpec.min_shackle;
+      if (minShackleOk && matchesEntryRequires(cbSpec.requires, entry)) {
+        coreBreakRefundEntries.push({ unitId: uid, spec: cbSpec });
+      }
     }
 
     unitMeta[uid] = meta;
@@ -1298,14 +1313,17 @@ export function analyzeBattleResources(
       }
 
       // (a) キャラ別自然回復・書籍周期回復
+      // passiveEnergyRegenPerSec === 0 の攻撃回復型（例: ラビリンス）は回能速度バフ下でも 0 * rate = 0 を維持
       for (const uid of unitOrder) {
         const meta = unitMeta[uid]!;
         const regenMult = frameRegenMult.get(uid) ?? 1;
         if (meta.usesStandardEg) {
-          addStandardEnergy(uid, (1 / fps) * regenMult, {
-            frame: f,
-            collectOverflow: true,
-          });
+          if (meta.passiveEnergyRegenPerSec > 0) {
+            addStandardEnergy(uid, (meta.passiveEnergyRegenPerSec / fps) * regenMult, {
+              frame: f,
+              collectOverflow: true,
+            });
+          }
         } else if (
           meta.resource === 'mark' &&
           meta.markPeriodicIntervalF !== null &&
@@ -1612,9 +1630,9 @@ export function analyzeBattleResources(
             rec.useFrames.push(cmd.input_f);
           }
 
-          // (2) 消費リソース処理（スキル Lv 連動 cost_by_level 対応）
+          // (2) 消費リソース処理（スキル Lv 連動 cost_by_level ＆ 枷連動 cost_shackle_modifiers 対応）
           const costResource = resolveActionCostResource(action, convict);
-          const cost = resolveActionEnergyCost(action, rosterById.get(cmd.actor));
+          const cost = resolveActionEnergyCost(action, rosterById.get(cmd.actor), convict);
           if (cost > 0 && costResource !== 'none') {
             if (costResource === 'chief_energy') {
               if (chiefEnergy + 1e-6 < cost) {
@@ -1741,6 +1759,43 @@ export function analyzeBattleResources(
         if (ev.kind === 'core_break_start') {
           // コア破壊報酬：局長 EG +1（上限キャップ）
           chiefEnergy = Math.min(chiefMaxEnergy, chiefEnergy + CORE_BREAK_CHIEF_ENERGY_REWARD);
+
+          // コア破壊時エネルギーリチャージ（例: ラビリンス狂瞳深化『契約終了』）
+          // コア残数が > 0 から 0 へ遷移した敵 1 体ごとに core_break_start が 1 件生成されるため、
+          // 2 体同時ブレイク時は 2 回発火し最大チャージ上限（例: 2×effectiveUltCost）まで満タン回復する。
+          for (const entry of coreBreakRefundEntries) {
+            const { unitId: targetUid, spec } = entry;
+            const matchesScope =
+              spec.trigger_scope === 'any_break' ||
+              (spec.trigger_scope === 'self_break' && ev.sourceActor === targetUid);
+            if (!matchesScope) continue;
+            const targetMeta = unitMeta[targetUid];
+            if (!targetMeta || !targetMeta.usesStandardEg) continue;
+            const gainAmount =
+              spec.mode === 'full_charge' ? targetMeta.chargeCost : (spec.amount ?? 0);
+            if (gainAmount <= 0) continue;
+            const applied = addStandardEnergy(targetUid, gainAmount, {
+              frame: f,
+              collectOverflow: true,
+            });
+            gainEvents.push({
+              id: nextGainEventId('cb_break'),
+              kind: 'core_break_refund',
+              abs_f: ev.abs_f,
+              sub_f: ev.sub_f,
+              priority: ev.priority,
+              sourceUnitId: ev.sourceActor,
+              targetUnitId: targetUid,
+              resource: 'energy',
+              amount: roundResource(gainAmount),
+              appliedAmount: roundResource(applied),
+              specId: spec.id ?? 'core_break_refund',
+              triggerCommandId: ev.sourceCommandId,
+              triggerActionId: ev.sourceActionId,
+              triggerEnemyId: ev.enemyId,
+              ultCost: targetMeta.chargeCost,
+            });
+          }
           continue;
         }
 
@@ -1771,6 +1826,44 @@ export function analyzeBattleResources(
         }
 
         if (ev.kind === 'effect_hit') {
+          // 通常攻撃（category === 'normal' かつ非 DoT）のダメージ実命中時 EG 獲得（例: ラビリンス +1 EG/hit）
+          if (
+            ev.effect.type === 'dmg' &&
+            ev.actionCategory === 'normal' &&
+            !ev.isPeriodicDot &&
+            ev.actor !== 'chief'
+          ) {
+            const actorMeta = unitMeta[ev.actor];
+            const hitIds = ev.hitEnemyIds ?? ev.targetEnemyIds;
+            if (
+              actorMeta &&
+              actorMeta.usesStandardEg &&
+              actorMeta.energyGainOnNormalAttack > 0 &&
+              hitIds.length > 0
+            ) {
+              const gainAmount = actorMeta.energyGainOnNormalAttack;
+              const applied = addStandardEnergy(ev.actor, gainAmount, {
+                frame: f,
+                collectOverflow: true,
+              });
+              gainEvents.push({
+                id: nextGainEventId('aa_eg'),
+                kind: 'normal_attack_energy',
+                abs_f: ev.abs_f,
+                sub_f: ev.sub_f,
+                priority: ev.priority,
+                sourceUnitId: ev.actor,
+                targetUnitId: ev.actor,
+                resource: 'energy',
+                amount: roundResource(gainAmount),
+                appliedAmount: roundResource(applied),
+                triggerCommandId: ev.commandId,
+                triggerActionId: ev.actionId,
+                triggerEnemyId: hitIds[0],
+              });
+            }
+          }
+
           // ファルル狂熱フォーカス起爆時の固有エネルギー回復（+2）
           if (
             ev.actor === 'falulu' &&
@@ -2096,6 +2189,8 @@ export function getResourceSnapshotAt(
       maxCharges: meta.maxCharges,
       chargesAvailable,
       initialValue: meta.initialValue,
+      passiveEnergyRegenPerSec: meta.passiveEnergyRegenPerSec,
+      energyGainOnNormalAttack: meta.energyGainOnNormalAttack,
       energyRegenMultiplier: roundResource(Math.max(0, 1 + regenBonus)),
       energyRecoveryRateBonus: roundResource(regenBonus),
       overlimitGainPerSec: meta.overlimitGainPerSec,

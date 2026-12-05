@@ -1733,4 +1733,13 @@ export const enMessages: Record<MessageKey, string> = {
   'resourceHud.summaryViolationChip': 'Violation',
   'resourceHud.summaryShortfallChip': 'Shortfall',
   'resourceHud.summarySummonLostChip': '{count} Summon Lost',
+  'resourceHud.summaryCoreBreakRefundChip': '{count} Break Recharge',
+  'resourceHud.coreBreakRefundSummaryTitle': 'Core-Break Energy Recharge Log',
+  'resourceHud.unitTipAttackRegen': 'Regen Mode: Attack-Regen (0 EG/s passive, +{gain} EG per Normal hit)',
+  'resourceHud.unitTipNoPassiveRegen': 'Regen Mode: 0 EG/s passive (external grants/triggers only)',
+  'resourceHud.unitTipNormalAttackGainTotal': '· Normal Hit EG Gain: {count} hit(s) (applied +{applied})',
+  'resourceHud.unitTipCoreBreakRefundEvent': '· Core-Break Recharge @{frame}F: EG +{applied} (raw +{amount})',
+  'board.allyHudAttackRegenLine': 'Attack-Regen (0 EG/s passive, +{gain} EG per Normal hit)',
+  'board.allyHudNoPassiveRegenLine': '0 EG/s passive regen (external EG grants only)',
+  'board.allyHudCoreBreakRefundLine': 'Core-Break Recharge @{frame}F: +{applied} EG (raw +{amount})',
 };

@@ -443,6 +443,21 @@ describe('Generic Data-Driven Periodic DoT Engine & Lichen Departing Flame (peri
       });
     }
 
+    // 並列 Vitest 実行時のコールド JIT スパイクを除外するための計測前軽量ウォームアップ
+    findOptimalCrimebrands({
+      dataset,
+      roster,
+      chart,
+      locale: 'ja',
+      unitId: 'lichen',
+      mode: 'chart_total',
+      evaluationScope: 'team_total',
+      scoreMetric: 'estimated_damage',
+      includeCrimebrandSlotStats: true,
+      enemyMdfOverride: 800,
+      topN: 3,
+    });
+
     const t0 = performance.now();
     const res = findOptimalCrimebrands({
       dataset,

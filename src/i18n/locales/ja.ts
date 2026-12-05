@@ -1730,6 +1730,15 @@ export const jaMessages = {
   'resourceHud.summaryViolationChip': '制限超過',
   'resourceHud.summaryShortfallChip': 'EG不足',
   'resourceHud.summarySummonLostChip': '召喚消滅 {count}',
+  'resourceHud.summaryCoreBreakRefundChip': '破核リチャージ {count}回',
+  'resourceHud.coreBreakRefundSummaryTitle': 'コア破壊リチャージ履歴',
+  'resourceHud.unitTipAttackRegen': '回復方式: 攻撃回復型（自動回復 0 EG/s・通常命中 +{gain} EG）',
+  'resourceHud.unitTipNoPassiveRegen': '回復方式: 自動回復 0 EG/s（外部供給・トリガーのみ）',
+  'resourceHud.unitTipNormalAttackGainTotal': '・通常攻撃EG獲得: {count}回（実加算 +{applied}）',
+  'resourceHud.unitTipCoreBreakRefundEvent': '・コア破壊リチャージ @{frame}F: EG +{applied}（理論 +{amount}）',
+  'board.allyHudAttackRegenLine': '攻撃回復型（自動回復 0 EG/s・通常命中 +{gain} EG）',
+  'board.allyHudNoPassiveRegenLine': '自動回復 0 EG/s（外部EG供給のみ）',
+  'board.allyHudCoreBreakRefundLine': 'コア破壊リチャージ @{frame}F: +{applied} EG（理論 +{amount}）',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

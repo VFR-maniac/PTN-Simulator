@@ -1,0 +1,308 @@
+id: labyrinth
+name: { ja: ラビリンス, en: Labyrinth }
+code: "MBCC-S-163"
+rarity: B
+tendency: umbra
+combat_tags: [core_break, skill_dmg, physical, backstab]
+ult_resource: energy
+max_energy: 20
+max_charges: 2
+cost_shackle_modifiers:
+  - { min_shackle: 4, delta: -3 }
+passive_energy_regen_per_sec: 0
+energy_gain_on_normal_attack: 1
+profile:
+  height_cm: 162
+  gender: female
+  birthplace: eastside
+  trait: machine
+  faction: eastside
+  birthday: "08-29"
+base_stats:
+  lv1: { hp: 1094, atk: 136, def: 78, mdf: 76 }
+  lv90: { hp: 4375, atk: 543, def: 311, mdf: 303 }
+  attack_speed: 0.86
+  block: 1
+base_stats_lv90:
+  hp: 4375
+  atk: 543
+  def: 311
+  mdf: 303
+  block: 1
+  max_energy: 20
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, atk: 5 }
+  - { pct: 20, atk: 5 }
+  - { pct: 30, atk: 5 }
+  - { pct: 40, atk: 5 }
+  - { pct: 50, atk: 5 }
+frame_accuracy: provisional
+frame_notes:
+  ja: "攻撃回復型（自然回復 0 EG/s・通常攻撃ヒット毎 +1 EG）、最大2チャージ（消費20 / 4枷17・上限40 / 4枷34）、および狂瞳深化『契約終了』のコア破壊1体ごと必殺1回分即時リチャージは実機仕様準拠。必殺『粛清指令』の移動・5段着弾フレームおよび通常攻撃の着弾フレームは未実測の暫定値。"
+  en: "Attack-regen profile (0 EG/s passive, +1 EG per Normal hit), max 2 charges (cost 20 / S4 17, cap 40 / S4 34), and Mania Intensify 'Contract Termination' full-charge refund per core-broken enemy follow live rules. Ult 'Purge Order' movement/5-hit frames and Normal hit frame are provisional."
+description:
+  ja: "自然回復を持たず通常攻撃でエネルギーを稼ぎ、移動を伴う範囲1コア破壊必殺と狂瞳深化『契約終了』の連続コア破壊リチャージで暗域・黒淵まで幅広く活躍するB級アンブラ。"
+  en: "B-rank Umbra assassin with attack-based energy regen, a teleporting 3x3 1-core-break Ultimate, and instant full-charge core-break resets via Mania Intensify 'Contract Termination'."
+notes:
+  ja: "特性：通常攻撃命中ごとにEG+1（自然回復なし・能力付与や外部供給は受取可能）。狂瞳深化『契約終了』：自身の攻撃で敵のコアを破壊すると必殺1回分のEGを即時リチャージ（2体同時破壊で2回分回復し最大2チャージ満タン）。通常『標準プロセス』：単体物理ダメ（Lv1 98% → Lv9 165% → Lv10 176%）。必殺『粛清指令』：消費20（4枷17）・最大2チャージ、指定マスへ移動し周囲3×3全敵へ5回物理ダメ（各段Lv1 120% → Lv10 216%、計1080%）＋1段目1コアダメ。P1『生体電気』：背後攻撃時ATK+8%→+14.4%（1.6s=24F）。P2『戦闘形態』：必殺発動時ATK+8%→+14.4%（5.0s=75F・最大2層）。1/3/5枷：ATK+5%/+5%/+5%。2枷『光学迷彩』：背後からの通常攻撃が2ヒット（係数0.6倍）に変化。4枷『共感』：必殺消費EG-3（20→17）。専属『猫の飼い主』：背後攻撃時に通常攻撃を強化し確定クリティカル＋敵最大HP4%追加物理ダメ（上限ATK250%、CT15s=225F）。※クリティカル＆敵最大HP割合基盤・2枷2ヒット細部は後続拡張予定。"
+  en: "Trait: +1 EG per Normal Attack hit (0/s passive regen; still receives external EG grants). Mania Intensify 'Contract Termination': breaking an enemy's core immediately refunds 1 full Ult charge per broken enemy (breaking 2 at once refills up to 2 charges). Normal 'Standard Process': single-target physical DMG (Lv1 98% -> Lv9 165% -> Lv10 176%). Ult 'Purge Order': cost 20 (S4 17), max 2 charges; moves to target tile and deals 5 physical hits (Lv1 120% -> Lv10 216% per hit, 1080% total) to 3x3 enemies + 1 Core DMG on hit 1. P1 'Bioelectricity': +8%->+14.4% ATK for 1.6s (24F) on backstab. P2 'Combat Form': +8%->+14.4% ATK for 5.0s (75F, max 2 stacks) on Ult cast. S1/S3/S5: ATK +5%/+5%/+5%. S2 'Optical Camouflage': backstab Normal hits twice at 0.6x scaling. S4 'Empathy': Ult cost -3 (20->17). ECB 'Cat's Owner': backstab empowers Normal to guaranteed crit + 4% enemy Max HP bonus physical DMG (capped at 250% ATK, 15s=225F CD). Crit/max-HP% scaling and S2 dual-hit details are tracked for future expansion."
+
+ecb:
+  name: { ja: 猫の飼い主, en: "Cat's Owner" }
+  uses_per_battle: 0
+  effects_by_level:
+    1: { max_hp_ratio: 0.04, atk_cap_ratio: 2.50, cooldown_f: 225 }
+    2: { max_hp_ratio: 0.04, atk_cap_ratio: 2.50, cooldown_f: 225 }
+    3: { max_hp_ratio: 0.04, atk_cap_ratio: 2.50, cooldown_f: 225 }
+
+core_break_energy_refund:
+  id: labyrinth_deepen_contract_termination
+  label:
+    ja: 狂瞳深化『契約終了』（コア破壊リチャージ）
+    en: "Mania Intensify 'Contract Termination' (Core Break Recharge)"
+  mode: full_charge
+  trigger_scope: self_break
+
+passives:
+  - id: labyrinth_p1_bioelectricity
+    label:
+      ja: P1『生体電気』（背後攻撃ATK UP・24F）
+      en: "P1 'Bioelectricity' (Backstab ATK Up, 24F)"
+    scope: self
+    bucket: atk_pct
+    skill_slot: passive1
+    value: 0.144
+    values_by_level: [0.080, 0.085, 0.091, 0.097, 0.104, 0.111, 0.119, 0.127, 0.135, 0.144]
+    condition: "caster.pos != null && target.pos != null && caster.pos.x > target.pos.x"
+    description:
+      ja: "敵の背後（盤面右側）から攻撃した際に ATK +8%→+14.4%（継続 24F=1.6s）。敵の向き反転や背後継続24F窓の細部は未実測仮置き。"
+      en: "Grants +8%->+14.4% ATK (24F=1.6s) when attacking from behind an enemy (right side on standard lanes). Facing changes and 24F linger details are provisional."
+  - id: labyrinth_s1_atk
+    label:
+      ja: 1枷『枷共鳴Ⅰ』（ATK+5%）
+      en: "S1 (ATK +5%)"
+    scope: self
+    bucket: atk_pct
+    value: 0.05
+    requires: { min_shackle: 1 }
+  - id: labyrinth_s3_atk
+    label:
+      ja: 3枷『枷共鳴Ⅱ』（ATK+5%）
+      en: "S3 (ATK +5%)"
+    scope: self
+    bucket: atk_pct
+    value: 0.05
+    requires: { min_shackle: 3 }
+  - id: labyrinth_s5_atk
+    label:
+      ja: 5枷『枷共鳴Ⅲ』（ATK+5%）
+      en: "S5 (ATK +5%)"
+    scope: self
+    bucket: atk_pct
+    value: 0.05
+    requires: { min_shackle: 5 }
+
+actions:
+  - id: labyrinth_normal
+    name: { ja: 通常『標準プロセス』, en: "Normal: Standard Process" }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    notes:
+      ja: "単体物理ダメージ（Lv1 98% → Lv9 165% → Lv10 176%）。命中ごとに自身の EG +1。2枷『光学迷彩』の背後2ヒット（0.6倍）および専属『猫の飼い主』強化通常は未実装細部として検証項目へ登録。"
+      en: "Single-target physical DMG (Lv1 98% -> Lv9 165% -> Lv10 176%) granting +1 EG on hit. S2 'Optical Camouflage' backstab 2-hit (0.6x) and ECB 'Cat's Owner' empowered hit are tracked in pending verifications."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.76
+            skill_slot: normal
+            level_multipliers: [0.98, 1.05, 1.12, 1.19, 1.27, 1.36, 1.45, 1.55, 1.65, 1.76]
+            defense_kind: physical
+            damage_tags: [normal, physical]
+
+  - id: labyrinth_ult
+    name: { ja: 必殺『粛清指令』（移動・3×3 5段・1コア）, en: "Ult: Purge Order (Move, 3x3 5-Hit, 1-Core)" }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 3
+    cancel_mode: after_lock
+    snapshot_mode: on_cast_tile
+    energy_cost: 20
+    max_charges: 2
+    moves_to_target: true
+    notes:
+      ja: "消費20（4枷17）・最大2チャージ。指定マスへ移動し、P2『戦闘形態』（ATK+8%→+14.4%、75F=5.0s・最大2層）を発動しつつ周囲3×3全敵へ5回物理ダメージ（各段Lv1 120% → Lv10 216%、合計1080%）＋1段目に1コアダメージ。コア破壊した敵1体ごとに狂瞳深化『契約終了』で必殺1回分EGを即時リチャージ。"
+      en: "Cost 20 (S4 17), max 2 charges. Moves to target tile, triggers P2 'Combat Form' (+8%->+14.4% ATK for 75F=5.0s, max 2 stacks), and deals 5 physical hits (Lv1 120% -> Lv10 216% per hit, 1080% total) to 3x3 enemies + 1 Core DMG on hit 1. Refunds 1 full Ult charge per enemy core-broken via Mania Intensify."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 2 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 15
+            modifier:
+              id: labyrinth_p2_combat_form
+              label:
+                ja: P2『戦闘形態』（必殺時ATK UP・75F・最大2層）
+                en: "P2 'Combat Form' (On-Ult ATK Up, 75F, max 2)"
+              scope: self
+              bucket: atk_pct
+              skill_slot: passive2
+              value: 0.144
+              values_by_level: [0.080, 0.085, 0.091, 0.097, 0.104, 0.111, 0.119, 0.127, 0.135, 0.144]
+              duration_f: 75
+              stack: { max: 2, refresh_on_add: true }
+          - type: dmg
+            pri: 20
+            mult: 2.16
+            skill_slot: ult
+            level_multipliers: [1.20, 1.28, 1.37, 1.46, 1.56, 1.66, 1.78, 1.90, 2.03, 2.16]
+            defense_kind: physical
+            damage_tags: [skill, ult, physical]
+          - { type: core, pri: 30, value: 1 }
+      - seq: 2
+        timing: { mode: fixed, offset_f: 4 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 2.16
+            skill_slot: ult
+            level_multipliers: [1.20, 1.28, 1.37, 1.46, 1.56, 1.66, 1.78, 1.90, 2.03, 2.16]
+            defense_kind: physical
+            damage_tags: [skill, ult, physical]
+      - seq: 3
+        timing: { mode: fixed, offset_f: 6 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 2.16
+            skill_slot: ult
+            level_multipliers: [1.20, 1.28, 1.37, 1.46, 1.56, 1.66, 1.78, 1.90, 2.03, 2.16]
+            defense_kind: physical
+            damage_tags: [skill, ult, physical]
+      - seq: 4
+        timing: { mode: fixed, offset_f: 8 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 2.16
+            skill_slot: ult
+            level_multipliers: [1.20, 1.28, 1.37, 1.46, 1.56, 1.66, 1.78, 1.90, 2.03, 2.16]
+            defense_kind: physical
+            damage_tags: [skill, ult, physical]
+      - seq: 5
+        timing: { mode: fixed, offset_f: 10 }
+        area: grid_3x3
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 2.16
+            skill_slot: ult
+            level_multipliers: [1.20, 1.28, 1.37, 1.46, 1.56, 1.66, 1.78, 1.90, 2.03, 2.16]
+            defense_kind: physical
+            damage_tags: [skill, ult, physical]
+
+pending_verifications:
+  - id: labyrinth_ult_move_and_hit_frames
+    field_path: actions.labyrinth_ult.events[0..4].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "2F/4F/6F/8F/10F (1st hit 1-core + P2 buff, assumed)"
+    summary:
+      ja: "ラビリンス必殺『粛清指令』の移動完了・5段ダメージ着弾・1段目コア破壊確定フレーム（2/4/6/8/10F）および P2 バフ乗算タイミングは未実測の仮置きです。"
+      en: "Labyrinth Ult 'Purge Order' teleport arrival, 5-hit impact frames, 1st-hit core break frame (2/4/6/8/10F), and P2 buff application timing are unmeasured placeholders."
+    how_to_verify:
+      ja: "15fps 録画で必殺発動フレームから移動完了・1段目着弾（1コア破壊とリチャージ発生）・2〜5段目各着弾までのフレーム差を計測してください。"
+      en: "Measure in a 15fps recording the frame deltas from Ult cast to arrival, 1st hit (1-core break & recharge), and hits 2-5."
+    scope:
+      skill_ids: [labyrinth_ult]
+      affects_timing: true
+  - id: labyrinth_normal_hit_frame
+    field_path: actions.labyrinth_normal.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "ラビリンス通常『標準プロセス』の着弾および EG +1 獲得フレーム（3F）は未実測の仮置きです。"
+      en: "Labyrinth Normal 'Standard Process' impact and +1 EG gain frame (3F) is an unmeasured placeholder."
+    how_to_verify:
+      ja: "15fps 録画で通常攻撃開始からダメージ表示およびエネルギーバー +1 反映までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from basic attack start to damage display and +1 energy gain."
+    scope:
+      skill_ids: [labyrinth_normal]
+      affects_timing: true
+      affects_resource: true
+  - id: labyrinth_compliance_30_50
+    field_path: compliance_bonuses[2..4]
+    status: estimated
+    category: base_stat_curve
+    current_value: "30%/40%/50%: ATK +5/+5/+5 (total +25, estimated)"
+    summary:
+      ja: "ラビリンス服従度 30%〜50% の ATK ボーナス（各 +5・累計 +25）は 10〜20% からの合理的推定値であり、ゲーム内実測確認待ちです。"
+      en: "Labyrinth Compliance 30%-50% ATK bonuses (+5 each, +25 total) are estimated from the 10%-20% steps and await in-game confirmation."
+    how_to_verify:
+      ja: "ゲーム内のラビリンス服従度画面で 30% / 40% / 50% の各段階ステータス報酬を確認してください。"
+      en: "Check Labyrinth's in-game Compliance reward breakdown at 30%, 40%, and 50%."
+    scope:
+      affects_damage: true
+  - id: labyrinth_p1_p2_scaling_and_backstab
+    field_path: passives.labyrinth_p1_bioelectricity,actions.labyrinth_ult.labyrinth_p2_combat_form
+    status: estimated
+    category: multiplier_or_formula
+    current_value: "Lv1 8.0% -> Lv10 14.4% / backstab x > target.x (estimated)"
+    summary:
+      ja: "P1『生体電気』・P2『戦闘形態』の中間〜Lv10 端数（8.0%→14.4%）および P1 背後判定条件（敵の向き変化・24F 持続窓）は推定・暫定実装です。"
+      en: "P1 'Bioelectricity' and P2 'Combat Form' level scaling (8.0%->14.4% rounding) and P1 backstab facing/24F linger window are provisional estimates."
+    how_to_verify:
+      ja: "ゲーム内スキル Lv1〜Lv10 表記と、背後攻撃後に正面へ回った際の 1.6 秒（24F）バフ残存挙動を確認してください。"
+      en: "Verify in-game Lv1-Lv10 tooltip percentages and the 1.6s (24F) P1 ATK buff linger after moving off an enemy's back."
+    scope:
+      skill_ids: [labyrinth_normal, labyrinth_ult]
+      modifier_ids: [labyrinth_p1_bioelectricity, labyrinth_p2_combat_form]
+      affects_damage: true
+  - id: labyrinth_s2_optical_camo_energy
+    field_path: actions.labyrinth_normal (S2 Optical Camouflage)
+    status: assumed
+    category: resource_or_trigger
+    current_value: "Single +1 EG per Normal hit modeled; S2 backstab 2x0.6x hit EG count unverified"
+    summary:
+      ja: "2枷『光学迷彩』の背後通常 2 ヒット化（係数 0.6 倍）および 2 ヒット時の EG 獲得回数（+1 か +2 か）は未実測・未実装細部です。"
+      en: "S2 'Optical Camouflage' backstab dual-hit (0.6x each) and whether both hits grant EG (+1 vs +2) are unverified and not yet simulated."
+    how_to_verify:
+      ja: "2 枷以上のラビリンスで敵背後から通常攻撃を 1 回当て、ダメージ 2 段の発生とエネルギー増加量（+1 か +2 か）を 15fps 録画で確認してください。"
+      en: "With S2+ Labyrinth attacking from behind, record at 15fps whether the 2-hit basic grants +1 or +2 energy."
+    scope:
+      skill_ids: [labyrinth_normal]
+      affects_damage: true
+      affects_resource: true
+  - id: labyrinth_ecb_cats_owner_unimplemented
+    field_path: ecb (Cat's Owner)
+    status: assumed
+    category: multiplier_or_formula
+    current_value: "Guaranteed crit + 4% enemy Max HP (cap 250% ATK, 225F CD) metadata only"
+    summary:
+      ja: "専属『猫の飼い主』の背後強化通常（確定クリティカル＋敵最大 HP 4% 追加物理ダメ・上限 ATK 250%・CT 225F）はクリティカル＆敵最大 HP 割合基盤の実装待ちのためメタ登録のみです。"
+      en: "ECB 'Cat's Owner' (backstab guaranteed crit + 4% enemy Max HP bonus physical DMG, capped at 250% ATK, 225F CD) is stored as metadata pending crit & max-HP% engine support."
+    how_to_verify:
+      ja: "専属 Lv1〜Lv3 のゲーム内倍率差分（4% 固定か Lv 変動か）および CT 225F の起算フレームを実機確認してください。"
+      en: "Verify in-game ECB Lv1-Lv3 scaling differences and the exact 225F cooldown trigger frame."
+    scope:
+      skill_ids: [labyrinth_normal]
+      affects_damage: true

@@ -2539,6 +2539,29 @@ export function TacticalBoard({
                   })
                 );
               }
+              if (bar.isAttackRegenOnly) {
+                allyTipLines.push(
+                  bar.energyGainOnNormalAttack > 0
+                    ? t('board.allyHudAttackRegenLine', {
+                        gain: formatHudNumber(bar.energyGainOnNormalAttack),
+                      })
+                    : t('board.allyHudNoPassiveRegenLine')
+                );
+              }
+              if (resourceSnapshot) {
+                const unitCoreRefunds = resourceSnapshot.gainEventsUpToFrame.filter(
+                  (ev) => ev.kind === 'core_break_refund' && ev.targetUnitId === allyHud.unitId
+                );
+                for (const ev of unitCoreRefunds.slice(-2)) {
+                  allyTipLines.push(
+                    t('board.allyHudCoreBreakRefundLine', {
+                      frame: ev.abs_f,
+                      applied: formatHudNumber(ev.appliedAmount),
+                      amount: formatHudNumber(ev.amount),
+                    })
+                  );
+                }
+              }
               if (bar.overflowPool) {
                 allyTipLines.push(
                   bar.overflowPool.disabled

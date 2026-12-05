@@ -222,6 +222,8 @@ export type TimelineEvent =
       targetUnit?: string;
       affectedTiles: GridPos[];
       targetEnemyIds: string[];
+      /** ダメージ命中時に生存・対象可能だった実命中敵 ID（空振り除外） */
+      hitEnemyIds?: string[];
       effect: EffectAtom;
       // 局長権能（能力付与等）の発動時座標ロック＆着弾結果メタデータ
       lockedPos?: GridPos;
@@ -1115,6 +1117,51 @@ export function buildTimeline(
               seqOrder: allocSeq(),
             });
           }
+        }
+      }
+    }
+
+    // 移動を伴う必殺・スキル（moves_to_target: true）は発動フレームで指定マスへ移動させる
+    if (action.moves_to_target && cmd.actor !== 'chief' && cmd.target_pos) {
+      const fromPos = allyPosMap.get(cmd.actor) ?? { x: 0, y: 0 };
+      const toPos = { x: cmd.target_pos.x, y: cmd.target_pos.y };
+      if (fromPos.x !== toPos.x || fromPos.y !== toPos.y) {
+        let displacedAllyId: string | null = null;
+        for (const [otherId, pos] of allyPosMap.entries()) {
+          if (otherId !== cmd.actor && pos.x === toPos.x && pos.y === toPos.y) {
+            displacedAllyId = otherId;
+            break;
+          }
+        }
+        pendingQueue.push({
+          id: allocId('move'),
+          kind: 'unit_move',
+          commandId: cmd.id,
+          actor: cmd.actor,
+          fromPos: { ...fromPos },
+          toPos: { ...toPos },
+          purpose: cmd.purpose,
+          abs_f: cmd.input_f,
+          sub_f: cmd.sub_f,
+          priority: 10,
+          seqOrder: allocSeq(),
+        });
+        allyPosMap.set(cmd.actor, { ...toPos });
+        if (displacedAllyId) {
+          pendingQueue.push({
+            id: allocId('move'),
+            kind: 'unit_move',
+            commandId: cmd.id,
+            actor: displacedAllyId,
+            fromPos: { ...toPos },
+            toPos: { ...fromPos },
+            purpose: cmd.purpose,
+            abs_f: cmd.input_f,
+            sub_f: cmd.sub_f + 1,
+            priority: 10,
+            seqOrder: allocSeq(),
+          });
+          allyPosMap.set(displacedAllyId, { ...fromPos });
         }
       }
     }
@@ -2203,11 +2250,13 @@ export function buildTimeline(
 
       if (eff.type === 'dmg') {
         // ダメージ命中起点（on_damage_dealt / on_normal_attack）のイベント起動型刻印トリガーを生存敵ごとに展開
+        const resolvedHitEnemyIds: string[] = [];
         for (const enemyId of ev.targetEnemyIds) {
           const rt = enemyRuntime.get(enemyId);
           if (!rt || rt.defeated || !rt.targetable) {
             continue;
           }
+          resolvedHitEnemyIds.push(enemyId);
           fireCrimebrandTriggers(
             'on_damage_dealt',
             ev.abs_f,
@@ -2229,6 +2278,7 @@ export function buildTimeline(
             );
           }
         }
+        ev.hitEnemyIds = resolvedHitEnemyIds;
       } else if (eff.type === 'core') {
         for (const enemyId of ev.targetEnemyIds) {
           const rt = enemyRuntime.get(enemyId);

@@ -6,6 +6,8 @@ tendency: fury
 combat_tags: [normal_attack, physical, lifesteal]
 ult_resource: energy
 max_energy: 25
+cost_shackle_modifiers:
+  - { min_shackle: 4, delta: -3 }
 profile:
   height_cm: null
   gender: female

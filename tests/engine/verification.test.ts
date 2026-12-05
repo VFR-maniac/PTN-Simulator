@@ -74,14 +74,30 @@ describe('Verification Registry & Per-Hit Pending Verification Tracer (v0.23.0)'
     expect(reqItems.some((it) => it.scope?.skill_ids?.includes('req_ecb'))).toBe(true);
     // 3. 局長権能 empower (3F, confidence: measured) は未検証一覧に含まれない
     expect(globalItems.some((it) => it.sourceType === 'potestas' && it.sourceId === 'empower')).toBe(false);
-    // 4. 全16体の Lv1/Lv90 基礎ステ・服従度報酬は未検証扱いされない
+    // 4. 全17体の Lv1/Lv90 基礎ステは未検証扱いされず、確定済み16体の服従度報酬も未検証扱いされない
+    //    （ラビリンスのみ服従度 30〜50% が estimated として正直に登録される）
+    expect(
+      globalItems.some(
+        (it) => it.sourceType === 'convict' && it.fieldPath.includes('base_stats')
+      )
+    ).toBe(false);
     expect(
       globalItems.some(
         (it) =>
           it.sourceType === 'convict' &&
-          (it.fieldPath.includes('base_stats') || it.fieldPath.includes('compliance_bonuses'))
+          it.sourceId !== 'labyrinth' &&
+          it.fieldPath.includes('compliance_bonuses')
       )
     ).toBe(false);
+    expect(
+      globalItems.some(
+        (it) =>
+          it.sourceType === 'convict' &&
+          it.sourceId === 'labyrinth' &&
+          it.status === 'estimated' &&
+          it.fieldPath.includes('compliance_bonuses')
+      )
+    ).toBe(true);
 
     // 5. Falulu (measured_cn) は estimated のグローバル実機再検算と assumed の通常攻撃が重複なく登録される
     const falItems = globalItems.filter((it) => it.sourceType === 'convict' && it.sourceId === 'falulu');

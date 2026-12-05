@@ -48,6 +48,13 @@ ecb:
     2: { mult: 7.5 }
     3: { mult: 10.0 }
 
+opening_resource_bonuses:
+  - id: yao_s4_opening_energy
+    label: { ja: 4枷（開幕自身EG+18）, en: "S4 (Opening Self EG +18)" }
+    resource: energy
+    amount: 18
+    requires: { min_shackle: 4 }
+
 passives:
   - id: yao_deepen_dmg
     label:

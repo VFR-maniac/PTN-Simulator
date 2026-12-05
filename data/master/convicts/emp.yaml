@@ -6,6 +6,8 @@ tendency: reticle
 combat_tags: [core_break, skill_dmg, physical, crit]
 ult_resource: energy
 max_energy: 28
+cost_shackle_modifiers:
+  - { min_shackle: 4, delta: -3 }
 profile:
   height_cm: 155
   gender: female

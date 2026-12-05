@@ -51,6 +51,13 @@ ecb:
     2: { atk_speed_per_enemy: 0.10 }
     3: { atk_speed_per_enemy: 0.125 }
 
+opening_resource_bonuses:
+  - id: che_s4_opening_energy
+    label: { ja: 4枷（開幕自身EG+10）, en: "S4 (Opening Self EG +10)" }
+    resource: energy
+    amount: 10
+    requires: { min_shackle: 4 }
+
 passives: []
 
 actions:

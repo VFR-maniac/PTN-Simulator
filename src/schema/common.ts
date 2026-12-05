@@ -213,6 +213,12 @@ export const RequiresSchema = z
   })
   .optional();
 
+// 枷段階に応じた数値増減（例: 4 枷必殺消費 -3、3 枷最大チャージ +1）
+export const ShackleDeltaModifierSchema = z.object({
+  min_shackle: z.number().int().min(1).max(5),
+  delta: z.number(),
+});
+
 export const StatTransferSchema = z.object({
   stat_basis: z.enum(['base_atk', 'current_atk', 'base_hp', 'current_hp']),
   eval_mode: z.enum(['snapshot_on_cast', 'dynamic']),
@@ -382,8 +388,14 @@ export const ActionSpecSchema = z.object({
   // スキル Lv 1..10 ごとの消費エネルギー（未指定時は energy_cost 固定値）
   cost_by_level: z.array(z.number().min(0)).min(1).max(10).optional(),
   cost_skill_slot: SkillSlotSchema.optional(),
+  // 枷連動の消費エネルギー増減（アクション個別上書き用）
+  cost_shackle_modifiers: z.array(ShackleDeltaModifierSchema).optional(),
   // 複数チャージ型必殺の最大チャージ数（未指定時は convict.max_charges または 1）
   max_charges: z.number().int().min(1).optional(),
+  // 枷連動の最大チャージ数増減（アクション個別上書き用）
+  max_charges_shackle_modifiers: z.array(ShackleDeltaModifierSchema).optional(),
+  // true の場合、target_pos 指定発動時に発動者自身を指定マスへ移動させる（例: ラビリンス必殺『粛清指令』）
+  moves_to_target: z.boolean().optional(),
   cost_resource: CostResourceSchema.optional(),
   energy_refund_base: z.number().optional(),
   // 専属など戦闘通し回数管理のアクションは false として蘇生時リセット対象から除外する
@@ -507,6 +519,7 @@ export type CostResource = z.infer<typeof CostResourceSchema>;
 export type ModifierSourceType = z.infer<typeof ModifierSourceTypeSchema>;
 export type Timing = z.infer<typeof TimingSchema>;
 export type Requires = z.infer<typeof RequiresSchema>;
+export type ShackleDeltaModifier = z.infer<typeof ShackleDeltaModifierSchema>;
 export type ModifierSpec = z.infer<typeof ModifierSpecSchema>;
 export type EffectAtom = z.infer<typeof EffectAtomSchema>;
 export type ActionEventStep = z.infer<typeof ActionEventStepSchema>;

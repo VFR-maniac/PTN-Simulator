@@ -46,6 +46,8 @@ function makeUnitResource(
     maxCharges: 1,
     chargesAvailable: 0,
     initialValue: 0,
+    passiveEnergyRegenPerSec: 1,
+    energyGainOnNormalAttack: 0,
     energyRegenMultiplier: 1,
     energyRecoveryRateBonus: 0,
     overlimitGainPerSec: 0,

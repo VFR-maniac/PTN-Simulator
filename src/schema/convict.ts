@@ -12,10 +12,12 @@ import {
   RaritySchema,
   ReconstructionPatchSchema,
   RequiresSchema,
+  ShackleDeltaModifierSchema,
   SkillSlotSchema,
   TendencySchema,
   type ActionSpec,
   type CostResource,
+  type SkillSlot,
 } from './common.ts';
 
 // 図鑑プロフィール（すべて任意・未解析や不明値は null を正常値として許容）
@@ -212,6 +214,17 @@ export const UltEnergyRefundActivationRegenSchema = z.object({
   values_by_level: z.array(z.number()).min(1).max(10).optional(),
 });
 
+// コア破壊時エネルギーリチャージ仕様（例: ラビリンス狂瞳深化『契約終了』の1体ブレイクごと必殺1回分リチャージ）
+export const CoreBreakEnergyRefundSpecSchema = z.object({
+  id: z.string().min(1).optional(),
+  label: LocalizedTextSchema.optional(),
+  mode: z.enum(['full_charge', 'fixed']).default('full_charge'),
+  amount: z.number().min(0).optional(),
+  min_shackle: z.number().int().min(0).max(5).optional(),
+  trigger_scope: z.enum(['self_break', 'any_break']).default('self_break'),
+  requires: RequiresSchema,
+});
+
 // 必殺エネルギー返還ギミック定義（例: 霽川 専属【活性化-人印】の回能速度連動返還＆後出し猶予ウィンドウ）
 export const UltEnergyRefundSpecSchema = z.object({
   id: z.string().min(1),
@@ -247,6 +260,13 @@ export const ConvictSchema = z.object({
   secondary_resources: z.array(SecondaryResourceSchema).optional(),
   max_energy: z.number().min(0).optional(),
   max_charges: z.number().int().min(1).optional(),
+  // 枷連動の必殺消費エネルギー増減（例: 4 枷 -3）および最大チャージ数増減（例: ファルル 3 枷 +1）
+  cost_shackle_modifiers: z.array(ShackleDeltaModifierSchema).optional(),
+  max_charges_shackle_modifiers: z.array(ShackleDeltaModifierSchema).optional(),
+  // 毎秒の自然エネルギー回復量（既定 1、攻撃回復型は 0 を指定すると回能速度バフ下でも自然回復 0 を維持）
+  passive_energy_regen_per_sec: z.number().min(0).optional(),
+  // 通常攻撃（category === 'normal' かつ非 DoT）のダメージ命中 1 回ごとに獲得する通常 EG（既定 0、攻撃回復型は 1 等）
+  energy_gain_on_normal_attack: z.number().min(0).optional(),
   initial_energy: z.number().min(0).optional(),
   overlimit_gain_per_sec: z.number().min(0).optional(),
   ignores_attack_speed: z.boolean().optional(),
@@ -263,6 +283,7 @@ export const ConvictSchema = z.object({
   ecb: ConvictEcbSchema,
   opening_resource_bonuses: z.array(OpeningResourceBonusSpecSchema).optional(),
   energy_recovery_bonuses: z.array(EnergyRecoveryBonusSpecSchema).optional(),
+  core_break_energy_refund: CoreBreakEnergyRefundSpecSchema.optional(),
   ult_energy_refund: UltEnergyRefundSpecSchema.optional(),
   overflow_energy_collector: OverflowEnergyCollectorSpecSchema.optional(),
   mobile_tokens: z.array(MobileTokenSpecSchema).default([]),
@@ -330,7 +351,143 @@ export type OpeningSummonGuardSpec = z.infer<typeof OpeningSummonGuardSpecSchema
 export type UltEnergyRefundTriggerAction = z.infer<typeof UltEnergyRefundTriggerActionSchema>;
 export type UltEnergyRefundActivationRegen = z.infer<typeof UltEnergyRefundActivationRegenSchema>;
 export type UltEnergyRefundSpec = z.infer<typeof UltEnergyRefundSpecSchema>;
+export type CoreBreakEnergyRefundSpec = z.infer<typeof CoreBreakEnergyRefundSpecSchema>;
 export type Convict = z.infer<typeof ConvictSchema>;
+
+export interface ConvictResourceShackleContext {
+  shackle?: number;
+  skills?: readonly number[];
+}
+
+// 通常 EG の毎秒自然回復レートを解決する純粋ヘルパ（未指定時は 1、攻撃回復型は 0）
+export function resolvePassiveEnergyRegenPerSec(
+  convict: Pick<Convict, 'passive_energy_regen_per_sec'> | undefined
+): number {
+  const rate = convict?.passive_energy_regen_per_sec;
+  if (typeof rate === 'number' && Number.isFinite(rate) && rate >= 0) {
+    return rate;
+  }
+  return 1;
+}
+
+// 編成の枷段階に応じた実効最大チャージ数を単一ソース解決する純粋ヘルパ
+export function resolveEffectiveMaxCharges(
+  convict: Pick<Convict, 'max_charges' | 'max_charges_shackle_modifiers' | 'actions'> | undefined,
+  shackle = 0,
+  action?: Pick<ActionSpec, 'max_charges' | 'max_charges_shackle_modifiers'>
+): number {
+  const primaryUlt = action ?? convict?.actions.find((a) => a.category === 'ult');
+  const base = action?.max_charges ?? convict?.max_charges ?? primaryUlt?.max_charges ?? 1;
+  let delta = 0;
+  for (const mod of convict?.max_charges_shackle_modifiers ?? []) {
+    if (shackle >= mod.min_shackle) {
+      delta += mod.delta;
+    }
+  }
+  for (const mod of primaryUlt?.max_charges_shackle_modifiers ?? []) {
+    if (shackle >= mod.min_shackle) {
+      delta += mod.delta;
+    }
+  }
+  return Math.max(1, Math.round(base + delta));
+}
+
+function resolveSkillLevelForCost(
+  skills: readonly number[] | undefined,
+  slot: SkillSlot | undefined
+): number {
+  const arr = skills ?? [10, 10, 10, 10];
+  switch (slot) {
+    case 'normal':
+      return arr[0] ?? 10;
+    case 'ult':
+      return arr[1] ?? 10;
+    case 'passive1':
+      return arr[2] ?? 10;
+    case 'passive2':
+      return arr[3] ?? 10;
+    default:
+      return 10;
+  }
+}
+
+// 編成のスキル Lv・枷段階に応じた実効必殺コスト（1チャージ分）を単一ソース解決する純粋ヘルパ
+export function resolveEffectiveUltCost(
+  convict:
+    | Pick<
+        Convict,
+        'ult_resource' | 'max_energy' | 'base_stats_lv90' | 'cost_shackle_modifiers' | 'actions'
+      >
+    | undefined,
+  entry?: ConvictResourceShackleContext,
+  action?: Pick<
+    ActionSpec,
+    | 'category'
+    | 'energy_cost'
+    | 'cost_by_level'
+    | 'cost_skill_slot'
+    | 'cost_resource'
+    | 'cost_shackle_modifiers'
+  >
+): number {
+  const shackle = entry?.shackle ?? 0;
+  if (action) {
+    let base = action.energy_cost ?? 0;
+    if (action.cost_by_level && action.cost_by_level.length > 0) {
+      const slot: SkillSlot =
+        action.cost_skill_slot ?? (action.category === 'ult' ? 'ult' : 'normal');
+      const lv = resolveSkillLevelForCost(entry?.skills, slot);
+      const idx = Math.max(0, Math.min(action.cost_by_level.length - 1, Math.round(lv) - 1));
+      base = action.cost_by_level[idx] ?? base;
+    }
+    let delta = 0;
+    for (const mod of action.cost_shackle_modifiers ?? []) {
+      if (shackle >= mod.min_shackle) {
+        delta += mod.delta;
+      }
+    }
+    if (
+      action.category === 'ult' &&
+      base > 0 &&
+      resolveActionCostResource(action, convict) === 'energy'
+    ) {
+      for (const mod of convict?.cost_shackle_modifiers ?? []) {
+        if (shackle >= mod.min_shackle) {
+          delta += mod.delta;
+        }
+      }
+    }
+    return Math.max(0, base + delta);
+  }
+
+  const primaryUlt = convict?.actions.find((a) => a.category === 'ult');
+  let base: number;
+  if (primaryUlt?.cost_by_level && primaryUlt.cost_by_level.length > 0) {
+    const slot: SkillSlot = primaryUlt.cost_skill_slot ?? 'ult';
+    const lv = resolveSkillLevelForCost(entry?.skills, slot);
+    const idx = Math.max(0, Math.min(primaryUlt.cost_by_level.length - 1, Math.round(lv) - 1));
+    base = primaryUlt.cost_by_level[idx] ?? primaryUlt.energy_cost ?? 0;
+  } else {
+    base =
+      convict?.max_energy ??
+      convict?.base_stats_lv90?.max_energy ??
+      primaryUlt?.energy_cost ??
+      30;
+  }
+
+  let delta = 0;
+  for (const mod of convict?.cost_shackle_modifiers ?? []) {
+    if (shackle >= mod.min_shackle) {
+      delta += mod.delta;
+    }
+  }
+  for (const mod of primaryUlt?.cost_shackle_modifiers ?? []) {
+    if (shackle >= mod.min_shackle) {
+      delta += mod.delta;
+    }
+  }
+  return Math.max(0, base + delta);
+}
 
 // 通常エネルギー回復・初期エネルギー系刻印が有効か（主消費リソースが 'energy' のみ有効）
 export function usesStandardEnergy(convict: Pick<Convict, 'ult_resource'> | undefined): boolean {

@@ -49,6 +49,13 @@ ecb:
     2: { elem_extra_mul: 0.15, energy_refund_ratio: 0.75 }
     3: { elem_extra_mul: 0.20, energy_refund_ratio: 1.00 }
 
+opening_resource_bonuses:
+  - id: jichuan_s4_opening_energy
+    label: { ja: 4枷（開幕自身EG+18）, en: "S4 (Opening Self EG +18)" }
+    resource: energy
+    amount: 18
+    requires: { min_shackle: 4 }
+
 energy_recovery_bonuses:
   - id: jichuan_deepen_regen
     label: { ja: 狂瞳深化（エネ回復速度+10%）, en: Mania Intensify (Energy Regen +10%) }

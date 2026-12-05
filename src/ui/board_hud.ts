@@ -150,6 +150,12 @@ export interface StandardEnergyBarModel {
   chargesBadgeText: string | null;
   /** 数値の簡潔表記（例: '20/20', '36/48'） */
   valueText: string;
+  /** 毎秒自然回復レート（0 = 攻撃回復型など自然回復停止） */
+  passiveEnergyRegenPerSec: number;
+  /** 通常攻撃ヒット 1 回あたりの獲得 EG */
+  energyGainOnNormalAttack: number;
+  /** 自然回復 0 EG/s の攻撃回復型フラグ */
+  isAttackRegenOnly: boolean;
   /** 溢れ EG 貯蔵プール（overflow_energy_collector 所持時） */
   overflowPool: StandardEnergyOverflowPoolModel | null;
 }
@@ -297,6 +303,7 @@ export interface ResourceStripSummaryModel {
   mistTriggers: ResourceStripMistSummary[];
   activeRefundChargeCount: number;
   refundEventCount: number;
+  coreBreakRefundCount: number;
   activeOverflowPoolCount: number;
   cancelledSummonCount: number;
 }
@@ -877,6 +884,10 @@ export function resolveAllyBoardHudModel(input: ResolveAllyBoardHudInput): AllyB
       };
     }
 
+    const passiveRegenPerSec = unitResource.passiveEnergyRegenPerSec ?? 1;
+    const energyGainOnNormalAttack = unitResource.energyGainOnNormalAttack ?? 0;
+    const isAttackRegenOnly = passiveRegenPerSec === 0;
+
     standardEnergyBar = {
       current: unitResource.current,
       max: unitResource.max,
@@ -889,6 +900,9 @@ export function resolveAllyBoardHudModel(input: ResolveAllyBoardHudInput): AllyB
       isFull,
       chargesBadgeText: maxCharges > 1 ? `×${chargesAvailable}` : null,
       valueText: `${formatHudNumber(unitResource.current)}/${formatHudNumber(unitResource.max)}`,
+      passiveEnergyRegenPerSec: passiveRegenPerSec,
+      energyGainOnNormalAttack,
+      isAttackRegenOnly,
       overflowPool,
     };
   }
@@ -1106,6 +1120,9 @@ export function resolveResourceStripSummary(
   const refundEventCount = snapshot.gainEventsUpToFrame.filter(
     (ev) => ev.kind === 'ult_energy_refund'
   ).length;
+  const coreBreakRefundCount = snapshot.gainEventsUpToFrame.filter(
+    (ev) => ev.kind === 'core_break_refund'
+  ).length;
 
   return {
     chiefEnergy: snapshot.chiefEnergy,
@@ -1116,6 +1133,7 @@ export function resolveResourceStripSummary(
     mistTriggers,
     activeRefundChargeCount: snapshot.activeUltRefundCharges.length,
     refundEventCount,
+    coreBreakRefundCount,
     activeOverflowPoolCount,
     cancelledSummonCount,
   };

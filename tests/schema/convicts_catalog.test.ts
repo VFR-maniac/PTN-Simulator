@@ -33,10 +33,15 @@ const STARTER_9_CONVICT_IDS = [
   'ninety_nine',
   'countess_chelsea',
 ] as const;
-const EXPECTED_CONVICT_IDS = [...EXISTING_S_CONVICT_IDS, ...STARTER_9_CONVICT_IDS] as const;
+const GENERAL_B_CONVICT_IDS = ['labyrinth'] as const;
+const EXPECTED_CONVICT_IDS = [
+  ...EXISTING_S_CONVICT_IDS,
+  ...STARTER_9_CONVICT_IDS,
+  ...GENERAL_B_CONVICT_IDS,
+] as const;
 
-describe('Convicts catalog (16 units), starter6 sample, 4x5 Yakuzo overlap, and public presets', () => {
-  it('validates all 16 bundled convicts through ConvictSchema and safety_guard with consistent base_stats, rarity growth, and 2-axis resources', () => {
+describe('Convicts catalog (17 units), starter6 sample, 4x5 Yakuzo overlap, and public presets', () => {
+  it('validates all 17 bundled convicts through ConvictSchema and safety_guard with consistent base_stats, rarity growth, and 2-axis resources', () => {
     const loaded = loadBundledDataset();
     expect(loaded.ok).toBe(true);
     if (!loaded.ok) {
@@ -45,8 +50,8 @@ describe('Convicts catalog (16 units), starter6 sample, 4x5 Yakuzo overlap, and 
 
     const { data } = loaded;
     const convictIds = Object.keys(data.convicts);
-    expect(convictIds).toHaveLength(16);
-    expect(new Set(convictIds).size).toBe(16);
+    expect(convictIds).toHaveLength(17);
+    expect(new Set(convictIds).size).toBe(17);
 
     for (const id of EXPECTED_CONVICT_IDS) {
       const convict = data.convicts[id];
@@ -141,6 +146,20 @@ describe('Convicts catalog (16 units), starter6 sample, 4x5 Yakuzo overlap, and 
     expect(data.convicts.ll.opening_summon_guard?.cancel_until_f).toBe(10);
     expect(data.convicts.ll.base_stats?.lv1).toEqual({ hp: 1056, atk: 125, def: 51, mdf: 56 });
     expect(data.convicts.ll.base_stats?.lv90).toEqual({ hp: 4540, atk: 536, def: 218, mdf: 240 });
+
+    // ラビリンス（B 級アンブラ・攻撃回復型・2 チャージ・4 枷 -3・コア破壊リチャージ）検証
+    expect(formatConvictCode(data.convicts.labyrinth.code)).toBe('MBCC-S-163');
+    expect(data.convicts.labyrinth.rarity).toBe('B');
+    expect(data.convicts.labyrinth.tendency).toBe('umbra');
+    expect(data.convicts.labyrinth.passive_energy_regen_per_sec).toBe(0);
+    expect(data.convicts.labyrinth.energy_gain_on_normal_attack).toBe(1);
+    expect(data.convicts.labyrinth.max_energy).toBe(20);
+    expect(data.convicts.labyrinth.max_charges).toBe(2);
+    expect(data.convicts.labyrinth.core_break_energy_refund?.mode).toBe('full_charge');
+    expect(data.convicts.labyrinth.base_stats?.lv1).toEqual({ hp: 1094, atk: 136, def: 78, mdf: 76 });
+    expect(data.convicts.labyrinth.base_stats?.lv90).toEqual({ hp: 4375, atk: 543, def: 311, mdf: 303 });
+    expect(data.convicts.labyrinth.base_stats?.attack_speed).toBe(0.86);
+    expect(data.convicts.labyrinth.base_stats?.block).toBe(1);
 
     // 曜 必殺②『堕日』脱手5段ヒット（各段 Lv1..10 300%->600%）および 5枷 ATK+5% 検証
     const yaoSun = data.convicts.yao.actions.find((a) => a.id === 'yao_ult_sun');
@@ -816,7 +835,7 @@ describe('Convicts catalog (16 units), starter6 sample, 4x5 Yakuzo overlap, and 
     expect(bdLv1.buckets.find((b) => b.bucketId === 'elemental_vuln')?.effectiveValue).toBeCloseTo(1.25, 6);
   });
 
-  it('verifies compliance_max_pct, strictly ascending compliance_bonuses, and exact cumulative MAX stats across all 16 convicts and public rosters', () => {
+  it('verifies compliance_max_pct, strictly ascending compliance_bonuses, and exact cumulative MAX stats across all 17 convicts and public rosters', () => {
     const loaded = loadBundledDataset();
     expect(loaded.ok).toBe(true);
     if (!loaded.ok) throw new Error('Expected valid dataset');
@@ -841,9 +860,10 @@ describe('Convicts catalog (16 units), starter6 sample, 4x5 Yakuzo overlap, and 
       ariel: { maxPct: 100, hp: 230, atk: 20, def: 0, mdf: 0 },
       ninety_nine: { maxPct: 100, hp: 320, atk: 23, def: 0, mdf: 0 },
       countess_chelsea: { maxPct: 100, hp: 275, atk: 0, def: 0, mdf: 35 },
+      labyrinth: { maxPct: 100, hp: 0, atk: 25, def: 0, mdf: 0 },
     };
 
-    expect(Object.keys(expectedMaxTable)).toHaveLength(16);
+    expect(Object.keys(expectedMaxTable)).toHaveLength(17);
 
     for (const [id, exp] of Object.entries(expectedMaxTable)) {
       const convict = loaded.data.convicts[id];

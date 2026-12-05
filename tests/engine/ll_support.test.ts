@@ -200,18 +200,19 @@ describe('S-Rank Catalyst +\\L.L./+ and generic data-driven support mechanics', 
     const resS0 = analyzeBattleResources(simS0);
 
     // 720F 時点で L.L. は 48/48 -> 1チャージ消費で 24/48 (残1チャージ)
+    // requiem は max_charges=2 (上限 40) のため 720F で 40/40 -> 20消費で残 20
     const snap720 = getResourceSnapshotAt(resS0, 720);
     expect(snap720.units.ll?.current).toBeCloseTo(24, 3);
     expect(snap720.units.ll?.chargesAvailable).toBe(1);
-    expect(snap720.units.requiem?.current).toBeCloseTo(0, 3);
+    expect(snap720.units.requiem?.current).toBeCloseTo(20, 3);
 
-    // +1F (721F): まだ未反映（自然回復 1/15 のみ）
+    // +1F (721F): まだ未反映（20 + 自然回復 1/15 のみ）
     const snap721 = getResourceSnapshotAt(resS0, 721);
-    expect(snap721.units.requiem?.current).toBeCloseTo(1 / 15, 3);
+    expect(snap721.units.requiem?.current).toBeCloseTo(20 + 1 / 15, 3);
 
-    // +2F (722F): 基本供給 +12 が厳密反映（自然回復 2/15 + 12 = 12.1333）
+    // +2F (722F): 基本供給 +12 が厳密反映（20 + 自然回復 2/15 + 12 = 32.1333）
     const snap722 = getResourceSnapshotAt(resS0, 722);
-    expect(snap722.units.requiem?.current).toBeCloseTo(12 + 2 / 15, 3);
+    expect(snap722.units.requiem?.current).toBeCloseTo(32 + 2 / 15, 3);
 
     // 2チャージ消費（735F）で shortfall 発生なし、かつ通常 EG 非使用の lichen (inspiration) へ誤加算ゼロ
     expect(resS0.resourceShortfalls.filter((s) => s.actor === 'll')).toHaveLength(0);
@@ -263,8 +264,9 @@ describe('S-Rank Catalyst +\\L.L./+ and generic data-driven support mechanics', 
     });
     const simS1 = buildTimeline(dsS1, 'll_test_chart');
     const resS1 = analyzeBattleResources(simS1);
-    expect(getResourceSnapshotAt(resS1, 451).units.requiem?.current).toBeCloseTo(1 / 15, 3);
-    expect(getResourceSnapshotAt(resS1, 452).units.requiem?.current).toBeCloseTo(16 + 2 / 15, 3);
+    // 450F (30s): requiem (上限 40) は 30 -> 20消費で残 10 -> 451F で 10+1/15、452F で 10+16+2/15 = 26+2/15
+    expect(getResourceSnapshotAt(resS1, 451).units.requiem?.current).toBeCloseTo(10 + 1 / 15, 3);
+    expect(getResourceSnapshotAt(resS1, 452).units.requiem?.current).toBeCloseTo(26 + 2 / 15, 3);
     // 900F 自身対象指定では +16 自己供給されない（900F: 48->24, 902F: 24 + 2/15）
     const snap900 = getResourceSnapshotAt(resS1, 900);
     const snap902 = getResourceSnapshotAt(resS1, 902);
@@ -498,21 +500,41 @@ describe('S-Rank Catalyst +\\L.L./+ and generic data-driven support mechanics', 
   });
 
   it('collects team overflow EG in ECB Symphony No. 14 (max 3/s, 20%/30%/40%, cap 6/7/8) and releases full pool on Ult +2F', () => {
-    // 5 名の通常 EG キャラ（開幕満タン付近にするため全員 4枷 +18 または時間経過で満タン化）
-    // requiem(max 20), falulu(max 22), yao(max 18), hella(max 24), emp(max 24)
-    // 4枷なら requiem=18, falulu=18, yao=18(開幕即満タン!), emp=18, hella=18
-    // 150F (10秒) 時点では全員満タン -> 毎秒 5点以上溢れる -> 毎秒上限 3点/s で収集！
-    const extraUnits: RosterEntry[] = ['yao', 'emp', 'hella'].map((id) => ({
-      convict_id: id,
-      level: 90,
-      compliance_pct: 100,
-      shackle: 4,
-      ecb_level: 1,
-      skills: [10, 10, 10, 10],
-      reconstructions: [],
-      crimebrands: [],
-    }));
-    const extraPos = { yao: { x: 3, y: 1 }, emp: { x: 1, y: 3 }, hella: { x: 3, y: 3 } };
+    // チーム全体から 3.0 点/秒超の溢れを発生させるため 4 名（yao / hella / che / requiem）を配置
+    // yao(S4:18/18=0s満タン), hella(S4+刻印13/18=5s満タン), che(S4+刻印23/28=5s満タン), requiem(S4+刻印31/40=9s満タン)
+    const extraUnits: RosterEntry[] = [
+      {
+        convict_id: 'yao',
+        level: 90,
+        compliance_pct: 100,
+        shackle: 4,
+        ecb_level: 1,
+        skills: [10, 10, 10, 10],
+        reconstructions: [],
+        crimebrands: [],
+      },
+      {
+        convict_id: 'che',
+        level: 90,
+        compliance_pct: 100,
+        shackle: 4,
+        ecb_level: 1,
+        skills: [10, 10, 10, 10],
+        reconstructions: [],
+        crimebrands: ['hope', 'corridor_echo'],
+      },
+      {
+        convict_id: 'hella',
+        level: 90,
+        compliance_pct: 100,
+        shackle: 4,
+        ecb_level: 1,
+        skills: [10, 10, 10, 10],
+        reconstructions: [],
+        crimebrands: ['hope', 'corridor_echo'],
+      },
+    ];
+    const extraPos = { yao: { x: 3, y: 1 }, che: { x: 1, y: 3 }, hella: { x: 3, y: 3 } };
 
     // ECB Lv1 (20% / cap 6), Lv2 (30% / cap 7), Lv3 (40% / cap 8) を横串検証
     for (const [ecbLv, expectedRatio, expectedCap] of [
@@ -551,24 +573,26 @@ describe('S-Rank Catalyst +\\L.L./+ and generic data-driven support mechanics', 
           },
         ],
       });
-      // 全員 S4 にして開幕から迅速に満タン化
+      // 全員 S4、requiem にも開幕刻印 (+13 -> 31/40 = 9s満タン) を装備して 9s..10s で 4.0/s 溢れを発生させる
       for (const e of ds.rosters.ll_test_roster!.entries) {
         if (e.convict_id !== 'll') e.shackle = 4;
+        if (e.convict_id === 'requiem') e.crimebrands = ['hope', 'corridor_echo'];
       }
 
       const sim = buildTimeline(ds, 'll_test_chart');
       const res = analyzeBattleResources(sim);
 
-      // 最初の 1 秒 (15F): yao は開幕 18/18 満タンで毎秒 1.0 溢れ -> 1.0 * expectedRatio 収集
+      // 最初の 1 秒 (15F): yao のみ開幕 18/18 満タンで毎秒 1.0 溢れ -> 1.0 * expectedRatio 収集
       const snap15 = getResourceSnapshotAt(res, 15);
       expect(snap15.units.ll?.overflowCollector?.stored).toBeCloseTo(1.0 * expectedRatio, 3);
 
-      // 90F..105F の 1 秒間は 5 名全員が満タン（5.0/s 溢れ）だが毎秒上限 3.0 点でキャップされる（上限到達前の純粋1秒増分）
-      const snap90 = getResourceSnapshotAt(res, 90);
-      const snap105 = getResourceSnapshotAt(res, 105);
+      // 135F..150F (9s..10s) の 1 秒間は yao/hella/che/requiem の 4 名が満タン（4.0/s 溢れ）だが
+      // 毎秒上限 3.0 点でキャップされる（9s 時点累計 raw 17 点 -> 10s 時点 20 点なので Lv1/2/3 いずれも上限手前〜到達の純粋 3.0 点増分）
+      const snap135 = getResourceSnapshotAt(res, 135);
+      const snap150 = getResourceSnapshotAt(res, 150);
       const delta1Sec =
-        (snap105.units.ll?.overflowCollector?.stored ?? 0) -
-        (snap90.units.ll?.overflowCollector?.stored ?? 0);
+        (snap150.units.ll?.overflowCollector?.stored ?? 0) -
+        (snap135.units.ll?.overflowCollector?.stored ?? 0);
       expect(delta1Sec).toBeCloseTo(3.0 * expectedRatio, 3);
 
       // 1200F (放出前): 貯蔵上限 (6 / 7 / 8) に到達してキャップされている
@@ -576,7 +600,7 @@ describe('S-Rank Catalyst +\\L.L./+ and generic data-driven support mechanics', 
       expect(snap1200.units.ll?.overflowCollector?.stored).toBeCloseTo(expectedCap, 3);
       expect(snap1200.units.ll?.overflowCollector?.maxStorage).toBe(expectedCap);
 
-      // 1202F (+2F 放出時): プール全量消費（0へリセット）＆ requiem へ基本 12 + expectedCap が供給（max 20 でクランプ）
+      // 1202F (+2F 放出時): プール全量消費（0へリセット）＆ requiem (40->20残) へ基本 12 + expectedCap が供給（max 40 でクランプ）
       const snap1202 = getResourceSnapshotAt(res, 1202);
       expect(snap1202.units.ll?.overflowCollector?.stored).toBe(0);
       const dumpEv = res.gainEvents.find(
@@ -586,7 +610,7 @@ describe('S-Rank Catalyst +\\L.L./+ and generic data-driven support mechanics', 
       expect(dumpEv?.baseAmount).toBeCloseTo(12, 3);
       expect(dumpEv?.overflowReleased).toBeCloseTo(expectedCap, 3);
       expect(dumpEv?.amount).toBeCloseTo(12 + expectedCap, 3);
-      expect(snap1202.units.requiem?.current).toBeCloseTo(Math.min(20, 12 + expectedCap + 2 / 15), 3);
+      expect(snap1202.units.requiem?.current).toBeCloseTo(Math.min(40, 20 + 12 + expectedCap + 2 / 15), 3);
     }
   });
 
@@ -698,9 +722,9 @@ describe('S-Rank Catalyst +\\L.L./+ and generic data-driven support mechanics', 
     expect(snap11BeforeUlt.units.ll?.overflowCollector?.disabledBySummonCancel).toBe(false);
     expect(snap11BeforeUlt.units.ll?.overflowCollector?.stored).toBeGreaterThan(0);
 
-    // 302F (+2F): 基本 16 + 溢れ放出分が追加供給され requiem 満タン (20) へ到達
+    // 302F (+2F): 基本 16 + 溢れ放出分 8.0 + 自然 2/15 = 24.1333 が requiem (max_charges=2 上限 40) へ全額到達
     const snap11AfterUlt = getResourceSnapshotAt(case11.res, 302);
-    expect(snap11AfterUlt.units.requiem?.current).toBeCloseTo(20, 3);
+    expect(snap11AfterUlt.units.requiem?.current).toBeCloseTo(16 + 8 + 2 / 15, 3);
     expect(snap11AfterUlt.units.ll?.overflowCollector?.stored).toBe(0);
 
     // Verification 連携: L.L. 使用チャートで仮置きが正しく紐付き、無関係な既存チャートへは漏れない

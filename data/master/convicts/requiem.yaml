@@ -6,6 +6,7 @@ tendency: arcane
 combat_tags: [skill_dmg, burn, freeze]
 ult_resource: energy
 max_energy: 20
+max_charges: 2
 ignores_attack_speed: true
 no_normal_attack: true
 profile:
@@ -51,6 +52,13 @@ ecb:
     1: { ult_mult_scale: 1.20, atk_buff: 0.20 }
     2: { ult_mult_scale: 1.25, atk_buff: 0.25 }
     3: { ult_mult_scale: 1.30, atk_buff: 0.30 }
+
+opening_resource_bonuses:
+  - id: requiem_s4_opening_energy
+    label: { ja: 4枷（開幕自身EG+18）, en: "S4 (Opening Self EG +18)" }
+    resource: energy
+    amount: 18
+    requires: { min_shackle: 4 }
 
 passives:
   - id: req_p1_variation

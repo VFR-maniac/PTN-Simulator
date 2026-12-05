@@ -6,6 +6,9 @@ tendency: umbra
 combat_tags: [skill_dmg, freeze]
 ult_resource: energy
 max_energy: 24
+max_charges: 1
+max_charges_shackle_modifiers:
+  - { min_shackle: 3, delta: 1 }
 profile:
   height_cm: null
   gender: female
@@ -47,6 +50,13 @@ ecb:
     1: { chain_focus_dmg_up: 0.40 }
     2: { chain_focus_dmg_up: 0.50 }
     3: { chain_focus_dmg_up: 0.60 }
+
+opening_resource_bonuses:
+  - id: falulu_s4_opening_energy
+    label: { ja: 4枷『元気満タン』（開幕自身EG+18）, en: "S4 'Full of Energy' (Opening Self EG +18)" }
+    resource: energy
+    amount: 18
+    requires: { min_shackle: 4 }
 
 passives:
   - id: fal_p1_sanctuary

@@ -880,21 +880,21 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
       expect(ev.appliedAmount).toBeCloseTo(expectedRefund, 3);
     }
 
-    // 2. 通常 EG の上限クランプ（max_energy = 20）＋ 専属 Lv0 は不発 ＋ 4 枷他陣必殺（天道陣）同時活性化
+    // 2. 通常 EG の上限クランプ（requiem 2チャージ上限 40）＋ 専属 Lv0 は不発 ＋ 4 枷他陣必殺（天道陣）同時活性化
     {
       const ds = loadClonedSampleDataset();
       const roster = ds.rosters.yakuzo_requiem6_roster!;
       const jic = roster.entries.find((e) => e.convict_id === 'jichuan')!;
       const req = roster.entries.find((e) => e.convict_id === 'requiem')!;
       jic.shackle = 4; // 4枷: 天道陣必殺でも人道陣同時活性化
-      jic.ecb_level = 3; // 100%, bonus = 0.10+0.10+0.60+0.20+0.20 = 1.20 -> raw = 20 * 1.20 = 24 -> clamp to 20
+      jic.ecb_level = 3; // 100%, bonus = 0.10+0.10+0.60+0.20+0.20 = 1.20 -> raw = 20 * 1.20 = 24
       jic.crimebrands = [];
-      req.shackle = 4; // 開幕 18 -> 30F で 20 満タン
+      req.shackle = 4; // 開幕 18 -> 300F (20s) 時点で 2チャージ上限 40 満タン -> 20消費で残 20 -> 返還 24 が 40 へクランプ (+20)
       req.crimebrands = [];
       ds.charts.yakuzo_requiem6_sample.commands = [
         {
           id: 'jic_heaven_s4',
-          input_f: 20,
+          input_f: 290,
           sub_f: 0,
           actor: 'jichuan',
           action_id: 'jichuan_ult_heaven',
@@ -904,7 +904,7 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
         },
         {
           id: 'req_u_clamp',
-          input_f: 30,
+          input_f: 300,
           sub_f: 0,
           actor: 'requiem',
           action_id: 'req_ult4',
@@ -920,7 +920,7 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
       expect(refundsS4).toHaveLength(1);
       expect(refundsS4[0]?.amount).toBeCloseTo(24, 3);
       expect(refundsS4[0]?.appliedAmount).toBeCloseTo(20, 3);
-      expect(getResourceSnapshotAt(resS4, 30).units.requiem?.current).toBe(20);
+      expect(getResourceSnapshotAt(resS4, 300).units.requiem?.current).toBe(40);
 
       // 専属 Lv0 は不発
       const dsEcb0 = structuredClone(ds);

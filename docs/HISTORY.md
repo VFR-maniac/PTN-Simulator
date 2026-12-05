@@ -4,6 +4,22 @@
 
 ---
 
+## v0.34.0 — フレーム動的クリティカル計算基盤・3 評価モード＆厳密確率集計・既存 104 刻印クリ系効果接続・ファインダー全クリ確率足切り対応
+
+- **スキーマ ＆ フレーム動的クリティカル計算基盤（`data/rules/rules.yaml`, `src/schema/{common,convict,breakdown}.ts`, `src/engine/{stats,timeline,breakdown,damage_ledger}.ts`）**：
+  - `rules.yaml` へ `applies_to_multiplier: false` の専用バケット `crit_rate` / `crit_dmg` を追加し、`ActionSpec` / `dmg` 効果 / `PeriodicDotSpec` へ `can_crit` / `guaranteed_crit`、`Convict` へ `base_crit_rate`（既定 `0`）、`ModifierSpec` へ `enable_skill_crit` / `crit_enabled_categories` / `guaranteed_crit` / `overflow_crit_rate_to_crit_dmg_ratio` / `overflow_crit_rate_to_crit_dmg_cap`、および `EventBusTopic` へ将来の On-Crit 拡張境界 `CRIT_HIT` を追加。`stats.ts` の `resolveSlotStatTargetBucket` で部位 III の `crit_rate` / `crit_dmg` を自動接続。
+  - `breakdown.ts` にて通常攻撃既定 `can_crit = true`・スキル／必殺／専属／周期 DoT 既定 `false`、基礎クリダメ `1.50x`、クランプ前生値 `rawCritRate`・判定用 `effectiveCritRate`・100% 超過クリ率→クリダメ変換（任意キャップ対応）、および 3 評価モード `CritEvalMode = 'expected' | 'guaranteed' | 'all_crit'` をヒット発火フレーム単位で動的評価し、`DamageCritContext` として根拠ツリーへ出力（クリ率 `0%`／クリ不可ヒットは厳密 `1.0` で既存全テストおよび公開 3 チャート数値と 100% 一致）。
+  - `damage_ledger.ts` へ純粋集計関数 `summarizeCritProbabilities`（`CritProbabilitySummary`：全クリ達成確率 `allCritProbability`・目安試行回数 `expectedAllCritAttempts`・非確定ヒット全外れ確率 `allMissProbability`・確定/100% 件数メタ・最低クリ率ヒット `minCritRateHit`、`repeatCount` 厳密冪乗対応）を導入し、台帳および任意時点集計へ統合。
+- **最適刻印ファインダー動的クリ評価 ＆ 全クリ最低達成確率足切り（`src/engine/crimebrand_finder.ts`）**：
+  - `findOptimalCrimebrands` へ `critMode` および `minAllCritProbability`（`0..1`）を追加。ヒット単位の動的バフ状態・超過変換を候補順位へ反映し、`all_crit` モード時の最低全クリ達成確率足切り（全候補足切り時は空配列＋日英 `emptyReason` で安全返却）、純クリ率刻印の折りたたみ誤削除防止、および同スコア時の高全クリ確率タイブレークを実装しつつ、全 104 刻印・大量 DoT 下の `< 500ms` 応答予算を維持。
+- **既存 104 刻印マスタのクリ系効果構造化接続（`data/master/crimebrands.yaml`）**：
+  - 『覆りし高塔（`overturned_tower`）』『命の枷（`shackles_of_life`）』『審判（`judgment`）』『因を破り果を定める（`break_cause_set_effect`）』のクリ率／クリダメ効果を公式仕様どおり `crit_rate` / `crit_dmg` モディファイアへ接続（『因を破り果を定める』の属性分類を `universal` へ正当化）し、部位 III に `crit_rate` / `crit_dmg` を持つ全 8 刻印を動的計算へ連動。将来の `CRIT_HIT` / マーク消費イベント待ち細部（『再会の日』『逆光』『断翼宣告』）を `pending_verifications` へ誠実記録。
+- **0px レイアウト不変 UI・i18n・テスト・バージョン更新（`src/App.tsx`, `src/ui/{HeaderBar,InspectorPane,RosterEditorPane,FormulaInspector,CrimebrandFinderPane}.tsx`, `src/ui/styles.css`, `src/i18n/locales/{ja,en}.ts`, `tests/engine/{critical_system,crimebrand_finder}.test.ts`, `tests/ui/playback_and_filters.test.ts`, `package.json`, `package-lock.json`）**：
+  - ヘッダ固定高さサブ行へ 3 モード動的クリ切替セグメントを 0px レイアウト不変で配置し、`FormulaInspector` へ動的クリ確率サマリ帯（全クリ達成確率＋目安試行回数／非確定全外れ確率＋確定件数補足／最低クリ率ヒット）およびクリティカル乗区カード（生値・超過変換・適用乗区・発生源 `useTooltip`）を追加。`CrimebrandFinderPane` へ 3 モード切替・`全クリ` 時限定の 7 段階最低全クリ確率フィルタ・候補別確率バッジ・全足切り案内カードを実装。
+  - 日英 63 キーを 1:1 追加し、新規単体テスト `tests/engine/critical_system.test.ts`（6 テスト）を追加して全 37 テストファイル / 253 テスト合格・型エラーゼロ・本番ビルド警告ゼロを確認、バージョンを `v0.34.0` へ更新。
+
+---
+
 ## v0.33.0 — リソース不足時の完全実機準拠「非消費 ＆ 完全不発」因果統合・公開チャート EG 収支整合・一時警告バナー UI 刷新
 
 - **エンジン改修：リソース非消費（0 蒸発廃止）＆ 完全不発・固定点因果連鎖収束（`src/engine/{resources,timeline,crimebrand_finder}.ts`）**：

@@ -4,6 +4,21 @@
 
 ---
 
+## v0.31.0 — 2D 盤面オンユニット常時リソース HUD・局長権能 2 モード常時表示 HUD・編集モード 0px レイアウト不変修正
+
+- **エンジン状態スナップショット拡張 ＆ 純粋盤面 HUD モジュール新設（`src/engine/state.ts`, `src/ui/board_hud.ts`, `vite.config.ts`）**：
+  - `BattleSnapshot` へ限界突破消費バフ（【深層狂瞳】等）の現在スタック数・最大スタック数・残り持続フレーム・最大持続フレームを直接参照できる `overlimitBuff: OverlimitBuffSnapshot | null`（再発動時のスタック累積・上限 10 層・90F 持続更新対応）を公開し、`ActiveBuffInstance` へ移動トークン識別・離脱後残余フラグ（`mobileTokenId` / `isTokenLinger`）を保持。
+  - React/DOM 非依存の純粋モジュール `src/ui/board_hud.ts` を新設し、`vite.config.ts` の `resolveManualChunk` で `app-ui-logic` チャンクへ振り分け。特定キャラ ID のハードコードを一切排除したデータ駆動分類（`classifySideGaugeResource` / `resolveAllyBoardHudModel` / `resolveChiefPotestasHudModel` / `resolveResourceStripSummary`）により、通常 EG 横バー（単一・複数チャージ境界線＆`×N`・溢れ EG 貯蔵プール）、サークルゲージ（`m_value`・`inspiration` 統一）、スタック数バッジ（`book`・`mark`・最大 90 級カウント系対応）、上側トークン／残余・形態／法陣チップ（最大 2 個）、および局長権能 2 モードを純粋算出。
+- **編集モード ON/OFF 時の 0px レイアウト不変保証（`src/ui/HeaderBar.tsx`, `src/ui/BoardActionDock.tsx`, `src/ui/styles.css`）**：
+  - ヘッダ直下の編集・YAML サブツールバー行（`.header-edit-row`）を固定高さ（`calc(34px * var(--ui-scale))`・折り返し禁止）で常時レンダリングし、未保存変更バッジの常時スロット化および `dock` 選択時の `BoardActionDock` 固定高さ常時予約と合わせ、編集モード切替時のヘッダ総高さおよび `.board-canvas-wrap` のサイズ・位置の縦レイアウトシフトを 0px へ完全解消。
+- **2D 盤面オンユニット HUD・常時表示 2 モード局長権能 HUD・左ペイン省スペース化（`src/ui/TacticalBoard.tsx`, `src/ui/ResourceHudStrip.tsx`, `src/App.tsx`, `src/i18n/locales/{ja,en}.ts`, `tests/ui/board_hud.test.ts`）**：
+  - 全味方コマ頭上の統一視線ラインへ高コントラスト半透明プレート＋オンユニットリソース HUD（`pointerEvents="none"`・ネイティブ `title` ゼロ・全詳細を共通 `useTooltip` 統合）を常時描画。
+  - 盤面右下の局長権能 HUD を閲覧モードでも非表示にせず常時表示化（閲覧時はクリック誤爆防止・ホバー詳細のみ、編集時は同位置同寸 0px シフトでクリック／D&D／`F` キー高速発動）し、コア直径 `72px × var(--ui-scale)` へ存在感を強化。通常権能 7 種はひし形ドット配列、【限界突破】は外周 `0..100` 赤弧＋右下赤丸【深層狂瞳】スタック数＆残り時間リング＋直下 `◆ 数字` へ自動切替描画。
+  - `ResourceHudStrip.tsx` を既定折りたたみ 1 行サマリバー（『晴れ空の霧』・返還・召喚消滅・警告要約のみ表示、クリック展開で全詳細・CT・履歴を閲覧）へスリム化。
+  - 日英 34 キーを 1:1 追加、`tests/ui/board_hud.test.ts` 新設および `vite_config.test.ts`・`playback_and_filters.test.ts` 更新（全 33 ファイル / 231 テスト合格・型エラーゼロ・本番ビルド警告ゼロ）を実施し、バージョンを `v0.31.0` へ更新。
+
+---
+
 ## v0.30.0 — S 級カタリシス `+＼L.L.／+` 新規収録 ＆ 汎用サポーター基盤（複数チャージ必殺・溢れ EG 貯蔵・移動トークンバフ・開幕召喚キャンセル＆リント）
 
 - **汎用スキーマ ＆ エンジン基盤拡張（`src/schema/{common,convict}.ts`, `src/safety/safety_guard.ts`, `src/engine/{timeline,state,breakdown,resources,lint,verification}.ts`）**：

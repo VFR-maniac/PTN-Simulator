@@ -4,6 +4,21 @@
 
 ---
 
+## v0.25.1 — 刻印『晴れ空の霧』のチーム共有限界突破値カウント仕様修正 ＆ 実機検証済み項目の反映
+
+- **スキーマ・マスタ定義の更新（`src/schema/master.ts`, `data/master/crimebrands.yaml`）**：
+  - `CrimebrandOverlimitEnergyTriggerSchema` へカウント対象をデータ駆動で明示する `scope: 'team' | 'self'`（既定 `'team'`）を追加し、将来の個人限定トリガーにも拡張可能な設計とした。
+  - グローバル版実機検証（防衛線 15fps 計測）結果に基づき、`mist_under_clear_sky`（晴れ空の霧）を `scope: 'team'`（チーム全体の累計獲得限界突破値 200 点ごとに装備者自身の通常エネルギー `+4`・CT `75F`）へ修正し、日英 `description` を整合更新。
+  - `mist_under_clear_sky.pending_verifications`（`mist_under_clear_sky_carryover`）から実機確認済み項目（チーム共有カウント・局長 EG 上限 `10/10` 到達中の継続加算＆発動）を除外し、引き続き未実測の CT `75F` 中 200 点超過時の端数繰り越し・再発火タイミング細部のみを `assumed` として明確に残置。
+- **リソース計算エンジン修正 ＆ 検証レジストリ連携確認（`src/engine/resources.ts`, `src/engine/verification.ts`）**：
+  - `analyzeBattleResources` の `overlimit_energy_trigger` 処理を 2 段階（全味方獲得増分の集計 → 各装備者のトリガー評価）へ分離し、`scope === 'team'`（既定）で限界突破値を一切稼がない通常エネルギー型コンビクトが『晴れ空の霧』を装備していても別味方（霽川等）の獲得分で正常発動するよう修正。
+  - 複数味方の同時装備（助戦併用等）での装備者別独立カウンタ・独立 CT・独立上限クランプ、非標準エネルギー型キャラ（`usesStandardEnergy === false`）への非発火、局長 EG 上限 `10/10` 到達による変換停止中の継続加算・発動、および `analyzeChartVerifications` による実発火時 `pending_verifications` 計上を保証。
+- **UI 文言・日英 i18n・単体テスト・仕様書同期・バージョン更新（`src/ui/ResourceHudStrip.tsx`, `src/i18n/locales/{ja,en}.ts`, `tests/`, `README.md`, `SPEC.md`, `docs/specs/*.md`, `package.json`, `package-lock.json`）**：
+  - `ResourceHudStrip.tsx` および日英辞書（1:1 追加 2 キー）でトリガーのカウント対象（チーム累計／個人累計）および局長 EG 満タン時の継続カウント注記を共通 `useTooltip` で明示（盤面 0px レイアウトシフト・ネイティブ `title` ゼロ維持）。
+  - 限界突破値非生成装備者へのチーム共有発動・複数同時装備＆独立 CT／クランプ・局長 EG 上限 10 到達中の継続発動・CT 75F 抑制＆再発火・`scope: 'self'` 隔離・`verification.ts` 連携を Vitest でロックし、仕様書群を同期の上、バージョンを `v0.25.1` へ更新。
+
+---
+
 ## v0.25.0 — 開幕エネルギー刻印データ駆動化・『晴れ空の霧』個人限界突破トリガー・霽川専属【活性化-人印】必殺エネ返還＆後出し猶予検証連携
 
 - **開幕エネルギー刻印 ＆ 『晴れ空の霧』スキーマ・マスタ整備（`src/schema/master.ts`, `data/master/crimebrands.yaml`）**：

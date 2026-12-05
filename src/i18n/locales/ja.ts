@@ -1694,6 +1694,42 @@ export const jaMessages = {
     '※ {movedF}F（{cancelUntilF}F以前）の移動により{summon}が消滅しています（P1/深化/溢れ収集無効・必殺基本EG供給のみ有効）',
   'resourceHud.unitTipEnergySupplyEvent':
     '・EG供給 @{frame}F → {target}: +{applied}（基本 {base} ＋ 溢れ放出 {overflow}）',
+  'header.modeBadgeView': '閲覧モード',
+  'header.modeBadgeEdit': '編集中',
+  'header.modeBadgeTipView': '閲覧モード中（誤編集防止・YAML出力は常時利用可）',
+  'header.modeBadgeTipEdit':
+    '編集モード中（盤面D&D・スキル／局長権能発動・1Fタイムライン編集が有効）',
+  'dock.viewModeGuide':
+    '閲覧モード中 — ヘッダの「編集モード」ON で盤面スキル直接発動が有効になります',
+  'board.allyHudEgLine': 'エネルギー: {current} / {max}',
+  'board.allyHudEgChargesLine': 'チャージ: ×{avail}/{max}（1回 {cost}）',
+  'board.allyHudOverflowLine': '溢れ貯蔵プール: {stored} / {max}',
+  'board.allyHudOverflowOffLine': '溢れ貯蔵プール: 開幕召喚消滅により停止',
+  'board.allyHudSideLine': '{label}: {current} / {max}',
+  'board.allyHudSideNoCapLine': '{label}: {current}',
+  'board.allyHudTokenLine': '移動トークン所持: {label}',
+  'board.allyHudTokenLingerLine': 'トークン離脱残余バフ: {label}（残 {remF}F / {sec}s）',
+  'board.allyHudStatusLine': '発動中状態: {label}',
+  'board.potestasHudViewAria': '局長権能「{name}」状況（閲覧モード・EG {current}/{max}）',
+  'board.potestasHudEgLine': '局長エネルギー: {current} / {max}（消費 {cost}）',
+  'board.potestasHudOverlimitPoolLine':
+    '限界突破プール: {gauge} / 100（累計 {total}・変換 {conversions}回）',
+  'board.potestasHudOverlimitCapLine':
+    '局長EG満タン（{max}/{max}）：EG変換は一時停止中（『晴れ空の霧』等チーム累計加算は継続）',
+  'board.potestasHudOverlimitBuffLine':
+    '【深層狂瞳】バフ: {stacks}/{maxStacks}層（ATK +{atkPct}%・残 {remF}F / {sec}s）',
+  'board.potestasHudOverlimitBuffNone': '【深層狂瞳】バフ: 未発動（0/{maxStacks}層）',
+  'board.potestasHudViewHint':
+    '閲覧モード表示中（クリック操作無効・編集モードONで即時発動／Fキー対応）',
+  'resourceHud.detailTitle': 'リソース詳細',
+  'resourceHud.collapsedHint': 'CT・返還・詳細',
+  'resourceHud.summaryMistChip': '霧 {acc}/{th}',
+  'resourceHud.summaryMistCdChip': '霧 CT {sec}s',
+  'resourceHud.summaryRefundActiveChip': '返還可 ×{count}',
+  'resourceHud.summaryRefundCountChip': '返還 {count}回',
+  'resourceHud.summaryViolationChip': '制限超過',
+  'resourceHud.summaryShortfallChip': 'EG不足',
+  'resourceHud.summarySummonLostChip': '召喚消滅 {count}',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

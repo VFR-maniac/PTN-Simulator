@@ -62,6 +62,20 @@ export interface ActiveBuffInstance {
   transferTargetUnitId?: string;
   /** snapshot_on_cast 時点で対象味方に白値入替が発動していたかのスナップショット */
   snapshotWhiteStatSwapped?: 'atk_mdf' | 'atk_def' | null;
+  /** 単一移動トークン型バフのトークン ID（例: 'manty'） */
+  mobileTokenId?: string;
+  /** 単一移動トークン離脱後の残余持続バフかどうか */
+  isTokenLinger?: boolean;
+}
+
+export interface OverlimitBuffSnapshot {
+  modifierId: string;
+  stacks: number;
+  maxStacks: number;
+  remainingF: number;
+  maxDurationF: number;
+  appliedAtF: number;
+  expiresAtF: number | null;
 }
 
 export interface ExpiredBuffRecord {
@@ -92,6 +106,20 @@ export interface ActiveMarkInstance {
   transferTargetUnitId?: string;
   /** snapshot_on_cast 時点で対象味方に白値入替が発動していたかのスナップショット */
   snapshotWhiteStatSwapped?: 'atk_mdf' | 'atk_def' | null;
+  /** 単一移動トークン型バフのトークン ID（例: 'manty'） */
+  mobileTokenId?: string;
+  /** 単一移動トークン離脱後の残余持続バフかどうか */
+  isTokenLinger?: boolean;
+}
+
+export interface OverlimitBuffSnapshot {
+  modifierId: string;
+  stacks: number;
+  maxStacks: number;
+  remainingF: number;
+  maxDurationF: number;
+  appliedAtF: number;
+  expiresAtF: number | null;
 }
 
 export interface ActiveFieldInstance {
@@ -174,6 +202,8 @@ export interface BattleSnapshot {
   expiredBuffs: ExpiredBuffRecord[];
   /** 単一移動トークンの現在所持者マップ（key = `${sourceUnitId}:${tokenId}`, value = bearerUnitId | null） */
   mobileTokenBearers: Record<string, string | null>;
+  /** 局長権能【限界突破】消費バフ（深層狂瞳等）の現在スタック数・残り持続フレームスナップショット */
+  overlimitBuff: OverlimitBuffSnapshot | null;
 }
 
 export interface GetStateOptions {
@@ -224,6 +254,8 @@ function upsertBuff(
     triggerEvent?: CrimebrandTriggerEvent;
     transferTargetUnitId?: string;
     snapshotWhiteStatSwapped?: 'atk_mdf' | 'atk_def' | null;
+    mobileTokenId?: string;
+    isTokenLinger?: boolean;
   }
 ): void {
   const key = makeBuffStateKey(sourceUnitId, modifier.id, meta?.uniqueGroupKey);
@@ -246,6 +278,8 @@ function upsertBuff(
       latestProvenance: provenance ? { ...provenance } : undefined,
       transferTargetUnitId: meta?.transferTargetUnitId,
       snapshotWhiteStatSwapped: meta?.snapshotWhiteStatSwapped,
+      mobileTokenId: meta?.mobileTokenId,
+      isTokenLinger: meta?.isTokenLinger,
     });
     return;
   }
@@ -276,6 +310,9 @@ function upsertBuff(
       meta?.snapshotWhiteStatSwapped !== undefined
         ? meta.snapshotWhiteStatSwapped
         : existing.snapshotWhiteStatSwapped,
+    mobileTokenId: meta?.mobileTokenId ?? existing.mobileTokenId,
+    isTokenLinger:
+      meta?.isTokenLinger !== undefined ? meta.isTokenLinger : existing.isTokenLinger,
   });
 }
 
@@ -431,6 +468,7 @@ export function getStateAt(
   let lastMovedAllyProvenance: StateProvenance | null = null;
   let potestasCastCount = 0;
   const mobileTokenBearers: Record<string, string | null> = {};
+  const chiefOverlimitBuffs = new Map<string, ActiveBuffInstance>();
   let defeatedEnemyCount = 0;
   const ultCastCountByUnit: Record<string, number> = {};
   const uniqueProfessions = new Set<string>();
@@ -504,9 +542,23 @@ export function getStateAt(
       triggerEvent: ev.triggerEvent,
       transferTargetUnitId,
       snapshotWhiteStatSwapped,
+      mobileTokenId: ev.mobileTokenId,
+      isTokenLinger: ev.isTokenLinger,
     };
     if (ev.mobileTokenId && !ev.isTokenLinger && ev.targetUnitIds.length > 0) {
       mobileTokenBearers[`${ev.sourceUnitId}:${ev.mobileTokenId}`] = ev.targetUnitIds[0]!;
+    }
+    if (!isEnemyDebuff && ev.modifier.id === 'chief_overlimit_atk') {
+      upsertBuff(
+        chiefOverlimitBuffs,
+        ev.sourceUnitId,
+        ev.sourceType,
+        ev.modifier,
+        ev.abs_f,
+        ev.expiresAtF,
+        buffProv,
+        buffMeta
+      );
     }
     for (const targetId of ev.targetUnitIds) {
       if (isEnemyDebuff) {
@@ -749,6 +801,12 @@ export function getStateAt(
             });
             ally.buffs.delete(key);
           }
+          if (ev.modifierId === 'chief_overlimit_atk') {
+            const curOverlimit = chiefOverlimitBuffs.get(key);
+            if (curOverlimit && (ev.force || curOverlimit.expiresAtF === ev.abs_f)) {
+              chiefOverlimitBuffs.delete(key);
+            }
+          }
         }
         break;
       }
@@ -883,6 +941,18 @@ export function getStateAt(
               );
             }
           } else if (mod.scope === 'team') {
+            if (mod.id === 'chief_overlimit_atk') {
+              upsertBuff(
+                chiefOverlimitBuffs,
+                ev.actor,
+                sourceType,
+                mod,
+                ev.abs_f,
+                expiresAtF,
+                hitProv,
+                transferMeta
+              );
+            }
             for (const ally of allyStates.values()) {
               upsertBuff(
                 ally.buffs,
@@ -1104,6 +1174,26 @@ export function getStateAt(
       remainingF: f.expiresAtF !== null ? Math.max(0, f.expiresAtF - absF) : null,
     }));
 
+  let overlimitBuff: OverlimitBuffSnapshot | null = null;
+  for (const buff of chiefOverlimitBuffs.values()) {
+    if (buff.expiresAtF !== null && buff.expiresAtF <= absF) {
+      continue;
+    }
+    const maxDurationF = Math.max(1, buff.modifier.duration_f ?? 90);
+    const remainingF =
+      buff.expiresAtF !== null ? Math.max(0, buff.expiresAtF - absF) : maxDurationF;
+    overlimitBuff = {
+      modifierId: buff.modifier.id,
+      stacks: buff.stacks,
+      maxStacks: buff.modifier.stack?.max ?? 10,
+      remainingF,
+      maxDurationF,
+      appliedAtF: buff.appliedAtF,
+      expiresAtF: buff.expiresAtF,
+    };
+    break;
+  }
+
   return {
     absF,
     subF,
@@ -1127,5 +1217,6 @@ export function getStateAt(
     teamProfessionCount,
     expiredBuffs,
     mobileTokenBearers,
+    overlimitBuff,
   };
 }

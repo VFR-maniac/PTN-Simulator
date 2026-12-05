@@ -8,6 +8,7 @@ import type {
   UnitResourceFrameData,
 } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
+import { resolveResourceStripSummary } from './board_hud.ts';
 import { useTooltip } from './TooltipLayer.tsx';
 import { resolveActionLabel, resolveActorName } from './view_helpers.ts';
 
@@ -22,9 +23,9 @@ function formatNum(value: number): string {
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
 
-// インスペクタ上部に配置する折りたたみ可能なコンパクト・リソース状況ストリップ。
-// .pane-board / .board-canvas-wrap の 0px レイアウト不変保証を保ったまま、
-// 現在フレームの局長 EG・限界突破共有ゲージ・各味方残量・専属残回数・残 CT を一覧表示する。
+// インスペクタ上部に配置する折りたたみ可能な省スペース・リソース詳細ストリップ。
+// 盤面側で全味方と局長のリソース残量が常時可視化されるため既定は 1 行折りたたみ状態とし、
+// 折りたたみ時は『晴れ空の霧』・返還・警告等の要約バッジのみ表示、クリック展開で全詳細・CT・履歴を表示する。
 export function ResourceHudStrip({
   sim,
   snapshot,
@@ -32,15 +33,15 @@ export function ResourceHudStrip({
 }: ResourceHudStripProps) {
   const { locale, t, resolveText } = useLocale();
   const tooltip = useTooltip();
-  const [expanded, setExpanded] = useState<boolean>(true);
+  const [expanded, setExpanded] = useState<boolean>(false);
 
   const potestasSpec = sim.dataset.chiefPotestas[snapshot.equippedPotestasId];
   const potestasName = resolveText(potestasSpec?.name, snapshot.equippedPotestasId);
   const unitList = Object.values(snapshot.units);
+  const stripSummary = resolveResourceStripSummary(snapshot);
 
-  const anyViolation = unitList.some((u) => u.hasViolationUpToFrame);
-  const anyShortfall =
-    snapshot.chiefHasShortfallUpToFrame || unitList.some((u) => u.hasShortfallUpToFrame);
+  const anyViolation = stripSummary.anyViolation;
+  const anyShortfall = stripSummary.anyShortfall;
 
   const gaugePct = Math.max(0, Math.min(100, Math.round(snapshot.chiefOverlimitGauge)));
 
@@ -181,8 +182,13 @@ export function ResourceHudStrip({
     chiefTipLines.push(t('resourceHud.chiefTipShortfall'));
   }
 
+  const primaryMistSummary = stripSummary.mistTriggers[0] ?? null;
+
   return (
-    <div className="resource-hud" aria-label={t('resourceHud.aria')}>
+    <div
+      className={`resource-hud${expanded ? ' is-expanded' : ' is-collapsed'}`}
+      aria-label={t('resourceHud.aria')}
+    >
       <div className="resource-hud-bar">
         <button
           type="button"
@@ -196,68 +202,156 @@ export function ResourceHudStrip({
           })}
         >
           <span className="resource-hud-chevron">{expanded ? '▾' : '▸'}</span>
-          <span className="resource-hud-title">{t('resourceHud.title')}</span>
+          <span className="resource-hud-title">{t('resourceHud.detailTitle')}</span>
         </button>
 
-        {/* 局長 EG バッジ（常時表示） */}
-        <span
-          className={`resource-hud-chief-pill${
-            snapshot.chiefHasShortfallUpToFrame ? ' is-shortfall' : ''
-          }`}
-          {...tooltip.bind({
-            title: t('resourceHud.chiefTipTitle', { potestas: potestasName }),
-            lines: chiefTipLines,
-            badge: potestasName,
-            accent: snapshot.chiefHasShortfallUpToFrame ? 'amber' : 'cyan',
-          })}
-        >
-          <span className="resource-hud-chief-label">{t('resourceHud.chiefLabel')}</span>
-          <strong className="resource-hud-chief-val">
-            {formatNum(snapshot.chiefEnergy)}/{snapshot.chiefMaxEnergy}
-          </strong>
-        </span>
-
-        {/* 限界突破共有プール・プログレスバー（overlimit 装備時のみ） */}
-        {snapshot.isOverlimitEquipped && (
+        {/* 1行サマリ要約バッジ（『晴れ空の霧』・返還・召喚消滅・警告のみ控えめに常時表示） */}
+        {primaryMistSummary && (
           <span
-            className={`resource-hud-overlimit${
-              snapshot.chiefOverlimitPausedByCap ? ' is-paused' : ''
-            }`}
+            className="resource-hud-summary-chip is-mist"
             {...tooltip.bind({
-              title: t('resourceHud.overlimitTipTitle'),
-              lines: overlimitLines,
-              badge: `${formatNum(snapshot.chiefOverlimitGauge)}/100`,
-              accent: snapshot.chiefOverlimitPausedByCap ? 'amber' : 'violet',
+              title: resolveText(
+                sim.dataset.crimebrands[primaryMistSummary.crimebrandId]?.name,
+                primaryMistSummary.crimebrandId
+              ),
+              lines: stripSummary.mistTriggers.map((m) => {
+                const holderName = resolveActorName(sim.dataset, m.unitId, locale);
+                return `${holderName}: ${formatNum(m.accumulated)}/${formatNum(m.threshold)} (${m.triggerCount}x${
+                  m.remainingCooldownF > 0
+                    ? ` / CT ${(m.remainingCooldownF / Math.max(1, snapshot.fps)).toFixed(1)}s`
+                    : ''
+                })`;
+              }),
+              accent: 'violet',
             })}
           >
-            <span className="resource-hud-overlimit-label">
-              {t('resourceHud.overlimitLabel')}
-            </span>
-            <span className="resource-hud-progress-track" aria-hidden="true">
-              <span
-                className="resource-hud-progress-fill"
-                style={{ width: `${gaugePct}%` }}
-              />
-            </span>
-            <span className="resource-hud-overlimit-num">
-              {Math.floor(snapshot.chiefOverlimitGauge)}/100
-            </span>
-            {snapshot.chiefOverlimitPausedByCap && (
-              <span className="resource-hud-cap-badge">{t('resourceHud.overlimitPaused')}</span>
-            )}
+            {primaryMistSummary.remainingCooldownF > 0
+              ? t('resourceHud.summaryMistCdChip', {
+                  sec: (primaryMistSummary.remainingCooldownF / Math.max(1, snapshot.fps)).toFixed(1),
+                })
+              : t('resourceHud.summaryMistChip', {
+                  acc: Math.floor(primaryMistSummary.accumulated),
+                  th: primaryMistSummary.threshold,
+                })}
           </span>
         )}
 
-        {!expanded && (anyViolation || anyShortfall) && (
+        {stripSummary.activeRefundChargeCount > 0 && (
           <span
-            className={`resource-hud-alert-dot${anyViolation ? ' is-violation' : ' is-shortfall'}`}
-            aria-hidden="true"
-          />
+            className="resource-hud-summary-chip is-refund"
+            {...tooltip.bind({
+              title: t('resourceHud.chiefTipTitle', { potestas: potestasName }),
+              lines: chiefTipLines,
+              accent: 'emerald',
+            })}
+          >
+            {t('resourceHud.summaryRefundActiveChip', {
+              count: stripSummary.activeRefundChargeCount,
+            })}
+          </span>
         )}
+
+        {stripSummary.activeRefundChargeCount === 0 && stripSummary.refundEventCount > 0 && (
+          <span
+            className="resource-hud-summary-chip is-refund"
+            {...tooltip.bind({
+              title: t('resourceHud.chiefTipTitle', { potestas: potestasName }),
+              lines: chiefTipLines,
+              accent: 'emerald',
+            })}
+          >
+            {t('resourceHud.summaryRefundCountChip', {
+              count: stripSummary.refundEventCount,
+            })}
+          </span>
+        )}
+
+        {stripSummary.cancelledSummonCount > 0 && (
+          <span className="resource-hud-summary-chip is-violation">
+            {t('resourceHud.summarySummonLostChip', {
+              count: stripSummary.cancelledSummonCount,
+            })}
+          </span>
+        )}
+
+        {anyViolation && (
+          <span className="resource-hud-summary-chip is-violation">
+            {t('resourceHud.summaryViolationChip')}
+          </span>
+        )}
+
+        {anyShortfall && (
+          <span className="resource-hud-summary-chip is-shortfall">
+            {t('resourceHud.summaryShortfallChip')}
+          </span>
+        )}
+
+        {!expanded &&
+          !primaryMistSummary &&
+          stripSummary.activeRefundChargeCount === 0 &&
+          stripSummary.refundEventCount === 0 &&
+          stripSummary.cancelledSummonCount === 0 &&
+          !anyViolation &&
+          !anyShortfall && (
+            <span className="resource-hud-collapsed-hint">{t('resourceHud.collapsedHint')}</span>
+          )}
       </div>
 
-      {expanded && unitList.length > 0 && (
-        <div className="resource-hud-units">
+      {expanded && (
+        <div className="resource-hud-expanded-body">
+          <div className="resource-hud-detail-chief-row">
+            {/* 局長 EG バッジ（展開時詳細表示） */}
+            <span
+              className={`resource-hud-chief-pill${
+                snapshot.chiefHasShortfallUpToFrame ? ' is-shortfall' : ''
+              }`}
+              {...tooltip.bind({
+                title: t('resourceHud.chiefTipTitle', { potestas: potestasName }),
+                lines: chiefTipLines,
+                badge: potestasName,
+                accent: snapshot.chiefHasShortfallUpToFrame ? 'amber' : 'cyan',
+              })}
+            >
+              <span className="resource-hud-chief-label">{t('resourceHud.chiefLabel')}</span>
+              <strong className="resource-hud-chief-val">
+                {formatNum(snapshot.chiefEnergy)}/{snapshot.chiefMaxEnergy}
+              </strong>
+            </span>
+
+            {/* 限界突破共有プール・プログレスバー（overlimit 装備時のみ） */}
+            {snapshot.isOverlimitEquipped && (
+              <span
+                className={`resource-hud-overlimit${
+                  snapshot.chiefOverlimitPausedByCap ? ' is-paused' : ''
+                }`}
+                {...tooltip.bind({
+                  title: t('resourceHud.overlimitTipTitle'),
+                  lines: overlimitLines,
+                  badge: `${formatNum(snapshot.chiefOverlimitGauge)}/100`,
+                  accent: snapshot.chiefOverlimitPausedByCap ? 'amber' : 'violet',
+                })}
+              >
+                <span className="resource-hud-overlimit-label">
+                  {t('resourceHud.overlimitLabel')}
+                </span>
+                <span className="resource-hud-progress-track" aria-hidden="true">
+                  <span
+                    className="resource-hud-progress-fill"
+                    style={{ width: `${gaugePct}%` }}
+                  />
+                </span>
+                <span className="resource-hud-overlimit-num">
+                  {Math.floor(snapshot.chiefOverlimitGauge)}/100
+                </span>
+                {snapshot.chiefOverlimitPausedByCap && (
+                  <span className="resource-hud-cap-badge">{t('resourceHud.overlimitPaused')}</span>
+                )}
+              </span>
+            )}
+          </div>
+
+          {unitList.length > 0 && (
+            <div className="resource-hud-units">
           {unitList.map((unit) => {
             const unitName = resolveActorName(sim.dataset, unit.unitId, locale);
             const primaryTrackedAction =
@@ -603,6 +697,8 @@ export function ResourceHudStrip({
               </span>
             );
           })}
+            </div>
+          )}
         </div>
       )}
     </div>

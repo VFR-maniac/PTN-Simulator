@@ -15,6 +15,7 @@ import {
 
 export interface BoardActionDockProps {
   sim: SimulationTimeline;
+  isEditMode?: boolean;
   activeEditorActorId: string | null;
   onToggleActiveActor: (actorId: string) => void;
   targetingAction: BoardTargetingState | null;
@@ -49,6 +50,7 @@ export function getSkillCategoryTagKey(category: ActionSpec['category']) {
 // 固定高さレイアウトによりキャラ選択の有無で盤面サイズが変動しない設計とする。
 export function BoardActionDock({
   sim,
+  isEditMode = true,
   activeEditorActorId,
   onToggleActiveActor,
   targetingAction,
@@ -81,6 +83,18 @@ export function BoardActionDock({
     ? resolveActorName(sim.dataset, activeEditorActorId, locale)
     : '';
   const activeActorColor = getTendencyColor(activeConvict?.tendency);
+
+  if (!isEditMode) {
+    return (
+      <div
+        className="board-action-dock is-view-mode"
+        role="region"
+        aria-label={t('dock.aria')}
+      >
+        <span className="dock-guide">{t('dock.viewModeGuide')}</span>
+      </div>
+    );
+  }
 
   return (
     <div className="board-action-dock" role="region" aria-label={t('dock.aria')}>

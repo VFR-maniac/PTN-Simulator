@@ -1697,4 +1697,40 @@ export const enMessages: Record<MessageKey, string> = {
     'Note: {summon} was cancelled by moving at {movedF}F (<= {cancelUntilF}F). P1, Deepen, and overflow collection are disabled; base Ult EG supply still works.',
   'resourceHud.unitTipEnergySupplyEvent':
     '· EG Supply @{frame}F -> {target}: +{applied} (base {base} + overflow {overflow})',
+  'header.modeBadgeView': 'View Mode',
+  'header.modeBadgeEdit': 'Editing',
+  'header.modeBadgeTipView': 'View Mode active (edits locked; YAML export always available)',
+  'header.modeBadgeTipEdit':
+    'Edit Mode active (board D&D, skill/potestas cast, and 1F timeline drag enabled)',
+  'dock.viewModeGuide':
+    'View Mode — enable "Edit Mode" in the header to cast skills from the dock',
+  'board.allyHudEgLine': 'Energy: {current} / {max}',
+  'board.allyHudEgChargesLine': 'Charges: ×{avail}/{max} ({cost}/charge)',
+  'board.allyHudOverflowLine': 'Overflow EG Pool: {stored} / {max}',
+  'board.allyHudOverflowOffLine': 'Overflow EG Pool: halted (opening summon cancelled)',
+  'board.allyHudSideLine': '{label}: {current} / {max}',
+  'board.allyHudSideNoCapLine': '{label}: {current}',
+  'board.allyHudTokenLine': 'Holding Mobile Token: {label}',
+  'board.allyHudTokenLingerLine': 'Token Linger Buff: {label} ({remF}F / {sec}s left)',
+  'board.allyHudStatusLine': 'Active State: {label}',
+  'board.potestasHudViewAria': 'Chief Potestas "{name}" status (View Mode, EG {current}/{max})',
+  'board.potestasHudEgLine': 'Chief Energy: {current} / {max} (Cost {cost})',
+  'board.potestasHudOverlimitPoolLine':
+    'Overlimit Pool: {gauge} / 100 (Total {total}, {conversions} conv.)',
+  'board.potestasHudOverlimitCapLine':
+    'Chief EG Full ({max}/{max}): EG conversion paused (team triggers like Mist Under Clear Sky keep accumulating)',
+  'board.potestasHudOverlimitBuffLine':
+    '[Deep Mania] Buff: {stacks}/{maxStacks} stacks (ATK +{atkPct}%, {remF}F / {sec}s left)',
+  'board.potestasHudOverlimitBuffNone': '[Deep Mania] Buff: Inactive (0/{maxStacks} stacks)',
+  'board.potestasHudViewHint':
+    'View Mode display (click disabled; turn on Edit Mode to cast or hold F)',
+  'resourceHud.detailTitle': 'Resource Details',
+  'resourceHud.collapsedHint': 'CD / Refund Logs',
+  'resourceHud.summaryMistChip': 'Mist {acc}/{th}',
+  'resourceHud.summaryMistCdChip': 'Mist CD {sec}s',
+  'resourceHud.summaryRefundActiveChip': 'Refund ×{count}',
+  'resourceHud.summaryRefundCountChip': '{count} Refund(s)',
+  'resourceHud.summaryViolationChip': 'Violation',
+  'resourceHud.summaryShortfallChip': 'Shortfall',
+  'resourceHud.summarySummonLostChip': '{count} Summon Lost',
 };

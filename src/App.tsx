@@ -1542,6 +1542,7 @@ export function App() {
           <TacticalBoard
             sim={sim}
             snapshot={boardSnapshot}
+            resourceSnapshot={resourceSnapshot}
             damageSummary={damageSummary}
             causalIndex={causalIndex}
             selectedEnemyId={selectedEnemyId}

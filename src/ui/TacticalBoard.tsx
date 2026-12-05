@@ -16,6 +16,7 @@ import {
   resolveWaveDisplayName,
   type BattleSnapshot,
   type DamageSummaryAtTime,
+  type ResourceFrameSnapshot,
   type SimulationTimeline,
   type TimelineEvent,
 } from '../engine/index.ts';
@@ -29,6 +30,12 @@ import {
   type GridSize,
 } from '../schema/index.ts';
 import { BoardActionDock, getSkillCategoryTagKey } from './BoardActionDock.tsx';
+import {
+  formatHudNumber,
+  resolveAllyBoardHudModel,
+  resolveChiefPotestasHudModel,
+  type AllyBoardHudModel,
+} from './board_hud.ts';
 import {
   canMoveUnitToTile,
   inspectActionTargeting,
@@ -83,6 +90,7 @@ import {
 export interface TacticalBoardProps {
   sim: SimulationTimeline;
   snapshot: BattleSnapshot;
+  resourceSnapshot?: ResourceFrameSnapshot | null;
   damageSummary: DamageSummaryAtTime;
   causalIndex: CommandCausalIndex;
   selectedEnemyId: string | null;
@@ -156,41 +164,6 @@ interface BoardCanvasMetrics {
   scale: number;
 }
 
-function getPotestasOrbLabel(potId: string, potName: string): { symbol: string; short: string } {
-  const symbol = potId.includes('empower')
-    ? '⚡'
-    : potId.includes('last_stand')
-      ? '⚔'
-      : potId.includes('overlimit')
-        ? '✦'
-        : potId.includes('dark_sound')
-          ? '◉'
-          : potId.includes('heal')
-            ? '✚'
-            : potId.includes('ignite')
-              ? '✹'
-              : potId.includes('link')
-                ? '∞'
-                : potId.includes('shield')
-                  ? '◆'
-                  : '★';
-  const isAscii = /^[\x20-\x7e]+$/.test(potName);
-  const short = isAscii
-    ? potName.length <= 7
-      ? potName
-      : potName.includes(' ')
-        ? potName
-            .split(/\s+/)
-            .map((part) => part.slice(0, 3))
-            .join(' ')
-            .slice(0, 7)
-        : potName.slice(0, 7)
-    : potName.length <= 4
-      ? potName
-      : potName.slice(0, 3);
-  return { symbol, short };
-}
-
 const CELL_SIZE = BOARD_CELL_SIZE;
 const PAD_X = BOARD_PAD_X;
 const PAD_TOP = BOARD_PAD_TOP;
@@ -227,6 +200,7 @@ function enemyCenter(
 export function TacticalBoard({
   sim,
   snapshot,
+  resourceSnapshot = null,
   damageSummary,
   causalIndex,
   selectedEnemyId,
@@ -711,9 +685,22 @@ export function TacticalBoard({
     return Object.values(sim.dataset.chiefPotestas)[0];
   }, [sim.stage.chief_enabled, sim.dataset.chiefPotestas, activePotestasId]);
 
-  const showPotestasOrb = Boolean(isEditMode && sim.stage.chief_enabled && activePotestas);
+  const showPotestasOrb = Boolean(sim.stage.chief_enabled && activePotestas);
 
-  // キャラ横ポップアップの盤面ラッパー内ピクセル座標算出（右端左反転・上下クランプ・右下権能ボタン回避）
+  const chiefPotestasHud = useMemo(
+    () =>
+      activePotestas
+        ? resolveChiefPotestasHudModel({
+            potestas: activePotestas,
+            resourceSnapshot,
+            battleSnapshot: snapshot,
+            locale,
+          })
+        : null,
+    [activePotestas, resourceSnapshot, snapshot, locale]
+  );
+
+  // キャラ横ポップアップの盤面ラッパー内ピクセル座標算出（右端左反転・上下クランプ・右下権能HUD回避）
   const unitSkillPopupPos = useMemo(() => {
     if (!shouldShowUnitSkillPopup || !activePopupAlly) {
       return null;
@@ -732,14 +719,15 @@ export function TacticalBoard({
     const estWidth = popupSize?.width ?? Math.round(188 * uiScale);
     const estHeight =
       popupSize?.height ?? Math.round((38 + Math.max(1, activePopupSkills.length) * 34) * uiScale);
-    const orbDiameter = Math.round(60 * uiScale);
+    const hudBoxW = Math.round(92 * uiScale);
+    const hudBoxH = Math.round(112 * uiScale);
     const avoidRects: BoardRect[] = showPotestasOrb
       ? [
           {
-            x: metrics.wrapW - 14 - orbDiameter - 6,
-            y: metrics.wrapH - 14 - orbDiameter - 6,
-            width: orbDiameter + 12,
-            height: orbDiameter + 12,
+            x: metrics.wrapW - 12 - hudBoxW - 6,
+            y: metrics.wrapH - 10 - hudBoxH - 6,
+            width: hudBoxW + 12,
+            height: hudBoxH + 12,
           },
         ]
       : [];
@@ -2412,7 +2400,18 @@ export function TacticalBoard({
             const bg = getTendencyBg(convict?.tendency);
             const emblem = getTendencyShort(convict?.tendency, locale);
             const { cx, cy } = tileCenter(ally.pos.x, ally.pos.y);
-            const circleCy = cy - 6;
+            const circleCy = cy - 4;
+            const unitResource = resourceSnapshot?.units[ally.convictId];
+            const allyHud: AllyBoardHudModel = resolveAllyBoardHudModel({
+              unitId: ally.convictId,
+              convict,
+              allySnapshot: ally,
+              unitResource,
+              battleSnapshot: snapshot,
+              resourceSnapshot,
+              dataset: sim.dataset,
+              locale,
+            });
             const isSelected = selectedAllyId === ally.convictId;
             const activity = actorActivities[ally.convictId];
             const isCasting = activity?.mode === 'casting' || activity?.mode === 'both';
@@ -2492,6 +2491,75 @@ export function TacticalBoard({
                     delayF: h.delayF,
                   })
                 );
+              }
+            }
+            if (allyHud.standardEnergyBar) {
+              const bar = allyHud.standardEnergyBar;
+              allyTipLines.push(
+                t('board.allyHudEgLine', {
+                  current: formatHudNumber(bar.current),
+                  max: formatHudNumber(bar.max),
+                })
+              );
+              if (bar.maxCharges > 1) {
+                allyTipLines.push(
+                  t('board.allyHudEgChargesLine', {
+                    avail: bar.chargesAvailable,
+                    max: bar.maxCharges,
+                    cost: formatHudNumber(bar.chargeCost),
+                  })
+                );
+              }
+              if (bar.overflowPool) {
+                allyTipLines.push(
+                  bar.overflowPool.disabled
+                    ? t('board.allyHudOverflowOffLine')
+                    : t('board.allyHudOverflowLine', {
+                        stored: bar.overflowPool.stored.toFixed(1),
+                        max: formatHudNumber(bar.overflowPool.maxStorage),
+                      })
+                );
+              }
+            }
+            if (allyHud.sideGauge) {
+              const sg = allyHud.sideGauge;
+              const sideLabel =
+                sg.resourceType === 'm_value'
+                  ? t('resource.kind.mValue')
+                  : sg.resourceType === 'inspiration'
+                    ? t('resource.kind.inspiration')
+                    : sg.resourceType === 'book'
+                      ? t('resource.kind.tome')
+                      : sg.resourceType === 'mark'
+                        ? t('resource.kind.mark')
+                        : sg.resourceType;
+              allyTipLines.push(
+                sg.max > 0
+                  ? t('board.allyHudSideLine', {
+                      label: sideLabel,
+                      current: sg.valueText,
+                      max: formatHudNumber(sg.max),
+                    })
+                  : t('board.allyHudSideNoCapLine', {
+                      label: sideLabel,
+                      current: sg.valueText,
+                    })
+              );
+            }
+            for (const topBadge of allyHud.topBadges) {
+              if (topBadge.kind === 'mobile_token') {
+                allyTipLines.push(t('board.allyHudTokenLine', { label: topBadge.fullLabel }));
+              } else if (topBadge.kind === 'token_linger') {
+                const remF = topBadge.remainingF ?? 0;
+                allyTipLines.push(
+                  t('board.allyHudTokenLingerLine', {
+                    label: topBadge.fullLabel,
+                    remF,
+                    sec: (remF / Math.max(1, sim.fps)).toFixed(1),
+                  })
+                );
+              } else {
+                allyTipLines.push(t('board.allyHudStatusLine', { label: topBadge.fullLabel }));
               }
             }
             allyTipLines.push(
@@ -2633,17 +2701,338 @@ export function TacticalBoard({
                     strokeDasharray={isCasting ? '2 2' : '4 2'}
                   />
                 )}
-                <circle cx={cx} cy={circleCy} r={17} fill={bg} stroke={color} strokeWidth={2.2} />
+                <circle cx={cx} cy={circleCy} r={16} fill={bg} stroke={color} strokeWidth={2.2} />
                 <text
                   x={cx}
-                  y={circleCy + (emblem.length >= 3 ? 3.6 : 4.5)}
+                  y={circleCy + (emblem.length >= 3 ? 3.4 : 4.2)}
                   textAnchor="middle"
-                  fontSize={emblem.length >= 3 ? '9.8' : '12.5'}
+                  fontSize={emblem.length >= 3 ? '9.4' : '12'}
                   fontWeight="700"
                   fill={color}
                 >
                   {emblem}
                 </text>
+
+                {/* オンユニット常時リソース HUD（頭上中央 EG 横バー / 左隣サークル・スタックゲージ / 上側トークン・状態チップ） */}
+                {allyHud.hasAnyHud && (() => {
+                  // 実機準拠の一貫した頭上視線位置（通常 EG / 固有リソース単独 / 両持ちで縦位置を完全統一）
+                  const hudPlateY = cy - 35.5;
+                  const hasOverflowSub = Boolean(allyHud.standardEnergyBar?.overflowPool);
+                  const hudPlateH = hasOverflowSub ? 15.5 : 13.5;
+                  const hudCenterY = hudPlateY + hudPlateH / 2;
+                  const sg = allyHud.sideGauge;
+                  const bar = allyHud.standardEnergyBar;
+
+                  const plateW =
+                    allyHud.layoutMode === 'bar_with_side'
+                      ? Math.min(CELL_SIZE + 2, 68)
+                      : allyHud.layoutMode === 'bar_only'
+                        ? Math.min(CELL_SIZE - 2, bar && bar.maxCharges > 1 ? 66 : 56)
+                        : allyHud.layoutMode === 'side_only' && sg
+                          ? Math.max(36, Math.min(58, sg.displayWidthHint + 16))
+                          : 0;
+                  const plateX = cx - plateW / 2;
+
+                  const topBadgeY = Math.max(2, hudPlateY - 12.5);
+                  const hasActionBadges = isResolvingHit || isCasting || ally.inputLockRemainingF > 0;
+
+                  const renderSideGaugeAt = (gx: number, gy: number, compactWithBar: boolean) => {
+                    if (!sg) return null;
+                    if (sg.kind === 'circle') {
+                      const r = compactWithBar ? 5.2 : 5.6;
+                      const circ = 2 * Math.PI * r;
+                      const dashOffset = circ * (1 - sg.ratio);
+                      return (
+                        <g>
+                          {(sg.isFull || sg.isSpecialActive) && (
+                            <circle
+                              cx={gx}
+                              cy={gy}
+                              r={r + 1.8}
+                              fill="none"
+                              stroke={sg.isSpecialActive ? '#fbbf24' : sg.glowColor}
+                              strokeWidth={1.1}
+                              strokeOpacity={0.85}
+                            />
+                          )}
+                          <circle
+                            cx={gx}
+                            cy={gy}
+                            r={r}
+                            fill="rgba(7, 11, 20, 0.96)"
+                            stroke="rgba(148, 163, 184, 0.36)"
+                            strokeWidth={1.9}
+                          />
+                          <circle
+                            cx={gx}
+                            cy={gy}
+                            r={r}
+                            fill="none"
+                            stroke={sg.isSpecialActive ? '#fbbf24' : sg.color}
+                            strokeWidth={2.0}
+                            strokeDasharray={`${circ.toFixed(2)} ${circ.toFixed(2)}`}
+                            strokeDashoffset={dashOffset.toFixed(2)}
+                            strokeLinecap="round"
+                            transform={`rotate(-90 ${gx} ${gy})`}
+                          />
+                          <text
+                            x={gx}
+                            y={gy + 2.3}
+                            textAnchor="middle"
+                            fontSize={sg.symbol.length > 1 ? '4.8' : '5.8'}
+                            fontWeight="800"
+                            fill={sg.glowColor}
+                          >
+                            {sg.symbol}
+                          </text>
+                        </g>
+                      );
+                    }
+                    // スタック数型（書籍 / マーク / 最大90系カウント）: 2桁最大90まで崩れず読める幅設計
+                    const badgeW = compactWithBar ? Math.max(20, sg.displayWidthHint - 4) : Math.max(28, sg.displayWidthHint);
+                    const badgeH = 10.8;
+                    const bx = gx - badgeW / 2;
+                    const by = gy - badgeH / 2;
+                    return (
+                      <g>
+                        <rect
+                          x={bx}
+                          y={by}
+                          width={badgeW}
+                          height={badgeH}
+                          rx={3}
+                          fill="rgba(8, 20, 34, 0.96)"
+                          stroke={sg.isFull ? '#fde047' : sg.color}
+                          strokeWidth={sg.isFull ? 1.15 : 0.95}
+                        />
+                        <polygon
+                          points={`${bx + 5.2},${gy - 2.6} ${bx + 7.6},${gy} ${bx + 5.2},${gy + 2.6} ${bx + 2.8},${gy}`}
+                          fill={sg.color}
+                        />
+                        <text
+                          x={bx + badgeW - 3}
+                          y={gy + 2.7}
+                          textAnchor="end"
+                          fontSize="7.4"
+                          fontWeight="800"
+                          fill={sg.isFull ? '#fef08a' : '#f8fafc'}
+                        >
+                          {sg.valueText}
+                        </text>
+                      </g>
+                    );
+                  };
+
+                  return (
+                    <g pointerEvents="none">
+                      {/* 上側状態トークン／法陣・形態チップ（最大2個・詳細ツールチップ連携） */}
+                      {allyHud.topBadges.length > 0 && !hasActionBadges && (() => {
+                        const chipSpecs = allyHud.topBadges.map((b) => {
+                          const isAsciiChip = /^[\x20-\x7e]+$/.test(b.shortLabel);
+                          const w = Math.max(
+                            22,
+                            Math.min(44, Math.ceil(b.shortLabel.length * (isAsciiChip ? 5.2 : 7.6) + 7))
+                          );
+                          return { badge: b, w };
+                        });
+                        const gap = 2.5;
+                        const totalW =
+                          chipSpecs.reduce((sum, item) => sum + item.w, 0) +
+                          Math.max(0, chipSpecs.length - 1) * gap;
+                        let cursorX = cx - totalW / 2;
+                        return (
+                          <g>
+                            {chipSpecs.map(({ badge, w }) => {
+                              const x = cursorX;
+                              cursorX += w + gap;
+                              return (
+                                <g key={badge.id}>
+                                  <rect
+                                    x={x}
+                                    y={topBadgeY}
+                                    width={w}
+                                    height={11}
+                                    rx={3}
+                                    fill={badge.bgColor}
+                                    stroke={badge.borderColor}
+                                    strokeWidth={0.95}
+                                    strokeDasharray={badge.dashed ? '2.2 1.5' : undefined}
+                                  />
+                                  <text
+                                    x={x + w / 2}
+                                    y={topBadgeY + 8.1}
+                                    textAnchor="middle"
+                                    fontSize="7.1"
+                                    fontWeight="700"
+                                    fill={badge.color}
+                                  >
+                                    {badge.shortLabel}
+                                  </text>
+                                </g>
+                              );
+                            })}
+                          </g>
+                        );
+                      })()}
+
+                      {/* 高コントラスト背景プレート（4×5 巨大ボス赤床の上でもパキッと可読） */}
+                      {plateW > 0 && (
+                        <rect
+                          x={plateX}
+                          y={hudPlateY}
+                          width={plateW}
+                          height={hudPlateH}
+                          rx={3.8}
+                          fill="rgba(6, 10, 19, 0.92)"
+                          stroke={
+                            allyHud.hasViolation
+                              ? '#fb7185'
+                              : allyHud.hasShortfall
+                                ? '#fbbf24'
+                                : bar?.isReady || sg?.isFull || sg?.isSpecialActive
+                                  ? 'rgba(253, 224, 71, 0.72)'
+                                  : 'rgba(148, 163, 184, 0.45)'
+                          }
+                          strokeWidth={bar?.isReady || sg?.isFull ? 1.15 : 0.9}
+                        />
+                      )}
+
+                      {/* パターン A: 通常 EG 横バー（単体または左隣サブリソース併用） */}
+                      {bar && (() => {
+                        const sideReserveW = sg ? (sg.kind === 'circle' ? 14.5 : 22) : 0;
+                        const chargesReserveW = bar.chargesBadgeText ? 13.5 : 0;
+                        const barX = plateX + 3.5 + sideReserveW;
+                        const barW = Math.max(22, plateW - 7 - sideReserveW - chargesReserveW);
+                        const barH = 5.4;
+                        const barY = hasOverflowSub ? hudPlateY + 2.4 : hudPlateY + 3.8;
+                        const fillW = Math.max(0, barW * bar.fillRatio);
+                        const fillColor = bar.isFull
+                          ? '#fde047'
+                          : bar.isReady
+                            ? '#fbbf24'
+                            : '#38bdf8';
+
+                        return (
+                          <g>
+                            {sg &&
+                              renderSideGaugeAt(
+                                plateX + 2.5 + sideReserveW / 2,
+                                hudCenterY,
+                                true
+                              )}
+                            {/* 横バートラック */}
+                            <rect
+                              x={barX}
+                              y={barY}
+                              width={barW}
+                              height={barH}
+                              rx={2}
+                              fill="#0f172a"
+                              stroke="rgba(148, 163, 184, 0.35)"
+                              strokeWidth={0.65}
+                            />
+                            {/* 横バー進捗 */}
+                            {fillW > 0.2 && (
+                              <rect
+                                x={barX}
+                                y={barY}
+                                width={fillW}
+                                height={barH}
+                                rx={2}
+                                fill={fillColor}
+                              />
+                            )}
+                            {/* 複数チャージ境界線（例: L.L. 2チャージ） */}
+                            {bar.segmentDividers.map((divRatio, idx) => (
+                              <line
+                                key={idx}
+                                x1={barX + barW * divRatio}
+                                y1={barY}
+                                x2={barX + barW * divRatio}
+                                y2={barY + barH}
+                                stroke="#060a13"
+                                strokeWidth={1.3}
+                              />
+                            ))}
+                            {/* 複数チャージ数バッジ（×N） */}
+                            {bar.chargesBadgeText && (
+                              <text
+                                x={plateX + plateW - 2.6}
+                                y={barY + barH - 0.1}
+                                textAnchor="end"
+                                fontSize="7.0"
+                                fontWeight="800"
+                                fill={bar.chargesAvailable > 0 ? '#fde047' : '#94a3b8'}
+                              >
+                                {bar.chargesBadgeText}
+                              </text>
+                            )}
+                            {/* 溢れ EG 貯蔵プール・サブバー＆極小残量 */}
+                            {bar.overflowPool && (
+                              <g>
+                                <rect
+                                  x={barX}
+                                  y={barY + barH + 1.8}
+                                  width={barW}
+                                  height={2.6}
+                                  rx={1.2}
+                                  fill="#0f172a"
+                                  stroke="rgba(16, 185, 129, 0.35)"
+                                  strokeWidth={0.5}
+                                />
+                                {!bar.overflowPool.disabled && bar.overflowPool.ratio > 0 && (
+                                  <rect
+                                    x={barX}
+                                    y={barY + barH + 1.8}
+                                    width={barW * bar.overflowPool.ratio}
+                                    height={2.6}
+                                    rx={1.2}
+                                    fill="#34d399"
+                                  />
+                                )}
+                                <text
+                                  x={plateX + plateW - 2.6}
+                                  y={barY + barH + 4.4}
+                                  textAnchor="end"
+                                  fontSize="5.4"
+                                  fontWeight="700"
+                                  fill={bar.overflowPool.disabled ? '#fb7185' : '#6ee7b7'}
+                                >
+                                  {bar.overflowPool.disabled
+                                    ? bar.overflowPool.shortText
+                                    : `+${bar.overflowPool.stored.toFixed(1)}`}
+                                </text>
+                              </g>
+                            )}
+                          </g>
+                        );
+                      })()}
+
+                      {/* パターン B: 固有リソース単独（離塵・シーリン・将来の M値/共瞳 90 等） */}
+                      {!bar && sg && (
+                        <g>
+                          {sg.kind === 'circle' ? (
+                            <>
+                              {renderSideGaugeAt(plateX + 9.5, hudCenterY, false)}
+                              <text
+                                x={plateX + plateW - 4.2}
+                                y={hudCenterY + 2.7}
+                                textAnchor="end"
+                                fontSize="7.6"
+                                fontWeight="800"
+                                fill={sg.isFull || sg.isSpecialActive ? '#fef08a' : '#f8fafc'}
+                              >
+                                {sg.max > 0 ? `${sg.valueText}/${formatHudNumber(sg.max)}` : sg.valueText}
+                              </text>
+                            </>
+                          ) : (
+                            renderSideGaugeAt(cx, hudCenterY, false)
+                          )}
+                        </g>
+                      )}
+                    </g>
+                  );
+                })()}
 
                 {/* 下部フルネームピル（1文字も見切れない動的幅） */}
                 <rect
@@ -4306,73 +4695,271 @@ export function TacticalBoard({
             </div>
           )}
 
-        {/* オーバーレイ層 3: 右下固定・大型丸型「局長権能」ボタン（編集モード ON 時のみ・1 戦闘 1 種類） */}
-        {showPotestasOrb && activePotestas && (
-          <div className="board-potestas-orb-wrap">
+        {/* オーバーレイ層 3: 右下固定・局長権能 HUD（閲覧・編集モード共通常時表示／0px シフト・通常＆限界突破の 2 モード自動切替） */}
+        {showPotestasOrb && activePotestas && chiefPotestasHud && (
+          <div className={`board-potestas-orb-wrap${isEditMode ? ' is-edit-mode' : ' is-view-mode'}`}>
             {(() => {
               const chiefName = resolveActorName(sim.dataset, 'chief', locale);
-              const potName = resolveText(activePotestas.name, activePotestas.id);
+              const potName = chiefPotestasHud.fullName;
               const potNotes = resolveText(activePotestas.notes ?? activePotestas.description);
               const potInfo = inspectActionTargeting(sim.dataset, 'chief', activePotestas.id);
               const isTargetingPotestas =
+                isEditMode &&
                 targetingAction?.actorId === 'chief' &&
                 targetingAction?.actionId === activePotestas.id;
               const isHotkeyHeld = isTargetingPotestas && targetingAction?.source === 'hotkey_f';
-              const orbVisual = getPotestasOrbLabel(activePotestas.id, potName);
+              const isOverlimit = chiefPotestasHud.mode === 'overlimit';
+              const ol = chiefPotestasHud.overlimit;
+
+              const potTooltipLines: string[] = [
+                t('board.potestasHudEgLine', {
+                  current: formatHudNumber(chiefPotestasHud.currentEnergy),
+                  max: chiefPotestasHud.maxEnergy,
+                  cost: chiefPotestasHud.energyCost,
+                }),
+              ];
+              if (ol) {
+                potTooltipLines.push(
+                  t('board.potestasHudOverlimitPoolLine', {
+                    gauge: formatHudNumber(ol.gaugeValue),
+                    total: formatHudNumber(ol.totalGained),
+                    conversions: ol.conversions,
+                  })
+                );
+                if (ol.isEnergyCapReached) {
+                  potTooltipLines.push(
+                    t('board.potestasHudOverlimitCapLine', {
+                      max: chiefPotestasHud.maxEnergy,
+                    })
+                  );
+                }
+                if (ol.isBuffActive) {
+                  potTooltipLines.push(
+                    t('board.potestasHudOverlimitBuffLine', {
+                      stacks: ol.buffStacks,
+                      maxStacks: ol.buffMaxStacks,
+                      atkPct: ol.buffStacks * 4,
+                      remF: ol.buffRemainingF,
+                      sec: (ol.buffRemainingF / Math.max(1, sim.fps)).toFixed(1),
+                    })
+                  );
+                } else {
+                  potTooltipLines.push(
+                    t('board.potestasHudOverlimitBuffNone', {
+                      maxStacks: ol.buffMaxStacks,
+                    })
+                  );
+                }
+              }
+              if (potNotes) {
+                potTooltipLines.push(potNotes);
+              }
+              if (isEditMode) {
+                potTooltipLines.push(
+                  potInfo.requiresTile
+                    ? t('board.potestasOrbHintTarget')
+                    : t('board.potestasOrbHintInstant'),
+                  t('board.potestasOrbChangeHint')
+                );
+              } else {
+                potTooltipLines.push(t('board.potestasHudViewHint'));
+              }
+
+              // 外周 SVG ゲージ計算（限界突破 0..100 赤弧 & 右下赤丸バフ残り時間リング）
+              const outerR = 40;
+              const outerCirc = 2 * Math.PI * outerR;
+              const outerOffset = ol ? outerCirc * (1 - ol.gaugeRatio) : outerCirc;
+              const buffR = 12.5;
+              const buffCirc = 2 * Math.PI * buffR;
+              const buffOffset = ol ? buffCirc * (1 - ol.buffRemainingRatio) : buffCirc;
 
               return (
-                <button
-                  type="button"
-                  className={`board-potestas-orb${isTargetingPotestas ? ' is-targeting' : ''}${
-                    isHotkeyHeld ? ' is-hotkey-held' : ''
-                  }`}
-                  aria-pressed={isTargetingPotestas}
-                  aria-label={t('board.potestasOrbAria', { name: potName })}
-                  onPointerDown={(e) =>
-                    handleStartSkillButtonDrag(
-                      e,
-                      'chief',
-                      activePotestas.id,
-                      potName,
-                      chiefName,
-                      '#fbbf24'
-                    )
-                  }
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleActionButtonClick('chief', activePotestas.id);
-                  }}
-                  {...tooltip.bind({
-                    title: `${chiefName}「${potName}」`,
-                    badge: 'F',
-                    lines: [
-                      ...(potNotes ? [potNotes] : []),
-                      potInfo.requiresTile
-                        ? t('board.potestasOrbHintTarget')
-                        : t('board.potestasOrbHintInstant'),
-                      t('board.potestasOrbChangeHint'),
-                    ],
-                    accent: 'amber',
-                  })}
-                >
-                  <span className="board-potestas-orb-symbol" aria-hidden="true">
-                    {orbVisual.symbol}
-                  </span>
-                  <span className="board-potestas-orb-label">{orbVisual.short}</span>
-                  <span className="board-potestas-orb-fkey" aria-hidden="true">
-                    F
-                  </span>
-                </button>
+                <div className={`board-potestas-hud${isOverlimit ? ' is-overlimit' : ' is-standard'}`}>
+                  <button
+                    type="button"
+                    className={`board-potestas-orb${isOverlimit ? ' is-overlimit' : ''}${
+                      isEditMode ? ' is-editable' : ' is-readonly'
+                    }${!chiefPotestasHud.canAfford ? ' is-insufficient' : ''}${
+                      isTargetingPotestas ? ' is-targeting' : ''
+                    }${isHotkeyHeld ? ' is-hotkey-held' : ''}`}
+                    aria-pressed={isEditMode ? isTargetingPotestas : undefined}
+                    aria-label={
+                      isEditMode
+                        ? t('board.potestasOrbAria', { name: potName })
+                        : t('board.potestasHudViewAria', {
+                            name: potName,
+                            current: formatHudNumber(chiefPotestasHud.currentEnergy),
+                            max: chiefPotestasHud.maxEnergy,
+                          })
+                    }
+                    onPointerDown={(e) => {
+                      if (!isEditMode) return;
+                      handleStartSkillButtonDrag(
+                        e,
+                        'chief',
+                        activePotestas.id,
+                        potName,
+                        chiefName,
+                        isOverlimit ? '#f87171' : '#fbbf24'
+                      );
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (!isEditMode) return;
+                      handleActionButtonClick('chief', activePotestas.id);
+                    }}
+                    {...tooltip.bind({
+                      title: `${chiefName}「${potName}」`,
+                      badge: isEditMode ? 'F' : `${formatHudNumber(chiefPotestasHud.currentEnergy)}/${chiefPotestasHud.maxEnergy}`,
+                      lines: potTooltipLines,
+                      accent: chiefPotestasHud.hasShortfall
+                        ? 'dmg'
+                        : isOverlimit
+                          ? 'dmg'
+                          : 'amber',
+                    })}
+                  >
+                    {/* 外周リング＆右下赤丸バフ SVG オーバーレイ（限界突破モード専用） */}
+                    {isOverlimit && ol && (
+                      <svg
+                        className="board-potestas-overlimit-svg"
+                        viewBox="0 0 92 92"
+                        aria-hidden="true"
+                      >
+                        {/* 0..100 外周トラック */}
+                        <circle
+                          cx="46"
+                          cy="46"
+                          r={outerR}
+                          fill="none"
+                          stroke="rgba(127, 29, 29, 0.55)"
+                          strokeWidth="4.5"
+                        />
+                        {/* 0..100 外周赤い円弧進捗 */}
+                        <circle
+                          cx="46"
+                          cy="46"
+                          r={outerR}
+                          fill="none"
+                          stroke={ol.isEnergyCapReached ? '#fbbf24' : '#ef4444'}
+                          strokeWidth="4.5"
+                          strokeLinecap="round"
+                          strokeDasharray={`${outerCirc.toFixed(2)} ${outerCirc.toFixed(2)}`}
+                          strokeDashoffset={
+                            ol.isEnergyCapReached ? '0' : outerOffset.toFixed(2)
+                          }
+                          transform="rotate(-90 46 46)"
+                        />
+                        {/* 満タン到達時の内側紅金ハイライト */}
+                        {ol.isEnergyCapReached && (
+                          <circle
+                            cx="46"
+                            cy="46"
+                            r={outerR - 3.2}
+                            fill="none"
+                            stroke="rgba(248, 113, 113, 0.72)"
+                            strokeWidth="1.4"
+                          />
+                        )}
+                        {/* 右下赤丸バフバッジ＋外周残り時間リング（【深層狂瞳】） */}
+                        <g transform="translate(75, 75)">
+                          <circle
+                            cx="0"
+                            cy="0"
+                            r="14"
+                            fill="#090d16"
+                          />
+                          <circle
+                            cx="0"
+                            cy="0"
+                            r={buffR}
+                            fill={ol.isBuffActive ? '#b91c1c' : '#1e293b'}
+                            stroke={ol.isBuffActive ? 'rgba(254, 202, 202, 0.35)' : 'rgba(148, 163, 184, 0.3)'}
+                            strokeWidth="2.4"
+                          />
+                          {ol.isBuffActive && (
+                            <circle
+                              cx="0"
+                              cy="0"
+                              r={buffR}
+                              fill="none"
+                              stroke="#fde047"
+                              strokeWidth="2.6"
+                              strokeLinecap="round"
+                              strokeDasharray={`${buffCirc.toFixed(2)} ${buffCirc.toFixed(2)}`}
+                              strokeDashoffset={buffOffset.toFixed(2)}
+                              transform="rotate(-90)"
+                            />
+                          )}
+                          <text
+                            x="0"
+                            y="4.2"
+                            textAnchor="middle"
+                            fontSize="11.5"
+                            fontWeight="800"
+                            fill={ol.isBuffActive ? '#ffffff' : '#94a3b8'}
+                          >
+                            {ol.buffStacks}
+                          </text>
+                        </g>
+                      </svg>
+                    )}
+
+                    <span className="board-potestas-orb-symbol" aria-hidden="true">
+                      {chiefPotestasHud.symbol}
+                    </span>
+                    <span className="board-potestas-orb-label">{chiefPotestasHud.shortLabel}</span>
+
+                    {isEditMode && (
+                      <span className="board-potestas-orb-fkey" aria-hidden="true">
+                        F
+                      </span>
+                    )}
+                  </button>
+
+                  {/* アイコン直下の局長 EG インジケータ（通常権能: ひし形ドット / 限界突破: ◆ 数字） */}
+                  <div
+                    className={`board-potestas-eg-bar${
+                      chiefPotestasHud.hasShortfall ? ' is-shortfall' : ''
+                    }${isOverlimit ? ' is-overlimit' : ' is-standard'}`}
+                    aria-hidden="true"
+                  >
+                    {isOverlimit && ol ? (
+                      <span className="board-potestas-diamond-count">
+                        <span className="board-potestas-diamond-glyph">◆</span>
+                        <span>{formatHudNumber(chiefPotestasHud.currentEnergy)}</span>
+                      </span>
+                    ) : (
+                      <span className="board-potestas-dots">
+                        {chiefPotestasHud.dots.map((dot) => (
+                          <span
+                            key={dot.index}
+                            className={`board-potestas-dot${
+                              dot.filled
+                                ? ' is-filled'
+                                : dot.fillRatio > 0.05
+                                  ? ' is-partial'
+                                  : ' is-empty'
+                            }`}
+                          >
+                            {dot.filled ? '◆' : '◇'}
+                          </span>
+                        ))}
+                      </span>
+                    )}
+                  </div>
+                </div>
               );
             })()}
           </div>
         )}
       </div>
 
-      {/* 盤面下ドック方式（編集モード ON かつ skillPaletteMode === 'dock' 選択時のみ固定高さ表示） */}
-      {isEditMode && skillPaletteMode === 'dock' && onToggleActiveEditorActor && (
+      {/* 盤面下ドック方式（skillPaletteMode === 'dock' 選択時は常時固定高さ予約し、編集モード切替時の 0px シフトを保証） */}
+      {skillPaletteMode === 'dock' && onToggleActiveEditorActor && (
         <BoardActionDock
           sim={sim}
+          isEditMode={isEditMode}
           activeEditorActorId={activeEditorActorId}
           onToggleActiveActor={onToggleActiveEditorActor}
           targetingAction={targetingAction}

@@ -1081,6 +1081,21 @@ export function FormulaInspector({
                     })}
                   </span>
                 )}
+                {breakdown.excludedFromScore && (
+                  <span className="badge badge-warning">
+                    {t('formula.routingIgnoreBadge')}
+                  </span>
+                )}
+                {breakdown.damageRouting === 'transfer_to_linked_enemy' &&
+                  breakdown.transferredToEnemyId && (
+                    <span className="badge badge-info">
+                      {t('formula.routingTransferBadge', {
+                        target:
+                          evalSnapshot.enemies[breakdown.transferredToEnemyId]?.name ??
+                          breakdown.transferredToEnemyId,
+                      })}
+                    </span>
+                  )}
                 <span
                   className={`badge ${
                     breakdown.mode === 'estimated_damage' ? 'badge-success' : 'badge-warning'

@@ -52,7 +52,9 @@ export type LintCode =
   | 'UNIT_RESOURCE_INSUFFICIENT'
   | 'ALLY_ON_BLOCKED_TILE'
   | 'ENEMY_ON_BLOCKED_TILE'
-  | 'OPENING_SUMMON_CANCELLED';
+  | 'OPENING_SUMMON_CANCELLED'
+  | 'CAST_CANCELLED_BY_MOVE'
+  | 'SUMMON_ON_ALLY_TILE';
 
 export interface LintDiagnostic {
   abs_f: number;
@@ -1230,6 +1232,57 @@ export function lintTimeline(
         cancelUntilClock,
         safeF,
         safeClock,
+      }),
+    });
+  }
+
+  // 5. 詠唱中移動キャンセル警告（cancel_on_move_during_cast: [t0, t0 + cast_delay_frames) 内の移動で召喚・着弾キャンセル）
+  for (const cancel of sim.cancelledCasts ?? []) {
+    const actorLabel = resolveActorLabel(cancel.actor);
+    const actionLabel = resolveActionName(cancel.actor, cancel.actionId);
+    const safeF = cancel.castAbsF + cancel.castDelayFrames;
+    const safeClock = formatRemainingTime(safeF, sim.timeLimitF, sim.fps);
+    diagnostics.push({
+      abs_f: cancel.cancelledAtF,
+      sub_f: cancel.cancelledAtSubF,
+      severity: 'warning',
+      code: 'CAST_CANCELLED_BY_MOVE',
+      commandId: cancel.commandId,
+      actor: cancel.actor,
+      actionId: cancel.actionId,
+      targetId: cancel.moveCommandId,
+      message: translate(locale, 'engine.lint.castCancelledByMove', {
+        actor: actorLabel,
+        action: actionLabel,
+        castF: cancel.castAbsF,
+        movedF: cancel.cancelledAtF,
+        delayF: cancel.castDelayFrames,
+        safeF,
+        safeClock,
+      }),
+    });
+  }
+
+  // 6. 味方占有マスへの召喚不可警告（cannot_summon_on_ally_tile）
+  for (const warn of sim.summonOnAllyTileWarnings ?? []) {
+    const actorLabel = resolveActorLabel(warn.actor);
+    const summonLabel = resolveLocalizedText(warn.summonLabel, locale, undefined, warn.summonId);
+    const occupantLabel = resolveActorLabel(warn.occupantAllyId);
+    diagnostics.push({
+      abs_f: warn.absF,
+      sub_f: warn.subF,
+      severity: 'warning',
+      code: 'SUMMON_ON_ALLY_TILE',
+      commandId: warn.commandId,
+      actor: warn.actor,
+      actionId: warn.actionId,
+      targetId: warn.summonId,
+      message: translate(locale, 'engine.lint.summonOnAllyTile', {
+        actor: actorLabel,
+        summon: summonLabel,
+        x: warn.pos.x,
+        y: warn.pos.y,
+        occupant: occupantLabel,
       }),
     });
   }

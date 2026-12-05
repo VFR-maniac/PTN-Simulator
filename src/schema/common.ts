@@ -80,6 +80,11 @@ export const TendencySchema = z.enum([
 export const RaritySchema = z.enum(['S', 'A', 'B']);
 export const StatGradeSchema = z.enum(['S+', 'S', 'A', 'B', 'C', 'D', 'E']);
 export const DefenseKindSchema = z.enum(['physical', 'magic', 'true']);
+export const DamageRoutingSchema = z.enum([
+  'normal_enemy',
+  'ignore_in_score',
+  'transfer_to_linked_enemy',
+]);
 export const CritModeSchema = z.enum(['allowed', 'requires_enable', 'forbidden']);
 export const CritEvalModeSchema = z.enum(['expected', 'guaranteed', 'all_crit']);
 export const ActionCategorySchema = z.enum([
@@ -184,13 +189,32 @@ export const EffectAreaSchema = z.enum([
   'tile',
   'cross',
   'diamond_5',
+  'diamond',
   'grid_3x3',
   'row_col',
   'all_enemy_tiles',
   'global',
 ]);
 
-export const FieldAreaSchema = z.enum(['tile', 'cross', 'diamond_5', 'grid_3x3', 'row_col', 'global']);
+export const FieldAreaSchema = z.enum([
+  'tile',
+  'cross',
+  'diamond_5',
+  'diamond',
+  'grid_3x3',
+  'row_col',
+  'global',
+]);
+
+export const AreaShackleOverrideSchema = z.object({
+  min_shackle: z.number().int().min(1).max(5),
+  area: EffectAreaSchema,
+});
+
+export const FieldAreaShackleOverrideSchema = z.object({
+  min_shackle: z.number().int().min(1).max(5),
+  area: FieldAreaSchema,
+});
 
 // 着弾タイミング 3 方式（固定F / X軸マス進行 / 距離依存飛翔体）
 export const TimingSchema = z.discriminatedUnion('mode', [
@@ -262,6 +286,8 @@ export const StackSpecSchema = z.object({
   duration_bonus_per_stack_f: z.number().int().optional(),
   // 1回の付与で加算するスタック数（未指定時は 1。例: 局長権能『限界突破』の既定消費3点＝3層）
   add_stacks: z.number().int().min(1).optional(),
+  // true の場合、再付与時に既存スタックを加算せず add_stacks（未指定時は max）へリセット上書きする
+  reset_stacks_on_apply: z.boolean().optional(),
 });
 
 export const ModifierSpecSchema = z.object({
@@ -281,6 +307,8 @@ export const ModifierSpecSchema = z.object({
   ecb_effect_key: z.string().min(1).optional(),
   formula: z.string().optional(),
   condition: z.string().optional(),
+  // 攻撃対象が指定マーク（例: 'weakspot'）を保持しているときのみ有効となる宣言的条件
+  target_has_mark: z.string().min(1).optional(),
   // ステータス変換型バフ用（例: 発動時スナップショットまたは動的ATK変換）
   stat_transfer: StatTransferSchema.optional(),
   // 白値入替バフ用（例: 離塵【破禁】の基礎ATK⇔基礎MDF白値入替）
@@ -318,6 +346,23 @@ export const ModifierSpecSchema = z.object({
   requires: RequiresSchema,
 });
 
+// 召喚物消滅時等に盤面タイルへ生成される地面ドロップオブジェクト回収トリガー定義
+export const GroundDropSpawnSpecSchema = z.object({
+  drop_id: z.string().min(1),
+  label: LocalizedTextSchema,
+  max_active: z.number().int().min(1).default(1),
+  max_active_by_ecb_level: z.array(z.number().int().min(1)).min(1).max(3).optional(),
+  overflow: z.enum(['replace_oldest', 'reject']).default('replace_oldest'),
+  collector: z.enum(['caster', 'any_ally']).default('caster'),
+  on_collect_core_damage: z
+    .object({
+      value: z.number().int().min(1).default(1),
+      target_selector: z.enum(['most_exposed_cores']).default('most_exposed_cores'),
+    })
+    .optional(),
+  requires: RequiresSchema,
+});
+
 // 同一フレーム内の処理優先度既定値: 10=座標/時停, 20=ダメージ, 30=コアダメ, 40=マーク/バフ/場, 50=召喚/エネルギー
 export const EffectAtomSchema = z.discriminatedUnion('type', [
   z.object({
@@ -351,9 +396,18 @@ export const EffectAtomSchema = z.discriminatedUnion('type', [
     note: LocalizedTextSchema.optional(),
   }),
   z.object({
+    type: z.literal('mark_consume'),
+    pri: z.number().int().default(35),
+    tag: z.string().min(1),
+    stacks: z.number().int().min(1).default(1),
+    note: LocalizedTextSchema.optional(),
+  }),
+  z.object({
     type: z.literal('buff'),
     pri: z.number().int().default(40),
     modifier: ModifierSpecSchema,
+    // 指定時は scope: 'ally' の付与先を術者の該当 state_marker 現在保持者（例: 'protector'）へ自動解決
+    target_state_marker_id: z.string().min(1).optional(),
   }),
   z.object({
     type: z.literal('field'),
@@ -372,8 +426,35 @@ export const EffectAtomSchema = z.discriminatedUnion('type', [
     summon_id: z.string().min(1),
     label: LocalizedTextSchema,
     faction: z.enum(['ally', 'enemy_targetable']),
+    damage_routing: DamageRoutingSchema.default('normal_enemy'),
     duration_f: z.number().int().default(9999),
+    duration_frames: z.number().int().min(1).optional(),
     max_instances: z.number().int().min(1).default(1),
+    max_active: z.number().int().min(1).optional(),
+    despawn_on_stack_zero: z
+      .object({
+        buff_id: z.string().min(1),
+        unit_scope: z.enum(['caster', 'designated_ally', 'any']).default('any'),
+      })
+      .optional(),
+    untargetable_by_normal_attack: z.boolean().default(false),
+    cannot_summon_on_ally_tile: z.boolean().default(false),
+    linked_enemy_mode: z
+      .enum(['none', 'target_unit', 'nearest_enemy', 'highest_hp_boss'])
+      .default('none'),
+    initial_marks: z
+      .array(
+        z.object({
+          tag: z.string().min(1),
+          duration_f: z.number().int().default(9999),
+          max_stacks: z.number().int().min(1).default(1),
+        })
+      )
+      .optional(),
+    aura_area: FieldAreaSchema.optional(),
+    aura_area_shackle_overrides: z.array(FieldAreaShackleOverrideSchema).optional(),
+    aura_modifiers: z.array(ModifierSpecSchema).optional(),
+    on_despawn_drop: GroundDropSpawnSpecSchema.optional(),
     inherit: z
       .object({
         stats: z.enum(['snapshot', 'dynamic']).default('snapshot'),
@@ -421,6 +502,7 @@ export const ActionEventStepSchema = z.object({
   seq: z.number().int().min(1).default(1),
   timing: TimingSchema,
   area: EffectAreaSchema.default('tile'),
+  area_shackle_overrides: z.array(AreaShackleOverrideSchema).optional(),
   effects: z.array(EffectAtomSchema),
   requires: RequiresSchema,
   confidence: ConfidenceSchema,
@@ -434,6 +516,9 @@ export const ActionSpecSchema = z.object({
   // アクション単位のクリティカル可否・確定クリティカル指定（未指定時は category === 'normal' のみ既定で可）
   can_crit: z.boolean().optional(),
   guaranteed_crit: z.boolean().optional(),
+  // 入力から実効果発火までの詠唱遅延フレームおよび詠唱中の同一ユニット移動によるキャンセル
+  cast_delay_frames: z.number().int().min(0).optional(),
+  cancel_on_move_during_cast: z.boolean().optional(),
   input_lock_f: z.number().int().min(0).default(0),
   cancel_guard_f: z.number().int().min(0).default(0),
   cancel_mode: z
@@ -525,6 +610,7 @@ export const EventBusTopicSchema = z.enum([
   'CORE_DAMAGE_DEALT',
   'CORE_BROKEN',
   'MARK_APPLIED',
+  'MARK_CONSUMED',
   'FIELD_REMOVED',
   'HP_CHANGED',
   'SHIELD_CHANGED',
@@ -566,6 +652,7 @@ export type Tendency = z.infer<typeof TendencySchema>;
 export type Rarity = z.infer<typeof RaritySchema>;
 export type StatGrade = z.infer<typeof StatGradeSchema>;
 export type DefenseKind = z.infer<typeof DefenseKindSchema>;
+export type DamageRouting = z.infer<typeof DamageRoutingSchema>;
 export type CritMode = z.infer<typeof CritModeSchema>;
 export type CritEvalMode = z.infer<typeof CritEvalModeSchema>;
 export type ActionCategory = z.infer<typeof ActionCategorySchema>;
@@ -585,6 +672,9 @@ export type ShackleDeltaModifier = z.infer<typeof ShackleDeltaModifierSchema>;
 export type StatTransfer = z.infer<typeof StatTransferSchema>;
 export type ModifierAmplifierSpec = z.infer<typeof ModifierAmplifierSpecSchema>;
 export type ModifierSpec = z.infer<typeof ModifierSpecSchema>;
+export type AreaShackleOverride = z.infer<typeof AreaShackleOverrideSchema>;
+export type FieldAreaShackleOverride = z.infer<typeof FieldAreaShackleOverrideSchema>;
+export type GroundDropSpawnSpec = z.infer<typeof GroundDropSpawnSpecSchema>;
 export type EffectAtom = z.infer<typeof EffectAtomSchema>;
 export type ActionEventStep = z.infer<typeof ActionEventStepSchema>;
 export type ActionSpec = z.infer<typeof ActionSpecSchema>;

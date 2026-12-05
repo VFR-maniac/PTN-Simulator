@@ -2752,6 +2752,21 @@ export function findOptimalCrimebrands(
         if (!enemySnap || !enemySnap.appeared || !enemySnap.targetable || enemySnap.defeated) {
           continue;
         }
+        // ignore_in_score（例: 【平和の彫像】）はファインダー評価スコアから完全除外
+        if (enemySnap.isSummon && enemySnap.damageRouting === 'ignore_in_score') {
+          continue;
+        }
+        // transfer_to_linked_enemy はリンク先敵が生存中のときのみ転送ヒットとして評価計上
+        if (
+          enemySnap.isSummon &&
+          enemySnap.damageRouting === 'transfer_to_linked_enemy' &&
+          enemySnap.linkedEnemyId
+        ) {
+          const linkedSnap = snap.enemies[enemySnap.linkedEnemyId];
+          if (!linkedSnap || !linkedSnap.appeared || linkedSnap.defeated) {
+            continue;
+          }
+        }
         const hitKey = `${ev.id}::${targetEnemyId}`;
         const preHitOverflow = simObj.hpSimulation?.preHitOverflowAtkByHitKey.get(hitKey);
         const overflowKey = preHitOverflow

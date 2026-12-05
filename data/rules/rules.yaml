@@ -35,6 +35,7 @@ mark_labels:
   electro_mark: { ja: 感電, en: Electro }
   track_mark: { ja: 追跡, en: Track }
   dream_path_mark: { ja: 夢路, en: Dream Path }
+  weakspot: { ja: 破綻, en: Weakspot }
 
 tag_implications:
   - { tag: burn, implies: [magic], default_defense_kind: magic }

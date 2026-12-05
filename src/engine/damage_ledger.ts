@@ -9,6 +9,7 @@ import type {
   CritEvalMode,
   DamageBreakdown,
   DamageCritContext,
+  DamageRouting,
   DamageVerificationSummary,
   GameDataset,
   PeriodicDotEvaluationMode,
@@ -55,6 +56,12 @@ export interface DamageHitRecord {
   dotEvaluationMode?: PeriodicDotEvaluationMode;
   /** このヒットに直接影響した仮置き・推定項目のサマリ（breakdown.verification のミラー） */
   verification?: DamageVerificationSummary;
+  /** 敵扱い召喚物向けダメージルーティング区分 */
+  damageRouting?: DamageRouting;
+  /** true の場合は台帳合計・最適刻印スコアから除外（ヒット内訳のみ透明確認用） */
+  excludedFromScore?: boolean;
+  /** transfer_to_linked_enemy 時の実効ダメージ計上先敵 ID */
+  routedTargetEnemyId?: string;
 }
 
 export type DamageLedgerEntry = DamageHitRecord;
@@ -329,6 +336,17 @@ export function buildDamageLedger(
         continue;
       }
 
+      const damageRouting = enemySnap.isSummon ? enemySnap.damageRouting : undefined;
+      const excludedFromScore = damageRouting === 'ignore_in_score';
+      let routedTargetEnemyId: string | undefined;
+      if (damageRouting === 'transfer_to_linked_enemy' && enemySnap.linkedEnemyId) {
+        const linkedSnap = hitSnapshot.enemies[enemySnap.linkedEnemyId];
+        if (!linkedSnap || !linkedSnap.appeared || linkedSnap.defeated) {
+          continue;
+        }
+        routedTargetEnemyId = enemySnap.linkedEnemyId;
+      }
+
       const hitKey = `${ev.id}::${targetEnemyId}`;
       const preHitOverflowAtk = activeHpSim?.preHitOverflowAtkByHitKey.get(hitKey);
       const breakdown = evaluateDamageBreakdown(
@@ -386,6 +404,9 @@ export function buildDamageLedger(
             }
           : {}),
         ...(breakdown.verification !== undefined ? { verification: breakdown.verification } : {}),
+        ...(damageRouting !== undefined ? { damageRouting } : {}),
+        ...(excludedFromScore ? { excludedFromScore: true } : {}),
+        ...(routedTargetEnemyId !== undefined ? { routedTargetEnemyId } : {}),
       });
 
       if (!damageFrameMap.has(timeKey)) {
@@ -396,14 +417,15 @@ export function buildDamageLedger(
 
   const damageFrames = Array.from(damageFrameMap.values()).sort(compareTimePoint);
   const enemyIds = sim.stage.enemies.map((e) => e.instance_id);
+  const scoredHits = hits.filter((h) => !h.excludedFromScore);
   const critSummary = summarizeCritProbabilities(
-    hits.map((h) => ({
+    scoredHits.map((h) => ({
       hitId: h.hitId,
       absF: h.absF,
       subF: h.subF,
       casterId: h.casterId,
       actionId: h.actionId,
-      targetEnemyId: h.targetEnemyId,
+      targetEnemyId: h.routedTargetEnemyId ?? h.targetEnemyId,
       critContext: h.breakdown.critContext,
     })),
     critMode
@@ -481,7 +503,8 @@ export function summarizeEnemyDamageAt(
   const globalRecentHits: DamageHitRecord[] = [];
 
   for (const hit of ledger.hits) {
-    const enemyAcc = ensureEnemy(hit.targetEnemyId);
+    const scoreEnemyId = hit.routedTargetEnemyId ?? hit.targetEnemyId;
+    const enemyAcc = ensureEnemy(scoreEnemyId);
     enemyAcc.allHits.push(hit);
 
     const cmp = compareTimePoint({ abs_f: hit.absF, sub_f: hit.subF }, targetPoint);
@@ -490,6 +513,16 @@ export function summarizeEnemyDamageAt(
     }
 
     enemyAcc.recentHits.push(hit);
+    if (cmp === 0) {
+      enemyAcc.hitsAtCurrentFrame.push(hit);
+      globalHitsAtCurrentFrame.push(hit);
+    }
+
+    // ignore_in_score（例: 【平和の彫像】）はヒット・内訳を透明保持しつつ実効ダメージ合計・クリ確率集計から除外
+    if (hit.excludedFromScore) {
+      continue;
+    }
+
     globalRecentHits.push(hit);
     enemyAcc.totalMultiplier += hit.effectiveMultiplier;
     enemyAcc.hitCount += 1;
@@ -520,11 +553,6 @@ export function summarizeEnemyDamageAt(
     if (hit.estimatedDamage !== null) {
       totalEstimatedDamageSum += hit.estimatedDamage;
       hasAnyEstimatedDamage = true;
-    }
-
-    if (cmp === 0) {
-      enemyAcc.hitsAtCurrentFrame.push(hit);
-      globalHitsAtCurrentFrame.push(hit);
     }
   }
 
@@ -579,9 +607,12 @@ export function summarizeEnemyDamageAt(
       hitsAtCurrentFrame: acc.hitsAtCurrentFrame,
       recentHits: acc.recentHits,
       allHits: acc.allHits,
-      critSummary: summarizeCritProbabilities(acc.allHits.map(toCritInput), ledger.critMode),
+      critSummary: summarizeCritProbabilities(
+        acc.allHits.filter((h) => !h.excludedFromScore).map(toCritInput),
+        ledger.critMode
+      ),
       recentCritSummary: summarizeCritProbabilities(
-        acc.recentHits.map(toCritInput),
+        acc.recentHits.filter((h) => !h.excludedFromScore).map(toCritInput),
         ledger.critMode
       ),
     };

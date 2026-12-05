@@ -1,0 +1,410 @@
+id: margaret
+name: { ja: "マルガリータ", en: "Margaret" }
+code: "MBCC-S-029"
+rarity: S
+tendency: catalyst
+combat_tags: [support, weakspot, crit_support, physical, summon]
+ult_resource: energy
+max_energy: 30
+max_charges: 2
+profile:
+  height_cm: null
+  gender: female
+base_stats:
+  lv1: { hp: 1017, atk: 136, def: 55, mdf: 56 }
+  lv90: { hp: 4372, atk: 584, def: 236, mdf: 240 }
+  attack_speed: 0.86
+  block: 1
+base_stats_lv90:
+  hp: 4372
+  atk: 584
+  def: 236
+  mdf: 240
+  block: 1
+  max_energy: 30
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, hp: 40, atk: 2 }
+  - { pct: 20, hp: 40, atk: 3 }
+  - { pct: 30, hp: 41, atk: 3 }
+  - { pct: 40, hp: 41, atk: 3 }
+  - { pct: 50, hp: 41, atk: 3 }
+frame_accuracy: provisional
+frame_notes:
+  ja: "必殺『最後通牒』の 5F 召喚遅延・4F 以内移動キャンセルは確認済み。キャンセル時 EG 消費有無・初回【護衛行動】スタック消費有無・2.5s(37.5F)自動消去離散化・1枷菱形厳密座標・【護衛行動】通常倍率参照は pending_verifications へ登録済み。"
+  en: "Ult 'Ultimatum' 5F cast delay and <=4F move-cancel are verified. Cancel EG consumption, initial [Escort Action] stack cost, 2.5s (37.5F) rounding, S1 diamond exact tiles, and [Escort Action] normal-attack buff scaling are tracked in pending_verifications."
+description:
+  ja: "破綻パおよびクリティカル軸の中核を担う S 級カタリシス。開幕正面味方を【護衛者】化し、必殺『最後通牒』（+5F 召喚・4F 以内移動キャンセル）で敵扱い召喚物【平和の彫像】（集計除外）を展開。【破綻】消去連動の【護衛行動】（通常扱い・クリ可）で P1 永続クリ率最大+24.0%・P2 被物理ダメ最大+40%（1枷）・3枷与ダメ+24%・4枷 EG 供給・専属【平和の羽】回収コア破壊を提供する。"
+  en: "Core S-rank Catalyst for Weakspot and Critical teams. Designates the front ally at 0F as [Protector], deploys enemy-faction summon [Statue of Peace] (excluded from damage score) via Ult 'Ultimatum' (+5F cast delay, cancelled on move within 4F), and chains [Weakspot] consumption into [Escort Action] (normal attack, crittable) for up to +24.0% permanent Crit Rate (P1), +40% Physical DMG Taken (P2+S1), +24% Weakspot DMG Up (S3), EG supply (S4), and ECB [Feather of Peace] pickup core break."
+notes:
+  ja: "特性：開幕(0F)正面マス(x+1,y・不在時は自身)の味方を永続【護衛者】化。【護衛】保持中、2.5秒(37.5F端数繰越)ごとに【平和の彫像】の【破綻】を自動消去。狂瞳深化『調停者』：自身回能速度+15%。通常『停戦』：単体物理 56%→112%。必殺『最後通牒』：消費30・最大2チャージ(上限60)・詠唱5F(4F以内移動キャンセル)。完了時に周囲3×3(1枷菱形)全敵へ【破綻】付与＋中央へ敵扱い召喚物【平和の彫像】(300F・最大1体・集計除外・通常攻撃対象外)召喚＋【護衛者】へ【護衛】12層(300F)付与＋初回【護衛行動】発動。【護衛行動】：【護衛者】が【破綻】を消去するたび【護衛】1層消費し彫像周囲3×3(1枷菱形)全敵へ物理128%→256%(通常扱い・クリ可)＋【破綻】再付与。P1『相互利益の局面』：【護衛者】クリ率+4.8%→+9.6%＋【護衛】1消費ごと永続+0.3%→+0.6%(最大24層・Lv10合計+24.0%)。P2『平和的抑止』：彫像範囲内敵の被物理ダメ+5%→+10%、【護衛行動】発動後30F追加+7.5%→+15%(1枷2倍→Lv10合計+40%)。枷：1枷『普照』範囲菱形化＆P2追加2倍 / 2枷開幕EG+10 / 3枷『諫言』【護衛者】の【破綻】敵与ダメ+24% / 4枷『互恵』【護衛】2消費ごと自身＆【護衛者】EG+1 / 5枷開幕EG+10。専属『平和』：彫像消滅時に【平和の羽】生成(Lv1/2/3上限1/2/3枚)、マルガリータ回収で露出コア最多敵へ1コアダメ。"
+  en: "Trait: At 0F, designates the ally on front tile (x+1, y; self if empty) as permanent [Protector]. While holding [Escort], auto-consumes [Weakspot] on [Statue of Peace] every 2.5s (37.5F). Deepen 'Mediator': +15% self Energy Regen. Normal 'Ceasefire': single-target physical 56%->112%. Ult 'Ultimatum': 30 EG, max 2 charges (cap 60), 5F cast delay (move within 4F cancels). On completion, applies [Weakspot] in 3x3 (S1 diamond), summons enemy-faction [Statue of Peace] (300F, max 1, score-excluded, untargetable by normal attacks), grants [Protector] 12 [Escort] stacks (300F), and triggers initial [Escort Action]. [Escort Action]: whenever [Protector] consumes [Weakspot], spends 1 [Escort] stack to deal 128%->256% physical DMG (normal attack, crittable) in 3x3 (S1 diamond) around the statue and reapplies [Weakspot]. P1 'Mutual Benefit': [Protector] Crit Rate +4.8%->+9.6% plus permanent +0.3%->+0.6% per [Escort] consumed (max 24 stacks -> +24.0% at Lv10). P2 'Peaceful Deterrence': enemies in statue area take +5%->+10% physical DMG, plus +7.5%->+15% for 30F after [Escort Action] (x2 at S1 -> +40% total at Lv10). Shackles: S1 diamond AoE & 2x P2 follow-up vuln; S2 +10 opening EG; S3 [Protector] +24% DMG vs [Weakspot]; S4 +1 EG to Margaret & [Protector] every 2 [Escort] consumed; S5 +10 opening EG. ECB 'Peace': spawns [Feather of Peace] on statue despawn (max 1/2/3 at Lv1/2/3); Margaret picks up to deal 1 Core DMG to enemy with most exposed cores."
+
+ecb:
+  name: { ja: "平和", en: "Peace" }
+  uses_per_battle: 0
+  effects_by_level:
+    1: { max_feathers: 1 }
+    2: { max_feathers: 2 }
+    3: { max_feathers: 3 }
+
+opening_resource_bonuses:
+  - id: margaret_s2_opening_energy
+    label: { ja: "2枷『エネルギー充填Ⅰ』（開幕自身EG+10）", en: "S2 Energy Charge I (Opening Self EG +10)" }
+    resource: energy
+    amount: 10
+    requires: { min_shackle: 2 }
+  - id: margaret_s5_opening_energy
+    label: { ja: "5枷『エネルギー充填Ⅱ』（開幕自身EG+10）", en: "S5 Energy Charge II (Opening Self EG +10)" }
+    resource: energy
+    amount: 10
+    requires: { min_shackle: 5 }
+
+energy_recovery_bonuses:
+  - id: margaret_deepen_regen
+    label: { ja: "狂瞳深化『調停者』（自身回能速度+15%）", en: "Mania Intensify 'Mediator' (Self Energy Regen +15%)" }
+    scope: self
+    value: 0.15
+
+state_markers:
+  - id: protector
+    label: { ja: "【護衛者】", en: "[Protector]" }
+    max_bearers: 1
+    overflow: replace_oldest
+    opening_auto_grant:
+      relative_offsets:
+        - { dx: 1, dy: 0 }
+      selector: highest_atk
+      exclude_self: true
+      fallback_to_self: true
+    modifiers:
+      - id: margaret_p1_base_crit_rate
+        label: { ja: "P1『相互利益の局面』（【護衛者】基礎クリ率UP）", en: "P1 Mutual Benefit ([Protector] Base Crit Rate Up)" }
+        source_type: convict
+        scope: ally
+        bucket: crit_rate
+        skill_slot: passive1
+        value: 0.096
+        values_by_level: [0.048, 0.0533, 0.0587, 0.064, 0.0693, 0.0747, 0.08, 0.0853, 0.0907, 0.096]
+        state_tags: [protector]
+        duration_f: 9999
+        description:
+          ja: "【護衛者】のクリティカル率 +4.8%→+9.6%（永続）。"
+          en: "Grants [Protector] +4.8% to +9.6% permanent Crit Rate."
+      - id: margaret_s3_weakspot_dmg
+        label: { ja: "3枷『諫言』（【護衛者】の【破綻】敵与ダメ+24%）", en: "S3 Admonition ([Protector] +24% DMG vs [Weakspot])" }
+        source_type: convict
+        scope: ally
+        bucket: dmg_up
+        value: 0.24
+        target_has_mark: weakspot
+        duration_f: 9999
+        requires: { min_shackle: 3 }
+        description:
+          ja: "3枷：攻撃対象が【破綻】マークを保持しているとき、【護衛者】の与ダメージ +24%。"
+          en: "S3: [Protector] deals +24% DMG against enemies marked with [Weakspot]."
+
+periodic_mark_consumers:
+  - id: margaret_trait_auto_weakspot
+    mark_tag: weakspot
+    interval_frames: 37.5
+    consumer_state_marker_id: protector
+    required_stack_buff_id: margaret_escort_stacks
+    target_summon_id: statue_of_peace
+    fallback_any_marked_enemy: false
+
+on_mark_consumed:
+  - id: margaret_escort_reaction
+    mark_tag: weakspot
+    consumer_filter: state_marker_bearer
+    consumer_state_marker_id: protector
+    consume_stack_buff_id: margaret_escort_stacks
+    consume_stack_amount: 1
+    despawn_summon_id_on_zero: statue_of_peace
+    require_active_summon_id: statue_of_peace
+    initial_trigger_action_ids: [margaret_ult]
+    initial_trigger_consumes_stack: false
+    max_triggers_per_frame: 12
+    on_consume_buffs:
+      - target: state_marker_bearer
+        target_state_marker_id: protector
+        modifier:
+          id: margaret_p1_stack_crit_rate
+          label: { ja: "P1『相互利益の局面』（【護衛】消費累積クリ率・最大24層）", en: "P1 Mutual Benefit (Escort Consumed Crit Rate, max 24)" }
+          source_type: convict
+          scope: ally
+          bucket: crit_rate
+          skill_slot: passive1
+          value: 0.006
+          values_by_level: [0.003, 0.0033, 0.0037, 0.004, 0.0043, 0.0047, 0.005, 0.0053, 0.0057, 0.006]
+          duration_f: 9999
+          stack: { max: 24, refresh_on_add: false }
+          description:
+            ja: "【護衛】1 スタック消費ごとに【護衛者】のクリ率を永続 +0.3%→+0.6%（最大 24 層、基礎分と合わせ Lv10 最大 +24.0%）。"
+            en: "Each [Escort] stack consumed permanently grants [Protector] +0.3% to +0.6% Crit Rate (max 24 stacks; up to +24.0% total at Lv10 with base)."
+    every_n_consumes_energy:
+      - every_n: 2
+        amount: 1
+        targets: [caster, state_marker_bearer]
+        target_state_marker_id: protector
+        label: { ja: "4枷『互恵』（【護衛】2消費ごとEG+1）", en: "S4 Reciprocity (+1 EG per 2 [Escort] Consumed)" }
+        requires: { min_shackle: 4 }
+    follow_up:
+      action_id: margaret_escort_action
+      origin: summon
+      origin_summon_id: statue_of_peace
+      area: grid_3x3
+      area_shackle_overrides:
+        - { min_shackle: 1, area: diamond }
+      damage:
+        mult: 2.56
+        skill_slot: ult
+        level_multipliers: [1.28, 1.422, 1.564, 1.707, 1.849, 1.991, 2.133, 2.276, 2.418, 2.56]
+        defense_kind: physical
+        damage_tags: [normal, physical]
+        action_category: normal
+        can_crit: true
+      reapply_mark:
+        tag: weakspot
+        duration_f: 9999
+        max_stacks: 1
+      post_debuffs:
+        - modifier:
+            id: margaret_p2_followup_phys_vuln
+            label: { ja: "P2『平和的抑止』（【護衛行動】後追加被物理ダメUP・30F）", en: "P2 Peaceful Deterrence (Post-Escort Action Phys DMG Taken Up, 30F)" }
+            source_type: convict
+            scope: enemy
+            bucket: dmg_taken_up
+            skill_slot: passive2
+            value: 0.15
+            values_by_level: [0.075, 0.0833, 0.0917, 0.10, 0.1083, 0.1167, 0.125, 0.1333, 0.1417, 0.15]
+            condition: "event.defense_kind == 'physical'"
+            duration_f: 30
+            description:
+              ja: "【護衛行動】発動後 30F（2 秒）間、範囲内敵の被物理ダメージ +7.5%→+15%（1枷『普照』で 2 倍の +30%、常時分 +10% と合算し最大 +40%）。"
+              en: "For 30F (2s) after [Escort Action], affected enemies take +7.5% to +15% extra physical DMG (doubled to +30% at S1; +40% total with +10% base aura at Lv10)."
+          value_shackle_multipliers:
+            - { min_shackle: 1, multiplier: 2 }
+
+passives: []
+
+actions:
+  - id: margaret_normal
+    name: { ja: "通常『停戦』", en: "Normal (Ceasefire)" }
+    category: normal
+    can_crit: true
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    notes:
+      ja: "敵単体に ATK の 56%→112% 物理ダメージ（通常攻撃のため既定クリティカル可）。"
+      en: "Single-target physical DMG scaling from 56% to 112% ATK (normal attack, crittable by default)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.12
+            skill_slot: normal
+            level_multipliers: [0.56, 0.622, 0.684, 0.747, 0.809, 0.871, 0.933, 0.996, 1.058, 1.12]
+            defense_kind: physical
+            damage_tags: [normal, physical]
+            can_crit: true
+
+  - id: margaret_ult
+    name: { ja: "必殺『最後通牒』（平和の彫像召喚・+5F遅延）", en: "Ult (Ultimatum — Statue of Peace, +5F Delay)" }
+    category: ult
+    input_lock_f: 5
+    cancel_guard_f: 5
+    cancel_mode: move_interrupt
+    cast_delay_frames: 5
+    cancel_on_move_during_cast: true
+    energy_cost: 30
+    max_charges: 2
+    notes:
+      ja: "消費 EG 30・最大 2 チャージ（上限 60）・詠唱遅延 5F（4F 以内の移動で召喚および初回【護衛行動】を完全キャンセル）。+5F で周囲 3×3（1枷『普照』で菱形 13 マス）全敵へ【破綻】付与、中央マスへ敵扱い召喚物【平和の彫像】（300F・最大 1 体・集計除外・通常攻撃対象外・味方占有マス不可）を召喚し、【護衛者】へ【護衛】12 スタック（300F）付与＆初回【護衛行動】を発動。"
+      en: "Costs 30 EG, max 2 charges (cap 60), 5F cast delay (moving within 4F cancels summon and initial [Escort Action]). At +5F, applies [Weakspot] in 3x3 (13-tile diamond at S1), summons enemy-faction [Statue of Peace] (300F, max 1, score-excluded, untargetable by normal attacks, cannot place on ally tile), grants [Protector] 12 [Escort] stacks (300F), and triggers initial [Escort Action]."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 0 }
+        area: grid_3x3
+        area_shackle_overrides:
+          - { min_shackle: 1, area: diamond }
+        confidence: measured
+        effects:
+          - type: summon
+            pri: 12
+            summon_id: statue_of_peace
+            label: { ja: "平和の彫像", en: "Statue of Peace" }
+            faction: enemy_targetable
+            damage_routing: ignore_in_score
+            duration_frames: 300
+            max_active: 1
+            untargetable_by_normal_attack: true
+            cannot_summon_on_ally_tile: true
+            despawn_on_stack_zero:
+              buff_id: margaret_escort_stacks
+              unit_scope: designated_ally
+            aura_area: grid_3x3
+            aura_area_shackle_overrides:
+              - { min_shackle: 1, area: diamond }
+            aura_modifiers:
+              - id: margaret_p2_base_phys_vuln
+                label: { ja: "P2『平和的抑止』（彫像範囲内・常時被物理ダメUP）", en: "P2 Peaceful Deterrence (Statue Aura Phys DMG Taken Up)" }
+                source_type: convict
+                scope: all_enemies
+                bucket: dmg_taken_up
+                skill_slot: passive2
+                value: 0.10
+                values_by_level: [0.05, 0.0556, 0.0611, 0.0667, 0.0722, 0.0778, 0.0833, 0.0889, 0.0944, 0.10]
+                condition: "event.defense_kind == 'physical'"
+                duration_f: 300
+                description:
+                  ja: "【平和の彫像】の周囲 3×3（1枷菱形）内の全敵に常時被物理ダメージ +5%→+10%。"
+                  en: "All enemies within 3x3 (S1 diamond) of [Statue of Peace] take +5% to +10% physical DMG."
+            on_despawn_drop:
+              drop_id: feather_of_peace
+              label: { ja: "平和の羽", en: "Feather of Peace" }
+              max_active: 1
+              max_active_by_ecb_level: [1, 2, 3]
+              overflow: replace_oldest
+              collector: caster
+              on_collect_core_damage:
+                value: 1
+                target_selector: most_exposed_cores
+              requires: { min_ecb_level: 1 }
+          - type: mark
+            pri: 14
+            tag: weakspot
+            duration_f: 9999
+            max_stacks: 1
+          - type: buff
+            pri: 15
+            target_state_marker_id: protector
+            modifier:
+              id: margaret_escort_stacks
+              label: { ja: "【護衛】（残スタック・300F）", en: "[Escort] (Stacks, 300F)" }
+              source_type: convict
+              scope: ally
+              bucket: dmg_up
+              value: 0
+              is_state_flag_only: true
+              state_tags: [escort_stacks]
+              duration_f: 300
+              stack:
+                max: 12
+                add_stacks: 12
+                refresh_on_add: true
+                reset_stacks_on_apply: true
+              description:
+                ja: "【護衛者】が【破綻】を消去するたび 1 層消費し【護衛行動】を発動（0 到達で【平和の彫像】消滅）。"
+                en: "Consumes 1 stack to trigger [Escort Action] whenever [Protector] consumes [Weakspot] (despawns [Statue of Peace] at 0)."
+
+  - id: margaret_escort_action
+    name: { ja: "【護衛行動】（追撃・通常扱い）", en: "[Escort Action] (Follow-up Normal)" }
+    category: normal
+    can_crit: true
+    input_lock_f: 0
+    cancel_guard_f: 0
+    cancel_mode: full_offhand
+    energy_cost: 0
+    cost_resource: none
+    notes:
+      ja: "【護衛者】による【破綻】消去または必殺召喚完了時に自動発動する追撃。彫像周囲 3×3（1枷菱形）の全敵へ ATK の 128%→256% 物理ダメージ（通常攻撃扱い・クリティカル可）＋【破綻】再付与。"
+      en: "Automatic follow-up triggered on Ult summon completion or when [Protector] consumes [Weakspot]. Deals 128%->256% ATK physical DMG (normal attack, crittable) in 3x3 (S1 diamond) around the statue and reapplies [Weakspot]."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 0 }
+        area: grid_3x3
+        area_shackle_overrides:
+          - { min_shackle: 1, area: diamond }
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 2.56
+            skill_slot: ult
+            level_multipliers: [1.28, 1.422, 1.564, 1.707, 1.849, 1.991, 2.133, 2.276, 2.418, 2.56]
+            defense_kind: physical
+            damage_tags: [normal, physical]
+            can_crit: true
+
+pending_verifications:
+  - id: margaret_cast_cancel_eg_consumption
+    field_path: actions[margaret_ult].cancel_on_move_during_cast
+    status: assumed
+    category: resource_or_trigger
+    current_value: "consumes 30 EG on cast input t0 even when cancelled by move within 4F (assumed)"
+    summary:
+      ja: "必殺『最後通牒』の詠唱遅延中（4F 以内）に移動キャンセルした際、消費エネルギー 30 がそのまま消費されるか返還されるかは未実測の仮置きです（現行：入力時点で 30 EG 消費扱い）。"
+      en: "Whether cancelling Ult 'Ultimatum' by moving within 4F consumes or refunds the 30 EG cost is unmeasured (currently modeled as consuming 30 EG on input at t0)."
+    how_to_verify:
+      ja: "実機で必殺発動直後（4F 以内）にマルガリータを移動させ、召喚不発時の残エネルギー量を確認してください。"
+      en: "Move Margaret within 4F after casting Ult in-game and check whether 30 EG is spent or refunded when the summon is cancelled."
+    scope:
+      skill_ids: [margaret_ult]
+      affects_resource: true
+      affects_timing: true
+  - id: margaret_initial_escort_stack_cost
+    field_path: on_mark_consumed[0].initial_trigger_consumes_stack
+    status: assumed
+    category: resource_or_trigger
+    current_value: "initial [Escort Action] on Ult summon leaves 12 stacks (does not consume 1 stack; assumed)"
+    summary:
+      ja: "必殺『最後通牒』による召喚確定時の初回【護衛行動】が【護衛】スタックを 1 消費するか（残 11 層か 12 層か）は未実測の仮置きです（現行：初回はスタック非消費・残 12 層）。"
+      en: "Whether the initial [Escort Action] fired upon Ult summon consumes 1 [Escort] stack (leaving 11 vs 12 stacks) is unmeasured (currently modeled as 12 remaining)."
+    how_to_verify:
+      ja: "必殺発動後に【護衛】スタックの総発動回数または残スタック表示を計測し、初回発動分が 12 層に含まれるか確認してください。"
+      en: "Count total [Escort Action] procs or inspect the remaining [Escort] stack counter immediately after Ult summon in-game."
+    scope:
+      skill_ids: [margaret_ult, margaret_escort_action]
+      affects_damage: true
+      affects_resource: true
+  - id: margaret_auto_weakspot_discretization
+    field_path: periodic_mark_consumers[0].interval_frames
+    status: estimated
+    category: frame_timing
+    current_value: "37.5F (2.5s) cumulative carry-over rounding (+38F, +75F, +113F, +150F...)"
+    summary:
+      ja: "特性による 2.5 秒（15fps 換算 37.5F）周期の【平和の彫像】【破綻】自動消去は、現在端数繰越（Math.round(k * 37.5)）で離散化していますが、実機内部クロックの切上げ／切捨て挙動は未実測です。"
+      en: "The 2.5s (37.5F at 15fps) periodic [Weakspot] auto-consumption on [Statue of Peace] is discretized with cumulative carry-over rounding (Math.round(k * 37.5)); exact live rounding is unmeasured."
+    how_to_verify:
+      ja: "15fps 録画で彫像召喚後の自動【護衛行動】発生フレーム間隔（37F/38F 交互か固定か）を連続計測してください。"
+      en: "Record at 15fps and measure frame intervals between consecutive automatic [Escort Action] procs after statue summon."
+    scope:
+      skill_ids: [margaret_escort_action]
+      affects_timing: true
+  - id: margaret_s1_diamond_tiles
+    field_path: actions[margaret_ult].events[0].area_shackle_overrides[0].area
+    status: assumed
+    category: other
+    current_value: "diamond (13 tiles: Manhattan distance <= 2)"
+    summary:
+      ja: "1枷『普照』による必殺・【護衛行動】・P2 範囲の菱形拡大は、現在マンハッタン距離 <= 2 の 13 マス菱形（3×3 ＋ 上下左右各 1 マス）として実装していますが、実機グリッドの厳密セル座標集合は未実測です。"
+      en: "S1 'Universal Radiance' diamond AoE expansion for Ult, [Escort Action], and P2 is modeled as the 13-tile Manhattan distance <= 2 diamond (3x3 + 4 outer tips); exact live grid cell inclusion is unverified."
+    how_to_verify:
+      ja: "1枷以上のマルガリータで彫像から距離 2 の上下左右マスおよび斜め外周マスの敵へ【破綻】・P2 デバフが入るか実機検証してください。"
+      en: "With S1+ Margaret, test whether enemies on the 4 outer tips (distance 2) vs outer corners receive [Weakspot] and P2 debuff."
+    scope:
+      skill_ids: [margaret_ult, margaret_escort_action]
+      modifier_ids: [margaret_p2_base_phys_vuln, margaret_p2_followup_phys_vuln]
+      affects_damage: true
+  - id: margaret_escort_action_normal_scaling
+    field_path: on_mark_consumed[0].follow_up.damage
+    status: assumed
+    category: multiplier_or_formula
+    current_value: "action_category: normal, damage_tags: [normal, physical], Lv1..10 linear 128%..256% (assumed)"
+    summary:
+      ja: "【護衛行動】の通常攻撃ダメージバフ参照範囲（刻印・味方バフの normal タグ乗算可否）および中間スキル Lv の厳密端数は未実測の仮置きです。"
+      en: "Exact interaction of [Escort Action] with normal-attack DMG buffs (crimebrands/ally buffs) and intermediate skill level decimal rounding (Lv2-Lv9) are unmeasured."
+    how_to_verify:
+      ja: "通常攻撃ダメージ UP バフ／刻印の有無で【護衛行動】の実ダメージ変化を比較し、Lv1〜10 表記端数を確認してください。"
+      en: "Compare [Escort Action] live damage with and without normal-attack DMG buffs/crimebrands and verify Lv1-Lv10 tooltip decimals."
+    scope:
+      skill_ids: [margaret_escort_action]
+      affects_damage: true

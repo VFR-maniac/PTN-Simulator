@@ -1820,4 +1820,34 @@ export const enMessages: Record<MessageKey, string> = {
   'finder.critProbTipAllMiss': 'Uncertain All-Miss Prob: {pct}% ({uncertain} uncertain, {guaranteed} guaranteed/100%)',
   'finder.critProbTipMinHit': 'Lowest Crit-Capable Hit: {pct}% (across {capable} crit-capable hit(s))',
   'finder.emptyCutoffRelaxBtn': 'Reset Cutoff to "No Limit"',
+
+  // Enemy-faction summons, cast move-cancel, weakspot consume, ground drop pickup (v0.36.0)
+  'engine.lint.castCancelledByMove':
+    '{actor}\'s "{action}" (cast at {castF}F, {delayF}F delay) was cancelled by moving at {movedF}F. Delay movement to {safeF}F (Rem {safeClock}) or later to complete the cast.',
+  'engine.lint.summonOnAllyTile':
+    '{actor} could not summon "{summon}" on ({x}, {y}) because ally "{occupant}" occupies that tile. Target an unoccupied tile instead.',
+  'board.enemySummonBadge': 'SUM',
+  'board.enemySummonRoutingIgnore': 'No Score',
+  'board.enemySummonRoutingTransfer': 'Link->{target}',
+  'board.enemySummonRoutingNormal': 'Scored',
+  'board.enemySummonTipTitle': 'Enemy Summon: {name}',
+  'board.enemySummonTipSource': 'Source: {source} / Tile ({x}, {y})',
+  'board.enemySummonTipRoutingIgnore': 'Damage Routing: Nullified / Excluded from Score (participates in AoE hits, marks, and alive enemy count)',
+  'board.enemySummonTipRoutingTransfer': 'Damage Routing: Linked Transfer (routes effective damage to "{target}")',
+  'board.enemySummonTipRoutingNormal': 'Damage Routing: Normal Enemy Scoring',
+  'board.enemySummonTipUntargetableNormal': 'Untargetable by single-target normal attacks (hit by AoE and marks)',
+  'board.enemySummonTipRemaining': 'Remaining: {rem} ({frames}F)',
+  'board.groundDropBadge': 'FTH',
+  'board.groundDropTipTitle': 'Ground Object: {name}',
+  'board.groundDropTipSource': 'Source: {source} / Tile ({x}, {y}) / Cap {max}',
+  'board.groundDropTipHint': 'Moving the caster onto this tile (or standing on it) collects it and deals Core DMG to the enemy with the most exposed cores.',
+  'board.escortStacksChip': 'Escort×{stacks}',
+  'board.escortStacksTipTitle': '[Escort] Stacks ({stacks}/{max})',
+  'board.escortStacksTipLine': '{stacks} stacks left (Rem {rem}); consumes 1 per [Weakspot] consume to trigger [Escort Action] (despawns statue at 0)',
+  'timeline.pinBadgeCastCancelled': 'CNCL',
+  'timeline.pinCastCancelledTipTitle': 'Cast Cancelled by Move: {actor} "{action}"',
+  'timeline.pinCastCancelledTipLine':
+    'Cast at {castF}F ({delayF}F delay) was cancelled by moving at {movedF}F; summon, hits, and initial trigger did not fire.',
+  'formula.routingIgnoreBadge': 'Nullified / Score Excluded',
+  'formula.routingTransferBadge': 'Linked -> {target}',
 };

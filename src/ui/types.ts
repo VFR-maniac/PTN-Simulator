@@ -409,6 +409,8 @@ export interface TimelinePin {
   dotTickIndex?: number;
   /** リソース不足により不発となったコマンドの控えめなタイムライン装飾フラグ */
   isRejected?: boolean;
+  /** 詠唱遅延中の移動によりキャンセルされたコマンドの装飾フラグ */
+  isCastCancelled?: boolean;
   pendingVerificationCount?: number;
   pendingVerificationAssumedCount?: number;
   pendingVerificationEstimatedCount?: number;

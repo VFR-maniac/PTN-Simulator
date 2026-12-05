@@ -3,6 +3,7 @@
 import type {
   CombineRule,
   CritEvalMode,
+  DamageRouting,
   DefenseKind,
   LocalizedText,
   ModifierSourceType,
@@ -273,6 +274,12 @@ export interface DamageBreakdown {
   dotTickIndex?: number;
   /** 周期 DoT のステータス評価方式（動的評価 / 付与時スナップショット） */
   dotEvaluationMode?: PeriodicDotEvaluationMode;
+  /** 敵扱い召喚物向けダメージルーティング区分（'normal_enemy' | 'ignore_in_score' | 'transfer_to_linked_enemy'） */
+  damageRouting?: DamageRouting;
+  /** true の場合は実効ダメージ集計・ファインダースコアから除外（ヒット内訳のみ透明確認用） */
+  excludedFromScore?: boolean;
+  /** damageRouting === 'transfer_to_linked_enemy' 時の転送先敵インスタンス ID */
+  transferredToEnemyId?: string | null;
   /** このダメージ計算イベントに直接影響した仮置き・推定項目の依存トレース（高速探索時は省略可） */
   verification?: DamageVerificationSummary;
 }

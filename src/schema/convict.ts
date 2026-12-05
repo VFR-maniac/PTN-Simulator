@@ -2,8 +2,12 @@
 
 import { z } from 'zod';
 import {
+  ActionCategorySchema,
   ActionSpecSchema,
+  AreaShackleOverrideSchema,
   CostResourceSchema,
+  DefenseKindSchema,
+  EffectAreaSchema,
   ListenerSpecSchema,
   LocalizedTextSchema,
   ModifierSpecSchema,
@@ -197,6 +201,8 @@ export const StateMarkerOpeningAutoGrantSchema = z.object({
   relative_offsets: z.array(StateMarkerOffsetSchema).min(1),
   selector: z.enum(['highest_atk']).default('highest_atk'),
   exclude_self: z.boolean().default(true),
+  // 対象相対マスに味方が不在のとき術者自身へ付与するフォールバック（例: マルガリータ特性【護衛者】）
+  fallback_to_self: z.boolean().default(false),
 });
 
 export const StateMarkerGrantActionSchema = z.object({
@@ -249,6 +255,97 @@ export const StateMarkerSpecSchema = z.object({
   remove_on_bearer_move: StateMarkerMoveRemovalSchema.optional(),
   mass_promote_actions: z.array(StateMarkerMassPromoteActionSchema).default([]),
   hp_drain_trigger: StateMarkerHpDrainTriggerSchema.optional(),
+  requires: RequiresSchema,
+});
+
+// 周期的マーク自動消去定義（例: 【護衛】保持中 2.5秒=37.5F ごとに【平和の彫像】上の【破綻】を自動消去）
+export const PeriodicMarkConsumerSpecSchema = z.object({
+  id: z.string().min(1),
+  mark_tag: z.string().min(1),
+  interval_frames: z.number().positive(),
+  consumer_state_marker_id: z.string().min(1).optional(),
+  required_stack_buff_id: z.string().min(1).optional(),
+  target_summon_id: z.string().min(1).optional(),
+  fallback_any_marked_enemy: z.boolean().default(false),
+  requires: RequiresSchema,
+});
+
+// マーク消去リアクション時の追撃攻撃・マーク再付与・一時デバフ定義（例: 【護衛行動】＋P2追加被物理ダメ）
+export const MarkConsumeFollowUpAttackSpecSchema = z.object({
+  action_id: z.string().min(1),
+  origin: z.enum(['summon', 'consumed_enemy', 'caster']).default('summon'),
+  origin_summon_id: z.string().min(1).optional(),
+  area: EffectAreaSchema.default('grid_3x3'),
+  area_shackle_overrides: z.array(AreaShackleOverrideSchema).optional(),
+  damage: z.object({
+    mult: z.number(),
+    skill_slot: SkillSlotSchema.optional(),
+    level_multipliers: z.array(z.number()).min(1).max(10).optional(),
+    defense_kind: DefenseKindSchema.default('physical'),
+    damage_tags: z.array(z.string()).default(['normal', 'physical']),
+    action_category: ActionCategorySchema.default('normal'),
+    can_crit: z.boolean().default(true),
+    guaranteed_crit: z.boolean().optional(),
+  }),
+  reapply_mark: z
+    .object({
+      tag: z.string().min(1),
+      duration_f: z.number().int().default(9999),
+      max_stacks: z.number().int().min(1).default(1),
+    })
+    .optional(),
+  post_debuffs: z
+    .array(
+      z.object({
+        modifier: ModifierSpecSchema,
+        value_shackle_multipliers: z
+          .array(
+            z.object({
+              min_shackle: z.number().int().min(1).max(5),
+              multiplier: z.number().positive(),
+            })
+          )
+          .optional(),
+      })
+    )
+    .optional(),
+});
+
+// 任意のマーク消去イベント（mark_consume）に連動して発火する汎用リアクション定義
+export const MarkConsumeReactionSpecSchema = z.object({
+  id: z.string().min(1),
+  mark_tag: z.string().min(1),
+  consumer_filter: z.enum(['any', 'caster', 'state_marker_bearer']).default('any'),
+  consumer_state_marker_id: z.string().min(1).optional(),
+  consume_stack_buff_id: z.string().min(1).optional(),
+  consume_stack_amount: z.number().int().min(1).default(1),
+  despawn_summon_id_on_zero: z.string().min(1).optional(),
+  require_active_summon_id: z.string().min(1).optional(),
+  on_consume_buffs: z
+    .array(
+      z.object({
+        target: z.enum(['caster', 'state_marker_bearer', 'team']).default('state_marker_bearer'),
+        target_state_marker_id: z.string().min(1).optional(),
+        modifier: ModifierSpecSchema,
+      })
+    )
+    .optional(),
+  every_n_consumes_energy: z
+    .array(
+      z.object({
+        every_n: z.number().int().min(1),
+        amount: z.number().positive(),
+        targets: z.array(z.enum(['caster', 'state_marker_bearer'])).min(1),
+        target_state_marker_id: z.string().min(1).optional(),
+        label: LocalizedTextSchema.optional(),
+        requires: RequiresSchema,
+      })
+    )
+    .optional(),
+  follow_up: MarkConsumeFollowUpAttackSpecSchema.optional(),
+  initial_trigger_action_ids: z.array(z.string().min(1)).optional(),
+  initial_trigger_consumes_stack: z.boolean().default(false),
+  max_triggers_per_frame: z.number().int().min(1).default(12),
   requires: RequiresSchema,
 });
 
@@ -356,6 +453,8 @@ export const ConvictSchema = z.object({
   overflow_energy_collector: OverflowEnergyCollectorSpecSchema.optional(),
   mobile_tokens: z.array(MobileTokenSpecSchema).default([]),
   state_markers: z.array(StateMarkerSpecSchema).optional(),
+  periodic_mark_consumers: z.array(PeriodicMarkConsumerSpecSchema).optional(),
+  on_mark_consumed: z.array(MarkConsumeReactionSpecSchema).optional(),
   opening_summon_guard: OpeningSummonGuardSpecSchema.optional(),
   passives: z.array(ModifierSpecSchema).default([]),
   actions: z.array(ActionSpecSchema).default([]),
@@ -397,6 +496,28 @@ export const ConvictSchema = z.object({
     }
     seenMarkerIds.add(mk.id);
   });
+  const seenConsumerIds = new Set<string>();
+  (convict.periodic_mark_consumers ?? []).forEach((pc, idx) => {
+    if (seenConsumerIds.has(pc.id)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['periodic_mark_consumers', idx, 'id'],
+        message: `Duplicate periodic_mark_consumers id '${pc.id}'`,
+      });
+    }
+    seenConsumerIds.add(pc.id);
+  });
+  const seenReactionIds = new Set<string>();
+  (convict.on_mark_consumed ?? []).forEach((rx, idx) => {
+    if (seenReactionIds.has(rx.id)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['on_mark_consumed', idx, 'id'],
+        message: `Duplicate on_mark_consumed id '${rx.id}'`,
+      });
+    }
+    seenReactionIds.add(rx.id);
+  });
   if (!convict.compliance_bonuses) return;
   const maxPct = convict.compliance_max_pct ?? DEFAULT_COMPLIANCE_MAX_PCT;
   convict.compliance_bonuses.forEach((step, idx) => {
@@ -435,6 +556,9 @@ export type StateMarkerMoveRemoval = z.infer<typeof StateMarkerMoveRemovalSchema
 export type StateMarkerMassPromoteAction = z.infer<typeof StateMarkerMassPromoteActionSchema>;
 export type StateMarkerHpDrainTrigger = z.infer<typeof StateMarkerHpDrainTriggerSchema>;
 export type StateMarkerSpec = z.infer<typeof StateMarkerSpecSchema>;
+export type PeriodicMarkConsumerSpec = z.infer<typeof PeriodicMarkConsumerSpecSchema>;
+export type MarkConsumeFollowUpAttackSpec = z.infer<typeof MarkConsumeFollowUpAttackSpecSchema>;
+export type MarkConsumeReactionSpec = z.infer<typeof MarkConsumeReactionSpecSchema>;
 export type OpeningSummonGuardSpec = z.infer<typeof OpeningSummonGuardSpecSchema>;
 export type UltEnergyRefundTriggerAction = z.infer<typeof UltEnergyRefundTriggerActionSchema>;
 export type UltEnergyRefundActivationRegen = z.infer<typeof UltEnergyRefundActivationRegenSchema>;

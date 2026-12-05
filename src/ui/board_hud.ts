@@ -854,27 +854,29 @@ function collectAllyTopBadges(input: ResolveAllyBoardHudInput, locale: Locale): 
     }
   }
 
-  // 2c. 術者自身の状態フラグバフ（例: 専属【解放】等の is_state_flag_only バフ）
+  // 2c. 状態フラグバフ（術者自身の専属【解放】や、【護衛】残スタック等の is_state_flag_only バフ）
   if (allySnapshot) {
     for (const buff of allySnapshot.activeBuffs) {
-      if (buff.sourceUnitId === unitId && buff.modifier.is_state_flag_only) {
-        const fullLabel = resolveLocalizedText(
-          buff.modifier.label,
-          locale,
-          undefined,
-          buff.modifier.id
-        );
-        badges.push({
-          id: `state_flag:${buff.modifier.id}`,
-          kind: 'form_buff',
-          shortLabel: extractCompactChipLabel(fullLabel, locale),
-          fullLabel,
-          color: '#f5d0fe',
-          bgColor: 'rgba(88, 28, 135, 0.94)',
-          borderColor: '#e879f9',
-          remainingF: buff.remainingF,
-        });
-      }
+      if (!buff.modifier.is_state_flag_only) continue;
+      const isStackedCounter = Boolean(buff.modifier.stack && buff.modifier.stack.max > 1);
+      if (buff.sourceUnitId !== unitId && !isStackedCounter) continue;
+      const fullLabel = resolveLocalizedText(
+        buff.modifier.label,
+        locale,
+        undefined,
+        buff.modifier.id
+      );
+      const compactBase = extractCompactChipLabel(fullLabel, locale);
+      badges.push({
+        id: `state_flag:${buff.sourceUnitId}:${buff.modifier.id}`,
+        kind: 'form_buff',
+        shortLabel: isStackedCounter ? `${compactBase}×${buff.stacks}` : compactBase,
+        fullLabel: isStackedCounter ? `${fullLabel} (${buff.stacks}/${buff.modifier.stack?.max ?? buff.stacks})` : fullLabel,
+        color: isStackedCounter ? '#fef3c7' : '#f5d0fe',
+        bgColor: isStackedCounter ? 'rgba(120, 53, 15, 0.94)' : 'rgba(88, 28, 135, 0.94)',
+        borderColor: isStackedCounter ? '#f59e0b' : '#e879f9',
+        remainingF: buff.remainingF,
+      });
     }
   }
 

@@ -2619,6 +2619,16 @@ export function buildTimelineLanes(
             );
           }
         }
+        const cancelledCast = (sim.cancelledCasts ?? []).find((c) => c.commandId === cmd.id);
+        if (cancelledCast) {
+          cmdTipLines.push(
+            translate(locale, 'timeline.pinCastCancelledTipLine', {
+              castF: cancelledCast.castAbsF,
+              delayF: cancelledCast.castDelayFrames,
+              movedF: cancelledCast.cancelledAtF,
+            })
+          );
+        }
         const resolvedMemo = resolveLocalizedText(cmd.memo, locale);
         if (resolvedMemo) {
           cmdTipLines.push(translate(locale, 'timeline.laneMemo', { memo: resolvedMemo }));
@@ -2643,6 +2653,7 @@ export function buildTimelineLanes(
           instanceLabel: causal?.instanceLabel || undefined,
           castAbsF: ev.abs_f,
           delayF: 0,
+          ...(cancelledCast ? { isCastCancelled: true } : {}),
         });
       } else if (ev.kind === 'effect_hit' && ev.actor === entry.convict_id) {
         const eff = ev.effect;

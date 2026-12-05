@@ -11,6 +11,7 @@ import {
   resolveEnemyFootprintDims,
   type ActionSpec,
   type CrimebrandTriggerEvent,
+  type DamageRouting,
   type EnemyInstance,
   type FootprintDims,
   type GridPos,
@@ -179,6 +180,17 @@ export interface ActiveFieldInstance {
   provenance?: StateProvenance;
 }
 
+export interface ActiveGroundDropInstance {
+  instanceId: string;
+  dropId: string;
+  label: string;
+  sourceUnitId: string;
+  pos: GridPos;
+  spawnedAtF: number;
+  maxActive: number;
+  sourceSummonInstanceId?: string;
+}
+
 export interface AllySnapshot {
   convictId: string;
   name: string;
@@ -219,6 +231,15 @@ export interface EnemySnapshot {
   debuffs: ActiveBuffInstance[];
   statGrades: EnemyInstance['stat_grades'];
   stats: EnemyInstance['stats'];
+  /** 敵扱い召喚物メタデータ（通常のステージ敵では undefined） */
+  isSummon?: boolean;
+  summonId?: string;
+  summonSourceUnitId?: string;
+  damageRouting?: DamageRouting;
+  linkedEnemyId?: string | null;
+  untargetableByNormalAttack?: boolean;
+  expiresAtF?: number | null;
+  remainingF?: number | null;
 }
 
 export interface BattleSnapshot {
@@ -235,6 +256,8 @@ export interface BattleSnapshot {
   allies: Record<string, AllySnapshot>;
   enemies: Record<string, EnemySnapshot>;
   fields: ActiveFieldInstance[];
+  /** 盤面上に存在する地面ドロップオブジェクト一覧（例: 【平和の羽】） */
+  groundDrops: ActiveGroundDropInstance[];
   activeEvents: TimelineEvent[];
   // 戦闘状態・行動回数・直近移動コンテキスト
   lastMovedAllyId: string | null;
@@ -288,6 +311,14 @@ interface MutableEnemyState {
   coreBreakProvenance: CoreBreakProvenance | null;
   marks: Map<string, ActiveMarkInstance>;
   debuffs: Map<string, ActiveBuffInstance>;
+  summonMeta?: {
+    summonId: string;
+    sourceUnitId: string;
+    damageRouting: DamageRouting;
+    linkedEnemyId: string | null;
+    untargetableByNormalAttack: boolean;
+    expiresAtF: number | null;
+  };
 }
 
 function upsertBuff(
@@ -340,7 +371,9 @@ function upsertBuff(
     return;
   }
 
-  const nextStacks = Math.min(maxStacks, existing.stacks + addStacks);
+  const nextStacks = modifier.stack?.reset_stacks_on_apply
+    ? Math.min(maxStacks, addStacks)
+    : Math.min(maxStacks, existing.stacks + addStacks);
   const refresh = modifier.stack?.refresh_on_add ?? true;
   const bonusF = modifier.stack?.duration_bonus_per_stack_f ?? 0;
 
@@ -513,6 +546,7 @@ export function getStateAt(
     (enemy.resolved.defeatedF === null || evAbsF < enemy.resolved.defeatedF);
 
   const activeFields: ActiveFieldInstance[] = [];
+  const activeGroundDrops: ActiveGroundDropInstance[] = [];
   const activeEvents: TimelineEvent[] = [];
   const expiredBuffs: ExpiredBuffRecord[] = [];
   const expiredBuffKeySet = new Set<string>();
@@ -894,6 +928,196 @@ export function getStateAt(
         break;
       }
 
+      case 'enemy_summon_spawn': {
+        const syntheticSpec: EnemyInstance = {
+          instance_id: ev.summonInstanceId,
+          name: ev.label,
+          classification: 'normal',
+          size: '1x1',
+          allow_ally_overlap: false,
+          stat_grades: ev.inheritedStatGrades ?? {},
+          stats: ev.inheritedStats ? { ...ev.inheritedStats } : { hp: null, def: null, mdf: null },
+          spawn: {
+            appear_f: ev.abs_f,
+            targetable_f: ev.abs_f,
+            pos: { x: ev.pos.x, y: ev.pos.y },
+          },
+          core_spec: {
+            has_core: false,
+            initial_state: 'none',
+            initial_cores: 0,
+            break_duration_f: 0,
+            expose_events: [],
+          },
+          path: [],
+        };
+        const syntheticResolved: ResolvedEnemyTiming = {
+          instanceId: ev.summonInstanceId,
+          enemy: syntheticSpec,
+          waveStartF: 0,
+          reachable: true,
+          appearF: ev.abs_f,
+          targetableF: ev.abs_f,
+          defeatedF: null,
+          rawDefeatedF: null,
+          defeatSource: null,
+          hasDefeatBeforeAppearAnomaly: false,
+          exposeEvents: [],
+          path: [],
+        };
+        enemyStates.set(ev.summonInstanceId, {
+          spec: syntheticSpec,
+          resolved: syntheticResolved,
+          defeated: false,
+          coreState: 'none',
+          currentCores: 0,
+          maxExposedCores: 0,
+          breakEndF: null,
+          coreContributors: [],
+          coreBreakProvenance: null,
+          marks: new Map(),
+          debuffs: new Map(),
+          summonMeta: {
+            summonId: ev.summonId,
+            sourceUnitId: ev.sourceUnitId,
+            damageRouting: ev.damageRouting,
+            linkedEnemyId: ev.linkedEnemyId,
+            untargetableByNormalAttack: ev.untargetableByNormalAttack,
+            expiresAtF: ev.expiresAtF,
+          },
+        });
+        if (ev.auraFieldInstanceId && ev.auraModifiers && ev.auraTiles) {
+          activeFields.push({
+            instanceId: ev.auraFieldInstanceId,
+            fieldId: `summon_aura:${ev.summonId}`,
+            label: resolveLocalizedText(ev.label, locale, undefined, ev.summonId),
+            sourceUnitId: ev.sourceUnitId,
+            centerPos: { x: ev.pos.x, y: ev.pos.y },
+            area: ev.auraArea ?? 'grid_3x3',
+            tiles: ev.auraTiles.map((t) => ({ x: t.x, y: t.y })),
+            appliedAtF: ev.abs_f,
+            expiresAtF: ev.expiresAtF,
+            remainingF: null,
+            modifiers: ev.auraModifiers,
+            provenance: {
+              commandId: ev.commandId,
+              sourceUnitId: ev.sourceUnitId,
+              actionId: ev.actionId,
+              effectAbsF: ev.abs_f,
+              effectSubF: ev.sub_f,
+              effectPriority: ev.priority,
+            },
+          });
+        }
+        break;
+      }
+
+      case 'enemy_summon_despawn': {
+        const enemy = enemyStates.get(ev.summonInstanceId);
+        if (enemy) {
+          enemy.defeated = true;
+          enemy.marks.clear();
+          enemy.debuffs.clear();
+        }
+        if (ev.auraFieldInstanceId) {
+          const idx = activeFields.findIndex((f) => f.instanceId === ev.auraFieldInstanceId);
+          if (idx >= 0) {
+            activeFields.splice(idx, 1);
+          }
+        }
+        break;
+      }
+
+      case 'mark_consume': {
+        const enemy = enemyStates.get(ev.enemyId);
+        const cur = enemy?.marks.get(ev.tag);
+        if (enemy && cur) {
+          const remaining = cur.stacks - ev.stacksConsumed;
+          if (remaining <= 0) {
+            enemy.marks.delete(ev.tag);
+          } else {
+            enemy.marks.set(ev.tag, { ...cur, stacks: remaining });
+          }
+        }
+        break;
+      }
+
+      case 'buff_stack_consume': {
+        const ally = allyStates.get(ev.targetUnitId);
+        if (ally) {
+          const key = makeBuffStateKey(ev.sourceUnitId, ev.modifierId);
+          const cur = ally.buffs.get(key);
+          if (cur) {
+            const nextStacks = cur.stacks - ev.amount;
+            if (nextStacks <= 0) {
+              ally.buffs.delete(key);
+            } else {
+              ally.buffs.set(key, { ...cur, stacks: nextStacks });
+            }
+          }
+        }
+        break;
+      }
+
+      case 'ground_drop_spawn': {
+        activeGroundDrops.push({
+          instanceId: ev.dropInstanceId,
+          dropId: ev.dropId,
+          label: resolveLocalizedText(ev.label, locale, undefined, ev.dropId),
+          sourceUnitId: ev.sourceUnitId,
+          pos: { x: ev.pos.x, y: ev.pos.y },
+          spawnedAtF: ev.abs_f,
+          maxActive: ev.maxActive,
+          sourceSummonInstanceId: ev.sourceSummonInstanceId,
+        });
+        break;
+      }
+
+      case 'ground_drop_despawn': {
+        const idx = activeGroundDrops.findIndex((d) => d.instanceId === ev.dropInstanceId);
+        if (idx >= 0) {
+          activeGroundDrops.splice(idx, 1);
+        }
+        break;
+      }
+
+      case 'ground_drop_collect': {
+        if (ev.coreTargetEnemyId && ev.coreDamageDealt > 0) {
+          const enemy = enemyStates.get(ev.coreTargetEnemyId);
+          if (enemy && isEnemyAliveAndTargetable(enemy, ev.abs_f) && enemy.coreState === 'exposed') {
+            const applied = Math.min(enemy.currentCores, ev.coreDamageDealt);
+            enemy.currentCores = Math.max(0, enemy.currentCores - ev.coreDamageDealt);
+            const dropProv: StateProvenance = {
+              sourceUnitId: ev.collectorUnitId,
+              actionId: ev.dropId,
+              effectAbsF: ev.abs_f,
+              effectSubF: ev.sub_f,
+              effectPriority: ev.priority,
+            };
+            if (applied > 0) {
+              enemy.coreContributors.push({
+                ...dropProv,
+                coreDamage: applied,
+              });
+            }
+            if (enemy.currentCores === 0) {
+              enemy.coreState = 'broken';
+              enemy.breakEndF = ev.abs_f + enemy.spec.core_spec.break_duration_f;
+              enemy.coreBreakProvenance = {
+                ...dropProv,
+                breakDurationF: enemy.spec.core_spec.break_duration_f,
+                contributors: enemy.coreContributors.map((c) => ({ ...c })),
+              };
+            }
+          }
+        }
+        break;
+      }
+
+      case 'cast_cancelled': {
+        break;
+      }
+
       case 'effect_hit': {
         const eff = ev.effect;
         const hitProv: StateProvenance = {
@@ -1188,9 +1412,16 @@ export function getStateAt(
   const enemies: Record<string, EnemySnapshot> = {};
   for (const [id, st] of enemyStates.entries()) {
     const resolved = st.resolved;
-    const isDefeated =
-      resolved.reachable && resolved.defeatedF !== null && absF >= resolved.defeatedF;
-    const appeared = resolved.reachable && absF >= resolved.appearF;
+    const isSummonExpired =
+      st.summonMeta?.expiresAtF !== null &&
+      st.summonMeta?.expiresAtF !== undefined &&
+      absF >= st.summonMeta.expiresAtF;
+    const isDefeated = st.summonMeta
+      ? st.defeated || isSummonExpired
+      : resolved.reachable && resolved.defeatedF !== null && absF >= resolved.defeatedF;
+    const appeared = st.summonMeta
+      ? !isDefeated && absF >= resolved.appearF
+      : resolved.reachable && absF >= resolved.appearF;
     const targetable = appeared && absF >= resolved.targetableF && !isDefeated;
     const pos = getEnemyPositionAt(st.spec, absF, resolved.path);
     const gridPos = toGridPos(pos);
@@ -1228,6 +1459,11 @@ export function getStateAt(
         ? Math.max(0, st.breakEndF - absF)
         : 0;
 
+    const summonRemainingF =
+      st.summonMeta && st.summonMeta.expiresAtF !== null && !isDefeated
+        ? Math.max(0, st.summonMeta.expiresAtF - absF)
+        : null;
+
     enemies[id] = {
       instanceId: st.spec.instance_id,
       name: resolveLocalizedText(st.spec.name, locale, undefined, st.spec.instance_id),
@@ -1259,6 +1495,18 @@ export function getStateAt(
       debuffs,
       statGrades: st.spec.stat_grades,
       stats: st.spec.stats,
+      ...(st.summonMeta
+        ? {
+            isSummon: true,
+            summonId: st.summonMeta.summonId,
+            summonSourceUnitId: st.summonMeta.sourceUnitId,
+            damageRouting: st.summonMeta.damageRouting,
+            linkedEnemyId: st.summonMeta.linkedEnemyId,
+            untargetableByNormalAttack: st.summonMeta.untargetableByNormalAttack,
+            expiresAtF: st.summonMeta.expiresAtF,
+            remainingF: summonRemainingF,
+          }
+        : {}),
     };
   }
 
@@ -1303,6 +1551,7 @@ export function getStateAt(
     allies,
     enemies,
     fields,
+    groundDrops: activeGroundDrops.map((d) => ({ ...d, pos: { ...d.pos } })),
     activeEvents,
     lastMovedAllyId,
     lastMovedAllyProvenance,

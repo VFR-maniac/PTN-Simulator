@@ -965,7 +965,31 @@ function resolveCandidateDependencies(
     });
   }
 
-  // 3. 条件式が参照する動的状態（マーク・直前必殺・コアブレイク）
+  // 3. 条件式および宣言的ターゲットマーク条件が参照する動的状態（マーク・直前必殺・コアブレイク）
+  if (cand.modifier.target_has_mark) {
+    const tag = cand.modifier.target_has_mark;
+    const mark = enemySnap?.marks[tag];
+    if (mark) {
+      const p = mark.firstProvenance ?? mark.latestProvenance;
+      pushUnique({
+        kind: 'mark',
+        label: translate(locale, 'engine.bd.depMark', {
+          mark: resolveMarkLabel(tag, locale, rules.mark_labels),
+        }),
+        sourceUnitId: p?.sourceUnitId ?? mark.sourceUnitId,
+        commandId: p?.commandId,
+        actionId: p?.actionId,
+        castAbsF: p?.castAbsF,
+        castSubF: p?.castSubF,
+        effectAbsF: p?.effectAbsF ?? mark.appliedAtF,
+        effectSubF: p?.effectSubF ?? 0,
+        effectPriority: p?.effectPriority ?? 40,
+        seq: p?.seq,
+        stateKey: `mark:${targetEnemyId}:${tag}`,
+        detail: `${tag} (${mark.stacks}/${mark.maxStacks})`,
+      });
+    }
+  }
   if (cand.modifier.condition) {
     const cond = cand.modifier.condition;
 
@@ -2245,6 +2269,35 @@ export function evaluateDamageBreakdown(
       }
     }
 
+    // 宣言的ターゲットマーク保持条件（例: 3 枷『諫言』target_has_mark: 'weakspot'）
+    if (cand.modifier.target_has_mark !== undefined) {
+      const reqTag = cand.modifier.target_has_mark;
+      if (!currentMarks.includes(reqTag)) {
+        bucketList.push({
+          bucketId: cand.modifier.bucket,
+          maxGroup: cand.modifier.max_group,
+          combineOverride: cand.modifier.combine_override,
+          candidate: cand,
+          trace: {
+            sourceUnitId: cand.sourceUnitId,
+            sourceType: cand.sourceType,
+            label: resolvedModLabel,
+            rawValue,
+            status: 'inactive_condition',
+            reason:
+              options.skipDependencies && cand.sourceType !== 'crimebrand'
+                ? undefined
+                : translate(locale, 'engine.bd.condMissingMarks', {
+                    marks: `'${reqTag}'`,
+                  }),
+            conditionExpr: `'${reqTag}' in target.marks`,
+            modifierId: cand.modifier.id,
+          },
+        });
+        continue;
+      }
+    }
+
     // 条件式評価（まず実チャート状態で評価し、未達かつ発動仮定 ON の対象キャラ刻印のみ許可フラグで再評価）
     if (cand.modifier.condition !== undefined) {
       const condStr = cand.modifier.condition;
@@ -3139,6 +3192,11 @@ export function evaluateDamageBreakdown(
     });
   }
 
+  const damageRouting = enemySnap?.isSummon ? enemySnap.damageRouting : undefined;
+  const excludedFromScore = damageRouting === 'ignore_in_score' ? true : undefined;
+  const transferredToEnemyId =
+    damageRouting === 'transfer_to_linked_enemy' ? (enemySnap?.linkedEnemyId ?? null) : undefined;
+
   return {
     absF: state.absF,
     subF: state.subF,
@@ -3153,6 +3211,9 @@ export function evaluateDamageBreakdown(
     statContext,
     critContext,
     buckets,
+    ...(damageRouting !== undefined ? { damageRouting } : {}),
+    ...(excludedFromScore ? { excludedFromScore: true } : {}),
+    ...(transferredToEnemyId !== undefined ? { transferredToEnemyId } : {}),
     ...(periodicDot
       ? {
           isPeriodicDot: true,

@@ -132,7 +132,7 @@ function buildJelenaScenario(
 describe('S-Rank Catalyst Jelena, 15fps HP/Drain/Overflow Tracker, Crit DMG Transfer, and Multi-Bearer State Markers', () => {
   it('validates Jelena Lv1/Lv90 white stats, compliance, 18-convict catalog, 2-charge 22 EG, S4 +18 opening EG, S2/S5+Mania +35% regen, and pending_verifications', () => {
     const ds = loadClonedDataset();
-    expect(Object.keys(ds.convicts)).toHaveLength(18);
+    expect(Object.keys(ds.convicts)).toHaveLength(19);
 
     const jelena = ds.convicts.jelena!;
     expect(jelena).toBeDefined();

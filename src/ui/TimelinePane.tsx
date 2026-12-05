@@ -1026,7 +1026,9 @@ export function TimelinePane({
                       hasCausalFocus && pinCommandIds.length > 0 && !isCausalLinked;
                     const symbol = pin.isRejected
                       ? '✕'
-                      : pin.isPeriodicDot
+                      : pin.isCastCancelled
+                        ? '⊘'
+                        : pin.isPeriodicDot
                         ? '•'
                         : pin.kind === 'damage_summary'
                           ? '✦'
@@ -1083,7 +1085,9 @@ export function TimelinePane({
                     ];
                     const pinBadge = pin.isRejected
                       ? t('timeline.pinBadgeRejected')
-                      : pin.isPeriodicDot
+                      : pin.isCastCancelled
+                        ? t('timeline.pinBadgeCastCancelled')
+                        : pin.isPeriodicDot
                         ? t('timeline.pinBadgeDot')
                         : pin.kind === 'damage_summary' || pin.kind === 'hit_dmg'
                           ? 'DMG'
@@ -1110,6 +1114,8 @@ export function TimelinePane({
                         type="button"
                         className={`tl-pin kind-${pin.kind} tier-${tier}${
                           pin.isRejected ? ' is-rejected' : ''
+                        }${
+                          pin.isCastCancelled ? ' is-cast-cancelled' : ''
                         }${
                           pin.isPeriodicDot ? ' is-periodic-dot' : ''
                         }${
@@ -1164,7 +1170,10 @@ export function TimelinePane({
                                 ...pinTip,
                                 lines: pinTipLines,
                                 badge: pinBadge,
-                                accent: pin.isRejected ? 'amber' : getPinTooltipAccent(pin.kind),
+                                accent:
+                                  pin.isRejected || pin.isCastCancelled
+                                    ? 'amber'
+                                    : getPinTooltipAccent(pin.kind),
                               },
                           { stopPropagation: true }
                         )}

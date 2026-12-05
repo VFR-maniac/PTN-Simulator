@@ -291,6 +291,13 @@ function collectConvictModifiers(convict: Convict): Array<{ path: string; mod: M
               mod,
             });
           });
+        } else if (eff.type === 'summon' && eff.aura_modifiers) {
+          eff.aura_modifiers.forEach((mod, mIdx) => {
+            collected.push({
+              path: `actions[${aIdx}].events[${sIdx}].effects[${eIdx}].aura_modifiers[${mIdx}]`,
+              mod,
+            });
+          });
         }
       });
     });
@@ -337,6 +344,20 @@ function collectConvictModifiers(convict: Convict): Array<{ path: string; mod: M
         mod: mk.hp_drain_trigger.bearer_stack_modifier,
       });
     }
+  });
+  (convict.on_mark_consumed ?? []).forEach((rx, rxIdx) => {
+    (rx.on_consume_buffs ?? []).forEach((entry, bIdx) => {
+      collected.push({
+        path: `on_mark_consumed[${rxIdx}].on_consume_buffs[${bIdx}].modifier`,
+        mod: entry.modifier,
+      });
+    });
+    (rx.follow_up?.post_debuffs ?? []).forEach((pd, pdIdx) => {
+      collected.push({
+        path: `on_mark_consumed[${rxIdx}].follow_up.post_debuffs[${pdIdx}].modifier`,
+        mod: pd.modifier,
+      });
+    });
   });
   convict.reconstructions.forEach((rec, rIdx) => {
     rec.patches.forEach((patch, pIdx) => {

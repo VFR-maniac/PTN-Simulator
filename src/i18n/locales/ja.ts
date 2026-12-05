@@ -1817,6 +1817,36 @@ export const jaMessages = {
   'finder.critProbTipAllMiss': '非確定ヒット全外れ確率: {pct}%（非確定 {uncertain}件・確定/100% {guaranteed}件）',
   'finder.critProbTipMinHit': '最低クリ率ヒット: {pct}%（クリ可能 {capable}件中）',
   'finder.emptyCutoffRelaxBtn': '足切りを「制限なし」に戻す',
+
+  // 敵扱い召喚物・詠唱中移動キャンセル・破綻消去・地面ドロップ回収（v0.36.0）
+  'engine.lint.castCancelledByMove':
+    '{actor} の「{action}」（{castF}F入力・詠唱{delayF}F）が {movedF}F の移動によりキャンセルされました。召喚・着弾を成立させるには {safeF}F（残 {safeClock}）以降へ移動を遅らせてください。',
+  'engine.lint.summonOnAllyTile':
+    '{actor} が ({x}, {y}) へ召喚しようとした「{summon}」は味方「{occupant}」占有マスのため召喚できませんでした。空きマスを指定してください。',
+  'board.enemySummonBadge': '召喚',
+  'board.enemySummonRoutingIgnore': '集計除外',
+  'board.enemySummonRoutingTransfer': '転送→{target}',
+  'board.enemySummonRoutingNormal': '通常集計',
+  'board.enemySummonTipTitle': '敵扱い召喚物: {name}',
+  'board.enemySummonTipSource': '召喚元: {source} / 座標 ({x}, {y})',
+  'board.enemySummonTipRoutingIgnore': 'ダメージ扱い: ダメージ無効／集計除外（範囲ヒット・マーク・生存敵数には参加）',
+  'board.enemySummonTipRoutingTransfer': 'ダメージ扱い: リンク転送（実効ダメージを「{target}」へ転送計上）',
+  'board.enemySummonTipRoutingNormal': 'ダメージ扱い: 通常敵集計',
+  'board.enemySummonTipUntargetableNormal': '通常攻撃対象外（単体通常攻撃では狙われず範囲攻撃・マークが命中）',
+  'board.enemySummonTipRemaining': '残り持続: {rem} ({frames}F)',
+  'board.groundDropBadge': '羽',
+  'board.groundDropTipTitle': '地面オブジェクト: {name}',
+  'board.groundDropTipSource': '生成元: {source} / 座標 ({x}, {y}) / 上限 {max} 枚',
+  'board.groundDropTipHint': '術者がこのマスへ移動（または同マス滞在）すると回収消費し、露出コア最多の敵へコアダメージを発生させます。',
+  'board.escortStacksChip': '護衛×{stacks}',
+  'board.escortStacksTipTitle': '【護衛】残スタック ({stacks}/{max})',
+  'board.escortStacksTipLine': '残り {stacks} 層（残 {rem}）・【破綻】消去ごとに 1 消費して【護衛行動】を発動（0 到達で彫像消滅）',
+  'timeline.pinBadgeCastCancelled': '中断',
+  'timeline.pinCastCancelledTipTitle': '詠唱移動キャンセル: {actor}「{action}」',
+  'timeline.pinCastCancelledTipLine':
+    '{castF}F 入力（詠唱 {delayF}F）が {movedF}F の移動によりキャンセルされ、召喚・着弾・初回トリガーはすべて不発となりました。',
+  'formula.routingIgnoreBadge': 'ダメージ無効／集計除外',
+  'formula.routingTransferBadge': 'リンク転送→{target}',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

@@ -2060,9 +2060,51 @@ export function TacticalBoard({
                     ? t('board.enemyCoreHidden')
                     : t('board.enemyCoreNone');
 
+            const isEnemySummon = Boolean(enemy.isSummon);
+            const linkedEnemyName =
+              enemy.linkedEnemyId && snapshot.enemies[enemy.linkedEnemyId]
+                ? snapshot.enemies[enemy.linkedEnemyId]!.name
+                : enemy.linkedEnemyId ?? '';
+            const summonRoutingBadge = isEnemySummon
+              ? enemy.damageRouting === 'ignore_in_score'
+                ? t('board.enemySummonRoutingIgnore')
+                : enemy.damageRouting === 'transfer_to_linked_enemy'
+                  ? t('board.enemySummonRoutingTransfer', { target: linkedEnemyName })
+                  : t('board.enemySummonRoutingNormal')
+              : null;
+
             const enemyWaveInfo =
               enemy.waveId !== undefined ? sim.waveResolution.waveById[enemy.waveId] : undefined;
             const enemyTipLines: string[] = [];
+            if (isEnemySummon) {
+              enemyTipLines.push(
+                t('board.enemySummonTipSource', {
+                  source: resolveActorName(sim.dataset, enemy.summonSourceUnitId ?? '', locale),
+                  x: enemy.gridPos.x,
+                  y: enemy.gridPos.y,
+                })
+              );
+              if (enemy.damageRouting === 'ignore_in_score') {
+                enemyTipLines.push(t('board.enemySummonTipRoutingIgnore'));
+              } else if (enemy.damageRouting === 'transfer_to_linked_enemy') {
+                enemyTipLines.push(
+                  t('board.enemySummonTipRoutingTransfer', { target: linkedEnemyName })
+                );
+              } else {
+                enemyTipLines.push(t('board.enemySummonTipRoutingNormal'));
+              }
+              if (enemy.untargetableByNormalAttack) {
+                enemyTipLines.push(t('board.enemySummonTipUntargetableNormal'));
+              }
+              if (enemy.remainingF !== null && enemy.remainingF !== undefined) {
+                enemyTipLines.push(
+                  t('board.enemySummonTipRemaining', {
+                    rem: `${(enemy.remainingF / sim.fps).toFixed(1)}s`,
+                    frames: enemy.remainingF,
+                  })
+                );
+              }
+            }
             if (enemyWaveInfo && !enemyWaveInfo.isImplicit) {
               enemyTipLines.push(
                 t('board.enemyWaveLine', {
@@ -2112,21 +2154,26 @@ export function TacticalBoard({
             enemyTipLines.push(t('board.enemyClickHint'));
 
             const enemyTooltip: TooltipContent = {
-              title: `${enemy.name} (${enemy.size}${enemy.classification === 'boss' ? ' / BOSS' : ''})`,
-              badge:
-                enemy.coreState === 'broken'
+              title: isEnemySummon
+                ? t('board.enemySummonTipTitle', { name: enemy.name })
+                : `${enemy.name} (${enemy.size}${enemy.classification === 'boss' ? ' / BOSS' : ''})`,
+              badge: isEnemySummon
+                ? summonRoutingBadge ?? t('board.enemySummonBadge')
+                : enemy.coreState === 'broken'
                   ? 'BREAK'
                   : enemy.coreState === 'exposed'
                     ? t('board.enemyCoreBadgeExposedLarge', { cores: enemy.currentCores })
                     : undefined,
               lines: enemyTipLines,
-              accent: hasHitNow
-                ? 'dmg'
-                : enemy.coreState === 'broken'
-                  ? 'cyan'
-                  : enemy.coreState === 'exposed'
-                    ? 'amber'
-                    : 'dmg',
+              accent: isEnemySummon
+                ? 'violet'
+                : hasHitNow
+                  ? 'dmg'
+                  : enemy.coreState === 'broken'
+                    ? 'cyan'
+                    : enemy.coreState === 'exposed'
+                      ? 'amber'
+                      : 'dmg',
             };
 
             const markDetailLines = markList.map((mk) => {
@@ -2178,17 +2225,48 @@ export function TacticalBoard({
                   height={eh}
                   rx={8}
                   fill={
-                    hasHitNow
-                      ? enemy.coreState === 'broken'
-                        ? '#2b243b'
-                        : '#431826'
-                      : enemy.coreState === 'broken'
-                        ? '#12293e'
-                        : '#2a141f'
+                    isEnemySummon
+                      ? hasHitNow
+                        ? '#3b245e'
+                        : '#1f1638'
+                      : hasHitNow
+                        ? enemy.coreState === 'broken'
+                          ? '#2b243b'
+                          : '#431826'
+                        : enemy.coreState === 'broken'
+                          ? '#12293e'
+                          : '#2a141f'
                   }
-                  stroke={borderColor}
+                  stroke={isEnemySummon ? (hasHitNow ? '#c084fc' : '#a78bfa') : borderColor}
                   strokeWidth={hasHitNow ? 2.6 : 2}
+                  strokeDasharray={isEnemySummon ? '5 3' : undefined}
                 />
+
+                {/* 敵扱い召喚物コーナー識別バッジ */}
+                {isEnemySummon && (
+                  <g style={{ pointerEvents: 'none' }}>
+                    <rect
+                      x={ex + 3}
+                      y={ey + 3}
+                      width={26}
+                      height={12}
+                      rx={3}
+                      fill="rgba(109, 40, 217, 0.9)"
+                      stroke="#c4b5fd"
+                      strokeWidth={0.9}
+                    />
+                    <text
+                      x={ex + 16}
+                      y={ey + 11.4}
+                      textAnchor="middle"
+                      fontSize="7.6"
+                      fontWeight="800"
+                      fill="#f5f3ff"
+                    >
+                      {t('board.enemySummonBadge')}
+                    </text>
+                  </g>
+                )}
 
                 {/* 敵名（動的フォントサイズで文字切れ防止） */}
                 <text
@@ -2316,9 +2394,17 @@ export function TacticalBoard({
                     textAnchor="middle"
                     fontSize={isLargeBox ? '10.8' : enemy.hasCore ? '8.4' : '9'}
                     fontWeight="700"
-                    fill={cumHits > 0 ? '#ffedd5' : '#8496b5'}
+                    fill={
+                      isEnemySummon && enemy.damageRouting === 'ignore_in_score'
+                        ? '#ddd6fe'
+                        : cumHits > 0
+                          ? '#ffedd5'
+                          : '#8496b5'
+                    }
                   >
-                    {cumBadgeText}
+                    {isEnemySummon && enemy.damageRouting === 'ignore_in_score'
+                      ? t('board.enemySummonRoutingIgnore')
+                      : cumBadgeText}
                   </text>
                 </g>
 
@@ -2355,6 +2441,7 @@ export function TacticalBoard({
                             const bx = markStripRect.x + idx * (pillW + gap);
                             const isFreeze = mk.tag.includes('freeze');
                             const isBurn = mk.tag.includes('burn');
+                            const isWeakspot = mk.tag === 'weakspot';
                             return (
                               <g key={mk.tag}>
                                 <rect
@@ -2368,9 +2455,19 @@ export function TacticalBoard({
                                       ? 'rgba(56, 189, 248, 0.3)'
                                       : isBurn
                                         ? 'rgba(251, 113, 133, 0.32)'
-                                        : 'rgba(192, 132, 252, 0.3)'
+                                        : isWeakspot
+                                          ? 'rgba(245, 158, 11, 0.34)'
+                                          : 'rgba(192, 132, 252, 0.3)'
                                   }
-                                  stroke={isFreeze ? '#38bdf8' : isBurn ? '#fb7185' : '#c084fc'}
+                                  stroke={
+                                    isFreeze
+                                      ? '#38bdf8'
+                                      : isBurn
+                                        ? '#fb7185'
+                                        : isWeakspot
+                                          ? '#f59e0b'
+                                          : '#c084fc'
+                                  }
                                   strokeWidth={1}
                                 />
                                 <text
@@ -2440,6 +2537,57 @@ export function TacticalBoard({
                 strokeOpacity={0.95}
                 style={{ pointerEvents: 'none' }}
               />
+            );
+          })}
+
+          {/* 4.7. 地面ドロップオブジェクト（例: 【平和の羽】・踏破回収トリガー） */}
+          {(snapshot.groundDrops ?? []).map((drop, dIdx) => {
+            const tileX = PAD_X + drop.pos.x * CELL_SIZE;
+            const tileY = PAD_TOP + drop.pos.y * CELL_SIZE;
+            // 同マスに複数枚重なる場合は左下へわずかにずらして識別可能にする
+            const sameTileBefore = (snapshot.groundDrops ?? [])
+              .slice(0, dIdx)
+              .filter((other) => other.pos.x === drop.pos.x && other.pos.y === drop.pos.y).length;
+            const markerCx = tileX + CELL_SIZE - 16 - sameTileBefore * 16;
+            const markerCy = tileY + CELL_SIZE - 15;
+            const dropTooltip: TooltipContent = {
+              title: t('board.groundDropTipTitle', { name: drop.label }),
+              badge: t('board.groundDropBadge'),
+              lines: [
+                t('board.groundDropTipSource', {
+                  source: resolveActorName(sim.dataset, drop.sourceUnitId, locale),
+                  x: drop.pos.x,
+                  y: drop.pos.y,
+                  max: drop.maxActive,
+                }),
+                t('board.groundDropTipHint'),
+              ],
+              accent: 'amber',
+            };
+            return (
+              <g
+                key={drop.instanceId}
+                style={{ cursor: 'help' }}
+                {...tooltip.bind(dropTooltip, { stopPropagation: true, includeFocus: false })}
+              >
+                <polygon
+                  points={`${markerCx},${markerCy - 11} ${markerCx + 11},${markerCy} ${markerCx},${markerCy + 11} ${markerCx - 11},${markerCy}`}
+                  fill="rgba(251, 191, 36, 0.92)"
+                  stroke="#fef3c7"
+                  strokeWidth={1.6}
+                />
+                <text
+                  x={markerCx}
+                  y={markerCy + 3.4}
+                  textAnchor="middle"
+                  fontSize="8.5"
+                  fontWeight="800"
+                  fill="#451a03"
+                  style={{ pointerEvents: 'none' }}
+                >
+                  {t('board.groundDropBadge')}
+                </text>
+              </g>
             );
           })}
 

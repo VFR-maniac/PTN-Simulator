@@ -681,6 +681,7 @@ export interface ActionTargetingInfo {
     | 'tile'
     | 'cross'
     | 'diamond_5'
+    | 'diamond'
     | 'grid_3x3'
     | 'row_col'
     | 'all_enemy_tiles'
@@ -1087,6 +1088,7 @@ export function inspectActionTargeting(
   if (
     previewArea === 'cross' ||
     previewArea === 'diamond_5' ||
+    previewArea === 'diamond' ||
     previewArea === 'grid_3x3' ||
     previewArea === 'row_col'
   ) {

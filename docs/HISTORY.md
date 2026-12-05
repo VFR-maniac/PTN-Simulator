@@ -4,6 +4,21 @@
 
 ---
 
+## v0.29.0 — フルステージ編集機能完成（敵移動パス GUI ＆ 2D ルートプレビュー・Wave ＆ トリガー編集・白紙ステージ新規作成）
+
+- **純粋ステージ編集コントローラ拡張（`src/ui/stage_editor.ts`, `src/ui/yaml_upload.ts`）**：
+  - 敵移動パス（`path` キーフレーム）の CRUD（`addEnemyPathPoint` / `updateEnemyPathPoint` / `removeEnemyPathPoint` / `clearEnemyPath` / `normalizeEnemyPath`）を追加。空パスへの初回追加時に `spawn.pos / appear_f` を始点として自動アンカーし、フレーム昇順整列・重複フレーム自動回避・フットプリント盤面クランプ・`path[0]` と `spawn.pos` の双方向同期により `getEnemyPositionAt` との完全一致を保証。あわせて `canEnemyOccupyTile` 単一ソースの岩衝突判定 `checkEnemyPathBlockedCollision` を追加し、`ENEMY_ON_BLOCKED_TILE` リントと 1:1 連動させた。
+  - 正本 `StageWaveSchema` / `waves.ts` に完全準拠した Wave CRUD（`addStageWave` / `updateStageWave` / `moveStageWave` / `removeStageWave` / `setStageEnemyWave` / `getStageWaveTriggerMode`）を追加。一意 ID 自動採番・連番 `order` 維持・移行トリガー 2 方式（`clear_or_timeout`＝全滅湧き早め＋タイムアウト上限 `timeout_f` ／ `clear_only`＝全滅待ちのみ `timeout_f: null`）・先頭 Wave `initial_delay_f`・`next_wave_delay_f`、および Wave 削除時の敵 `wave_id` 安全解除による `MISSING_REFERENCE` 防止を実装。
+  - 8×5 固定盤面の白紙ステージ生成（`createBlankStage`：一意 ID `custom_stage_N` 自動採番・右端湧き口／初期敵テンプレート選択可）、ステージ基本メタ編集（`updateStageMeta`：日英表示名・説明・制限時間 `time_limit_f`・`chief_enabled`）、および敵削除・Wave 削除・ステージ切替時の非破壊クロスエディタ整合ヘルパ（`reconcileChartForStage`）を追加。さらに `yaml_upload.ts` で単体 Stage YAML 読込時の `preferredStageId` 返却に対応。
+- **`[ステージ]` タブ UI 拡張 ＆ 2D 盤面ルートプレビュー（`src/ui/{StageEditorPane.tsx,StageWaveEditorSection.tsx,StageEnemyPathSection.tsx,TacticalBoard.tsx,InspectorPane.tsx,useStageEditor.ts,styles.css}`, `src/App.tsx`, `src/i18n/locales/{ja,en}.ts`）**：
+  - 責務肥大化防止のため Wave 編集を `StageWaveEditorSection.tsx`、敵移動パス編集を `StageEnemyPathSection.tsx` へ分離し、`StageEditorPane.tsx` へステージ切替セレクタ・`[+ 白紙ステージ新規作成]`・基本メタ編集・常時表示の敵所属 Wave セレクトを統合。`useStageEditor.ts` でステージ別の編集状態＆カスタムステージを独立保持し、プリセットを壊さず自由に切替・Undo/Redo・リセット・YAML 保存＆再読込可能とした。
+  - `TacticalBoard.tsx` へ選択敵の移動パス 2D ルートプレビュー（折れ線矢印・番号ドット `1, 2, 3...`・岩衝突赤強調）および連続クリック経由地追加モード（ライブ予測破線矢印＋フットプリント枠、`Escape`／終了ボタン／他タブ切替で自動解除、`.board-canvas-wrap` 0px レイアウトシフト・ネイティブ `title` ゼロ）を実装。
+  - `App.tsx` の `workingDataset` 合成へカスタムステージ統合と `reconcileChartForStage` による非破壊整合を組み込み、削除済み敵参照が残存するチャートや白紙ステージ切替時でもクラッシュゼロで即時再シミュレーション・リント可能とした。
+- **日英 i18n・単体テスト・バージョン更新・仕様書同期（`tests/ui/stage_editor_full.test.ts`, `tests/ui/playback_and_filters.test.ts`, `tests/build/vite_config.test.ts`, `package.json`, `package-lock.json`, `README.md`, `SPEC.md`, `docs/specs/engine_and_ui.md`）**：
+  - 日英 50 キーを 1:1 追加し、`tests/ui/stage_editor_full.test.ts` を新設して敵移動パス CRUD＆岩通過 `ENEMY_ON_BLOCKED_TILE` 検知、Wave CRUD＆全トリガー種別シミュレーション＆削除時参照掃除、白紙ステージ生成＆YAML ラウンドトリップ＆再読込、および敵削除・白紙切替時のクロスエディタ安全整合を Vitest でロック（全 31 ファイル / 218 テスト合格・本番ビルド警告ゼロ）し、バージョンを `v0.29.0` へ更新。
+
+---
+
 ## v0.28.0 — `[ステージ]` タブ新設（盤面タイル属性ペイント・敵ユニット CRUD ＆ スペック編集・Stage YAML 出力 GUI エディタ）
 
 - **純粋ステージ編集コントローラ ＆ 独立フック新設（`src/ui/stage_editor.ts`, `src/ui/useStageEditor.ts`, `vite.config.ts`）**：

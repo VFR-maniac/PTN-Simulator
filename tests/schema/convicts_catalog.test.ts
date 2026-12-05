@@ -226,6 +226,31 @@ describe('Convicts catalog (15 units), starter6 sample, 4x5 Yakuzo overlap, and 
     expect(data.convicts.jichuan.actions.find((a) => a.id === 'jichuan_ult_human')?.energy_cost).toBe(36);
     expect(data.convicts.jichuan.actions.find((a) => a.id === 'jichuan_ult_earth')?.energy_cost).toBe(36);
 
+    // 霽川のエネルギー回復速度アップ＆専属【活性化-人印】返還定義・pending_verifications 整合検証
+    const jichuanRegenIds = (data.convicts.jichuan.energy_recovery_bonuses ?? []).map((b) => b.id);
+    expect(jichuanRegenIds).toEqual(
+      expect.arrayContaining([
+        'jichuan_deepen_regen',
+        'jichuan_s2_regen',
+        'jichuan_p2_human_regen',
+        'jichuan_human_array_base',
+      ])
+    );
+    expect(data.convicts.jichuan.ult_energy_refund?.retroactive_window_f).toBe(6);
+    expect(data.convicts.jichuan.ult_energy_refund?.scale_by_ecb_level).toEqual([0.5, 0.75, 1.0]);
+    expect(data.convicts.jichuan.ult_energy_refund?.eligible_resources).toEqual([
+      'energy',
+      'chief_energy',
+    ]);
+    expect(
+      data.convicts.jichuan.pending_verifications?.some(
+        (pv) =>
+          pv.id === 'jichuan_ecb_retroactive_window' &&
+          pv.status === 'assumed' &&
+          pv.category === 'resource_or_trigger'
+      )
+    ).toBe(true);
+
     expect(data.convicts.falulu.actions.find((a) => a.id === 'fal_ult')?.energy_cost).toBe(24);
     const falEcbSpec = data.convicts.falulu.actions.find((a) => a.id === 'fal_ecb');
     expect(falEcbSpec?.energy_cost).toBe(24);

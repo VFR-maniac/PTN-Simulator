@@ -275,5 +275,26 @@ describe('Bundled Global Crimebrands Master Catalog (data/master/crimebrands.yam
     // 灰寂に咲く: 固定ATK+100 ＋ 防御無視ダメ+20%
     expect(cbs.bloom_in_ashes?.modifiers.some((m) => m.bucket === 'atk_flat' && m.value === 100)).toBe(true);
     expect(cbs.bloom_in_ashes?.modifiers.some((m) => m.bucket === 'dmg_up' && m.value === 0.2)).toBe(true);
+
+    // 開幕エネルギー刻印の完全データ駆動設定（hope: +5, corridor_echo: +8）
+    expect(cbs.hope?.opening_energy_gain).toBe(5);
+    expect(cbs.corridor_echo?.opening_energy_gain).toBe(8);
+    const openingEnergyIds = Object.values(cbs)
+      .filter((cb) => (cb.opening_energy_gain ?? 0) > 0)
+      .map((cb) => cb.id)
+      .sort();
+    expect(openingEnergyIds).toEqual(['corridor_echo', 'hope']);
+
+    // 晴れ空の霧: 個人限界突破値累計 200 点 -> エネ +4・CT 75F および細部仮置き登録
+    expect(cbs.mist_under_clear_sky?.overlimit_energy_trigger).toEqual({
+      threshold: 200,
+      energy_gain: 4,
+      cooldown_f: 75,
+    });
+    expect(
+      cbs.mist_under_clear_sky?.pending_verifications?.some(
+        (pv) => pv.id === 'mist_under_clear_sky_carryover' && pv.status === 'assumed'
+      )
+    ).toBe(true);
   });
 });

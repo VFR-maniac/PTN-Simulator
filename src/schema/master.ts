@@ -90,6 +90,13 @@ export const CrimebrandSlotStatsSchema = z.object({
   '3': CrimebrandSlotStatSchema.optional(),
 });
 
+// 個人獲得限界突破値の累計閾値到達でエネルギーを回復する汎用トリガー定義（例: 『晴れ空の霧』200点毎 +4・CT 75F）
+export const CrimebrandOverlimitEnergyTriggerSchema = z.object({
+  threshold: z.number().positive(),
+  energy_gain: z.number().positive(),
+  cooldown_f: z.number().int().min(0).default(0),
+});
+
 export const CrimebrandSchema = z.object({
   id: z.string().min(1),
   name: LocalizedTextSchema,
@@ -97,8 +104,14 @@ export const CrimebrandSchema = z.object({
   rarity: RaritySchema.default('S'),
   set_size: z.number().int().min(1).max(3).default(3),
   slots: z.array(z.number().int().min(1).max(3)).default([1, 2, 3]),
-  // 部位 I / II / III の最大強化ステータス（ツールチップ表示・将来ステ合算用）
+  // 部位 I / II / III の最大強化ステータス（ツールチップ表示・ステ合算・回能速度合算用）
   slot_stats: CrimebrandSlotStatsSchema.optional(),
+  // 戦闘開始時の開幕エネルギー加算値（通常 EG 消費キャラ usesStandardEnergy のみ適用）
+  opening_energy_gain: z.number().min(0).optional(),
+  // セット成立時の常時エネルギー回復速度アップ加算値（部位 slot_stats の energy_regen とは独立に合算）
+  energy_recovery_rate_bonus: z.number().optional(),
+  // 個人限界突破値累計トリガーによるエネルギー回復（権能『限界突破』選択時・通常 EG 消費キャラのみ適用）
+  overlimit_energy_trigger: CrimebrandOverlimitEnergyTriggerSchema.optional(),
   triggers: z.array(CrimebrandTriggerEntrySchema).default(['always']),
   // サポーター／デバッファー向け刻印の既定適用範囲（未指定時は 'self' 扱い）
   scope: CrimebrandScopeSchema.optional(),
@@ -162,6 +175,9 @@ export type CrimebrandTriggerSpec = z.infer<typeof CrimebrandTriggerSpecSchema>;
 export type CrimebrandTriggerEntry = z.infer<typeof CrimebrandTriggerEntrySchema>;
 export type CrimebrandSlotStat = z.infer<typeof CrimebrandSlotStatSchema>;
 export type CrimebrandSlotStats = z.infer<typeof CrimebrandSlotStatsSchema>;
+export type CrimebrandOverlimitEnergyTrigger = z.infer<
+  typeof CrimebrandOverlimitEnergyTriggerSchema
+>;
 export type Crimebrand = z.infer<typeof CrimebrandSchema>;
 export type CrimebrandsFile = z.infer<typeof CrimebrandsFileSchema>;
 export type ChiefPotestas = z.infer<typeof ChiefPotestasSchema>;

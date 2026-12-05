@@ -5785,6 +5785,39 @@ input {
   font-weight: 700;
 }
 
+.resource-hud-refund-tag {
+  padding: 0.04rem 0.28rem;
+  border-radius: 3px;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.resource-hud-retro-tag {
+  padding: 0.04rem 0.28rem;
+  border-radius: 3px;
+  background: rgba(217, 70, 239, 0.2);
+  border: 1px solid rgba(232, 121, 249, 0.6);
+  color: #f5d0fe;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.resource-hud-mist-tag {
+  padding: 0.04rem 0.28rem;
+  border-radius: 3px;
+  background: rgba(139, 92, 246, 0.2);
+  border: 1px solid rgba(167, 139, 250, 0.55);
+  color: #ddd6fe;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
 /* [編集] タブ: 限界突破 消費局長 EG 指定 UI */
 .editor-spend-eg-field {
   padding: 0.45rem 0.55rem;

@@ -198,8 +198,8 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
   });
 
   it('tracks Overlimit shared pool (100 pts -> +1 Chief EG, cap 10 pause/resume, perUnitOverlimitGained), potestas_spend_eg, and auto Deep Mania on chief_energy Ult', () => {
-    // 1. overlimit 装備 + 霽川（1枷: 深化 +10% => 回復速度 1.1x => 6.6点/秒 = 0.44点/F）
-    //    初期局長 EG = 3、上限 = 10（変換 7 回 = 700 点で満タン、約 1591F で到達）
+    // 1. overlimit 装備 + 霽川（1枷・スキルLv10: 深化 +10% + 開幕人道陣 +20% + P2人印 +60% = +90% => 回復速度 1.90x => 11.4点/秒 = 0.76点/F）
+    //    初期局長 EG = 3、上限 = 10（変換 7 回 = 700 点で満タン、約 922F で到達）
     //    1800F に potestas_spend_eg: 5 を消費 -> 10 -> 5、さらに 2100F で 100 点以上再蓄積して EG 変換が再開
     const ds = loadClonedSampleDataset();
     ds.rosters.yakuzo_requiem6_roster!.chief_potestas = 'overlimit';
@@ -224,17 +224,18 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
     expect(analysis.chiefInitialEnergy).toBe(3);
     expect(analysis.chiefMaxEnergy).toBe(10);
 
-    // 0F: 初期 EG 3、ゲージ 0
+    // 0F: 初期 EG 3、ゲージ 0、霽川の開幕回復速度倍率 1.90x
     const snap0 = getResourceSnapshotAt(analysis, 0);
     expect(snap0.chiefEnergy).toBe(3);
     expect(snap0.chiefOverlimitGauge).toBe(0);
+    expect(snap0.units.jichuan?.energyRegenMultiplier).toBeCloseTo(1.9, 4);
 
-    // 228F: 228 * (6 * 1.1 / 15) = 100.32点 -> 初回 +1 変換成立で局長 EG = 4
-    const snap227 = getResourceSnapshotAt(analysis, 227);
-    const snap228 = getResourceSnapshotAt(analysis, 228);
-    expect(snap227.chiefEnergy).toBe(3);
-    expect(snap228.chiefEnergy).toBe(4);
-    expect(snap228.perUnitOverlimitGained.jichuan).toBeCloseTo(228 * 0.44, 2);
+    // 131F: 131 * 0.76 = 99.56点 -> 未変換、132F: 132 * 0.76 = 100.32点 -> 初回 +1 変換成立で局長 EG = 4
+    const snap131 = getResourceSnapshotAt(analysis, 131);
+    const snap132 = getResourceSnapshotAt(analysis, 132);
+    expect(snap131.chiefEnergy).toBe(3);
+    expect(snap132.chiefEnergy).toBe(4);
+    expect(snap132.perUnitOverlimitGained.jichuan).toBeCloseTo(132 * 0.76, 2);
 
     // 1700F: 上限 10 到達済み・満タン変換停止中（1750F でも 10 のまま増えない）
     const snap1700 = getResourceSnapshotAt(analysis, 1700);
@@ -536,5 +537,391 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
         { ult_resource: 'energy' }
       )
     ).toBe('energy');
+  });
+
+  it('data-drives opening_energy_gain crimebrands (hope, corridor_echo, custom) and never adds to non-standard energy units', () => {
+    const ds = loadClonedSampleDataset();
+    // カスタム開幕エネルギー刻印を動的登録（ハードコード撤去の証明）
+    ds.crimebrands.custom_opening_12 = {
+      id: 'custom_opening_12',
+      name: { ja: 'カスタム開幕+12', en: 'Custom Opening +12' },
+      rarity: 'S',
+      set_size: 1,
+      slots: [1],
+      opening_energy_gain: 12,
+      triggers: ['battle_init'],
+      modifiers: [],
+      listeners: [],
+    };
+
+    const roster = ds.rosters.yakuzo_requiem6_roster!;
+    const fal = roster.entries.find((e) => e.convict_id === 'falulu')!;
+    const req = roster.entries.find((e) => e.convict_id === 'requiem')!;
+    const lic = roster.entries.find((e) => e.convict_id === 'lichen')!;
+    const cel = roster.entries.find((e) => e.convict_id === 'celine')!;
+
+    fal.shackle = 0; // max 24, init 0 -> hope(+5) + corridor_echo(+8) = 13
+    fal.crimebrands = ['hope', 'corridor_echo'];
+    req.shackle = 0; // max 20, init 0 -> custom_opening_12(+12) + corridor_echo(+8) = 20
+    req.crimebrands = ['custom_opening_12', 'corridor_echo'];
+    // 非標準エネルギー型（inspiration / mark）へ装備しても誤加算ゼロ
+    lic.ecb_level = 0;
+    lic.crimebrands = ['hope', 'corridor_echo'];
+    cel.shackle = 0;
+    cel.crimebrands = ['hope', 'corridor_echo'];
+
+    ds.charts.yakuzo_requiem6_sample.commands = [];
+    const sim = buildTimeline(ds, 'yakuzo_requiem6_sample');
+    const res = analyzeBattleResources(sim);
+    const snap0 = getResourceSnapshotAt(res, 0);
+
+    expect(snap0.units.falulu?.current).toBe(13);
+    expect(snap0.units.requiem?.current).toBe(20);
+    expect(snap0.units.lichen?.current).toBe(0);
+    expect(snap0.units.celine?.current).toBe(2); // 書籍初期2のまま不変
+    expect(
+      res.gainEvents.filter((e) => e.kind === 'opening_crimebrand' && e.targetUnitId === 'falulu')
+    ).toHaveLength(2);
+    expect(
+      res.gainEvents.filter((e) => e.kind === 'opening_crimebrand' && e.targetUnitId === 'lichen')
+    ).toHaveLength(0);
+  });
+
+  it('triggers Mist Under Clear Sky (+4 energy per 200 personal overlimit pts, 75F CD suppression & re-trigger, standard energy only)', () => {
+    const ds = loadClonedSampleDataset();
+    ds.rosters.sample_roster!.chief_potestas = 'overlimit';
+    // テスト用に requiem へ 60点/秒 (= 4点/F, 50F で 200点到達) を設定し、CT 75F の抑制＆明け再発火を厳密検証
+    ds.convicts.requiem!.overlimit_gain_per_sec = 60;
+    ds.convicts.requiem!.max_energy = 100;
+    ds.convicts.falulu!.ult_resource = 'inspiration';
+    ds.convicts.falulu!.overlimit_gain_per_sec = 60;
+
+    const reqEntry = ds.rosters.sample_roster!.entries.find((e) => e.convict_id === 'requiem')!;
+    const falEntry = ds.rosters.sample_roster!.entries.find((e) => e.convict_id === 'falulu')!;
+    reqEntry.shackle = 0;
+    reqEntry.crimebrands = ['mist_under_clear_sky'];
+    falEntry.shackle = 0;
+    falEntry.crimebrands = ['mist_under_clear_sky'];
+
+    ds.charts.yakuzo_sample.commands = [];
+    const sim = buildTimeline(ds, 'yakuzo_sample');
+    const res = analyzeBattleResources(sim);
+
+    const mistEventsReq = res.gainEvents.filter(
+      (e) => e.kind === 'overlimit_crimebrand' && e.targetUnitId === 'requiem'
+    );
+    // 50F (1回目) -> 100F で 200 到達するが CT 75F 中のため抑制 -> 125F (50+75, 2回目) -> 200F (125+75, 3回目)
+    expect(mistEventsReq.slice(0, 3).map((e) => e.abs_f)).toEqual([50, 125, 200]);
+    expect(mistEventsReq[0]?.amount).toBe(4);
+    expect(mistEventsReq[0]?.appliedAmount).toBe(4);
+    expect(mistEventsReq[0]?.crimebrandId).toBe('mist_under_clear_sky');
+
+    // 49F 未発火 / 50F 発火 (+4) / 100F CT 中抑制 / 125F 再発火 (+4)
+    const snap49 = getResourceSnapshotAt(res, 49);
+    const snap50 = getResourceSnapshotAt(res, 50);
+    const snap100 = getResourceSnapshotAt(res, 100);
+    const snap124 = getResourceSnapshotAt(res, 124);
+    const snap125 = getResourceSnapshotAt(res, 125);
+    expect(snap49.units.requiem?.current).toBeCloseTo(49 / 15, 3);
+    expect(snap50.units.requiem?.current).toBeCloseTo(50 / 15 + 4, 3);
+    expect(snap50.units.requiem?.overlimitCrimebrandTriggers[0]?.triggerCount).toBe(1);
+    expect(snap100.units.requiem?.overlimitCrimebrandTriggers[0]?.triggerCount).toBe(1);
+    expect(snap100.units.requiem?.overlimitCrimebrandTriggers[0]?.remainingCooldownF).toBe(25);
+    expect(snap124.units.requiem?.overlimitCrimebrandTriggers[0]?.triggerCount).toBe(1);
+    expect(snap125.units.requiem?.overlimitCrimebrandTriggers[0]?.triggerCount).toBe(2);
+    expect(snap125.units.requiem?.current).toBeCloseTo(125 / 15 + 8, 3);
+
+    // 通常エネルギー非使用キャラ（inspiration）には発火・誤加算されないこと
+    expect(
+      res.gainEvents.filter((e) => e.kind === 'overlimit_crimebrand' && e.targetUnitId === 'falulu')
+    ).toHaveLength(0);
+    expect(snap125.units.falulu?.current).toBe(0);
+
+    // overlimit 以外の権能装備時は不発であること
+    const dsEmp = structuredClone(ds);
+    dsEmp.rosters.sample_roster!.chief_potestas = 'empower';
+    const simEmp = buildTimeline(dsEmp, 'yakuzo_sample');
+    const resEmp = analyzeBattleResources(simEmp);
+    expect(resEmp.gainEvents.filter((e) => e.kind === 'overlimit_crimebrand')).toHaveLength(0);
+  });
+
+  it('computes Jichuan ECB [Activated Human Seal] refund (ECB Lv1-3 × total regen bonus, standard & chief EG, once per activation, S4 cross-array, and retroactive window ±6F/7F boundary)', () => {
+    // 1. 専属 Lv1/2/3 (50/75/100%) × 霽川自身の回能速度アップ合計（深化+10%, 2枷+10%, P2人印+60%, 人道陣+20%, P1活性化+20%, 刻印slot+10%, 刻印set+5% = +135%）
+    for (const [ecbLv, expectedScale] of [
+      [1, 0.5],
+      [2, 0.75],
+      [3, 1.0],
+    ] as const) {
+      const ds = loadClonedSampleDataset();
+      ds.crimebrands.custom_regen_set = {
+        id: 'custom_regen_set',
+        name: { ja: 'カスタム回能+5%', en: 'Custom Regen +5%' },
+        rarity: 'S',
+        set_size: 1,
+        slots: [2],
+        energy_recovery_rate_bonus: 0.05,
+        triggers: ['always'],
+        modifiers: [],
+        listeners: [],
+      };
+      // クランプ前の理論返還量を検証するため一時的に max_energy を 50 に引き上げ
+      ds.convicts.requiem!.max_energy = 50;
+      const roster = ds.rosters.yakuzo_requiem6_roster!;
+      const jic = roster.entries.find((e) => e.convict_id === 'jichuan')!;
+      const req = roster.entries.find((e) => e.convict_id === 'requiem')!;
+      jic.shackle = 2; // 深化 0.10 + 2枷 0.10 + P2 0.60 + 人道陣 0.20 + P1活性化 0.20 + 刻印 0.10 + 0.05 = 1.35
+      jic.ecb_level = ecbLv;
+      jic.skills = [10, 10, 10, 10];
+      jic.crimebrands = ['flame_of_reborn_summon', 'custom_regen_set'];
+      req.shackle = 4; // 開幕 +18 -> 30F 時点で十分満タン消費可能
+      req.crimebrands = ['hope']; // +5 => 23
+
+      ds.charts.yakuzo_requiem6_sample.commands = [
+        {
+          id: 'jic_human',
+          input_f: 20,
+          sub_f: 0,
+          actor: 'jichuan',
+          action_id: 'jichuan_ult_human',
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+        {
+          id: 'req_u1',
+          input_f: 30,
+          sub_f: 0,
+          actor: 'requiem',
+          action_id: 'req_ult4',
+          target_pos: { x: 5, y: 2 },
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+        // 同一活性化中の 2 回目必殺（1 回限定のため返還されないこと）
+        {
+          id: 'fal_u2',
+          input_f: 45,
+          sub_f: 0,
+          actor: 'falulu',
+          action_id: 'fal_ult',
+          target_pos: { x: 5, y: 1 },
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+      ];
+
+      const sim = buildTimeline(ds, 'yakuzo_requiem6_sample');
+      const res = analyzeBattleResources(sim);
+      const refunds = res.gainEvents.filter((e) => e.kind === 'ult_energy_refund');
+      expect(refunds).toHaveLength(1); // 1 回の活性化につき 1 回限定
+      const ev = refunds[0]!;
+      expect(ev.isRetroactive).toBe(false);
+      expect(ev.retroactiveDelayF).toBe(0);
+      expect(ev.targetUnitId).toBe('requiem');
+      expect(ev.ultCost).toBe(20);
+      expect(ev.bearerEnergyRecoveryRateBonus).toBeCloseTo(1.35, 4);
+      expect(ev.ecbScale).toBe(expectedScale);
+      const expectedRefund = 20 * 1.35 * expectedScale;
+      expect(ev.amount).toBeCloseTo(expectedRefund, 3);
+      expect(ev.appliedAmount).toBeCloseTo(expectedRefund, 3);
+    }
+
+    // 2. 通常 EG の上限クランプ（max_energy = 20）＋ 専属 Lv0 は不発 ＋ 4 枷他陣必殺（天道陣）同時活性化
+    {
+      const ds = loadClonedSampleDataset();
+      const roster = ds.rosters.yakuzo_requiem6_roster!;
+      const jic = roster.entries.find((e) => e.convict_id === 'jichuan')!;
+      const req = roster.entries.find((e) => e.convict_id === 'requiem')!;
+      jic.shackle = 4; // 4枷: 天道陣必殺でも人道陣同時活性化
+      jic.ecb_level = 3; // 100%, bonus = 0.10+0.10+0.60+0.20+0.20 = 1.20 -> raw = 20 * 1.20 = 24 -> clamp to 20
+      jic.crimebrands = [];
+      req.shackle = 4; // 開幕 18 -> 30F で 20 満タン
+      req.crimebrands = [];
+      ds.charts.yakuzo_requiem6_sample.commands = [
+        {
+          id: 'jic_heaven_s4',
+          input_f: 20,
+          sub_f: 0,
+          actor: 'jichuan',
+          action_id: 'jichuan_ult_heaven',
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+        {
+          id: 'req_u_clamp',
+          input_f: 30,
+          sub_f: 0,
+          actor: 'requiem',
+          action_id: 'req_ult4',
+          target_pos: { x: 5, y: 2 },
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+      ];
+      const simS4 = buildTimeline(ds, 'yakuzo_requiem6_sample');
+      const resS4 = analyzeBattleResources(simS4);
+      const refundsS4 = resS4.gainEvents.filter((e) => e.kind === 'ult_energy_refund');
+      expect(refundsS4).toHaveLength(1);
+      expect(refundsS4[0]?.amount).toBeCloseTo(24, 3);
+      expect(refundsS4[0]?.appliedAmount).toBeCloseTo(20, 3);
+      expect(getResourceSnapshotAt(resS4, 30).units.requiem?.current).toBe(20);
+
+      // 専属 Lv0 は不発
+      const dsEcb0 = structuredClone(ds);
+      dsEcb0.rosters.yakuzo_requiem6_roster!.entries.find((e) => e.convict_id === 'jichuan')!.ecb_level = 0;
+      const resEcb0 = analyzeBattleResources(buildTimeline(dsEcb0, 'yakuzo_requiem6_sample'));
+      expect(resEcb0.gainEvents.filter((e) => e.kind === 'ult_energy_refund')).toHaveLength(0);
+    }
+
+    // 3. 局長エネルギー（chief_energy）消費必殺の返還 ＆ 上限 10 クランプ
+    {
+      const ds = loadClonedSampleDataset();
+      ds.rosters.yakuzo_requiem6_roster!.chief_potestas = 'overlimit';
+      ds.stages.black_abyss_yakuzo!.initial_chief_energy = 10;
+      ds.convicts.requiem!.actions.push({
+        id: 'req_chief_ult',
+        name: { ja: '局長EG必殺', en: 'Chief EG Ult' },
+        category: 'ult',
+        input_lock_f: 3,
+        cancel_guard_f: 3,
+        cancel_mode: 'after_lock',
+        snapshot_mode: 'on_hit',
+        speed_scaling: 'fixed',
+        energy_cost: 4,
+        cost_resource: 'chief_energy',
+        reset_on_enter: true,
+        events: [],
+      });
+      const jic = ds.rosters.yakuzo_requiem6_roster!.entries.find((e) => e.convict_id === 'jichuan')!;
+      jic.shackle = 1; // 深化 0.10 + P2 0.60 + 人道陣 0.20 + P1活性化 0.20 = 1.10
+      jic.ecb_level = 1; // 50% -> raw refund = 4 * 1.10 * 0.50 = 2.2 (10 - 4 + 2.2 = 8.2)
+      jic.crimebrands = [];
+      ds.charts.yakuzo_requiem6_sample.commands = [
+        {
+          id: 'jic_h',
+          input_f: 10,
+          sub_f: 0,
+          actor: 'jichuan',
+          action_id: 'jichuan_ult_human',
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+        {
+          id: 'req_chief_cast',
+          input_f: 15,
+          sub_f: 0,
+          actor: 'requiem',
+          action_id: 'req_chief_ult',
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+      ];
+      const resLv1 = analyzeBattleResources(buildTimeline(ds, 'yakuzo_requiem6_sample'));
+      const refLv1 = resLv1.gainEvents.find((e) => e.kind === 'ult_energy_refund');
+      expect(refLv1?.resource).toBe('chief_energy');
+      expect(refLv1?.targetUnitId).toBe('chief');
+      expect(refLv1?.amount).toBeCloseTo(2.2, 3);
+      expect(getResourceSnapshotAt(resLv1, 15).chiefEnergy).toBeCloseTo(8.2, 3);
+
+      // Lv3 (100%): raw = 4.4 -> 6 + 4.4 = 10.4 -> 上限 10 クランプ
+      const dsLv3 = structuredClone(ds);
+      dsLv3.rosters.yakuzo_requiem6_roster!.entries.find((e) => e.convict_id === 'jichuan')!.ecb_level = 3;
+      const resLv3 = analyzeBattleResources(buildTimeline(dsLv3, 'yakuzo_requiem6_sample'));
+      const refLv3 = resLv3.gainEvents.find((e) => e.kind === 'ult_energy_refund');
+      expect(refLv3?.amount).toBeCloseTo(4.4, 3);
+      expect(refLv3?.appliedAmount).toBeCloseTo(4.0, 3);
+      expect(getResourceSnapshotAt(resLv3, 15).chiefEnergy).toBe(10);
+    }
+
+    // 4. 後出し返還（Retroactive Window）の厳密境界検証: 同一F (0F) / +6F 成立 vs +7F 不成立 ＋ 返還後連続必殺で不足誤爆ゼロ
+    const runRetroCase = (jichuanF: number, jichuanSubF: number, addFollowUpReqUlt = false) => {
+      const ds = loadClonedSampleDataset();
+      const roster = ds.rosters.yakuzo_requiem6_roster!;
+      const jic = roster.entries.find((e) => e.convict_id === 'jichuan')!;
+      const req = roster.entries.find((e) => e.convict_id === 'requiem')!;
+      jic.shackle = 1; // bonus = 1.10, Lv3 -> refund = 22 -> clamp 20
+      jic.ecb_level = 3;
+      jic.crimebrands = [];
+      req.shackle = 4; // 開幕 18 -> 30F で 20 満タン
+      req.crimebrands = [];
+      ds.charts.yakuzo_requiem6_sample.commands = [
+        {
+          id: 'req_first',
+          input_f: 30,
+          sub_f: 0,
+          actor: 'requiem',
+          action_id: 'req_ult4',
+          target_pos: { x: 5, y: 2 },
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+        {
+          id: 'jic_late',
+          input_f: jichuanF,
+          sub_f: jichuanSubF,
+          actor: 'jichuan',
+          action_id: 'jichuan_ult_human',
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+        ...(addFollowUpReqUlt
+          ? [
+              {
+                id: 'req_second',
+                input_f: jichuanF + 1,
+                sub_f: 0,
+                actor: 'requiem',
+                action_id: 'req_ult4',
+                target_pos: { x: 5, y: 2 },
+                purpose: 'action' as const,
+                depends_on: [],
+                tier: 'core' as const,
+              },
+            ]
+          : []),
+      ];
+      const sim = buildTimeline(ds, 'yakuzo_requiem6_sample');
+      return { sim, res: analyzeBattleResources(sim), lint: lintTimeline(sim, 'ja') };
+    };
+
+    // 同一実フレーム (30F, sub_f: 0 -> sub_f: 1): 後出し成立 (delay = 0)
+    const sameFrame = runRetroCase(30, 1);
+    const sameRef = sameFrame.res.gainEvents.filter((e) => e.kind === 'ult_energy_refund');
+    expect(sameRef).toHaveLength(1);
+    expect(sameRef[0]?.isRetroactive).toBe(true);
+    expect(sameRef[0]?.retroactiveDelayF).toBe(0);
+
+    // +6F (30F -> 36F): 猶予ウィンドウ上限ちょうどで後出し成立 ＋ 37F 連続必殺で不足リント誤爆ゼロ
+    const plus6 = runRetroCase(36, 0, true);
+    const plus6Ref = plus6.res.gainEvents.filter((e) => e.kind === 'ult_energy_refund');
+    expect(plus6Ref).toHaveLength(1);
+    expect(plus6Ref[0]?.isRetroactive).toBe(true);
+    expect(plus6Ref[0]?.retroactiveDelayF).toBe(6);
+    expect(plus6Ref[0]?.abs_f).toBe(36);
+    expect(
+      plus6.lint.some(
+        (d) => d.code === 'UNIT_RESOURCE_INSUFFICIENT' && d.commandId === 'req_second'
+      )
+    ).toBe(false);
+
+    // +7F (30F -> 37F): 猶予超過で後出し不成立（チャージは未消費で残存するため 38F の req_second に先出し適用されるが、38F 時点の消費前残量は不足する）
+    const plus7 = runRetroCase(37, 0, true);
+    const plus7Retro = plus7.res.gainEvents.filter(
+      (e) => e.kind === 'ult_energy_refund' && e.isRetroactive
+    );
+    expect(plus7Retro).toHaveLength(0);
+    expect(
+      plus7.lint.some(
+        (d) => d.code === 'UNIT_RESOURCE_INSUFFICIENT' && d.commandId === 'req_second'
+      )
+    ).toBe(true);
   });
 });

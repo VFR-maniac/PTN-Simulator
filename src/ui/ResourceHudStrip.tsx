@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import type {
   ResourceFrameSnapshot,
+  ResourceGainEvent,
   SimulationTimeline,
   UnitResourceFrameData,
 } from '../engine/index.ts';
@@ -117,6 +118,69 @@ export function ResourceHudStrip({
     }
   };
 
+  const resolveResourceShortName = (resource: ResourceGainEvent['resource']): string => {
+    switch (resource) {
+      case 'energy':
+        return t('resource.kind.energy');
+      case 'chief_energy':
+        return t('resource.kind.chiefEnergy');
+      case 'inspiration':
+        return t('resource.kind.inspiration');
+      case 'mark':
+        return t('resource.kind.mark');
+      case 'm_value':
+        return t('resource.kind.mValue');
+      case 'none':
+        return t('resource.kind.none');
+    }
+  };
+
+  const chiefRefundEvents = snapshot.gainEventsUpToFrame.filter(
+    (ev) => ev.kind === 'ult_energy_refund' && ev.resource === 'chief_energy'
+  );
+  const chiefTipLines: string[] = [
+    t('resourceHud.chiefTipCurrent', {
+      current: formatNum(snapshot.chiefEnergy),
+      max: snapshot.chiefMaxEnergy,
+    }),
+  ];
+  for (const ev of chiefRefundEvents.slice(-4)) {
+    const sourceName = resolveActorName(sim.dataset, ev.sourceUnitId, locale);
+    const actorName = resolveActorName(sim.dataset, ev.triggerActorId ?? ev.sourceUnitId, locale);
+    const bonusPct = Math.round((ev.bearerEnergyRecoveryRateBonus ?? 0) * 100);
+    const ecbPct = Math.round((ev.ecbScale ?? 0) * 100);
+    if (ev.isRetroactive) {
+      chiefTipLines.push(
+        t('resourceHud.chiefTipRefundRetro', {
+          frame: ev.abs_f,
+          delayF: ev.retroactiveDelayF ?? 0,
+          winF: ev.retroactiveWindowF ?? 6,
+          source: sourceName,
+          actor: actorName,
+          applied: formatNum(ev.appliedAmount),
+          cost: formatNum(ev.ultCost ?? 0),
+          bonusPct,
+          ecbPct,
+        })
+      );
+    } else {
+      chiefTipLines.push(
+        t('resourceHud.chiefTipRefundDirect', {
+          frame: ev.abs_f,
+          source: sourceName,
+          actor: actorName,
+          applied: formatNum(ev.appliedAmount),
+          cost: formatNum(ev.ultCost ?? 0),
+          bonusPct,
+          ecbPct,
+        })
+      );
+    }
+  }
+  if (snapshot.chiefHasShortfallUpToFrame) {
+    chiefTipLines.push(t('resourceHud.chiefTipShortfall'));
+  }
+
   return (
     <div className="resource-hud" aria-label={t('resourceHud.aria')}>
       <div className="resource-hud-bar">
@@ -142,15 +206,7 @@ export function ResourceHudStrip({
           }`}
           {...tooltip.bind({
             title: t('resourceHud.chiefTipTitle', { potestas: potestasName }),
-            lines: [
-              t('resourceHud.chiefTipCurrent', {
-                current: formatNum(snapshot.chiefEnergy),
-                max: snapshot.chiefMaxEnergy,
-              }),
-              ...(snapshot.chiefHasShortfallUpToFrame
-                ? [t('resourceHud.chiefTipShortfall')]
-                : []),
-            ],
+            lines: chiefTipLines,
             badge: potestasName,
             accent: snapshot.chiefHasShortfallUpToFrame ? 'amber' : 'cyan',
           })}
@@ -240,6 +296,106 @@ export function ResourceHudStrip({
                 })
               );
             }
+            for (const trig of unit.overlimitCrimebrandTriggers) {
+              const cb = sim.dataset.crimebrands[trig.crimebrandId];
+              const cbName = resolveText(cb?.name, trig.crimebrandId);
+              tipLines.push(
+                t('resourceHud.unitTipOverlimitCbLine', {
+                  cb: cbName,
+                  acc: formatNum(trig.accumulated),
+                  th: formatNum(trig.threshold),
+                  gain: formatNum(trig.energyGain),
+                  count: trig.triggerCount,
+                })
+              );
+              if (trig.remainingCooldownF > 0) {
+                tipLines.push(
+                  t('resourceHud.unitTipOverlimitCbCd', {
+                    remF: trig.remainingCooldownF,
+                    remSec: (trig.remainingCooldownF / Math.max(1, snapshot.fps)).toFixed(1),
+                    cdF: trig.cooldownF,
+                  })
+                );
+              }
+            }
+            const unitOverlimitEvents = snapshot.gainEventsUpToFrame.filter(
+              (ev) => ev.kind === 'overlimit_crimebrand' && ev.targetUnitId === unit.unitId
+            );
+            for (const ev of unitOverlimitEvents.slice(-3)) {
+              const cb = ev.crimebrandId ? sim.dataset.crimebrands[ev.crimebrandId] : undefined;
+              const cbName = resolveText(cb?.name, ev.crimebrandId ?? 'crimebrand');
+              tipLines.push(
+                t('resourceHud.unitTipOverlimitCbEvent', {
+                  cb: cbName,
+                  frame: ev.abs_f,
+                  applied: formatNum(ev.appliedAmount),
+                  amount: formatNum(ev.amount),
+                })
+              );
+            }
+            const activeCharge = snapshot.activeUltRefundCharges.find(
+              (c) => c.bearerId === unit.unitId
+            );
+            if (activeCharge) {
+              tipLines.push(
+                t('resourceHud.unitTipRefundCharge', {
+                  rem: activeCharge.remainingCharges,
+                  max: activeCharge.maxCharges,
+                  remF: activeCharge.remainingDurationF,
+                  bonusPct: Math.round(activeCharge.bearerEnergyRecoveryRateBonus * 100),
+                  ecbPct: Math.round(activeCharge.ecbScale * 100),
+                })
+              );
+            }
+            const unitRefundEvents = snapshot.gainEventsUpToFrame.filter(
+              (ev) =>
+                ev.kind === 'ult_energy_refund' &&
+                (ev.sourceUnitId === unit.unitId ||
+                  ev.targetUnitId === unit.unitId ||
+                  ev.triggerActorId === unit.unitId)
+            );
+            for (const ev of unitRefundEvents.slice(-3)) {
+              const targetLabel =
+                ev.targetUnitId === 'chief'
+                  ? t('resourceHud.chiefLabel')
+                  : resolveActorName(sim.dataset, ev.targetUnitId, locale);
+              const bonusPct = Math.round((ev.bearerEnergyRecoveryRateBonus ?? 0) * 100);
+              const ecbPct = Math.round((ev.ecbScale ?? 0) * 100);
+              if (ev.isRetroactive) {
+                tipLines.push(
+                  t('resourceHud.unitTipRefundEventRetro', {
+                    frame: ev.abs_f,
+                    delayF: ev.retroactiveDelayF ?? 0,
+                    winF: ev.retroactiveWindowF ?? 6,
+                    target: targetLabel,
+                    resource: resolveResourceShortName(ev.resource),
+                    applied: formatNum(ev.appliedAmount),
+                    cost: formatNum(ev.ultCost ?? 0),
+                    bonusPct,
+                    ecbPct,
+                  })
+                );
+              } else {
+                tipLines.push(
+                  t('resourceHud.unitTipRefundEventDirect', {
+                    frame: ev.abs_f,
+                    target: targetLabel,
+                    resource: resolveResourceShortName(ev.resource),
+                    applied: formatNum(ev.appliedAmount),
+                    cost: formatNum(ev.ultCost ?? 0),
+                    bonusPct,
+                    ecbPct,
+                  })
+                );
+              }
+            }
+            const latestRetroAtFrame = snapshot.gainEventsAtFrame.find(
+              (ev) =>
+                ev.kind === 'ult_energy_refund' &&
+                ev.isRetroactive === true &&
+                (ev.sourceUnitId === unit.unitId || ev.targetUnitId === unit.unitId)
+            );
+            const primaryOverlimitTrigger = unit.overlimitCrimebrandTriggers[0] ?? null;
             for (const act of unit.actions) {
               const actLabel = resolveActionLabel(sim.dataset, unit.unitId, act.actionId, locale);
               if (act.maxUses !== null) {
@@ -320,6 +476,29 @@ export function ResourceHudStrip({
                   <span className="resource-hud-cd-tag">
                     {t('resourceHud.cdRemain', {
                       sec: (primaryTrackedAction.remainingCooldownF / Math.max(1, snapshot.fps)).toFixed(1),
+                    })}
+                  </span>
+                )}
+                {activeCharge && (
+                  <span className="resource-hud-refund-tag">
+                    {t('resourceHud.refundReadyTag', {
+                      rem: activeCharge.remainingCharges,
+                      max: activeCharge.maxCharges,
+                    })}
+                  </span>
+                )}
+                {latestRetroAtFrame && (
+                  <span className="resource-hud-retro-tag">
+                    {t('resourceHud.retroTag', {
+                      delayF: latestRetroAtFrame.retroactiveDelayF ?? 0,
+                    })}
+                  </span>
+                )}
+                {primaryOverlimitTrigger && (
+                  <span className="resource-hud-mist-tag">
+                    {t('resourceHud.mistTag', {
+                      acc: Math.floor(primaryOverlimitTrigger.accumulated),
+                      th: primaryOverlimitTrigger.threshold,
                     })}
                   </span>
                 )}

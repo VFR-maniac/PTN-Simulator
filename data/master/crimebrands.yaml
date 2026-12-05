@@ -311,6 +311,7 @@ crimebrands:
         unit: pct
     triggers:
       - battle_init
+    opening_energy_gain: 8
     role_tags:
       - energy
       - opening
@@ -715,6 +716,7 @@ crimebrands:
         unit: pct
     triggers:
       - battle_init
+    opening_energy_gain: 5
     role_tags:
       - energy
       - opening
@@ -3281,9 +3283,10 @@ crimebrands:
   - id: mist_under_clear_sky
     name:
       ja: 晴れ空の霧
+      en: Mist Under Clear Sky
     description:
       ja: 権能【限界突破】選択時、限界突破値累計200毎にエネ+4（CT 5秒）。
-      en: With Overdrive Potestas, restore 4 energy per 200 gauge gained (5s CD).
+      en: With Overlimit Potestas, restore 4 energy per 200 personal gauge gained (5s CD).
     rarity: S
     max_copies: 1
     set_size: 3
@@ -3306,8 +3309,26 @@ crimebrands:
         unit: pct
     triggers:
       - always
+    overlimit_energy_trigger:
+      threshold: 200
+      energy_gain: 4
+      cooldown_f: 75
     role_tags:
       - energy
+    pending_verifications:
+      - id: mist_under_clear_sky_carryover
+        field_path: crimebrands.mist_under_clear_sky.overlimit_energy_trigger
+        status: assumed
+        category: resource_or_trigger
+        current_value: 'carryover=true, counts_during_cd_and_chief_cap=true (200 pts -> +4 EG, CD 75F)'
+        summary:
+          ja: 晴れ空の霧の閾値200超過分繰り越し・CT 75F中および局長EG上限停止中の個人限界突破値累計挙動は未実測の仮置きです。
+          en: Clear Sky Mist overflow carryover and counter progression during the 75F cooldown or while Chief EG is capped are unmeasured assumptions.
+        how_to_verify:
+          ja: 権能『限界突破』装備＋晴れ空の霧装着キャラで、局長EG上限10到達後も個人200点毎にエネ+4が発火するか、また5秒CT中に200点を超過した場合の次回発火タイミングを15fps録画で確認してください。
+          en: With Overlimit Potestas and Mist Under Clear Sky equipped, record at 15fps whether +4 energy still triggers every 200 personal points while Chief EG is capped at 10, and how overflow during the 5s CD behaves.
+        scope:
+          affects_resource: true
   - id: dreamwalker_guide
     name:
       ja: 夢渡りの導き

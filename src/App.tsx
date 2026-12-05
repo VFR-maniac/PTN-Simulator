@@ -344,9 +344,16 @@ export function App() {
   const chartVerification = useMemo(
     () =>
       sim && damageLedger
-        ? analyzeChartVerifications(sim.dataset, sim.roster, sim.stage, sim, damageLedger)
+        ? analyzeChartVerifications(
+            sim.dataset,
+            sim.roster,
+            sim.stage,
+            sim,
+            damageLedger,
+            resourceAnalysis ?? undefined
+          )
         : null,
-    [sim, damageLedger]
+    [sim, damageLedger, resourceAnalysis]
   );
   const handleOpenVerificationModal = useCallback(
     (options?: VerificationModalOpenOptions) => {

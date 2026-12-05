@@ -49,6 +49,64 @@ ecb:
     2: { elem_extra_mul: 0.15, energy_refund_ratio: 0.75 }
     3: { elem_extra_mul: 0.20, energy_refund_ratio: 1.00 }
 
+energy_recovery_bonuses:
+  - id: jichuan_deepen_regen
+    label: { ja: 狂瞳深化（エネ回復速度+10%）, en: Mania Intensify (Energy Regen +10%) }
+    scope: self
+    value: 0.10
+  - id: jichuan_s2_regen
+    label: { ja: 2枷（エネ回復速度+10%）, en: S2 (Energy Regen +10%) }
+    scope: self
+    value: 0.10
+    requires: { min_shackle: 2 }
+  - id: jichuan_p2_human_regen
+    label: { ja: P2『三才同息』【人】印（自身エネ回復速度UP）, en: "P2 [Human Seal] Self Energy Regen Up" }
+    scope: self
+    skill_slot: passive2
+    value: 0.60
+    values_by_level: [0.30, 0.32, 0.35, 0.38, 0.41, 0.44, 0.48, 0.52, 0.56, 0.60]
+  - id: jichuan_human_array_base
+    label: { ja: 人道陣（全味方エネ回復速度基本）, en: Human Array (Team Energy Regen Base) }
+    scope: team
+    skill_slot: ult
+    value: 0.20
+    values_by_level: [0.10, 0.111, 0.122, 0.133, 0.144, 0.156, 0.167, 0.178, 0.189, 0.20]
+    deactivated_by_actions: [jichuan_ult_heaven, jichuan_ult_earth]
+    reactivated_by_actions: [jichuan_ult_human]
+    permanent_min_shackle: 4
+
+ult_energy_refund:
+  id: jichuan_ecb_human_refund
+  label: { ja: 専属【活性化-人印】必殺エネ返還, en: "ECB [Activated Human Seal] Ult Energy Refund" }
+  requires: { min_ecb_level: 1 }
+  activation_actions:
+    - action_id: jichuan_ult_human
+      offset_f: 0
+      duration_f: 150
+    - action_id: jichuan_ult_heaven
+      offset_f: 0
+      duration_f: 150
+      requires: { min_shackle: 4 }
+    - action_id: jichuan_ult_earth
+      offset_f: 0
+      duration_f: 150
+      requires: { min_shackle: 4 }
+  activation_regen_bonus:
+    id: jichuan_p1_human_activate
+    label: { ja: P1『風脈明瞭』人道陣活性化（150F）, en: P1 Human Array Activated (150F) }
+    scope: team
+    skill_slot: passive1
+    value: 0.20
+    values_by_level: [0.10, 0.111, 0.122, 0.133, 0.144, 0.156, 0.167, 0.178, 0.189, 0.20]
+  max_refunds_per_activation: 1
+  scale_by_ecb_level: [0.50, 0.75, 1.00]
+  target_selector: rear_highest_atk
+  base_target_count: 1
+  bonus_target_count: { min_shackle: 1, count: 2 }
+  eligible_resources: [energy, chief_energy]
+  retroactive_window_f: 6
+  retroactive_verification_id: jichuan_ecb_retroactive_window
+
 passives:
   - id: jichuan_p2_heaven_skill
     label:
@@ -194,8 +252,8 @@ actions:
     cancel_mode: after_lock
     energy_cost: 36
     notes:
-      ja: "人道陣へ切替し全味方エネ回復速度+10%→+20%（活性化150Fで最大+40%）。専属【活性化-人印】で天印所持者の必殺エネを返還（未実装エネ計算はメモ管理）。"
-      en: "Switches to Human Array (Team Energy Regen +10% to +20%, doubled for 150F). ECB refunds Heaven Seal holders' Ult energy (energy sim tracked in notes)."
+      ja: "人道陣へ切替し全味方エネ回復速度+10%→+20%（活性化150Fで最大+40%）。専属【活性化-人印】で天印所持者の必殺消費エネ（通常EG/局長EG）を霽川回能速度アップ合計×50/75/100%で返還（活性化毎1回）。"
+      en: "Switches to Human Array (Team Energy Regen +10% to +20%, doubled for 150F). ECB refunds Heaven Seal holders' Ult cost (standard or Chief EG) by Jichuan's total Energy Regen bonus × 50/75/100% once per activation."
     events: []
 
   - id: jichuan_ult_earth
@@ -261,3 +319,29 @@ pending_verifications:
     scope:
       skill_ids: [jichuan_normal, jichuan_s5_burst]
       affects_timing: true
+  - id: jichuan_ecb_retroactive_window
+    field_path: ult_energy_refund.retroactive_window_f
+    status: assumed
+    category: resource_or_trigger
+    current_value: "6F (0.40s, assumed)"
+    summary:
+      ja: "専属【活性化-人印】の後出し返還許容ウィンドウ（天印所持者の必殺発動後に霽川が遅れて人道陣を活性化した際の猶予 6F＝0.40s）は未実測の仮置きです。"
+      en: "ECB [Activated Human Seal] retroactive refund window (6F = 0.40s grace after a Heaven Seal holder casts Ult before Jichuan activates Human Array) is an unmeasured placeholder."
+    how_to_verify:
+      ja: "15fps 録画で【天】印所持者の必殺発動フレームと、直後に霽川の人道陣必殺をずらして発動した際の返還成立／不成立の最大フレーム差を計測してください。"
+      en: "Record at 15fps with increasing frame delays between the Heaven Seal holder's Ult cast and Jichuan's Human Array Ult to measure the exact maximum frame gap where the refund still triggers."
+    scope:
+      affects_resource: true
+  - id: jichuan_p2_human_regen
+    field_path: energy_recovery_bonuses.jichuan_p2_human_regen.values_by_level
+    status: estimated
+    category: resource_or_trigger
+    current_value: "+30%..+60% additive (Lv1-10, estimated)"
+    summary:
+      ja: "P2『三才同息』【人】印のエネルギー回復速度アップ Lv1〜10 数値（+30%→+60% 加算扱い）は公開データ基準の推定値です。"
+      en: "P2 [Human Seal] Energy Regen Lv1-10 table (+30% to +60% additive) is an estimated mapping from community reference data."
+    how_to_verify:
+      ja: "グローバル版実機のスキル画面で P2『三才同息』【人】印の各レベル表記および専属【活性化-人印】実測返還量との一致を検算してください。"
+      en: "Verify the exact Global in-game P2 [Human Seal] skill numbers across levels and cross-check actual ECB refund amounts."
+    scope:
+      affects_resource: true

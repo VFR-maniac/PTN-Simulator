@@ -30,6 +30,7 @@ import type {
   VerificationItem,
 } from '../schema/index.ts';
 import type { DamageLedger } from './damage_ledger.ts';
+import type { ResourceAnalysisResult } from './resources.ts';
 import type { BattleSnapshot } from './state.ts';
 import type { SimulationTimeline } from './timeline.ts';
 
@@ -595,6 +596,11 @@ function itemMatchesAction(
   if (scope?.modifier_ids && scope.modifier_ids.length > 0) {
     return false;
   }
+  // リソース専用（ダメージ・タイミング非関与かつ skill_ids 未指定）の仮置きは、
+  // ダメージ項トレースへ水増し混入させず resourceAnalysis 側で実際の発火時のみ計上する
+  if (scope?.affects_resource === true && !scope.affects_damage && !scope.affects_timing) {
+    return false;
+  }
   // 汎用フレーム精度フォールバックは、該当ステップが実測確定 ('measured') の場合は適用しない
   if (item.origin === 'frame_accuracy' && stepConfidence === 'measured') {
     return false;
@@ -904,7 +910,8 @@ export function analyzeChartVerifications(
   roster: RosterFile,
   stage: Stage,
   timeline: SimulationTimeline | undefined,
-  breakdowns: readonly DamageBreakdown[] | DamageLedger
+  breakdowns: readonly DamageBreakdown[] | DamageLedger,
+  resourceAnalysis?: ResourceAnalysisResult
 ): ChartVerificationAnalysis {
   const globalItems = collectGlobalPendingVerifications(dataset);
   const breakdownList: readonly DamageBreakdown[] = isDamageLedgerInput(breakdowns)
@@ -993,6 +1000,61 @@ export function analyzeChartVerifications(
               const acc = ensureAcc(item);
               acc.actions.add(actId);
               acc.units.add(actor);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // リソース解析（晴れ空の霧・必殺エネルギー返還の後出しウィンドウ／回能速度推定値）の実発火分を厳密計上
+  if (resourceAnalysis) {
+    for (const ev of resourceAnalysis.gainEvents) {
+      if (ev.kind === 'overlimit_crimebrand' && ev.crimebrandId) {
+        const cb = dataset.crimebrands[ev.crimebrandId];
+        if (!cb) continue;
+        for (const item of collectCrimebrandPendingVerifications(cb)) {
+          if (item.scope?.affects_resource || item.scope?.affects_timing) {
+            const acc = ensureAcc(item);
+            acc.units.add(ev.sourceUnitId);
+          }
+        }
+      } else if (ev.kind === 'ult_energy_refund') {
+        const convict = dataset.convicts[ev.sourceUnitId];
+        if (!convict) continue;
+        const convictItems = collectConvictPendingVerifications(convict);
+        const retroId = convict.ult_energy_refund?.retroactive_verification_id;
+        const usedBreakdownIds = new Set((ev.bearerBonusBreakdown ?? []).map((b) => b.id));
+
+        for (const item of convictItems) {
+          const isRetroMatch =
+            ev.isRetroactive === true &&
+            (retroId
+              ? item.itemKey === `convict:${convict.id}:${retroId}`
+              : item.category === 'resource_or_trigger' &&
+                item.status === 'assumed' &&
+                item.scope?.affects_resource === true);
+          const isBreakdownMatch =
+            item.category === 'resource_or_trigger' &&
+            item.scope?.affects_resource === true &&
+            Array.from(usedBreakdownIds).some(
+              (bid) =>
+                item.itemKey === `convict:${convict.id}:${bid}` || item.fieldPath.includes(bid)
+            );
+
+          if (isRetroMatch || isBreakdownMatch) {
+            const acc = ensureAcc(item);
+            acc.units.add(ev.sourceUnitId);
+            if (ev.triggerActorId) {
+              acc.units.add(ev.triggerActorId);
+            } else if (ev.targetUnitId !== 'chief') {
+              acc.units.add(ev.targetUnitId);
+            }
+            if (ev.activationActionId) {
+              acc.actions.add(ev.activationActionId);
+            }
+            if (ev.triggerActionId) {
+              acc.actions.add(ev.triggerActionId);
             }
           }
         }

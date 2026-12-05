@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { loadBundledDataset } from '../../src/data/loader.ts';
 import {
+  analyzeBattleResources,
   analyzeChartVerifications,
   BASE_STAT_INTERPOLATION_ITEM_KEY,
   buildDamageLedger,
@@ -445,5 +446,127 @@ describe('Verification Registry & Per-Hit Pending Verification Tracer (v0.23.0)'
 
     expect(result.rankings.length).toBeGreaterThan(0);
     expect(result.meta.elapsedMs).toBeLessThan(FINDER_BUDGET_MS);
+  });
+
+  it('tracks Jichuan ECB retroactive refund window and Clear Sky Mist pending_verifications strictly when triggered in resourceAnalysis', () => {
+    const base = loadValidDataset();
+    const globalItems = collectGlobalPendingVerifications(base);
+    const retroGlobal = globalItems.find(
+      (it) => it.itemKey === 'convict:jichuan:jichuan_ecb_retroactive_window'
+    );
+    expect(retroGlobal).toBeDefined();
+    expect(retroGlobal?.status).toBe('assumed');
+    expect(retroGlobal?.category).toBe('resource_or_trigger');
+    expect(formatVerificationReportTemplate(retroGlobal!, 'ja')).toContain('retroactive_window_f');
+    expect(formatVerificationReportTemplate(retroGlobal!, 'en')).toContain('retroactive_window_f');
+
+    // 1. 先出し返還のみのチャートでは retroactive_window 仮置きを activeItems に水増し計上しないこと
+    const dsDirect = structuredClone(base);
+    dsDirect.charts.yakuzo_requiem6_sample!.commands = [
+      {
+        id: 'jic_first',
+        input_f: 20,
+        sub_f: 0,
+        actor: 'jichuan',
+        action_id: 'jichuan_ult_human',
+        purpose: 'action',
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'req_after',
+        input_f: 30,
+        sub_f: 0,
+        actor: 'requiem',
+        action_id: 'req_ult4',
+        target_pos: { x: 5, y: 2 },
+        purpose: 'action',
+        depends_on: [],
+        tier: 'core',
+      },
+    ];
+    const simDirect = buildTimeline(dsDirect, 'yakuzo_requiem6_sample');
+    const ledgerDirect = buildDamageLedger(simDirect, dsDirect.rules, dsDirect, 'ja');
+    const resDirect = analyzeBattleResources(simDirect);
+    const verDirect = analyzeChartVerifications(
+      dsDirect,
+      simDirect.roster,
+      simDirect.stage,
+      simDirect,
+      ledgerDirect,
+      resDirect
+    );
+    expect(
+      verDirect.activeItems.some(
+        (e) => e.item.itemKey === 'convict:jichuan:jichuan_ecb_retroactive_window'
+      )
+    ).toBe(false);
+
+    // 2. 後出し返還 (+4F) が実際に成立したチャートでは activeItems へ厳密に計上されること
+    const dsRetro = structuredClone(base);
+    dsRetro.charts.yakuzo_requiem6_sample!.commands = [
+      {
+        id: 'req_before',
+        input_f: 30,
+        sub_f: 0,
+        actor: 'requiem',
+        action_id: 'req_ult4',
+        target_pos: { x: 5, y: 2 },
+        purpose: 'action',
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'jic_retro',
+        input_f: 34,
+        sub_f: 0,
+        actor: 'jichuan',
+        action_id: 'jichuan_ult_human',
+        purpose: 'action',
+        depends_on: [],
+        tier: 'core',
+      },
+    ];
+    const simRetro = buildTimeline(dsRetro, 'yakuzo_requiem6_sample');
+    const ledgerRetro = buildDamageLedger(simRetro, dsRetro.rules, dsRetro, 'ja');
+    const resRetro = analyzeBattleResources(simRetro);
+    const verRetro = analyzeChartVerifications(
+      dsRetro,
+      simRetro.roster,
+      simRetro.stage,
+      simRetro,
+      ledgerRetro,
+      resRetro
+    );
+    const activeRetro = verRetro.activeItems.find(
+      (e) => e.item.itemKey === 'convict:jichuan:jichuan_ecb_retroactive_window'
+    );
+    expect(activeRetro).toBeDefined();
+    expect(activeRetro?.affectedUnitIds).toContain('jichuan');
+    expect(activeRetro?.affectedUnitIds).toContain('requiem');
+
+    // 3. 晴れ空の霧が実際に発火したチャートでは crimebrand pending_verification が activeItems へ計上されること
+    const dsMist = structuredClone(base);
+    dsMist.rosters.yakuzo_requiem6_roster!.chief_potestas = 'overlimit';
+    dsMist.rosters.yakuzo_requiem6_roster!.entries.find(
+      (e) => e.convict_id === 'jichuan'
+    )!.crimebrands = ['mist_under_clear_sky'];
+    dsMist.charts.yakuzo_requiem6_sample!.commands = [];
+    const simMist = buildTimeline(dsMist, 'yakuzo_requiem6_sample');
+    const ledgerMist = buildDamageLedger(simMist, dsMist.rules, dsMist, 'ja');
+    const resMist = analyzeBattleResources(simMist);
+    const verMist = analyzeChartVerifications(
+      dsMist,
+      simMist.roster,
+      simMist.stage,
+      simMist,
+      ledgerMist,
+      resMist
+    );
+    expect(
+      verMist.activeItems.some(
+        (e) => e.item.itemKey === 'crimebrand:mist_under_clear_sky:mist_under_clear_sky_carryover'
+      )
+    ).toBe(true);
   });
 });

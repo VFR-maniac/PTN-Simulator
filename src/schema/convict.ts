@@ -10,6 +10,8 @@ import {
   PendingVerificationListSchema,
   RaritySchema,
   ReconstructionPatchSchema,
+  RequiresSchema,
+  SkillSlotSchema,
   TendencySchema,
   type ActionSpec,
   type CostResource,
@@ -114,6 +116,63 @@ export const ConvictEcbSchema = z
   })
   .optional();
 
+// コンビクト固有のエネルギー回復速度アップ定義（狂瞳深化・枷・パッシブ・法陣切替等でデータ駆動合算）
+export const EnergyRecoveryBonusSpecSchema = z.object({
+  id: z.string().min(1),
+  label: LocalizedTextSchema,
+  scope: z.enum(['self', 'team', 'other_allies']).default('self'),
+  value: z.number(),
+  skill_slot: SkillSlotSchema.optional(),
+  values_by_level: z.array(z.number()).min(1).max(10).optional(),
+  // 開幕展開し、他陣へ切替すると解除される法陣系バフ用の制御フィールド
+  deactivated_by_actions: z.array(z.string().min(1)).optional(),
+  reactivated_by_actions: z.array(z.string().min(1)).optional(),
+  permanent_min_shackle: z.number().int().min(0).max(5).optional(),
+  requires: RequiresSchema,
+});
+
+// 必殺エネルギー返還ギミックの活性化アクション定義
+export const UltEnergyRefundTriggerActionSchema = z.object({
+  action_id: z.string().min(1),
+  offset_f: z.number().int().min(0).default(0),
+  duration_f: z.number().int().min(1).default(150),
+  requires: RequiresSchema,
+});
+
+// 活性化中の時限エネルギー回復速度アップボーナス定義
+export const UltEnergyRefundActivationRegenSchema = z.object({
+  id: z.string().min(1),
+  label: LocalizedTextSchema,
+  scope: z.enum(['self', 'team', 'other_allies']).default('team'),
+  value: z.number(),
+  skill_slot: SkillSlotSchema.optional(),
+  values_by_level: z.array(z.number()).min(1).max(10).optional(),
+});
+
+// 必殺エネルギー返還ギミック定義（例: 霽川 専属【活性化-人印】の回能速度連動返還＆後出し猶予ウィンドウ）
+export const UltEnergyRefundSpecSchema = z.object({
+  id: z.string().min(1),
+  label: LocalizedTextSchema,
+  requires: RequiresSchema,
+  activation_actions: z.array(UltEnergyRefundTriggerActionSchema).min(1),
+  activation_regen_bonus: UltEnergyRefundActivationRegenSchema.optional(),
+  max_refunds_per_activation: z.number().int().min(1).default(1),
+  scale_by_ecb_level: z.array(z.number().min(0)).min(1).max(3).optional(),
+  target_selector: z.enum(['rear_highest_atk', 'other_allies', 'team']).default('rear_highest_atk'),
+  base_target_count: z.number().int().min(1).default(1),
+  bonus_target_count: z
+    .object({
+      min_shackle: z.number().int().min(1).max(5),
+      count: z.number().int().min(1),
+    })
+    .optional(),
+  eligible_resources: z.array(CostResourceSchema).default(['energy', 'chief_energy']),
+  // 先行発動された必殺を直後の活性化で遡及返還する許容ウィンドウ（既定 6F = 0.40s、未実測仮置き）
+  retroactive_window_f: z.number().int().min(0).default(6),
+  // pending_verifications エントリ ID との紐付け（analyzeChartVerifications 連動用）
+  retroactive_verification_id: z.string().min(1).optional(),
+});
+
 export const ConvictSchema = z.object({
   id: z.string().min(1),
   name: LocalizedTextSchema,
@@ -138,6 +197,8 @@ export const ConvictSchema = z.object({
   description: LocalizedTextSchema.optional(),
   notes: LocalizedTextSchema.optional(),
   ecb: ConvictEcbSchema,
+  energy_recovery_bonuses: z.array(EnergyRecoveryBonusSpecSchema).optional(),
+  ult_energy_refund: UltEnergyRefundSpecSchema.optional(),
   passives: z.array(ModifierSpecSchema).default([]),
   actions: z.array(ActionSpecSchema).default([]),
   listeners: z.array(ListenerSpecSchema).default([]),
@@ -168,6 +229,10 @@ export type SecondaryResource = z.infer<typeof SecondaryResourceSchema>;
 export type ConvictResource = UltResource | SecondaryResource;
 export type ConvictCode = z.infer<typeof ConvictCodeSchema>;
 export type ConvictEcb = z.infer<typeof ConvictEcbSchema>;
+export type EnergyRecoveryBonusSpec = z.infer<typeof EnergyRecoveryBonusSpecSchema>;
+export type UltEnergyRefundTriggerAction = z.infer<typeof UltEnergyRefundTriggerActionSchema>;
+export type UltEnergyRefundActivationRegen = z.infer<typeof UltEnergyRefundActivationRegenSchema>;
+export type UltEnergyRefundSpec = z.infer<typeof UltEnergyRefundSpecSchema>;
 export type Convict = z.infer<typeof ConvictSchema>;
 
 // 通常エネルギー回復・初期エネルギー系刻印が有効か（主消費リソースが 'energy' のみ有効）

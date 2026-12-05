@@ -2801,7 +2801,24 @@ export function buildTimelineLanes(
           ev.targetScope === 'all_enemies' ||
           ev.targetScope === 'target';
         if (!isEnemyDebuff && ev.targetUnitIds.includes(entry.convict_id)) {
-          const endF = ev.expiresAtF !== null ? Math.min(maxFrame, ev.expiresAtF) : maxFrame;
+          let endF = ev.expiresAtF !== null ? Math.min(maxFrame, ev.expiresAtF) : maxFrame;
+          if (ev.expiresAtF === null) {
+            // 移動トークン離脱等で強制終了（force buff_expire）される場合は終了フレームをクリップする
+            for (const later of sim.events) {
+              if (later.abs_f < ev.abs_f) continue;
+              if (
+                later.kind === 'buff_expire' &&
+                !later.isEnemyDebuff &&
+                later.targetUnitId === entry.convict_id &&
+                later.sourceUnitId === ev.sourceUnitId &&
+                later.modifierId === ev.modifier.id &&
+                later.abs_f >= ev.abs_f
+              ) {
+                endF = Math.min(endF, later.abs_f);
+                break;
+              }
+            }
+          }
           if (endF > ev.abs_f) {
             const modLbl = resolveLocalizedText(ev.modifier.label, locale, undefined, ev.modifier.id);
             const sourceName = resolveActorName(sim.dataset, ev.sourceUnitId, locale);

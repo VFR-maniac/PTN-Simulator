@@ -391,4 +391,62 @@ describe('Tactical timeline linter (lint.ts)', () => {
       expect(tileDiags).toEqual([]);
     }
   });
+
+  it('emits OPENING_SUMMON_CANCELLED at <= 10F and produces zero warnings at >= 11F in both JA and EN', () => {
+    const ds10 = loadClonedSampleDataset();
+    const rosterId = ds10.charts.yakuzo_sample!.roster_id;
+    ds10.rosters[rosterId]!.entries.push({
+      convict_id: 'll',
+      level: 90,
+      shackle: 0,
+      ecb_level: 3,
+      skills: [10, 10, 10, 10],
+      reconstructions: [],
+      crimebrands: [],
+    });
+    ds10.charts.yakuzo_sample!.initial_positions.ll = { x: 1, y: 2 };
+    ds10.charts.yakuzo_sample!.commands = [
+      {
+        id: 'll_move_10f',
+        input_f: 10,
+        sub_f: 0,
+        actor: 'll',
+        action_id: 'move',
+        purpose: 'reposition',
+        target_pos: { x: 2, y: 2 },
+        depends_on: [],
+        tier: 'core',
+      },
+    ];
+
+    const sim10Ja = buildTimeline(ds10, 'yakuzo_sample', 'ja');
+    const diags10Ja = lintTimeline(sim10Ja, 'ja').filter(
+      (d) => d.code === 'OPENING_SUMMON_CANCELLED'
+    );
+    expect(diags10Ja).toHaveLength(1);
+    expect(diags10Ja[0]?.severity).toBe('warning');
+    expect(diags10Ja[0]?.abs_f).toBe(10);
+    expect(diags10Ja[0]?.message).toContain('10F');
+    expect(diags10Ja[0]?.message).toContain('02:29.33');
+    expect(diags10Ja[0]?.message).toContain('11F');
+    expect(diags10Ja[0]?.message).toContain('02:29.27');
+    expect(diags10Ja[0]?.message).toContain('【タマちゃん】');
+
+    const diags10En = lintTimeline(sim10Ja, 'en').filter(
+      (d) => d.code === 'OPENING_SUMMON_CANCELLED'
+    );
+    expect(diags10En).toHaveLength(1);
+    expect(diags10En[0]?.message).toContain('02:29.33');
+    expect(diags10En[0]?.message).toContain('02:29.27');
+    expect(diags10En[0]?.message).toContain('[Manty]');
+
+    // 11F 以降の移動では警告ゼロ
+    const ds11 = structuredClone(ds10);
+    ds11.charts.yakuzo_sample!.commands[0]!.input_f = 11;
+    const sim11 = buildTimeline(ds11, 'yakuzo_sample', 'ja');
+    const diags11 = lintTimeline(sim11, 'ja').filter(
+      (d) => d.code === 'OPENING_SUMMON_CANCELLED'
+    );
+    expect(diags11).toHaveLength(0);
+  });
 });

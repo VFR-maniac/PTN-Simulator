@@ -490,13 +490,16 @@ export function resolveUnitCombatStats(
 
     let val = 0;
     if (mod.stat_transfer) {
-      if (!transferTargetUnitId) return;
-      const tConvict = dataset.convicts[transferTargetUnitId];
-      const tEntry = roster?.entries.find((e) => e.convict_id === transferTargetUnitId);
+      const effectiveTransferUid =
+        transferTargetUnitId ??
+        (mod.stat_transfer.source === 'caster' ? srcConvict?.id : undefined);
+      if (!effectiveTransferUid) return;
+      const tConvict = dataset.convicts[effectiveTransferUid];
+      const tEntry = roster?.entries.find((e) => e.convict_id === effectiveTransferUid);
       const tSwap =
         mod.stat_transfer.eval_mode === 'snapshot_on_cast'
           ? (snapshotWhiteStatSwapped ?? null)
-          : detectUnitWhiteStatSwap(state.allies[transferTargetUnitId]);
+          : detectUnitWhiteStatSwap(state.allies[effectiveTransferUid]);
       const tStats = resolveConvictEffectiveBaseStats(tConvict, tEntry, { swapWhiteStats: tSwap });
       if (!tStats) return;
       const ratio =
@@ -1823,7 +1826,8 @@ export function evaluateDamageBreakdown(
     let statTransferMissingReason: string | undefined;
     if (cand.modifier.stat_transfer !== undefined) {
       const st = cand.modifier.stat_transfer;
-      const targetUid = cand.transferTargetUnitId;
+      const targetUid =
+        cand.transferTargetUnitId ?? (st.source === 'caster' ? cand.sourceUnitId : undefined);
       const targetConvict = targetUid ? dataset.convicts[targetUid] : undefined;
       const targetRoster = targetUid ? rosterById.get(targetUid) : undefined;
       const targetSwap =

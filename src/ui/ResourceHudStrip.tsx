@@ -281,6 +281,67 @@ export function ResourceHudStrip({
                 })
               );
             }
+            if (unit.resource === 'energy' && unit.maxCharges > 1) {
+              tipLines.push(
+                t('resourceHud.unitTipCharges', {
+                  avail: unit.chargesAvailable,
+                  max: unit.maxCharges,
+                  cost: formatNum(unit.chargeCost),
+                  cap: formatNum(unit.max),
+                })
+              );
+            }
+            if (unit.overflowCollector) {
+              if (unit.overflowCollector.disabledBySummonCancel) {
+                tipLines.push(
+                  t('resourceHud.unitTipOverflowPoolDisabled', {
+                    max: formatNum(unit.overflowCollector.maxStorage),
+                  })
+                );
+              } else {
+                tipLines.push(
+                  t('resourceHud.unitTipOverflowPool', {
+                    stored: unit.overflowCollector.stored.toFixed(1),
+                    max: formatNum(unit.overflowCollector.maxStorage),
+                    pct: Math.round(unit.overflowCollector.convertRatio * 100),
+                    cap: formatNum(unit.overflowCollector.maxCollectPerSec),
+                    raw: formatNum(unit.overflowCollector.totalCollectedRaw),
+                    rel: formatNum(unit.overflowCollector.totalReleased),
+                  })
+                );
+              }
+            }
+            if (unit.openingSummonCancelled) {
+              const summonLabel = resolveText(
+                unit.openingSummonCancelled.summonName,
+                unit.openingSummonCancelled.summonId
+              );
+              tipLines.push(
+                t('resourceHud.unitTipSummonCancelled', {
+                  summon: summonLabel,
+                  movedF: unit.openingSummonCancelled.cancelledAtF,
+                  cancelUntilF: unit.openingSummonCancelled.cancelUntilF,
+                })
+              );
+            }
+            const unitEnergySupplyEvents = snapshot.gainEventsUpToFrame.filter(
+              (ev) =>
+                ev.kind === 'effect_energy' &&
+                ev.sourceUnitId === unit.unitId &&
+                ev.targetUnitId !== unit.unitId
+            );
+            for (const ev of unitEnergySupplyEvents.slice(-3)) {
+              const targetLabel = resolveActorName(sim.dataset, ev.targetUnitId, locale);
+              tipLines.push(
+                t('resourceHud.unitTipEnergySupplyEvent', {
+                  frame: ev.abs_f,
+                  target: targetLabel,
+                  applied: formatNum(ev.appliedAmount),
+                  base: formatNum(ev.baseAmount ?? ev.amount),
+                  overflow: formatNum(ev.overflowReleased ?? 0),
+                })
+              );
+            }
             if (unit.resource === 'energy' || unit.overlimitGainPerSec > 0) {
               tipLines.push(
                 t('resourceHud.unitTipRegen', {
@@ -459,6 +520,38 @@ export function ResourceHudStrip({
               >
                 <span className="resource-hud-unit-name">{unitName}</span>
                 <span className="resource-hud-unit-val">{resolveUnitResourceShort(unit)}</span>
+                {unit.resource === 'energy' && unit.maxCharges > 1 && (
+                  <span className="resource-hud-charge-tag">
+                    {t('resourceHud.chargeTag', {
+                      avail: unit.chargesAvailable,
+                      max: unit.maxCharges,
+                    })}
+                  </span>
+                )}
+                {unit.overflowCollector && (
+                  <span
+                    className={`resource-hud-pool-tag${
+                      unit.overflowCollector.disabledBySummonCancel ? ' is-disabled' : ''
+                    }`}
+                  >
+                    {unit.overflowCollector.disabledBySummonCancel
+                      ? t('resourceHud.overflowPoolDisabledTag')
+                      : t('resourceHud.overflowPoolTag', {
+                          stored: unit.overflowCollector.stored.toFixed(1),
+                          max: formatNum(unit.overflowCollector.maxStorage),
+                        })}
+                  </span>
+                )}
+                {unit.openingSummonCancelled && (
+                  <span className="resource-hud-summon-lost-tag">
+                    {t('resourceHud.summonCancelledTag', {
+                      summon: resolveText(
+                        unit.openingSummonCancelled.summonName,
+                        unit.openingSummonCancelled.summonId
+                      ),
+                    })}
+                  </span>
+                )}
                 {primaryTrackedAction && primaryTrackedAction.maxUses !== null && (
                   <span
                     className={`resource-hud-ecb-tag${

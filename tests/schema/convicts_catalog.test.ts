@@ -21,7 +21,7 @@ import {
 import { canMoveUnitToTile, moveUnitOnBoard } from '../../src/ui/chart_editor.ts';
 import { loadDatasetWithLegacyFixtures } from '../fixtures/legacy_dataset.ts';
 
-const EXISTING_S_CONVICT_IDS = ['requiem', 'falulu', 'jichuan', 'lichen', 'celine', 'yao'] as const;
+const EXISTING_S_CONVICT_IDS = ['requiem', 'falulu', 'jichuan', 'lichen', 'celine', 'yao', 'll'] as const;
 const STARTER_9_CONVICT_IDS = [
   'hella',
   'hecate',
@@ -35,8 +35,8 @@ const STARTER_9_CONVICT_IDS = [
 ] as const;
 const EXPECTED_CONVICT_IDS = [...EXISTING_S_CONVICT_IDS, ...STARTER_9_CONVICT_IDS] as const;
 
-describe('Convicts catalog (15 units), starter6 sample, 4x5 Yakuzo overlap, and public presets', () => {
-  it('validates all 15 bundled convicts through ConvictSchema and safety_guard with consistent base_stats, rarity growth, and 2-axis resources', () => {
+describe('Convicts catalog (16 units), starter6 sample, 4x5 Yakuzo overlap, and public presets', () => {
+  it('validates all 16 bundled convicts through ConvictSchema and safety_guard with consistent base_stats, rarity growth, and 2-axis resources', () => {
     const loaded = loadBundledDataset();
     expect(loaded.ok).toBe(true);
     if (!loaded.ok) {
@@ -45,8 +45,8 @@ describe('Convicts catalog (15 units), starter6 sample, 4x5 Yakuzo overlap, and 
 
     const { data } = loaded;
     const convictIds = Object.keys(data.convicts);
-    expect(convictIds).toHaveLength(15);
-    expect(new Set(convictIds).size).toBe(15);
+    expect(convictIds).toHaveLength(16);
+    expect(new Set(convictIds).size).toBe(16);
 
     for (const id of EXPECTED_CONVICT_IDS) {
       const convict = data.convicts[id];
@@ -135,6 +135,12 @@ describe('Convicts catalog (15 units), starter6 sample, 4x5 Yakuzo overlap, and 
     expect(data.convicts.celine.tendency).toBe('catalyst');
     expect(formatConvictCode(data.convicts.yao.code)).toBe('MBCC-S-192');
     expect(data.convicts.yao.tendency).toBe('fury');
+    expect(formatConvictCode(data.convicts.ll.code)).toBe('MBCC-S-112');
+    expect(data.convicts.ll.tendency).toBe('catalyst');
+    expect(data.convicts.ll.max_charges).toBe(2);
+    expect(data.convicts.ll.opening_summon_guard?.cancel_until_f).toBe(10);
+    expect(data.convicts.ll.base_stats?.lv1).toEqual({ hp: 1056, atk: 125, def: 51, mdf: 56 });
+    expect(data.convicts.ll.base_stats?.lv90).toEqual({ hp: 4540, atk: 536, def: 218, mdf: 240 });
 
     // 曜 必殺②『堕日』脱手5段ヒット（各段 Lv1..10 300%->600%）および 5枷 ATK+5% 検証
     const yaoSun = data.convicts.yao.actions.find((a) => a.id === 'yao_ult_sun');
@@ -810,7 +816,7 @@ describe('Convicts catalog (15 units), starter6 sample, 4x5 Yakuzo overlap, and 
     expect(bdLv1.buckets.find((b) => b.bucketId === 'elemental_vuln')?.effectiveValue).toBeCloseTo(1.25, 6);
   });
 
-  it('verifies compliance_max_pct, strictly ascending compliance_bonuses, and exact cumulative MAX stats across all 15 convicts and public rosters', () => {
+  it('verifies compliance_max_pct, strictly ascending compliance_bonuses, and exact cumulative MAX stats across all 16 convicts and public rosters', () => {
     const loaded = loadBundledDataset();
     expect(loaded.ok).toBe(true);
     if (!loaded.ok) throw new Error('Expected valid dataset');
@@ -825,6 +831,7 @@ describe('Convicts catalog (15 units), starter6 sample, 4x5 Yakuzo overlap, and 
       lichen: { maxPct: 100, hp: 440, atk: 0, def: 0, mdf: 45 },
       celine: { maxPct: 100, hp: 254, atk: 20, def: 0, mdf: 0 },
       yao: { maxPct: 100, hp: 0, atk: 31, def: 0, mdf: 0 },
+      ll: { maxPct: 100, hp: 211, atk: 12, def: 0, mdf: 0 },
       hella: { maxPct: 200, hp: 0, atk: 39, def: 12, mdf: 10 },
       hecate: { maxPct: 100, hp: 0, atk: 23, def: 0, mdf: 15 },
       emp: { maxPct: 100, hp: 0, atk: 30, def: 0, mdf: 0 },
@@ -836,7 +843,7 @@ describe('Convicts catalog (15 units), starter6 sample, 4x5 Yakuzo overlap, and 
       countess_chelsea: { maxPct: 100, hp: 275, atk: 0, def: 0, mdf: 35 },
     };
 
-    expect(Object.keys(expectedMaxTable)).toHaveLength(15);
+    expect(Object.keys(expectedMaxTable)).toHaveLength(16);
 
     for (const [id, exp] of Object.entries(expectedMaxTable)) {
       const convict = loaded.data.convicts[id];

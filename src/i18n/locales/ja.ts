@@ -1678,6 +1678,22 @@ export const jaMessages = {
   'stageEditor.waveTimeoutLabel': 'タイムアウト F',
   'stageEditor.waveNextDelayLabel': '次Wave遅延 F',
   'stageEditor.waveSecReadout': '({sec}秒)',
+  'engine.req.openingSummonCancelled': '開幕召喚キャンセルにより無効化',
+  'engine.lint.openingSummonCancelled':
+    '{actor} が {movedF}F に移動しました。{cancelUntilF}F（残 {cancelUntilClock}）以前の移動により{summon}が消滅しました。{safeF}F（残 {safeClock}）以降へ移動を遅らせてください。',
+  'resourceHud.chargeTag': '×{avail}/{max}',
+  'resourceHud.overflowPoolTag': '貯 {stored}/{max}',
+  'resourceHud.overflowPoolDisabledTag': '貯 停止',
+  'resourceHud.summonCancelledTag': '{summon}消滅',
+  'resourceHud.unitTipCharges': '必殺チャージ: {avail}/{max} 回（1チャージ消費 {cost}・上限 {cap}）',
+  'resourceHud.unitTipOverflowPool':
+    '溢れEG貯蔵プール: {stored} / {max}（変換 {pct}%・毎秒上限 {cap}/s・累計収集 {raw}・累計放出 {rel}）',
+  'resourceHud.unitTipOverflowPoolDisabled':
+    '溢れEG貯蔵プール: 開幕召喚消滅のため収集停止（0 / {max}）',
+  'resourceHud.unitTipSummonCancelled':
+    '※ {movedF}F（{cancelUntilF}F以前）の移動により{summon}が消滅しています（P1/深化/溢れ収集無効・必殺基本EG供給のみ有効）',
+  'resourceHud.unitTipEnergySupplyEvent':
+    '・EG供給 @{frame}F → {target}: +{applied}（基本 {base} ＋ 溢れ放出 {overflow}）',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

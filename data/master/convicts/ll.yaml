@@ -1,0 +1,309 @@
+id: ll
+name: { ja: "+＼L.L.／+", en: "+\\L.L./+" }
+code: "MBCC-S-112"
+rarity: S
+tendency: catalyst
+combat_tags: [support, skill_dmg, energy_battery, true_dmg]
+ult_resource: energy
+max_energy: 24
+max_charges: 2
+profile:
+  height_cm: null
+  gender: female
+base_stats:
+  lv1: { hp: 1056, atk: 125, def: 51, mdf: 56 }
+  lv90: { hp: 4540, atk: 536, def: 218, mdf: 240 }
+  attack_speed: 1.00
+  block: 1
+base_stats_lv90:
+  hp: 4540
+  atk: 536
+  def: 218
+  mdf: 240
+  block: 1
+  max_energy: 24
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, hp: 42, atk: 2 }
+  - { pct: 20, hp: 42, atk: 2 }
+  - { pct: 30, hp: 42, atk: 2 }
+  - { pct: 40, hp: 42, atk: 3 }
+  - { pct: 50, hp: 43, atk: 3 }
+frame_accuracy: measured_gl
+frame_notes:
+  ja: "グローバル版 15fps 実機実測確定：必殺『データ転送』の味方への EG 供給タイミングは発動から +2F（offset_f: 2）。また開幕 0F〜10F（暗域残 02:30.00〜02:29.33）に L.L. へ移動コマンドを入れると開幕召喚【タマちゃん】が消滅し、11F（残 02:29.27）以降の移動であれば維持される。通常攻撃着弾 F・【タマちゃん】バフ移行細部・専属溢れ EG 収集ティック細部・P2 重ね掛け細部は未実測仮置き。"
+  en: "Global 15fps live-measured: Ult 'Data Transfer' delivers ally energy at +2F (offset_f: 2), and moving L.L. at 0F-10F (02:30.00-02:29.33 remaining in Dark Zone) cancels opening summon [Manty], whereas moving at 11F (02:29.27) or later preserves it. Basic attack frame, Manty buff transfer offset, ECB overflow tick details, and P2 stacking behavior remain provisional."
+description:
+  ja: "最大2チャージ必殺『データ転送』と【タマちゃん】移動バフ（スキルダメUP＋ATK転送＋離脱後75F残存）、専属『交響曲第14番』の溢れEG貯蔵・一括放出、局長権能連動バフを兼ね備える万能カタリシス・エネルギーバッテリー。"
+  en: "Versatile Catalyst energy battery featuring a 2-charge Ult ('Data Transfer'), mobile [Manty] buffs (Skill DMG Up with 75F linger + ATK transfer), ECB 'Symphony No. 14' overflow EG collection/burst release, and Chief Potestas synergy."
+notes:
+  ja: "通常『ワイヤレス接続』：単体防御無視 63%→126%。必殺『データ転送』：消費 EG 33(Lv1)→24(Lv10)・最大2チャージ・自身以外の味方1名へ +2F で 9→12（1枷+4）EG供給＆【タマちゃん】移動。P1『独異点』：【タマちゃん】所持者スキルダメ+15%→+30%、離脱後75F(5s)継続。P2『再接続』：局長権能使用時 L.L. 回能速度+10%→+20%(120F)。狂瞳深化『友好関係』：【タマちゃん】所持者の ATK を L.L. ATK の 10% 分アップ（移動と同時に即終了）。枷：1枷 供給+4 / 2枷 回能+7.5% / 3枷 開幕局長EG+1＆局長権能ごと全味方ATK+3%永続(最大5層=+15%) / 4枷 開幕自身EG+18 / 5枷 回能+7.5%。専属『交響曲第14番』：毎秒最大3点の味方溢れEGを20%/30%/40%変換で貯蔵（上限6/7/8点）、必殺時一括追加放出（開幕【タマちゃん】消滅時は収集停止）。"
+  en: "Normal 'Wireless Connection': single-target True DMG 63%->126%. Ult 'Data Transfer': 33(Lv1)->24(Lv10) EG cost, max 2 charges, supplies 9->12 (+4 at S1) EG to another ally at +2F and moves [Manty]. P1 'Singularity': [Manty] bearer Skill DMG +15%->+30%, lingering 75F (5s) after departure. P2 'Reconnect': +10%->+20% L.L. Energy Regen for 120F on Chief Potestas cast. Mania Intensify 'Friendly Relations': grants [Manty] bearer +10% of L.L.'s ATK (ends immediately upon transfer). Shackles: S1 +4 supply / S2 +7.5% Regen / S3 +1 opening Chief EG & +3% team ATK per Potestas (permanent, max 5 = +15%) / S4 +18 opening self EG / S5 +7.5% Regen. ECB 'Symphony No. 14': collects up to 3/s team overflow EG at 20/30/40% (cap 6/7/8) and releases all on Ult (halted if opening [Manty] is cancelled)."
+
+ecb:
+  name: { ja: 交響曲第14番, en: "Symphony No. 14" }
+  uses_per_battle: 0
+  effects_by_level:
+    1: { convert_ratio: 0.20, max_storage: 6, max_collect_per_sec: 3 }
+    2: { convert_ratio: 0.30, max_storage: 7, max_collect_per_sec: 3 }
+    3: { convert_ratio: 0.40, max_storage: 8, max_collect_per_sec: 3 }
+
+opening_resource_bonuses:
+  - id: ll_s3_opening_chief_eg
+    label: { ja: 3枷（開幕局長EG+1）, en: "S3 (Opening Chief EG +1)" }
+    resource: chief_energy
+    amount: 1
+    requires: { min_shackle: 3 }
+  - id: ll_s4_opening_energy
+    label: { ja: 4枷（開幕自身EG+18）, en: "S4 (Opening Self EG +18)" }
+    resource: energy
+    amount: 18
+    requires: { min_shackle: 4 }
+
+energy_recovery_bonuses:
+  - id: ll_s2_regen
+    label: { ja: 2枷（自身回能速度+7.5%）, en: "S2 (Self Energy Regen +7.5%)" }
+    scope: self
+    value: 0.075
+    requires: { min_shackle: 2 }
+  - id: ll_s5_regen
+    label: { ja: 5枷（自身回能速度+7.5%）, en: "S5 (Self Energy Regen +7.5%)" }
+    scope: self
+    value: 0.075
+    requires: { min_shackle: 5 }
+  - id: ll_p2_reconnect_regen
+    label: { ja: P2『再接続』（局長権能時・自身回能速度UP・120F）, en: "P2 Reconnect (Self Energy Regen Up on Potestas, 120F)" }
+    scope: self
+    skill_slot: passive2
+    value: 0.20
+    values_by_level: [0.10, 0.111, 0.121, 0.132, 0.143, 0.153, 0.164, 0.174, 0.185, 0.20]
+    trigger_on: on_potestas
+    duration_f: 120
+    max_stacks: 1
+    refresh_on_add: true
+    verification_id: ll_p2_reconnect_stacking
+
+overflow_energy_collector:
+  id: ll_ecb_symphony14
+  label: { ja: 専属『交響曲第14番』溢れEG貯蔵プール, en: "ECB Symphony No. 14 Overflow EG Pool" }
+  requires: { min_ecb_level: 1 }
+  source_scope: team
+  max_collect_per_sec: 3
+  convert_ratio_by_ecb_level: [0.20, 0.30, 0.40]
+  max_storage_by_ecb_level: [6, 7, 8]
+  verification_id: ll_ecb_overflow_tick_details
+
+opening_summon_guard:
+  summon_id: manty
+  summon_name: { ja: "【タマちゃん】", en: "[Manty]" }
+  cancel_until_f: 10
+  suppressed_token_ids: [manty]
+  suppressed_modifier_ids: [ll_p1_singularity, ll_deepen_friendship]
+  disables_overflow_collector: true
+
+mobile_tokens:
+  - id: manty
+    label: { ja: "【タマちゃん】", en: "[Manty]" }
+    opening_summon_id: manty
+    initial_bearer: self
+    transfer_actions:
+      - action_id: ll_ult
+        offset_f: 2
+        exclude_self: true
+    modifiers:
+      - linger_on_leave_f: 75
+        modifier:
+          id: ll_p1_singularity
+          label: { ja: P1『独異点』【タマちゃん】（スキルダメUP・離脱後75F継続）, en: "P1 Singularity [Manty] (Skill DMG Up, 75F Linger)" }
+          source_type: convict
+          scope: ally
+          bucket: dmg_up
+          skill_slot: passive1
+          value: 0.30
+          values_by_level: [0.15, 0.166, 0.182, 0.198, 0.214, 0.23, 0.246, 0.262, 0.278, 0.30]
+          condition: "'skill' in event.damage_tags"
+          duration_f: 9999
+          description:
+            ja: "【タマちゃん】所持者のスキルダメージ+15%→+30%（Lv9 +27.8% / Lv10 +30%）。【タマちゃん】離脱後も75F（5秒）継続。"
+            en: "Boosts [Manty] bearer's skill DMG by +15% to +30% (Lv9 +27.8%, Lv10 +30%), lingering for 75F (5s) after departure."
+      - linger_on_leave_f: 0
+        modifier:
+          id: ll_deepen_friendship
+          label: { ja: 狂瞳深化『友好関係』【タマちゃん】（L.L. ATK 10% 加算）, en: "Mania Intensify Friendly Relations [Manty] (+10% L.L. ATK)" }
+          source_type: convict
+          scope: ally
+          bucket: atk_flat
+          value: 0.10
+          stat_transfer:
+            stat_basis: base_atk
+            eval_mode: dynamic
+            ratio: 0.10
+            source: caster
+          duration_f: 9999
+          description:
+            ja: "【タマちゃん】所持者のATKをL.L.のATKの10%分アップ。トークン移動と同時に移動元は即終了し、移動先へ移る。"
+            en: "Increases [Manty] bearer's flat ATK by 10% of L.L.'s ATK; ends immediately on previous bearer upon transfer."
+
+listeners:
+  - id: ll_s3_potestas_atk_listener
+    on: POTESTAS_CAST
+    icd_f: 0
+    requires: { min_shackle: 3 }
+    emit:
+      delay_f: 0
+      modifier:
+        id: ll_s3_potestas_team_atk
+        label: { ja: 3枷（局長権能ごとに全味方ATK+3%・永続最大5層）, en: "S3 (Team ATK +3% per Chief Potestas, Permanent max 5)" }
+        source_type: convict
+        scope: team
+        bucket: atk_pct
+        value: 0.03
+        duration_f: 9999
+        stack: { max: 5, refresh_on_add: true }
+
+passives: []
+
+actions:
+  - id: ll_normal
+    name: { ja: 通常『ワイヤレス接続』, en: "Normal (Wireless Connection)" }
+    category: normal
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    notes:
+      ja: "単体防御無視ダメージ 63%→126%（Lv10 126%）。"
+      en: "Single-target True DMG scaling from 63% to 126% (Lv10 126%)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.26
+            skill_slot: normal
+            level_multipliers: [0.63, 0.70, 0.77, 0.84, 0.91, 0.98, 1.05, 1.12, 1.19, 1.26]
+            defense_kind: "true"
+            damage_tags: [normal, true_dmg]
+
+  - id: ll_ult
+    name: { ja: 必殺『データ転送』（+2F供給・タマちゃん移動）, en: "Ult (Data Transfer — +2F Supply & Manty)" }
+    category: ult
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    energy_cost: 24
+    cost_by_level: [33, 32, 31, 30, 29, 28, 27, 26, 25, 24]
+    cost_skill_slot: ult
+    max_charges: 2
+    notes:
+      ja: "消費EG 33(Lv1)→24(Lv10)・最大2チャージ。自身以外の指定味方へ +2F（実測確定）で基本EG 9→12（1枷+4）＋専属『交響曲第14番』貯蔵全量を供給し、【タマちゃん】を移動させる。開幕10F以内の移動で【タマちゃん】消滅時も基本EG供給自体は正常動作する。"
+      en: "Costs 33(Lv1)->24(Lv10) EG, max 2 charges. At +2F (live-measured), supplies 9->12 (+4 at S1) base EG plus all stored ECB 'Symphony No. 14' overflow EG to another ally and moves [Manty]. Base EG supply still works even if opening [Manty] was cancelled."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 2 }
+        area: target_unit
+        confidence: measured
+        effects:
+          - type: energy
+            pri: 50
+            kind: instant_gain
+            target: target_ally
+            amount: 12
+            skill_slot: ult
+            amounts_by_level: [9, 9, 9, 10, 10, 10, 11, 11, 11, 12]
+            shackle_bonuses:
+              - { min_shackle: 1, bonus: 4 }
+            exclude_self: true
+            release_overflow_pool: true
+            allow_target_overflow: false
+            scales_with_regen: false
+
+pending_verifications:
+  - id: ll_normal_timing
+    field_path: actions.ll_normal.events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "3F (assumed)"
+    summary:
+      ja: "L.L. 通常攻撃『ワイヤレス接続』の着弾フレーム（3F）は未実測の仮置きです（必殺『データ転送』+2F 供給・開幕10F移動キャンセル境界は実測確定済み）。"
+      en: "L.L. Normal Attack 'Wireless Connection' hit frame (3F) is an unmeasured placeholder (Ult +2F supply and opening 10F/11F Manty cancel boundary are live-measured)."
+    how_to_verify:
+      ja: "グローバル版 15fps 録画で L.L. 通常攻撃のモーション開始から防御無視ダメージ表示までのフレーム差を計測してください。"
+      en: "Measure the 15fps frame delta from L.L.'s basic attack start to True DMG display in a Global live recording."
+    scope:
+      skill_ids: [ll_normal]
+      affects_timing: true
+  - id: ll_ecb_overflow_tick_details
+    field_path: overflow_energy_collector
+    status: assumed
+    category: resource_or_trigger
+    current_value: "15fps continuous fractional tick / 1s(15F) 3-EG cap / unitOrder split / target clamped (assumed)"
+    summary:
+      ja: "専属『交響曲第14番』の溢れEG収集における 15fps ティック粒度・端数保持・複数味方同時溢れ時の毎秒3点上限配分・放出先味方の上限超過（オーバーフロー）可否は未実測の決定論的仮置き仕様です。"
+      en: "ECB 'Symphony No. 14' overflow EG collection sub-details (15fps fractional tick granularity, 1s/15F 3-EG cap distribution across multiple full allies, and whether released EG can overflow the target ally's cap) are unmeasured deterministic assumptions."
+    how_to_verify:
+      ja: "通常EG満タンの味方を複数配置した状態で15fps録画し、専属貯蔵ゲージの増加タイミング・毎秒上限到達時の配分・対象味方満タン直前への放出時の上限挙動を計測してください。"
+      en: "Record at 15fps with multiple full-energy standard-EG allies to observe ECB pool tick timing, per-second 3-EG cap distribution, and target cap clamping upon Ult release."
+    scope:
+      affects_resource: true
+  - id: ll_deepen_atk_basis
+    field_path: mobile_tokens.manty.modifiers.ll_deepen_friendship.stat_transfer.stat_basis
+    status: assumed
+    category: multiplier_or_formula
+    current_value: "base_atk 10% (white base ATK, assumed)"
+    summary:
+      ja: "狂瞳深化『友好関係』の L.L. ATK 10% 転送が白値基礎ATK参照か緑値込み実効ATK参照かは未実測のため、現在は白値基礎ATK（base_atk）10% 参照として仮置きしています。"
+      en: "Whether Mania Intensify 'Friendly Relations' (+10% L.L. ATK transfer) references L.L.'s white base ATK or green-buffed effective ATK is unmeasured; currently modeled as 10% of white base ATK."
+    how_to_verify:
+      ja: "L.L. 自身へ ATK% バフ（限界突破や刻印等）を付与した前後で【タマちゃん】所持味方の与ダメージ変化を実測比較し、白値参照か緑値込み参照かを確認してください。"
+      en: "Compare [Manty] bearer's damage before and after applying ATK% buffs to L.L. to verify whether the 10% transfer scales with white base ATK or buffed effective ATK."
+    scope:
+      modifier_ids: [ll_deepen_friendship]
+      affects_damage: true
+  - id: ll_p2_reconnect_stacking
+    field_path: energy_recovery_bonuses.ll_p2_reconnect_regen
+    status: assumed
+    category: resource_or_trigger
+    current_value: "max_stacks=1, refresh_on_add=true (120F refresh, assumed)"
+    summary:
+      ja: "P2『再接続』（局長権能使用時 120F 回能速度+10%〜+20%）を 120F 以内に連続発動した場合の挙動（持続リフレッシュ vs 独立多重スタック）は未実測のため、現在は 1 層リフレッシュ扱いとしています。"
+      en: "Consecutive Chief Potestas behavior for P2 'Reconnect' (+10% to +20% Energy Regen for 120F within 8s: duration refresh vs independent stacking) is unmeasured; currently modeled as single-stack duration refresh."
+    how_to_verify:
+      ja: "局長権能（能力付与等）を 8 秒以内に 2 連打した際の L.L. のエネルギー回復速度を 15fps 録画で計測し、+20% 維持（リフレッシュ）か +40% 重複かを確認してください。"
+      en: "Cast two Chief Potestas within 8s and measure L.L.'s 15fps energy gain rate to verify whether P2 refreshes (+20%) or stacks (+40%)."
+    scope:
+      affects_resource: true
+  - id: ll_manty_transfer_offset
+    field_path: mobile_tokens.manty.transfer_actions[0].offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "+2F aligned with verified EG supply (assumed)"
+    summary:
+      ja: "必殺『データ転送』発動時の【タマちゃん】バフ（P1スキルダメUP・深化ATK転送）移行フレームは、実測確定済みの EG 供給 (+2F) と同時適用に揃えていますが、+0F 即時移行との差は未実測です。"
+      en: "[Manty] buff transfer timing (P1 Skill DMG Up & Deepen ATK transfer) on Ult cast is aligned with the verified +2F EG supply, but exact +0F vs +2F buff handoff has not been separately measured."
+    how_to_verify:
+      ja: "L.L. 必殺入力と同フレーム（+0F〜+2F）にターゲット味方のスキルダメージを着弾させ、P1/深化バフが +0F/+1F/+2F のいずれから乗るか実測してください。"
+      en: "Land a target ally's skill hit at +0F, +1F, and +2F after L.L. Ult input to confirm the exact frame [Manty] buffs transfer."
+    scope:
+      modifier_ids: [ll_p1_singularity, ll_deepen_friendship]
+      affects_timing: true
+  - id: ll_skill_intermediate_levels
+    field_path: actions.ll_ult,passives[p1,p2].values_by_level[1..7]
+    status: estimated
+    category: multiplier_or_formula
+    current_value: "Lv2-Lv8 interpolated between verified Lv1/Lv9/Lv10 (estimated)"
+    summary:
+      ja: "L.L. の必殺供給 EG（Lv1=9/Lv9=11/Lv10=12）・P1（Lv1=15%/Lv9=27.8%/Lv10=30%）・P2（Lv1=10%/Lv9=18.5%/Lv10=20%）の中間 Lv2〜8 テーブルは公開境界値からの推定補間です。"
+      en: "Intermediate Lv2-Lv8 tables for L.L. Ult EG supply (Lv1=9, Lv9=11, Lv10=12), P1 (15%/27.8%/30%), and P2 (10%/18.5%/20%) are estimated interpolations between verified anchor levels."
+    how_to_verify:
+      ja: "グローバル版実機のスキル強化画面で Lv2〜Lv8 の正確な表記値を照合してください。"
+      en: "Cross-check exact Lv2-Lv8 tooltip values in the Global in-game skill upgrade screen."
+    scope:
+      skill_ids: [ll_ult]
+      modifier_ids: [ll_p1_singularity]
+      affects_damage: true
+      affects_resource: true

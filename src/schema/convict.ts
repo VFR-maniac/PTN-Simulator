@@ -117,7 +117,7 @@ export const ConvictEcbSchema = z
   })
   .optional();
 
-// コンビクト固有のエネルギー回復速度アップ定義（狂瞳深化・枷・パッシブ・法陣切替等でデータ駆動合算）
+// コンビクト固有のエネルギー回復速度アップ定義（狂瞳深化・枷・パッシブ・法陣切替・局長権能トリガー等でデータ駆動合算）
 export const EnergyRecoveryBonusSpecSchema = z.object({
   id: z.string().min(1),
   label: LocalizedTextSchema,
@@ -129,7 +129,69 @@ export const EnergyRecoveryBonusSpecSchema = z.object({
   deactivated_by_actions: z.array(z.string().min(1)).optional(),
   reactivated_by_actions: z.array(z.string().min(1)).optional(),
   permanent_min_shackle: z.number().int().min(0).max(5).optional(),
+  // 常時型 ('always') または局長権能発動トリガー型 ('on_potestas') の時限回能速度バフ
+  trigger_on: z.enum(['always', 'on_potestas']).default('always'),
+  duration_f: z.number().int().min(1).optional(),
+  max_stacks: z.number().int().min(1).optional(),
+  refresh_on_add: z.boolean().default(true),
+  verification_id: z.string().min(1).optional(),
   requires: RequiresSchema,
+});
+
+// コンビクト自身の枷／特性による開幕リソース獲得（自身通常 EG または局長 EG）
+export const OpeningResourceBonusSpecSchema = z.object({
+  id: z.string().min(1),
+  label: LocalizedTextSchema.optional(),
+  resource: z.enum(['energy', 'chief_energy']).default('energy'),
+  amount: z.number(),
+  requires: RequiresSchema,
+});
+
+// 溢れエネルギー収集・貯蔵プール仕様（例: L.L. 専属『交響曲第14番』）
+export const OverflowEnergyCollectorSpecSchema = z.object({
+  id: z.string().min(1),
+  label: LocalizedTextSchema,
+  requires: RequiresSchema,
+  source_scope: z.enum(['team', 'other_allies', 'self']).default('team'),
+  max_collect_per_sec: z.number().positive(),
+  convert_ratio_by_ecb_level: z.array(z.number().min(0)).min(1).max(3),
+  max_storage_by_ecb_level: z.array(z.number().min(0)).min(1).max(3),
+  verification_id: z.string().min(1).optional(),
+});
+
+// 単一移動トークン型バフの各モディファイア定義（離脱後残余持続 linger_on_leave_f を個別制御可能）
+export const MobileTokenModifierEntrySchema = z.object({
+  modifier: ModifierSpecSchema,
+  // 移動元からトークンが離脱した際の残余持続フレーム（0 = 離脱と同時に即終了）
+  linger_on_leave_f: z.number().int().min(0).default(0),
+});
+
+export const MobileTokenTransferActionSchema = z.object({
+  action_id: z.string().min(1),
+  offset_f: z.number().int().min(0).default(0),
+  exclude_self: z.boolean().default(true),
+  requires: RequiresSchema,
+});
+
+export const MobileTokenSpecSchema = z.object({
+  id: z.string().min(1),
+  label: LocalizedTextSchema,
+  // 開幕召喚キャンセル連動用の召喚 ID
+  opening_summon_id: z.string().min(1).optional(),
+  initial_bearer: z.enum(['self', 'none']).default('self'),
+  transfer_actions: z.array(MobileTokenTransferActionSchema).default([]),
+  modifiers: z.array(MobileTokenModifierEntrySchema).min(1),
+  requires: RequiresSchema,
+});
+
+// 開幕召喚ロック窓仕様（cancel_until_f 以前の移動コマンドで開幕召喚が消滅する実機仕様の汎用表現）
+export const OpeningSummonGuardSpecSchema = z.object({
+  summon_id: z.string().min(1),
+  summon_name: LocalizedTextSchema,
+  cancel_until_f: z.number().int().min(0),
+  suppressed_token_ids: z.array(z.string().min(1)).optional(),
+  suppressed_modifier_ids: z.array(z.string().min(1)).optional(),
+  disables_overflow_collector: z.boolean().default(true),
 });
 
 // 必殺エネルギー返還ギミックの活性化アクション定義
@@ -184,6 +246,7 @@ export const ConvictSchema = z.object({
   ult_resource: UltResourceSchema.optional(),
   secondary_resources: z.array(SecondaryResourceSchema).optional(),
   max_energy: z.number().min(0).optional(),
+  max_charges: z.number().int().min(1).optional(),
   initial_energy: z.number().min(0).optional(),
   overlimit_gain_per_sec: z.number().min(0).optional(),
   ignores_attack_speed: z.boolean().optional(),
@@ -198,8 +261,12 @@ export const ConvictSchema = z.object({
   description: LocalizedTextSchema.optional(),
   notes: LocalizedTextSchema.optional(),
   ecb: ConvictEcbSchema,
+  opening_resource_bonuses: z.array(OpeningResourceBonusSpecSchema).optional(),
   energy_recovery_bonuses: z.array(EnergyRecoveryBonusSpecSchema).optional(),
   ult_energy_refund: UltEnergyRefundSpecSchema.optional(),
+  overflow_energy_collector: OverflowEnergyCollectorSpecSchema.optional(),
+  mobile_tokens: z.array(MobileTokenSpecSchema).default([]),
+  opening_summon_guard: OpeningSummonGuardSpecSchema.optional(),
   passives: z.array(ModifierSpecSchema).default([]),
   actions: z.array(ActionSpecSchema).default([]),
   periodic_dots: z.array(PeriodicDotSpecSchema).default([]),
@@ -217,6 +284,17 @@ export const ConvictSchema = z.object({
       });
     }
     seenDotIds.add(dot.id);
+  });
+  const seenTokenIds = new Set<string>();
+  convict.mobile_tokens.forEach((tok, idx) => {
+    if (seenTokenIds.has(tok.id)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['mobile_tokens', idx, 'id'],
+        message: `Duplicate mobile_tokens id '${tok.id}'`,
+      });
+    }
+    seenTokenIds.add(tok.id);
   });
   if (!convict.compliance_bonuses) return;
   const maxPct = convict.compliance_max_pct ?? DEFAULT_COMPLIANCE_MAX_PCT;
@@ -243,6 +321,12 @@ export type ConvictResource = UltResource | SecondaryResource;
 export type ConvictCode = z.infer<typeof ConvictCodeSchema>;
 export type ConvictEcb = z.infer<typeof ConvictEcbSchema>;
 export type EnergyRecoveryBonusSpec = z.infer<typeof EnergyRecoveryBonusSpecSchema>;
+export type OpeningResourceBonusSpec = z.infer<typeof OpeningResourceBonusSpecSchema>;
+export type OverflowEnergyCollectorSpec = z.infer<typeof OverflowEnergyCollectorSpecSchema>;
+export type MobileTokenModifierEntry = z.infer<typeof MobileTokenModifierEntrySchema>;
+export type MobileTokenTransferAction = z.infer<typeof MobileTokenTransferActionSchema>;
+export type MobileTokenSpec = z.infer<typeof MobileTokenSpecSchema>;
+export type OpeningSummonGuardSpec = z.infer<typeof OpeningSummonGuardSpecSchema>;
 export type UltEnergyRefundTriggerAction = z.infer<typeof UltEnergyRefundTriggerActionSchema>;
 export type UltEnergyRefundActivationRegen = z.infer<typeof UltEnergyRefundActivationRegenSchema>;
 export type UltEnergyRefundSpec = z.infer<typeof UltEnergyRefundSpecSchema>;

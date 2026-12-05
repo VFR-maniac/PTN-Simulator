@@ -880,7 +880,7 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
     ]);
     expect(
       filterConvicts(allConvicts, { professionFilter: 'catalyst' }, 'en').map((c) => c.id)
-    ).toEqual(['celine', 'jichuan', 'ariel']);
+    ).toEqual(['ll', 'celine', 'jichuan', 'ariel']);
     expect(
       filterConvicts(allConvicts, { rarityFilter: 'A' }, 'en').map((c) => c.id)
     ).toEqual(['ariel', 'countess_chelsea', 'hecate', 'ninety_nine']);

@@ -22,7 +22,7 @@ import { evaluateCondition, extractReferencedTargetMarks } from './expr.ts';
 import { buildBattleExprContext, buildUnitExprContext } from './breakdown.ts';
 import { analyzeBattleResources } from './resources.ts';
 import { getStateAt, type BattleSnapshot } from './state.ts';
-import { compareTimePoint } from './time.ts';
+import { compareTimePoint, formatRemainingTime } from './time.ts';
 import {
   expandDamageTags,
   getEnemyPositionAt,
@@ -51,7 +51,8 @@ export type LintCode =
   | 'CHIEF_ENERGY_INSUFFICIENT'
   | 'UNIT_RESOURCE_INSUFFICIENT'
   | 'ALLY_ON_BLOCKED_TILE'
-  | 'ENEMY_ON_BLOCKED_TILE';
+  | 'ENEMY_ON_BLOCKED_TILE'
+  | 'OPENING_SUMMON_CANCELLED';
 
 export interface LintDiagnostic {
   abs_f: number;
@@ -1203,6 +1204,34 @@ export function lintTimeline(
         }),
       });
     }
+  }
+
+  // 4. 開幕召喚キャンセル警告（opening_summon_guard: 例 L.L. 10F 以内移動で【タマちゃん】消滅、11F 以降維持）
+  for (const cancel of sim.cancelledOpeningSummons ?? []) {
+    const actorLabel = resolveActorLabel(cancel.unitId);
+    const summonLabel = resolveLocalizedText(cancel.summonName, locale, undefined, cancel.summonId);
+    const cancelUntilClock = formatRemainingTime(cancel.cancelUntilF, sim.timeLimitF, sim.fps);
+    const safeF = cancel.cancelUntilF + 1;
+    const safeClock = formatRemainingTime(safeF, sim.timeLimitF, sim.fps);
+    diagnostics.push({
+      abs_f: cancel.cancelledAtF,
+      sub_f: cancel.cancelledAtSubF,
+      severity: 'warning',
+      code: 'OPENING_SUMMON_CANCELLED',
+      commandId: cancel.commandId,
+      actor: cancel.unitId,
+      actionId: 'move',
+      targetId: cancel.summonId,
+      message: translate(locale, 'engine.lint.openingSummonCancelled', {
+        actor: actorLabel,
+        summon: summonLabel,
+        movedF: cancel.cancelledAtF,
+        cancelUntilF: cancel.cancelUntilF,
+        cancelUntilClock,
+        safeF,
+        safeClock,
+      }),
+    });
   }
 
   diagnostics.sort((a, b) => {

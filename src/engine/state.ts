@@ -172,6 +172,8 @@ export interface BattleSnapshot {
   defeatedEnemyCount: number;
   teamProfessionCount: number;
   expiredBuffs: ExpiredBuffRecord[];
+  /** 単一移動トークンの現在所持者マップ（key = `${sourceUnitId}:${tokenId}`, value = bearerUnitId | null） */
+  mobileTokenBearers: Record<string, string | null>;
 }
 
 export interface GetStateOptions {
@@ -325,15 +327,33 @@ export function getStateAt(
   const locale = options.locale ?? DEFAULT_LOCALE;
   const targetTime = { abs_f: absF, sub_f: subF };
 
+  const suppressedModsByUnit = new Map<string, Set<string>>();
+  for (const cancel of sim.cancelledOpeningSummons ?? []) {
+    if (cancel.suppressedModifierIds.length === 0) continue;
+    const set = suppressedModsByUnit.get(cancel.unitId) ?? new Set<string>();
+    for (const mid of cancel.suppressedModifierIds) {
+      set.add(mid);
+    }
+    suppressedModsByUnit.set(cancel.unitId, set);
+  }
+
   const allyStates = new Map<string, MutableAllyState>();
   for (const entry of sim.roster.entries) {
     const convict = sim.dataset.convicts[entry.convict_id];
     const initPos = sim.chart.initial_positions[entry.convict_id] ?? { x: 0, y: 0 };
     const activePassives: ModifierSpec[] = [];
     const inactivePassives: Array<{ modifier: ModifierSpec; reason: string }> = [];
+    const suppressedMods = suppressedModsByUnit.get(entry.convict_id);
 
     if (convict) {
       for (const passive of convict.passives) {
+        if (suppressedMods?.has(passive.id)) {
+          inactivePassives.push({
+            modifier: passive,
+            reason: translate(locale, 'engine.req.openingSummonCancelled'),
+          });
+          continue;
+        }
         if (passive.source_type === 'ecb' && entry.ecb_level <= 0) {
           inactivePassives.push({
             modifier: passive,
@@ -410,6 +430,7 @@ export function getStateAt(
   let lastMovedAllyId: string | null = null;
   let lastMovedAllyProvenance: StateProvenance | null = null;
   let potestasCastCount = 0;
+  const mobileTokenBearers: Record<string, string | null> = {};
   let defeatedEnemyCount = 0;
   const ultCastCountByUnit: Record<string, number> = {};
   const uniqueProfessions = new Set<string>();
@@ -456,11 +477,37 @@ export function getStateAt(
       effectSubF: ev.sub_f,
       effectPriority: ev.priority,
     };
+    const transferTargetUnitId =
+      ev.transferTargetUnitId ??
+      (ev.modifier.stat_transfer?.source === 'caster' ? ev.sourceUnitId : undefined);
+    let snapshotWhiteStatSwapped: 'atk_mdf' | 'atk_def' | null | undefined;
+    if (
+      ev.modifier.stat_transfer &&
+      ev.modifier.stat_transfer.eval_mode === 'snapshot_on_cast' &&
+      transferTargetUnitId
+    ) {
+      const tAlly = allyStates.get(transferTargetUnitId);
+      let swapped: 'atk_mdf' | 'atk_def' | null = null;
+      if (tAlly) {
+        for (const b of tAlly.buffs.values()) {
+          if (b.modifier.swap_white_stats) {
+            swapped = b.modifier.swap_white_stats;
+            break;
+          }
+        }
+      }
+      snapshotWhiteStatSwapped = swapped;
+    }
     const buffMeta = {
       uniqueGroupKey: ev.uniqueGroupKey,
       crimebrandId: ev.crimebrandId,
       triggerEvent: ev.triggerEvent,
+      transferTargetUnitId,
+      snapshotWhiteStatSwapped,
     };
+    if (ev.mobileTokenId && !ev.isTokenLinger && ev.targetUnitIds.length > 0) {
+      mobileTokenBearers[`${ev.sourceUnitId}:${ev.mobileTokenId}`] = ev.targetUnitIds[0]!;
+    }
     for (const targetId of ev.targetUnitIds) {
       if (isEnemyDebuff) {
         const enemy = enemyStates.get(targetId);
@@ -667,7 +714,7 @@ export function getStateAt(
         if (ev.isEnemyDebuff) {
           const enemy = enemyStates.get(ev.targetUnitId);
           const cur = enemy?.debuffs.get(key);
-          if (enemy && cur && cur.expiresAtF === ev.abs_f) {
+          if (enemy && cur && (ev.force || cur.expiresAtF === ev.abs_f)) {
             recordExpiredBuff({
               targetUnitId: ev.targetUnitId,
               isEnemyDebuff: true,
@@ -686,7 +733,7 @@ export function getStateAt(
         } else {
           const ally = allyStates.get(ev.targetUnitId);
           const cur = ally?.buffs.get(key);
-          if (ally && cur && cur.expiresAtF === ev.abs_f) {
+          if (ally && cur && (ev.force || cur.expiresAtF === ev.abs_f)) {
             recordExpiredBuff({
               targetUnitId: ev.targetUnitId,
               isEnemyDebuff: false,
@@ -795,15 +842,17 @@ export function getStateAt(
           const expiresAtF =
             duration !== undefined && duration < PERMANENT_DURATION_F ? ev.abs_f + duration : null;
 
-          // stat_transfer バフ（例: 曜『災祭』）の参照対象味方および発動時点の白値入替状態をスナップショット
+          // stat_transfer バフ（例: 曜『災祭』の飲み込み対象味方 / L.L.『友好関係』の術者自身）の参照元をスナップショット
           let transferMeta:
             | {
                 transferTargetUnitId?: string;
                 snapshotWhiteStatSwapped?: 'atk_mdf' | 'atk_def' | null;
               }
             | undefined;
-          if (mod.stat_transfer && ev.targetUnit && allyStates.has(ev.targetUnit)) {
-            const targetAllyState = allyStates.get(ev.targetUnit);
+          const resolvedTransferRef =
+            mod.stat_transfer?.source === 'caster' ? ev.actor : ev.targetUnit;
+          if (mod.stat_transfer && resolvedTransferRef && allyStates.has(resolvedTransferRef)) {
+            const targetAllyState = allyStates.get(resolvedTransferRef);
             let swappedKind: 'atk_mdf' | 'atk_def' | null = null;
             if (targetAllyState) {
               for (const b of targetAllyState.buffs.values()) {
@@ -814,7 +863,7 @@ export function getStateAt(
               }
             }
             transferMeta = {
-              transferTargetUnitId: ev.targetUnit,
+              transferTargetUnitId: resolvedTransferRef,
               snapshotWhiteStatSwapped: swappedKind,
             };
           }
@@ -1077,5 +1126,6 @@ export function getStateAt(
     defeatedEnemyCount,
     teamProfessionCount,
     expiredBuffs,
+    mobileTokenBearers,
   };
 }

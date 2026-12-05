@@ -5876,6 +5876,44 @@ input {
   font-weight: 700;
 }
 
+.resource-hud-charge-tag {
+  padding: 0.04rem 0.28rem;
+  border-radius: 3px;
+  background: rgba(14, 165, 233, 0.2);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.resource-hud-pool-tag {
+  padding: 0.04rem 0.28rem;
+  border-radius: 3px;
+  background: rgba(20, 184, 166, 0.2);
+  border: 1px solid rgba(45, 212, 191, 0.55);
+  color: #99f6e4;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.resource-hud-pool-tag.is-disabled {
+  background: rgba(71, 85, 105, 0.28);
+  border-color: rgba(148, 163, 184, 0.45);
+  color: #94a3b8;
+}
+
+.resource-hud-summon-lost-tag {
+  padding: 0.04rem 0.28rem;
+  border-radius: 3px;
+  background: rgba(245, 158, 11, 0.24);
+  border: 1px solid rgba(251, 191, 36, 0.7);
+  color: #fde68a;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
 /* [編集] タブ: 限界突破 消費局長 EG 指定 UI */
 .editor-spend-eg-field {
   padding: 0.45rem 0.55rem;

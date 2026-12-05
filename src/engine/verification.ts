@@ -1091,6 +1091,41 @@ export function analyzeChartVerifications(
         }
       }
     }
+
+    // 溢れエネルギー収集・貯蔵プール（例: L.L. 専属『交響曲第14番』）が実働した場合の仮置き紐付け
+    for (const [uid, col] of Object.entries(resourceAnalysis.overflowCollectors ?? {})) {
+      if (col.disabledBySummonCancel) continue;
+      if (col.totalCollectedRaw <= 0 && col.totalReleased <= 0) continue;
+      const convict = dataset.convicts[uid];
+      if (!convict) continue;
+      const convictItems = collectConvictPendingVerifications(convict);
+      const vid = col.verificationId ?? convict.overflow_energy_collector?.verification_id;
+      for (const item of convictItems) {
+        const matches = vid
+          ? item.itemKey === `convict:${convict.id}:${vid}`
+          : item.category === 'resource_or_trigger' && item.scope?.affects_resource === true;
+        if (matches) {
+          const acc = ensureAcc(item);
+          acc.units.add(uid);
+        }
+      }
+    }
+
+    // 局長権能トリガー型・時限回能速度バフ（例: L.L. P2『再接続』）が実発火した場合の仮置き紐付け
+    for (const tr of resourceAnalysis.triggeredTimedRegen ?? []) {
+      const convict = dataset.convicts[tr.unitId];
+      if (!convict) continue;
+      const convictItems = collectConvictPendingVerifications(convict);
+      for (const item of convictItems) {
+        const matches = tr.verificationId
+          ? item.itemKey === `convict:${convict.id}:${tr.verificationId}`
+          : item.fieldPath.includes(tr.bonusId);
+        if (matches) {
+          const acc = ensureAcc(item);
+          acc.units.add(tr.unitId);
+        }
+      }
+    }
   }
 
   const activeItems: ActiveVerificationEntry[] = Array.from(activeMap.values())

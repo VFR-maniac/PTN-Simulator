@@ -218,6 +218,8 @@ export const StatTransferSchema = z.object({
   eval_mode: z.enum(['snapshot_on_cast', 'dynamic']),
   ratio: z.number(),
   cap_ratio: z.number().optional(),
+  // ステータス参照元（既定 'target_unit': 曜『災祭』の飲み込み対象味方 / 'caster': 術者自身の ATK 等を付与先へ転送）
+  source: z.enum(['target_unit', 'caster']).default('target_unit'),
 });
 
 export const StackSpecSchema = z.object({
@@ -326,6 +328,23 @@ export const EffectAtomSchema = z.discriminatedUnion('type', [
     kind: z.enum(['instant_gain', 'periodic_gain']),
     target: z.enum(['self', 'target_ally', 'team']).default('self'),
     amount: z.number(),
+    // スキル Lv 連動供給量・枷ボーナス（例: L.L.『データ転送』Lv1..10 9..12 + 1枷 +4）
+    skill_slot: SkillSlotSchema.optional(),
+    amounts_by_level: z.array(z.number()).min(1).max(10).optional(),
+    shackle_bonuses: z
+      .array(
+        z.object({
+          min_shackle: z.number().int().min(1).max(5),
+          bonus: z.number(),
+        })
+      )
+      .optional(),
+    // target_ally 指定時に術者自身への誤供給を除外するフラグ
+    exclude_self: z.boolean().optional(),
+    // 術者が保有する溢れ EG 貯蔵プール全量を追加放出するフラグ（例: L.L. 専属『交響曲第14番』）
+    release_overflow_pool: z.boolean().optional(),
+    // true の場合は対象味方の上限超過を許容（既定 false: 対象味方のエネルギー上限でクランプ）
+    allow_target_overflow: z.boolean().optional(),
     interval_f: z.number().int().min(1).optional(),
     ticks: z.number().int().min(1).optional(),
     scales_with_regen: z.boolean().default(false),
@@ -360,6 +379,11 @@ export const ActionSpecSchema = z.object({
   snapshot_mode: z.enum(['on_cast_tile', 'on_cast_unit', 'on_hit']).default('on_hit'),
   speed_scaling: z.enum(['fixed', 'atk_speed']).default('fixed'),
   energy_cost: z.number().min(0).default(0),
+  // スキル Lv 1..10 ごとの消費エネルギー（未指定時は energy_cost 固定値）
+  cost_by_level: z.array(z.number().min(0)).min(1).max(10).optional(),
+  cost_skill_slot: SkillSlotSchema.optional(),
+  // 複数チャージ型必殺の最大チャージ数（未指定時は convict.max_charges または 1）
+  max_charges: z.number().int().min(1).optional(),
   cost_resource: CostResourceSchema.optional(),
   energy_refund_base: z.number().optional(),
   // 専属など戦闘通し回数管理のアクションは false として蘇生時リセット対象から除外する
@@ -424,6 +448,7 @@ export const EventBusTopicSchema = z.enum([
   'ON_DEATH',
   'ON_REVIVE',
   'SKILL_CAST',
+  'POTESTAS_CAST',
   'DAMAGE_DEALT',
   'CORE_DAMAGE_DEALT',
   'CORE_BROKEN',

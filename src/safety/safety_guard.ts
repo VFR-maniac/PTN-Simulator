@@ -300,6 +300,14 @@ function collectConvictModifiers(convict: Convict): Array<{ path: string; mod: M
       collected.push({ path: `listeners[${lIdx}].emit.modifier`, mod: listener.emit.modifier });
     }
   });
+  convict.mobile_tokens.forEach((tok, tIdx) => {
+    tok.modifiers.forEach((entry, mIdx) => {
+      collected.push({
+        path: `mobile_tokens[${tIdx}].modifiers[${mIdx}].modifier`,
+        mod: entry.modifier,
+      });
+    });
+  });
   convict.reconstructions.forEach((rec, rIdx) => {
     rec.patches.forEach((patch, pIdx) => {
       if (patch.add_modifier) {
@@ -460,6 +468,22 @@ export function validateDatasetIntegrity(
           }),
         });
       }
+    });
+
+    convict.mobile_tokens.forEach((tok, tIdx) => {
+      tok.transfer_actions.forEach((ta, aIdx) => {
+        if (!actionIds.has(ta.action_id)) {
+          issues.push({
+            code: 'MISSING_REFERENCE',
+            source,
+            path: `mobile_tokens[${tIdx}].transfer_actions[${aIdx}].action_id`,
+            message: translate(locale, 'safety.missingListenerAction', {
+              listenerId: tok.id,
+              actionId: ta.action_id,
+            }),
+          });
+        }
+      });
     });
 
     for (const item of collectConvictModifiers(convict)) {

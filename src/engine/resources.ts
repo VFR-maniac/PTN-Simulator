@@ -8,9 +8,11 @@ import {
   type Convict,
   type CostResource,
   type CrimebrandOverlimitEnergyTriggerScope,
+  type EffectAtom,
   type EnergyRecoveryBonusSpec,
   type GameDataset,
   type LocalizedText,
+  type OverflowEnergyCollectorSpec,
   type Requires,
   type RosterEntry,
   type RosterFile,
@@ -19,7 +21,7 @@ import {
   type UltEnergyRefundSpec,
 } from '../schema/index.ts';
 import { resolveConvictEffectiveBaseStats } from './stats.ts';
-import type { SimulationTimeline, TimelineEvent } from './timeline.ts';
+import type { OpeningSummonCancellation, SimulationTimeline, TimelineEvent } from './timeline.ts';
 
 // 局長 EG・限界突破共有プール定数
 export const DEFAULT_CHIEF_INITIAL_ENERGY = 3;
@@ -74,6 +76,7 @@ export interface ResourceShortfallRecord {
 }
 
 export type ResourceGainEventKind =
+  | 'opening_convict'
   | 'opening_crimebrand'
   | 'overlimit_crimebrand'
   | 'ult_energy_refund'
@@ -103,6 +106,10 @@ export interface ResourceGainEvent {
   amount: number;
   /** 上限クランプ後の実加算量 */
   appliedAmount: number;
+  /** 必殺供給等の基本供給量（溢れ EG 放出分を除く） */
+  baseAmount?: number;
+  /** 溢れ EG 貯蔵プールからの追加放出量 */
+  overflowReleased?: number;
   crimebrandId?: string;
   specId?: string;
   triggerCommandId?: string;
@@ -167,17 +174,50 @@ export interface ActionUsageSnapshot {
   isOnCooldown: boolean;
 }
 
+export interface OverflowCollectorSnapshot {
+  specId: string;
+  stored: number;
+  maxStorage: number;
+  convertRatio: number;
+  maxCollectPerSec: number;
+  totalCollectedRaw: number;
+  totalReleased: number;
+  disabledBySummonCancel: boolean;
+  verificationId?: string;
+}
+
+export interface OpeningSummonCancellationSnapshot {
+  summonId: string;
+  summonName: LocalizedText;
+  cancelledAtF: number;
+  cancelUntilF: number;
+}
+
+export interface TriggeredTimedRegenRecord {
+  unitId: string;
+  bonusId: string;
+  verificationId?: string;
+}
+
 export interface UnitResourceFrameData {
   unitId: string;
   resource: CostResource;
   current: number;
   max: number;
+  /** 1 チャージ分の必要コスト（単一チャージ型では max と一致） */
+  chargeCost: number;
+  /** 最大チャージ数（既定 1、L.L. 等は 2） */
+  maxCharges: number;
+  /** 現在時点で発動可能なチャージ数 */
+  chargesAvailable: number;
   initialValue: number;
   energyRegenMultiplier: number;
   energyRecoveryRateBonus: number;
   overlimitGainPerSec: number;
   overlimitGainedCumulative: number;
   overlimitCrimebrandTriggers: OverlimitTriggerStatusSnapshot[];
+  overflowCollector?: OverflowCollectorSnapshot;
+  openingSummonCancelled?: OpeningSummonCancellationSnapshot;
   actions: ActionUsageSnapshot[];
   hasShortfallUpToFrame: boolean;
   hasViolationUpToFrame: boolean;
@@ -213,6 +253,7 @@ interface CompactResourceFrame {
   unitValues: Record<string, number>;
   unitRegenBonuses: Record<string, number>;
   overlimitTriggersByUnit?: Record<string, OverlimitTriggerStatusSnapshot[]>;
+  overflowCollectorsByUnit?: Record<string, OverflowCollectorSnapshot>;
   activeUltRefundCharges?: ActiveUltRefundChargeSnapshot[];
 }
 
@@ -220,11 +261,14 @@ interface UnitResourceMeta {
   unitId: string;
   resource: CostResource;
   max: number;
+  chargeCost: number;
+  maxCharges: number;
   initialValue: number;
   initialEnergyRegenMultiplier: number;
   overlimitGainPerSec: number;
   markPeriodicIntervalF: number | null;
   usesStandardEg: boolean;
+  openingSummonCancelled?: OpeningSummonCancellationSnapshot;
 }
 
 export interface ResourceAnalysisResult {
@@ -238,6 +282,8 @@ export interface ResourceAnalysisResult {
   resourceShortfalls: ResourceShortfallRecord[];
   gainEvents: ResourceGainEvent[];
   perUnitOverlimitGained: Record<string, number>;
+  overflowCollectors: Record<string, OverflowCollectorSnapshot>;
+  triggeredTimedRegen: TriggeredTimedRegenRecord[];
   trackedActions: TrackedActionRecord[];
   unitOrder: string[];
   /** 内部フレーム配列（直接参照せず getResourceSnapshotAt 経由で利用する） */
@@ -326,6 +372,34 @@ function resolveLevelScaledValue(
   return valuesByLevel[idx] ?? baseValue;
 }
 
+export function resolveActionEnergyCost(
+  action: ActionSpec | undefined,
+  entry: RosterEntry | undefined
+): number {
+  if (!action) return 0;
+  if (action.cost_by_level && action.cost_by_level.length > 0) {
+    const slot: SkillSlot =
+      action.cost_skill_slot ?? (action.category === 'ult' ? 'ult' : 'normal');
+    return resolveLevelScaledValue(action.energy_cost ?? 0, action.cost_by_level, slot, entry);
+  }
+  return action.energy_cost ?? 0;
+}
+
+function resolveEnergyEffectAmount(
+  eff: Extract<EffectAtom, { type: 'energy' }>,
+  entry: RosterEntry | undefined
+): number {
+  let base = resolveLevelScaledValue(eff.amount, eff.amounts_by_level, eff.skill_slot, entry);
+  if (entry && eff.shackle_bonuses) {
+    for (const sb of eff.shackle_bonuses) {
+      if (entry.shackle >= sb.min_shackle) {
+        base += sb.bonus;
+      }
+    }
+  }
+  return base;
+}
+
 interface ConvictEnergyBonusEntry {
   sourceUnitId: string;
   spec: EnergyRecoveryBonusSpec;
@@ -340,7 +414,22 @@ interface TimedRegenBonusState {
   sourceUnitId: string;
   scope: 'self' | 'team' | 'other_allies';
   value: number;
+  stacks: number;
   expiresAtF: number;
+}
+
+interface OverflowCollectorRuntimeState {
+  unitId: string;
+  spec: OverflowEnergyCollectorSpec;
+  convertRatio: number;
+  maxStorage: number;
+  maxCollectPerSec: number;
+  stored: number;
+  currentSecBucket: number;
+  collectedInCurrentSec: number;
+  totalCollectedRaw: number;
+  totalReleased: number;
+  disabledBySummonCancel: boolean;
 }
 
 interface OverlimitCrimebrandRuntimeState {
@@ -473,8 +562,40 @@ export function analyzeBattleResources(
   const chiefMaxEnergy = isOverlimitEquipped
     ? OVERLIMIT_CHIEF_MAX_ENERGY
     : DEFAULT_CHIEF_MAX_ENERGY;
-  const rawChiefInitial = stage.initial_chief_energy ?? DEFAULT_CHIEF_INITIAL_ENERGY;
-  const chiefInitialEnergy = Math.max(0, Math.min(chiefMaxEnergy, rawChiefInitial));
+  let rawChiefInitial = stage.initial_chief_energy ?? DEFAULT_CHIEF_INITIAL_ENERGY;
+  const openingChiefGainQueue: Array<{ unitId: string; specId: string; amount: number }> = [];
+  for (const entry of roster.entries) {
+    const convict = master.convicts[entry.convict_id];
+    for (const bonus of convict?.opening_resource_bonuses ?? []) {
+      if (bonus.resource !== 'chief_energy') continue;
+      if (!matchesEntryRequires(bonus.requires, entry)) continue;
+      if (bonus.amount === 0) continue;
+      openingChiefGainQueue.push({
+        unitId: entry.convict_id,
+        specId: bonus.id,
+        amount: bonus.amount,
+      });
+    }
+  }
+  const baseChiefClamped = Math.max(0, Math.min(chiefMaxEnergy, rawChiefInitial));
+  let runningChiefInitial = baseChiefClamped;
+  const openingChiefGainRecords: Array<{
+    unitId: string;
+    specId: string;
+    amount: number;
+    applied: number;
+  }> = [];
+  for (const g of openingChiefGainQueue) {
+    const before = runningChiefInitial;
+    runningChiefInitial = Math.max(0, Math.min(chiefMaxEnergy, runningChiefInitial + g.amount));
+    openingChiefGainRecords.push({
+      unitId: g.unitId,
+      specId: g.specId,
+      amount: g.amount,
+      applied: roundResource(Math.max(0, runningChiefInitial - before)),
+    });
+  }
+  const chiefInitialEnergy = runningChiefInitial;
 
   // スキップされたコマンド（専属未開放や action.requires 未達で不発のもの）は回数・消費対象外にする
   const skippedCommandIds = new Set<string>();
@@ -585,6 +706,7 @@ export function analyzeBattleResources(
     }
 
     for (const item of convictRegenBonuses) {
+      if (item.spec.trigger_on !== 'always') continue;
       const applies =
         item.spec.scope === 'team' ||
         (item.spec.scope === 'self' && item.sourceUnitId === uid) ||
@@ -632,8 +754,33 @@ export function analyzeBattleResources(
   const unitValues: Record<string, number> = {};
   const perUnitOverlimitGained: Record<string, number> = {};
   const gainEvents: ResourceGainEvent[] = [];
+  for (const cg of openingChiefGainRecords) {
+    gainEvents.push({
+      id: nextGainEventId('open_chief'),
+      kind: 'opening_convict',
+      abs_f: 0,
+      sub_f: 0,
+      priority: 50,
+      sourceUnitId: cg.unitId,
+      targetUnitId: 'chief',
+      resource: 'chief_energy',
+      amount: roundResource(cg.amount),
+      appliedAmount: cg.applied,
+      specId: cg.specId,
+    });
+  }
+
+  const cancelledSummonByUnit = new Map<string, OpeningSummonCancellation>();
+  for (const cancel of timeline.cancelledOpeningSummons ?? []) {
+    if (!cancelledSummonByUnit.has(cancel.unitId)) {
+      cancelledSummonByUnit.set(cancel.unitId, cancel);
+    }
+  }
 
   const overlimitTriggersByUnit = new Map<string, OverlimitCrimebrandRuntimeState[]>();
+  const overflowCollectors: OverflowCollectorRuntimeState[] = [];
+  const overflowCollectorByUnit = new Map<string, OverflowCollectorRuntimeState>();
+  const triggeredTimedRegenMap = new Map<string, TriggeredTimedRegenRecord>();
   const ultRefundStates: UltEnergyRefundRuntimeState[] = [];
   const ultRefundByBearer = new Map<string, UltEnergyRefundRuntimeState>();
 
@@ -647,14 +794,52 @@ export function analyzeBattleResources(
     const usesStandardEg = usesStandardEnergy(convict);
     const initialRegen = resolveUnitEnergyRegenAt(uid, 0);
     const overlimitGainPerSec = convict?.overlimit_gain_per_sec ?? 0;
+    const cancelRec = cancelledSummonByUnit.get(uid);
+    const openingSummonCancelled: OpeningSummonCancellationSnapshot | undefined = cancelRec
+      ? {
+          summonId: cancelRec.summonId,
+          summonName: cancelRec.summonName,
+          cancelledAtF: cancelRec.cancelledAtF,
+          cancelUntilF: cancelRec.cancelUntilF,
+        }
+      : undefined;
 
     let meta: UnitResourceMeta;
     if (usesStandardEg) {
-      const max = convict?.max_energy ?? convict?.base_stats_lv90?.max_energy ?? 30;
+      const primaryUlt = convict?.actions.find((a) => a.category === 'ult');
+      const chargeCost =
+        primaryUlt?.cost_by_level && primaryUlt.cost_by_level.length > 0
+          ? resolveActionEnergyCost(primaryUlt, entry)
+          : (convict?.max_energy ?? convict?.base_stats_lv90?.max_energy ?? 30);
+      const maxCharges = convict?.max_charges ?? primaryUlt?.max_charges ?? 1;
+      const max = chargeCost * maxCharges;
       let initial = convict?.initial_energy ?? 0;
 
-      // 4 枷開幕 +18 ボーナス（収録 4 体およびカスタム標準 EG コンビクトへ整合適用）
-      if (
+      // 開幕自身 EG 獲得：opening_resource_bonuses が定義されている場合は完全データ駆動で加算し、
+      // 未定義の既存コンビクトのみ従来の 4 枷 +18 フォールバックを維持する（二重計上防止）
+      if (convict?.opening_resource_bonuses !== undefined) {
+        for (const bonus of convict.opening_resource_bonuses) {
+          if (bonus.resource !== 'energy') continue;
+          if (!matchesEntryRequires(bonus.requires, entry)) continue;
+          if (bonus.amount === 0) continue;
+          const before = max > 0 ? Math.min(max, Math.max(0, initial)) : Math.max(0, initial);
+          initial += bonus.amount;
+          const after = max > 0 ? Math.min(max, Math.max(0, initial)) : Math.max(0, initial);
+          gainEvents.push({
+            id: nextGainEventId('open_unit'),
+            kind: 'opening_convict',
+            abs_f: 0,
+            sub_f: 0,
+            priority: 50,
+            sourceUnitId: uid,
+            targetUnitId: uid,
+            resource: 'energy',
+            amount: roundResource(bonus.amount),
+            appliedAmount: roundResource(Math.max(0, after - before)),
+            specId: bonus.id,
+          });
+        }
+      } else if (
         entry.shackle >= 4 &&
         (S4_ENERGY_BONUS_CONVICT_IDS.has(uid) || convict?.initial_energy === undefined)
       ) {
@@ -693,11 +878,14 @@ export function analyzeBattleResources(
         unitId: uid,
         resource: 'energy',
         max,
+        chargeCost,
+        maxCharges,
         initialValue: clampedInit,
         initialEnergyRegenMultiplier: initialRegen.multiplier,
         overlimitGainPerSec,
         markPeriodicIntervalF: null,
         usesStandardEg: true,
+        openingSummonCancelled,
       };
     } else if (resource === 'inspiration') {
       const max = convict?.max_energy ?? convict?.base_stats_lv90?.max_energy ?? 60;
@@ -713,11 +901,14 @@ export function analyzeBattleResources(
         unitId: uid,
         resource: 'inspiration',
         max,
+        chargeCost: max,
+        maxCharges: 1,
         initialValue: max > 0 ? Math.min(max, Math.max(0, initial)) : Math.max(0, initial),
         initialEnergyRegenMultiplier: initialRegen.multiplier,
         overlimitGainPerSec,
         markPeriodicIntervalF: null,
         usesStandardEg: false,
+        openingSummonCancelled,
       };
     } else if (resource === 'mark') {
       const isCeline = uid === 'celine';
@@ -738,11 +929,14 @@ export function analyzeBattleResources(
         unitId: uid,
         resource: 'mark',
         max,
+        chargeCost: 1,
+        maxCharges: max,
         initialValue: initial,
         initialEnergyRegenMultiplier: initialRegen.multiplier,
         overlimitGainPerSec,
         markPeriodicIntervalF: intervalF,
         usesStandardEg: false,
+        openingSummonCancelled,
       };
     } else {
       // m_value / chief_energy / none: 安全な残量スロットのみ保持し通常 EG 誤加算を防止
@@ -752,17 +946,50 @@ export function analyzeBattleResources(
         unitId: uid,
         resource,
         max,
+        chargeCost: max,
+        maxCharges: 1,
         initialValue: max > 0 ? Math.min(max, Math.max(0, initial)) : Math.max(0, initial),
         initialEnergyRegenMultiplier: initialRegen.multiplier,
         overlimitGainPerSec,
         markPeriodicIntervalF: null,
         usesStandardEg: false,
+        openingSummonCancelled,
       };
     }
 
     unitMeta[uid] = meta;
     unitValues[uid] = meta.initialValue;
     perUnitOverlimitGained[uid] = 0;
+
+    // 溢れエネルギー収集・貯蔵プール（例: L.L. 専属『交響曲第14番』）の初期化
+    if (convict?.overflow_energy_collector && matchesEntryRequires(convict.overflow_energy_collector.requires, entry)) {
+      const spec = convict.overflow_energy_collector;
+      const ecbIdx = Math.max(
+        0,
+        Math.min(
+          Math.min(spec.convert_ratio_by_ecb_level.length, spec.max_storage_by_ecb_level.length) - 1,
+          Math.max(1, Math.round(entry.ecb_level)) - 1
+        )
+      );
+      const convertRatio = spec.convert_ratio_by_ecb_level[ecbIdx] ?? 0;
+      const maxStorage = spec.max_storage_by_ecb_level[ecbIdx] ?? 0;
+      const disabledBySummonCancel = Boolean(cancelRec?.disablesOverflowCollector);
+      const collectorRt: OverflowCollectorRuntimeState = {
+        unitId: uid,
+        spec,
+        convertRatio,
+        maxStorage,
+        maxCollectPerSec: spec.max_collect_per_sec,
+        stored: 0,
+        currentSecBucket: -1,
+        collectedInCurrentSec: 0,
+        totalCollectedRaw: 0,
+        totalReleased: 0,
+        disabledBySummonCancel,
+      };
+      overflowCollectors.push(collectorRt);
+      overflowCollectorByUnit.set(uid, collectorRt);
+    }
 
     // 限界突破値累計エネルギー回復トリガー（例: 晴れ空の霧）の初期化（通常 EG 消費キャラのみ対象）
     if (usesStandardEg) {
@@ -879,14 +1106,56 @@ export function analyzeBattleResources(
     list.push(item);
   };
 
-  // 通常 EG を上限クランプ付きで加算し、実加算量を返す
-  const addStandardEnergy = (unitId: string, amount: number): number => {
+  // 溢れエネルギーを稼働中の溢れ収集プール（例: L.L. 専属『交響曲第14番』）へ決定論的に蓄積する。
+  // 決定論的仕様（未実測細部は pending_verifications へ assumed 登録）：
+  // - 1秒（fps = 15F）バケット単位で max_collect_per_sec（例: 3点/秒）上限を管理し、複数味方の同時溢れは unitOrder 順に配分する。
+  // - 15fps 単位の端数を切り捨てず保持し、convertRatio（20%/30%/40%）を掛けて maxStorage（6/7/8点）で上限クランプする。
+  // - 開幕召喚キャンセル（disabledBySummonCancel）時は収集を完全停止（0）する。
+  const feedOverflowCollectors = (sourceUnitId: string, overflowRaw: number, frame: number): void => {
+    if (overflowRaw <= 0 || frame < 1 || overflowCollectors.length === 0) return;
+    const secBucket = Math.floor((frame - 1) / fps);
+    for (const col of overflowCollectors) {
+      if (col.disabledBySummonCancel || col.maxStorage <= 0 || col.convertRatio <= 0) continue;
+      const eligible =
+        col.spec.source_scope === 'team' ||
+        (col.spec.source_scope === 'other_allies' && col.unitId !== sourceUnitId) ||
+        (col.spec.source_scope === 'self' && col.unitId === sourceUnitId);
+      if (!eligible) continue;
+
+      if (col.currentSecBucket !== secBucket) {
+        col.currentSecBucket = secBucket;
+        col.collectedInCurrentSec = 0;
+      }
+      const remainingSecBudget = Math.max(0, col.maxCollectPerSec - col.collectedInCurrentSec);
+      if (remainingSecBudget <= 1e-9) continue;
+      const collectedRaw = Math.min(overflowRaw, remainingSecBudget);
+      if (collectedRaw <= 0) continue;
+
+      col.collectedInCurrentSec += collectedRaw;
+      col.totalCollectedRaw += collectedRaw;
+      col.stored = Math.min(col.maxStorage, col.stored + collectedRaw * col.convertRatio);
+    }
+  };
+
+  // 通常 EG を上限クランプ付きで加算し、実加算量を返す（超過した溢れ分は collectOverflow 有効時に収集プールへ送る）
+  const addStandardEnergy = (
+    unitId: string,
+    amount: number,
+    options?: { frame?: number; collectOverflow?: boolean; allowOverflow?: boolean }
+  ): number => {
     const meta = unitMeta[unitId];
     if (!meta || !meta.usesStandardEg || amount === 0) return 0;
     const prev = unitValues[unitId] ?? 0;
     const next = prev + amount;
-    const clamped = meta.max > 0 ? Math.min(meta.max, Math.max(0, next)) : Math.max(0, next);
+    const clamped = options?.allowOverflow
+      ? Math.max(0, next)
+      : meta.max > 0
+        ? Math.min(meta.max, Math.max(0, next))
+        : Math.max(0, next);
     unitValues[unitId] = clamped;
+    if (!options?.allowOverflow && meta.max > 0 && next > meta.max && options?.collectOverflow && options.frame !== undefined) {
+      feedOverflowCollectors(unitId, next - meta.max, options.frame);
+    }
     return Math.max(0, clamped - prev);
   };
 
@@ -923,7 +1192,10 @@ export function analyzeBattleResources(
     let applied = 0;
     let targetUnitId = ultRec.actor;
     if (ultRec.costResource === 'energy') {
-      applied = addStandardEnergy(ultRec.actor, rawRefund);
+      applied = addStandardEnergy(ultRec.actor, rawRefund, {
+        frame: applyF,
+        collectOverflow: true,
+      });
     } else if (ultRec.costResource === 'chief_energy') {
       targetUnitId = 'chief';
       const before = chiefEnergy;
@@ -979,6 +1251,7 @@ export function analyzeBattleResources(
         sourceUnitId: rt.bearerId,
         scope: arb.scope,
         value: val,
+        stacks: 1,
         expiresAtF: actF + durationF,
       });
     }
@@ -1029,7 +1302,10 @@ export function analyzeBattleResources(
         const meta = unitMeta[uid]!;
         const regenMult = frameRegenMult.get(uid) ?? 1;
         if (meta.usesStandardEg) {
-          addStandardEnergy(uid, (1 / fps) * regenMult);
+          addStandardEnergy(uid, (1 / fps) * regenMult, {
+            frame: f,
+            collectOverflow: true,
+          });
         } else if (
           meta.resource === 'mark' &&
           meta.markPeriodicIntervalF !== null &&
@@ -1083,7 +1359,10 @@ export function analyzeBattleResources(
                 trig.accumulated = Math.max(0, trig.accumulated - trig.threshold);
                 trig.lastTriggerF = f;
                 trig.triggerCount += 1;
-                const applied = addStandardEnergy(uid, trig.energyGain);
+                const applied = addStandardEnergy(uid, trig.energyGain, {
+                  frame: f,
+                  collectOverflow: true,
+                });
                 gainEvents.push({
                   id: nextGainEventId('ol_cb'),
                   kind: 'overlimit_crimebrand',
@@ -1125,7 +1404,10 @@ export function analyzeBattleResources(
     const periodicTicks = scheduledPeriodicEnergy.get(f);
     if (periodicTicks) {
       for (const tick of periodicTicks) {
-        addStandardEnergy(tick.unitId, tick.amount);
+        addStandardEnergy(tick.unitId, tick.amount, {
+          frame: f,
+          collectOverflow: true,
+        });
       }
     }
 
@@ -1236,6 +1518,38 @@ export function analyzeBattleResources(
               }
               chiefEnergy = Math.max(0, chiefEnergy - spendEg);
             }
+
+            // 局長権能トリガー型・時限エネルギー回復速度アップ（例: L.L. P2『再接続』120F）を発火
+            for (const item of convictRegenBonuses) {
+              if (item.spec.trigger_on !== 'on_potestas') continue;
+              const dur = item.spec.duration_f ?? 120;
+              const maxStacks = item.spec.max_stacks ?? 1;
+              const key = `${item.sourceUnitId}:${item.spec.id}`;
+              const existing = activeTimedRegenBonuses.get(key);
+              const isStillActive = existing !== undefined && f < existing.expiresAtF;
+              const nextStacks = isStillActive
+                ? Math.min(maxStacks, existing.stacks + 1)
+                : 1;
+              const nextExpires =
+                isStillActive && !item.spec.refresh_on_add ? existing.expiresAtF : f + dur;
+              activeTimedRegenBonuses.set(key, {
+                key,
+                id: item.spec.id,
+                label: item.spec.label,
+                sourceUnitId: item.sourceUnitId,
+                scope: item.spec.scope,
+                value: item.resolvedValue * nextStacks,
+                stacks: nextStacks,
+                expiresAtF: nextExpires,
+              });
+              if (!triggeredTimedRegenMap.has(key)) {
+                triggeredTimedRegenMap.set(key, {
+                  unitId: item.sourceUnitId,
+                  bonusId: item.spec.id,
+                  verificationId: item.spec.verification_id,
+                });
+              }
+            }
             continue;
           }
 
@@ -1298,9 +1612,9 @@ export function analyzeBattleResources(
             rec.useFrames.push(cmd.input_f);
           }
 
-          // (2) 消費リソース処理
+          // (2) 消費リソース処理（スキル Lv 連動 cost_by_level 対応）
           const costResource = resolveActionCostResource(action, convict);
-          const cost = action.energy_cost ?? 0;
+          const cost = resolveActionEnergyCost(action, rosterById.get(cmd.actor));
           if (cost > 0 && costResource !== 'none') {
             if (costResource === 'chief_energy') {
               if (chiefEnergy + 1e-6 < cost) {
@@ -1433,7 +1747,10 @@ export function analyzeBattleResources(
         if (ev.kind === 'energy_gain') {
           // 刻印イベント起動トリガー由来エネルギー回復（通常 EG 消費味方のみ加算）
           for (const targetUid of ev.targetUnitIds) {
-            const applied = addStandardEnergy(targetUid, ev.amount);
+            const applied = addStandardEnergy(targetUid, ev.amount, {
+              frame: f,
+              collectOverflow: true,
+            });
             if (ev.amount > 0) {
               gainEvents.push({
                 id: nextGainEventId('cb_trig'),
@@ -1460,41 +1777,108 @@ export function analyzeBattleResources(
             ev.actionId === 'fal_ecb' &&
             ev.effect.type === 'dmg'
           ) {
-            addStandardEnergy('falulu', FALULU_FRENZY_FOCUS_ENERGY_GAIN);
+            addStandardEnergy('falulu', FALULU_FRENZY_FOCUS_ENERGY_GAIN, {
+              frame: f,
+              collectOverflow: true,
+            });
           }
 
           if (ev.effect.type === 'energy') {
             const eff = ev.effect;
+            const actorEntry = ev.actor === 'chief' ? undefined : rosterById.get(ev.actor);
+            const resolvedBaseAmount = resolveEnergyEffectAmount(eff, actorEntry);
             if (ev.lockedPos) {
               // 能力付与など座標ロック型局長権能：空振り（missed）時は非加算、着弾／誤爆時は実着弾味方へ加算
               if (ev.potestasOutcome !== 'missed' && ev.resolvedAllyId) {
                 const targetRegen = resolveUnitEnergyRegenAt(ev.resolvedAllyId, f);
                 const mult = eff.scales_with_regen ? targetRegen.multiplier : 1;
-                addStandardEnergy(ev.resolvedAllyId, eff.amount * mult);
+                const gainVal = resolvedBaseAmount * mult;
+                const applied = addStandardEnergy(ev.resolvedAllyId, gainVal, {
+                  frame: f,
+                  collectOverflow: true,
+                  allowOverflow: eff.allow_target_overflow === true,
+                });
+                gainEvents.push({
+                  id: nextGainEventId('eff_eg'),
+                  kind: 'effect_energy',
+                  abs_f: ev.abs_f,
+                  sub_f: ev.sub_f,
+                  priority: ev.priority,
+                  sourceUnitId: ev.actor,
+                  targetUnitId: ev.resolvedAllyId,
+                  resource: 'energy',
+                  amount: roundResource(gainVal),
+                  appliedAmount: roundResource(applied),
+                  baseAmount: roundResource(gainVal),
+                  triggerCommandId: ev.commandId,
+                  triggerActionId: ev.actionId,
+                });
               }
             } else {
               let targetIds: string[];
               if (eff.target === 'self') {
                 targetIds = ev.actor === 'chief' ? [] : [ev.actor];
               } else if (eff.target === 'target_ally') {
-                targetIds =
-                  ev.targetUnit && rosterById.has(ev.targetUnit) ? [ev.targetUnit] : [];
+                const validTarget =
+                  ev.targetUnit &&
+                  rosterById.has(ev.targetUnit) &&
+                  !(eff.exclude_self && ev.targetUnit === ev.actor);
+                targetIds = validTarget && ev.targetUnit ? [ev.targetUnit] : [];
               } else {
-                targetIds = [...unitOrder];
+                targetIds = eff.exclude_self
+                  ? unitOrder.filter((id) => id !== ev.actor)
+                  : [...unitOrder];
               }
+
+              // 溢れ EG 貯蔵プール全量放出（例: L.L. 専属『交響曲第14番』）
+              // 対象に通常 EG 使用味方が 1 名以上いる時のみプールを消費して追加供給する
+              const collectorRt =
+                eff.release_overflow_pool && ev.actor !== 'chief'
+                  ? overflowCollectorByUnit.get(ev.actor)
+                  : undefined;
 
               for (const targetUid of targetIds) {
                 const targetMeta = unitMeta[targetUid];
                 if (!targetMeta || !targetMeta.usesStandardEg) continue;
                 const targetRegen = resolveUnitEnergyRegenAt(targetUid, f);
                 const mult = eff.scales_with_regen ? targetRegen.multiplier : 1;
+                const baseGain = resolvedBaseAmount * mult;
+                let overflowRelease = 0;
+                if (collectorRt && !collectorRt.disabledBySummonCancel && collectorRt.stored > 0) {
+                  overflowRelease = collectorRt.stored;
+                  collectorRt.stored = 0;
+                  collectorRt.totalReleased += overflowRelease;
+                }
+                const totalGain = baseGain + overflowRelease;
                 if (eff.kind === 'instant_gain') {
-                  addStandardEnergy(targetUid, eff.amount * mult);
+                  const applied = addStandardEnergy(targetUid, totalGain, {
+                    frame: f,
+                    collectOverflow: !eff.release_overflow_pool,
+                    allowOverflow: eff.allow_target_overflow === true,
+                  });
+                  gainEvents.push({
+                    id: nextGainEventId('eff_eg'),
+                    kind: 'effect_energy',
+                    abs_f: ev.abs_f,
+                    sub_f: ev.sub_f,
+                    priority: ev.priority,
+                    sourceUnitId: ev.actor,
+                    targetUnitId: targetUid,
+                    resource: 'energy',
+                    amount: roundResource(totalGain),
+                    appliedAmount: roundResource(applied),
+                    baseAmount: roundResource(baseGain),
+                    ...(overflowRelease > 0
+                      ? { overflowReleased: roundResource(overflowRelease) }
+                      : {}),
+                    triggerCommandId: ev.commandId,
+                    triggerActionId: ev.actionId,
+                  });
                 } else if (eff.kind === 'periodic_gain') {
                   const interval = eff.interval_f ?? 15;
                   const ticks = eff.ticks ?? 1;
                   for (let k = 1; k <= ticks; k += 1) {
-                    scheduleEnergyTick(f + interval * k, targetUid, eff.amount * mult);
+                    scheduleEnergyTick(f + interval * k, targetUid, baseGain);
                   }
                 }
               }
@@ -1560,6 +1944,24 @@ export function analyzeBattleResources(
       }
     }
 
+    let overflowCollectorsSnap: Record<string, OverflowCollectorSnapshot> | undefined;
+    if (overflowCollectors.length > 0) {
+      overflowCollectorsSnap = {};
+      for (const col of overflowCollectors) {
+        overflowCollectorsSnap[col.unitId] = {
+          specId: col.spec.id,
+          stored: roundResource(col.stored),
+          maxStorage: col.maxStorage,
+          convertRatio: col.convertRatio,
+          maxCollectPerSec: col.maxCollectPerSec,
+          totalCollectedRaw: roundResource(col.totalCollectedRaw),
+          totalReleased: roundResource(col.totalReleased),
+          disabledBySummonCancel: col.disabledBySummonCancel,
+          ...(col.spec.verification_id ? { verificationId: col.spec.verification_id } : {}),
+        };
+      }
+    }
+
     frames[f] = {
       frame: f,
       chiefEnergy: roundResource(chiefEnergy),
@@ -1571,6 +1973,7 @@ export function analyzeBattleResources(
       unitValues: unitValuesSnap,
       unitRegenBonuses: unitRegenBonusesSnap,
       ...(overlimitTriggersSnap ? { overlimitTriggersByUnit: overlimitTriggersSnap } : {}),
+      ...(overflowCollectorsSnap ? { overflowCollectorsByUnit: overflowCollectorsSnap } : {}),
       ...(activeRefundSnap ? { activeUltRefundCharges: activeRefundSnap } : {}),
     };
   }
@@ -1578,6 +1981,20 @@ export function analyzeBattleResources(
   const finalOverlimitGained: Record<string, number> = {};
   for (const uid of unitOrder) {
     finalOverlimitGained[uid] = roundResource(perUnitOverlimitGained[uid] ?? 0);
+  }
+  const finalOverflowCollectors: Record<string, OverflowCollectorSnapshot> = {};
+  for (const col of overflowCollectors) {
+    finalOverflowCollectors[col.unitId] = {
+      specId: col.spec.id,
+      stored: roundResource(col.stored),
+      maxStorage: col.maxStorage,
+      convertRatio: col.convertRatio,
+      maxCollectPerSec: col.maxCollectPerSec,
+      totalCollectedRaw: roundResource(col.totalCollectedRaw),
+      totalReleased: roundResource(col.totalReleased),
+      disabledBySummonCancel: col.disabledBySummonCancel,
+      ...(col.spec.verification_id ? { verificationId: col.spec.verification_id } : {}),
+    };
   }
 
   return {
@@ -1591,6 +2008,8 @@ export function analyzeBattleResources(
     resourceShortfalls,
     gainEvents,
     perUnitOverlimitGained: finalOverlimitGained,
+    overflowCollectors: finalOverflowCollectors,
+    triggeredTimedRegen: Array.from(triggeredTimedRegenMap.values()),
     trackedActions: Array.from(trackedActionsMap.values()),
     unitOrder,
     _frames: frames,
@@ -1662,17 +2081,30 @@ export function getResourceSnapshotAt(
       (v) => v.actor === uid && v.abs_f <= safeFrame
     );
     const regenBonus = compact?.unitRegenBonuses[uid] ?? meta.initialEnergyRegenMultiplier - 1;
+    const currentVal = compact?.unitValues[uid] ?? meta.initialValue;
+    const chargesAvailable =
+      meta.chargeCost > 0
+        ? Math.min(meta.maxCharges, Math.floor((currentVal + 1e-6) / meta.chargeCost))
+        : 0;
+    const overflowCollector = compact?.overflowCollectorsByUnit?.[uid];
     units[uid] = {
       unitId: uid,
       resource: meta.resource,
-      current: compact?.unitValues[uid] ?? meta.initialValue,
+      current: currentVal,
       max: meta.max,
+      chargeCost: meta.chargeCost,
+      maxCharges: meta.maxCharges,
+      chargesAvailable,
       initialValue: meta.initialValue,
       energyRegenMultiplier: roundResource(Math.max(0, 1 + regenBonus)),
       energyRecoveryRateBonus: roundResource(regenBonus),
       overlimitGainPerSec: meta.overlimitGainPerSec,
       overlimitGainedCumulative: compact?.perUnitOverlimitGained[uid] ?? 0,
       overlimitCrimebrandTriggers: compact?.overlimitTriggersByUnit?.[uid] ?? [],
+      ...(overflowCollector ? { overflowCollector } : {}),
+      ...(meta.openingSummonCancelled
+        ? { openingSummonCancelled: meta.openingSummonCancelled }
+        : {}),
       actions: actionsByUnit.get(uid) ?? [],
       hasShortfallUpToFrame,
       hasViolationUpToFrame,

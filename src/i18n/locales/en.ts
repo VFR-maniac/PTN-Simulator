@@ -1681,4 +1681,20 @@ export const enMessages: Record<MessageKey, string> = {
   'stageEditor.waveTimeoutLabel': 'Timeout F',
   'stageEditor.waveNextDelayLabel': 'Next Delay F',
   'stageEditor.waveSecReadout': '({sec}s)',
+  'engine.req.openingSummonCancelled': 'Disabled due to opening summon cancellation',
+  'engine.lint.openingSummonCancelled':
+    '{actor} moved at {movedF}F. Moving at or before {cancelUntilF}F (Rem {cancelUntilClock}) cancels opening summon {summon}. Delay movement to {safeF}F (Rem {safeClock}) or later.',
+  'resourceHud.chargeTag': '×{avail}/{max}',
+  'resourceHud.overflowPoolTag': 'Pool {stored}/{max}',
+  'resourceHud.overflowPoolDisabledTag': 'Pool Off',
+  'resourceHud.summonCancelledTag': '{summon} Lost',
+  'resourceHud.unitTipCharges': 'Ult Charges: {avail}/{max} ({cost}/charge, max cap {cap})',
+  'resourceHud.unitTipOverflowPool':
+    'Overflow EG Pool: {stored} / {max} ({pct}% conv, cap {cap}/s, collected {raw}, released {rel})',
+  'resourceHud.unitTipOverflowPoolDisabled':
+    'Overflow EG Pool: halted due to opening summon cancellation (0 / {max})',
+  'resourceHud.unitTipSummonCancelled':
+    'Note: {summon} was cancelled by moving at {movedF}F (<= {cancelUntilF}F). P1, Deepen, and overflow collection are disabled; base Ult EG supply still works.',
+  'resourceHud.unitTipEnergySupplyEvent':
+    '· EG Supply @{frame}F -> {target}: +{applied} (base {base} + overflow {overflow})',
 };

@@ -14,9 +14,11 @@ import {
   type DefenseKind,
   type EffectAtom,
   type EnemyInstance,
+  type EventBusTopic,
   type GameDataset,
   type GridPos,
   type LocalizedText,
+  type MobileTokenSpec,
   type ModifierSourceType,
   type ModifierSpec,
   type PeriodicDotEvaluationMode,
@@ -103,6 +105,19 @@ export interface SkippedStepRecord {
   actionId: string;
   seq?: number;
   reason: string;
+}
+
+export interface OpeningSummonCancellation {
+  unitId: string;
+  summonId: string;
+  summonName: LocalizedText;
+  cancelUntilF: number;
+  cancelledAtF: number;
+  cancelledAtSubF: number;
+  commandId: string;
+  disablesOverflowCollector: boolean;
+  suppressedTokenIds: string[];
+  suppressedModifierIds: string[];
 }
 
 // 動的状態（マーク・コアブレイク・力場・バフ／デバフ）の発生元メタデータ（Provenance）
@@ -241,6 +256,9 @@ export type TimelineEvent =
       targetUnitIds: string[];
       modifier: ModifierSpec;
       expiresAtF: number | null;
+      transferTargetUnitId?: string;
+      mobileTokenId?: string;
+      isTokenLinger?: boolean;
     })
   | (EventOrderKey & {
       id: string;
@@ -251,6 +269,8 @@ export type TimelineEvent =
       crimebrandId?: string;
       targetUnitId: string;
       isEnemyDebuff: boolean;
+      force?: boolean;
+      mobileTokenId?: string;
     })
   | (EventOrderKey & {
       id: string;
@@ -294,6 +314,7 @@ export interface SimulationTimeline {
   sortedCommands: ChartCommand[];
   events: TimelineEvent[];
   skippedSteps: SkippedStepRecord[];
+  cancelledOpeningSummons: OpeningSummonCancellation[];
 }
 
 export function checkRequires(
@@ -659,7 +680,16 @@ export function buildTimeline(
     sessionKey: string;
     sessionSeq: number;
   };
-  type PendingQueueItem = TimelineEvent | InternalDotTickItem;
+  type InternalMobileTokenTransferItem = EventOrderKey & {
+    kind: '__mobile_token_transfer';
+    tokenStateKey: string;
+    targetUnitId: string;
+    commandId: string;
+    actionId: string;
+    castAbsF: number;
+    castSubF: number;
+  };
+  type PendingQueueItem = TimelineEvent | InternalDotTickItem | InternalMobileTokenTransferItem;
 
   const pendingQueue: PendingQueueItem[] = [];
   const skippedSteps: SkippedStepRecord[] = [];
@@ -748,6 +778,110 @@ export function buildTimeline(
   }
 
   // 2. 登場時（on_enter）時限刻印バフ（例: 奏鳴鐘塔 450F）の開始を 0F でスケジュール
+  // 2a. 開幕召喚ロック窓（opening_summon_guard）のキャンセル判定（例: L.L. 10F 以内の移動で【タマちゃん】消滅、11F 以降維持）
+  const cancelledOpeningSummons: OpeningSummonCancellation[] = [];
+  const cancelledSummonIdsByUnit = new Map<string, Set<string>>();
+  const suppressedTokenIdsByUnit = new Map<string, Set<string>>();
+  const suppressedModifierIdsByUnit = new Map<string, Set<string>>();
+  for (const entry of roster.entries) {
+    const uid = entry.convict_id;
+    const convict = dataset.convicts[uid];
+    const guard = convict?.opening_summon_guard;
+    if (!guard) continue;
+    const cancelMove = sortedCommands.find(
+      (cmd) =>
+        cmd.actor === uid &&
+        cmd.action_id === 'move' &&
+        cmd.input_f <= guard.cancel_until_f
+    );
+    if (!cancelMove) continue;
+    const suppressedTokens = new Set<string>(guard.suppressed_token_ids ?? []);
+    for (const tok of convict.mobile_tokens ?? []) {
+      if (tok.opening_summon_id === guard.summon_id) {
+        suppressedTokens.add(tok.id);
+      }
+    }
+    const suppressedMods = new Set<string>(guard.suppressed_modifier_ids ?? []);
+    cancelledOpeningSummons.push({
+      unitId: uid,
+      summonId: guard.summon_id,
+      summonName: guard.summon_name,
+      cancelUntilF: guard.cancel_until_f,
+      cancelledAtF: cancelMove.input_f,
+      cancelledAtSubF: cancelMove.sub_f,
+      commandId: cancelMove.id,
+      disablesOverflowCollector: guard.disables_overflow_collector,
+      suppressedTokenIds: Array.from(suppressedTokens),
+      suppressedModifierIds: Array.from(suppressedMods),
+    });
+    const sumSet = cancelledSummonIdsByUnit.get(uid) ?? new Set<string>();
+    sumSet.add(guard.summon_id);
+    cancelledSummonIdsByUnit.set(uid, sumSet);
+    suppressedTokenIdsByUnit.set(uid, suppressedTokens);
+    suppressedModifierIdsByUnit.set(uid, suppressedMods);
+  }
+
+  // 2b. 単一移動トークン型バフ（mobile_tokens、例: L.L.【タマちゃん】）の初期化と 0F 初期所持付与
+  interface MobileTokenRuntimeState {
+    key: string;
+    ownerUnitId: string;
+    token: MobileTokenSpec;
+    rosterEntry: RosterEntry;
+    currentBearer: string | null;
+  }
+  const mobileTokenStates = new Map<string, MobileTokenRuntimeState>();
+  const mobileTokensByOwner = new Map<string, MobileTokenRuntimeState[]>();
+  for (const entry of roster.entries) {
+    const uid = entry.convict_id;
+    const convict = dataset.convicts[uid];
+    if (!convict || !convict.mobile_tokens || convict.mobile_tokens.length === 0) continue;
+    const suppressedTokens = suppressedTokenIdsByUnit.get(uid);
+    const suppressedMods = suppressedModifierIdsByUnit.get(uid);
+    const cancelledSummons = cancelledSummonIdsByUnit.get(uid);
+    for (const tok of convict.mobile_tokens) {
+      if (!checkRequires(tok.requires, entry).satisfied) continue;
+      if (suppressedTokens?.has(tok.id)) continue;
+      if (tok.opening_summon_id && cancelledSummons?.has(tok.opening_summon_id)) continue;
+      const key = `${uid}:${tok.id}`;
+      const initBearer = tok.initial_bearer === 'self' ? uid : null;
+      const rt: MobileTokenRuntimeState = {
+        key,
+        ownerUnitId: uid,
+        token: tok,
+        rosterEntry: entry,
+        currentBearer: initBearer,
+      };
+      mobileTokenStates.set(key, rt);
+      const list = mobileTokensByOwner.get(uid) ?? [];
+      list.push(rt);
+      mobileTokensByOwner.set(uid, list);
+      if (initBearer !== null) {
+        for (const modEntry of tok.modifiers) {
+          if (suppressedMods?.has(modEntry.modifier.id)) continue;
+          if (!checkRequires(modEntry.modifier.requires, entry).satisfied) continue;
+          pendingQueue.push({
+            id: allocId('tok_init'),
+            kind: 'buff_apply',
+            sourceUnitId: uid,
+            sourceType: modEntry.modifier.source_type ?? 'convict',
+            targetScope: 'ally',
+            targetUnitIds: [initBearer],
+            modifier: modEntry.modifier,
+            expiresAtF: null,
+            transferTargetUnitId:
+              modEntry.modifier.stat_transfer?.source === 'caster' ? uid : undefined,
+            mobileTokenId: tok.id,
+            isTokenLinger: false,
+            abs_f: 0,
+            sub_f: 0,
+            priority: 5,
+            seqOrder: allocSeq(),
+          });
+        }
+      }
+    }
+  }
+
   //    unique_in_team: true の刻印は対象ユニットごとに 1 回のみ適用し二重加算を防ぐ
   const appliedUniqueEnterTargets = new Set<string>();
   for (const entry of roster.entries) {
@@ -953,6 +1087,35 @@ export function buildTimeline(
           priority: 15,
           seqOrder: allocSeq(),
         });
+      }
+    }
+
+    // 単一移動トークン（mobile_tokens）の移動アクション予約（例: L.L. 必殺『データ転送』+2F で【タマちゃん】移行）
+    if (cmd.actor !== 'chief' && rosterEntry) {
+      const ownerTokens = mobileTokensByOwner.get(cmd.actor);
+      if (ownerTokens && ownerTokens.length > 0 && cmd.target_unit && rosterMap.has(cmd.target_unit)) {
+        for (const rt of ownerTokens) {
+          for (const ta of rt.token.transfer_actions) {
+            if (ta.action_id !== cmd.action_id) continue;
+            if (!checkRequires(ta.requires, rosterEntry).satisfied) continue;
+            if (ta.exclude_self && cmd.target_unit === cmd.actor) continue;
+            const transferF = cmd.input_f + ta.offset_f;
+            const transferSubF = ta.offset_f === 0 ? cmd.sub_f : 0;
+            pendingQueue.push({
+              kind: '__mobile_token_transfer',
+              tokenStateKey: rt.key,
+              targetUnitId: cmd.target_unit,
+              commandId: cmd.id,
+              actionId: cmd.action_id,
+              castAbsF: cmd.input_f,
+              castSubF: cmd.sub_f,
+              abs_f: transferF,
+              sub_f: transferSubF,
+              priority: 39,
+              seqOrder: allocSeq(),
+            });
+          }
+        }
       }
     }
 
@@ -1162,6 +1325,7 @@ export function buildTimeline(
   const buffExpiry = new Map<string, number | null>();
   const fieldQueueByKey = new Map<string, Array<{ instanceId: string; expiresAtF: number | null }>>();
   const lastCrimebrandTriggerF = new Map<string, number>();
+  const lastConvictListenerF = new Map<string, number>();
   const finalEvents: TimelineEvent[] = [];
 
   // 汎用・データ駆動 周期 DoT（Periodic DoT）レジストリ構築（編成コンビクト + rules 共通定義）
@@ -1556,6 +1720,89 @@ export function buildTimeline(
     }
   };
 
+  // コンビクト EventBus リスナー（例: POTESTAS_CAST で L.L. 3枷 全味方 ATK+3% 永続最大5層）をデータ駆動発火
+  const fireConvictListeners = (
+    topic: EventBusTopic,
+    evAbsF: number,
+    evSubF: number,
+    triggerCommandId?: string,
+    triggerActionId?: string,
+    triggerTargetId?: string
+  ): void => {
+    for (const entry of roster.entries) {
+      const uid = entry.convict_id;
+      const convict = dataset.convicts[uid];
+      if (!convict || !convict.listeners || convict.listeners.length === 0) continue;
+      const suppressedMods = suppressedModifierIdsByUnit.get(uid);
+      for (const listener of convict.listeners) {
+        if (listener.on !== topic) continue;
+        if (!checkRequires(listener.requires, entry).satisfied) continue;
+        const cdKey = `${uid}:${listener.id}`;
+        const prevFiredF = lastConvictListenerF.get(cdKey);
+        if (listener.icd_f > 0 && prevFiredF !== undefined && evAbsF - prevFiredF < listener.icd_f) {
+          continue;
+        }
+        lastConvictListenerF.set(cdKey, evAbsF);
+
+        const mod = listener.emit.modifier;
+        if (!mod) continue;
+        if (suppressedMods?.has(mod.id)) continue;
+        if (!checkRequires(mod.requires, entry).satisfied) continue;
+
+        const delayF = listener.emit.delay_f ?? 0;
+        const applyF = evAbsF + delayF;
+        const applySubF = delayF === 0 ? evSubF : 0;
+        const expiresAtF =
+          mod.duration_f !== undefined && mod.duration_f < PERMANENT_DURATION_F
+            ? applyF + mod.duration_f
+            : null;
+        let targetUnitIds: string[] = [];
+        let resolveEnemiesAtApply = false;
+        if (mod.scope === 'self') {
+          targetUnitIds = [uid];
+        } else if (mod.scope === 'team') {
+          targetUnitIds = roster.entries.map((r) => r.convict_id);
+        } else if (mod.scope === 'other_allies') {
+          targetUnitIds = roster.entries
+            .filter((r) => r.convict_id !== uid)
+            .map((r) => r.convict_id);
+        } else if (mod.scope === 'ally') {
+          if (triggerTargetId && rosterMap.has(triggerTargetId)) {
+            targetUnitIds = [triggerTargetId];
+          }
+        } else if (mod.scope === 'all_enemies') {
+          targetUnitIds = getAliveTargetableEnemyIdsAt(applyF);
+          resolveEnemiesAtApply = delayF > 0;
+        } else if (triggerTargetId && enemyRuntime.has(triggerTargetId)) {
+          targetUnitIds = [triggerTargetId];
+        }
+
+        if (targetUnitIds.length === 0 && !resolveEnemiesAtApply) continue;
+
+        insertSorted({
+          id: allocId('listener'),
+          kind: 'buff_apply',
+          commandId: triggerCommandId,
+          actionId: triggerActionId,
+          castAbsF: evAbsF,
+          castSubF: evSubF,
+          sourceUnitId: uid,
+          sourceType: mod.source_type ?? 'convict',
+          resolveEnemiesAtApply,
+          targetScope: mod.scope,
+          targetUnitIds,
+          modifier: mod,
+          expiresAtF,
+          transferTargetUnitId: mod.stat_transfer?.source === 'caster' ? uid : undefined,
+          abs_f: applyF,
+          sub_f: applySubF,
+          priority: topic === 'POTESTAS_CAST' && delayF === 0 ? 15 : 40,
+          seqOrder: allocSeq(),
+        });
+      }
+    }
+  };
+
   pendingQueue.sort(compareEventOrder);
 
   while (pendingQueue.length > 0) {
@@ -1646,15 +1893,111 @@ export function buildTimeline(
       continue;
     }
 
+    if (ev.kind === '__mobile_token_transfer') {
+      const rt = mobileTokenStates.get(ev.tokenStateKey);
+      if (!rt) continue;
+      const prevBearer = rt.currentBearer;
+      const nextBearer = ev.targetUnitId;
+      if (prevBearer === nextBearer) continue;
+
+      const suppressedMods = suppressedModifierIdsByUnit.get(rt.ownerUnitId);
+      const activeModEntries = rt.token.modifiers.filter(
+        (m) =>
+          !suppressedMods?.has(m.modifier.id) &&
+          checkRequires(m.modifier.requires, rt.rosterEntry).satisfied
+      );
+
+      if (prevBearer !== null) {
+        for (const modEntry of activeModEntries) {
+          if (modEntry.linger_on_leave_f > 0) {
+            // 移動元（離脱側）の残余持続（例: L.L. P1『独異点』離脱後 75F 継続）
+            insertSorted({
+              id: allocId('tok_linger'),
+              kind: 'buff_apply',
+              commandId: ev.commandId,
+              actionId: ev.actionId,
+              castAbsF: ev.castAbsF,
+              castSubF: ev.castSubF,
+              sourceUnitId: rt.ownerUnitId,
+              sourceType: modEntry.modifier.source_type ?? 'convict',
+              targetScope: 'ally',
+              targetUnitIds: [prevBearer],
+              modifier: modEntry.modifier,
+              expiresAtF: ev.abs_f + modEntry.linger_on_leave_f,
+              transferTargetUnitId:
+                modEntry.modifier.stat_transfer?.source === 'caster' ? rt.ownerUnitId : undefined,
+              mobileTokenId: rt.token.id,
+              isTokenLinger: true,
+              abs_f: ev.abs_f,
+              sub_f: ev.sub_f,
+              priority: 39,
+              seqOrder: allocSeq(),
+            });
+          } else {
+            // 離脱と同時に即終了するバフ（例: L.L. 狂瞳深化『友好関係』ATK 10% 転送）
+            insertSorted({
+              id: allocId('tok_leave'),
+              kind: 'buff_expire',
+              sourceUnitId: rt.ownerUnitId,
+              modifierId: modEntry.modifier.id,
+              targetUnitId: prevBearer,
+              isEnemyDebuff: false,
+              force: true,
+              mobileTokenId: rt.token.id,
+              abs_f: ev.abs_f,
+              sub_f: ev.sub_f,
+              priority: 39,
+              seqOrder: allocSeq(),
+            });
+          }
+        }
+      }
+
+      rt.currentBearer = nextBearer;
+      for (const modEntry of activeModEntries) {
+        insertSorted({
+          id: allocId('tok_arrive'),
+          kind: 'buff_apply',
+          commandId: ev.commandId,
+          actionId: ev.actionId,
+          castAbsF: ev.castAbsF,
+          castSubF: ev.castSubF,
+          sourceUnitId: rt.ownerUnitId,
+          sourceType: modEntry.modifier.source_type ?? 'convict',
+          targetScope: 'ally',
+          targetUnitIds: [nextBearer],
+          modifier: modEntry.modifier,
+          expiresAtF: null,
+          transferTargetUnitId:
+            modEntry.modifier.stat_transfer?.source === 'caster' ? rt.ownerUnitId : undefined,
+          mobileTokenId: rt.token.id,
+          isTokenLinger: false,
+          abs_f: ev.abs_f,
+          sub_f: ev.sub_f,
+          priority: 40,
+          seqOrder: allocSeq(),
+        });
+      }
+      continue;
+    }
+
     if (ev.kind === 'command_input') {
       finalEvents.push(ev);
       if (ev.command.actor === 'chief') {
-        // 権能トリガー（on_potestas）は着弾成否に関わらず発動フレーム t を起点に発火する
+        // 権能トリガー（on_potestas / POTESTAS_CAST）は着弾成否に関わらず発動フレーム t を起点に発火する
         fireCrimebrandTriggers(
           'on_potestas',
           ev.abs_f,
           ev.sub_f,
           'chief',
+          ev.command.id,
+          ev.command.action_id,
+          ev.command.target_unit
+        );
+        fireConvictListeners(
+          'POTESTAS_CAST',
+          ev.abs_f,
+          ev.sub_f,
           ev.command.id,
           ev.command.action_id,
           ev.command.target_unit
@@ -1781,12 +2124,12 @@ export function buildTimeline(
         continue;
       }
       finalEvents.push(ev);
+      const isEnemyDebuff =
+        ev.targetScope === 'enemy' ||
+        ev.targetScope === 'all_enemies' ||
+        ev.targetScope === 'target';
+      const stateKey = makeBuffStateKey(ev.sourceUnitId, ev.modifier.id, ev.uniqueGroupKey);
       if (ev.expiresAtF !== null) {
-        const isEnemyDebuff =
-          ev.targetScope === 'enemy' ||
-          ev.targetScope === 'all_enemies' ||
-          ev.targetScope === 'target';
-        const stateKey = makeBuffStateKey(ev.sourceUnitId, ev.modifier.id, ev.uniqueGroupKey);
         for (const targetId of ev.targetUnitIds) {
           const key = `${isEnemyDebuff ? 'E' : 'A'}:${targetId}:${stateKey}`;
           buffExpiry.set(key, ev.expiresAtF);
@@ -1805,6 +2148,12 @@ export function buildTimeline(
             seqOrder: allocSeq(),
           });
         }
+      } else {
+        // 永続再付与（例: トークンが離脱後残余持続中の味方へ再帰還）時は古い失効タイマーを無効化
+        for (const targetId of ev.targetUnitIds) {
+          const key = `${isEnemyDebuff ? 'E' : 'A'}:${targetId}:${stateKey}`;
+          buffExpiry.delete(key);
+        }
       }
       continue;
     }
@@ -1812,7 +2161,7 @@ export function buildTimeline(
     if (ev.kind === 'buff_expire') {
       const stateKey = makeBuffStateKey(ev.sourceUnitId, ev.modifierId, ev.uniqueGroupKey);
       const key = `${ev.isEnemyDebuff ? 'E' : 'A'}:${ev.targetUnitId}:${stateKey}`;
-      if (buffExpiry.get(key) === ev.abs_f) {
+      if (ev.force || buffExpiry.get(key) === ev.abs_f) {
         buffExpiry.delete(key);
         finalEvents.push(ev);
       }
@@ -2132,5 +2481,6 @@ export function buildTimeline(
     sortedCommands,
     events: finalEvents,
     skippedSteps,
+    cancelledOpeningSummons,
   };
 }

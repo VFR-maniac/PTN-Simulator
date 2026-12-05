@@ -74,7 +74,7 @@ describe('Verification Registry & Per-Hit Pending Verification Tracer (v0.23.0)'
     expect(reqItems.some((it) => it.scope?.skill_ids?.includes('req_ecb'))).toBe(true);
     // 3. 局長権能 empower (3F, confidence: measured) は未検証一覧に含まれない
     expect(globalItems.some((it) => it.sourceType === 'potestas' && it.sourceId === 'empower')).toBe(false);
-    // 4. 全15体の Lv1/Lv90 基礎ステ・服従度報酬は未検証扱いされない
+    // 4. 全16体の Lv1/Lv90 基礎ステ・服従度報酬は未検証扱いされない
     expect(
       globalItems.some(
         (it) =>

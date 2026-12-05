@@ -4,6 +4,24 @@
 
 ---
 
+## v0.37.0 — 汎用再構築（Reforge）I/F 基盤新設・破綻連鎖＆レート制限拡張・S 級レチクル『ビアンカ』通常＋再構築Ⅰ〜Ⅳフル収録（全 20 コンビクト）
+
+- **完全データ駆動の汎用再構築（Reforge）I/F 基盤（`src/schema/{common,convict,roster_chart,breakdown}.ts`, `src/engine/reforge.ts` 新設, `src/safety/safety_guard.ts`, `src/engine/{stats,resources,timeline,state,breakdown,crimebrand_finder,lint}.ts`）**：
+  - 特定キャラ ID のハードコードを一切持たない純粋モジュール `src/engine/reforge.ts` を新設し、マスタ側 `Convict.reforge`（段階 `1..4`・基本コスト上限＆ジャンプ加算・白値 4 ステ `HP/ATK/DEF/MDF`・排他グループ付きアンカー・`modifiers`・`action_patches`・`unlock_action_ids`・`on_mark_reactions`）と編成側 `RosterEntry.reforge`（`stage: 0..4`・`jump_unlocked`/`jump_stages`・`selected_anchor_ids`・省略時 OFF で既存全 YAML 100% 互換）を一元解決。非対象編成では凍結シングルトン `EMPTY_RESOLVED_REFORGE` によるゼロアロケーション高速経路を通過し、`crimebrand_finder` の `< 500ms` ベンチマークを維持。
+  - `safety_guard.ts` および `lint.ts`（全 24 種リント）へ再構築未対応キャラ設定・未知／重複アンカー・`min_stage` 違反・排他グループ重複・コスト上限超過・未解放 `unlock_action_ids` 使用の厳格検証を統合。
+  - `stats.ts` / `breakdown.ts` にて段階累計 4 ステを純粋白値へ加算し `DamageStatContext` へ透明表示、`crimebrand_finder.ts` でも再構築 ON/OFF とアンカー変更のスコア差分を正確に反映。
+- **破綻アタッカー＆再構築向け汎用戦闘メカニクス拡張（`data/rules/rules.yaml`, `src/schema/{common,convict,stage}.ts`, `src/engine/{resources,timeline,state,breakdown}.ts`）**：
+  - **自然 EG 回復停止 ＆ 再構築パッチ解除**：バフ／アクションの `pause_passive_energy_regen`（自然回復のみ停止・外部供給は通常受取）と、再構築 `action_patches.allow_passive_energy_regen_during_buff` による解除を `resources.ts` へ実装。
+  - **通常攻撃変身 ＆ 味方全体マーク付与／消去リアクション（秒間レート制限＆倍率継承）**：`replace_normal_attack_action_id` によるバフ中通常攻撃自動置換、`periodic_mark_consumers` の自身バフ連動／範囲フィルタ／直接追撃（`on_consume_follow_up`）、`on_mark_consumed` の `trigger_on: 'consume' | 'apply' | 'apply_or_consume'`・15fps 決定論的スライディング窓レート制限（`max_triggers_per_sec`：直近 `15F` 未満 `< N` 回＋同一フレーム無限再帰ガード）・`scale_of_action_id`＋`scale_ratio_by_ecb_level` 倍率継承、および枷連動スタック上限（`max_shackle_modifiers`）＆永続化（`permanent_min_shackle`）を実装。
+  - **汎用条件・スケーリング・撃破数減衰モディファイア**：`action_ids`・`target_has_debuff`・`target_debuff_min_stacks` / `target_mark_min_stacks`・`scale_by_target_debuff_stacks` / `scale_by_target_mark_stacks`・`scale_by_marked_enemy_count`・`target_require_no_core`・`target_require_elite`・`target_classifications`・`decay_per_unit_kill`（`state.defeatedCountByUnit` 自動帰属／`enemy_defeat_killers` 対応）・`target_selector: 'highest_max_hp_in_area'` および `rules.yaml` 非乗区 `atk_speed` バケットを追加。
+- **S 級レチクル『ビアンカ（`bianca` / `MBCC-S-301`）』通常＋再構築Ⅰ〜Ⅳ全 14 アンカー新規収録（`data/master/convicts/bianca.yaml`）**：
+  - 全 20 コンビクト体制として Lv1/Lv90 白値・服従度（累計 `ATK +32`）・4 枷開幕 `+15 EG`・特性・狂瞳深化（【破綻】`+20%`）・通常『露光』・必殺『焦点』（`24 EG`, `180F`, 【フォーカス】変身＆自然 EG 停止）・P1『#タグを追記する』（`1.5s`＝`22.5F` 周期【破綻】消去＆追加【フォーカス】）・P2『クローズアップ』（【ズーム】`150F` 10 層 / 1 枷 15 層永続）・3 枷物理固定貫通最大 `+120`・専属『裁決の眼』（戦場全体特殊【フォーカス】30%/40%/50%・1 秒最大 3 回）・再構築段階Ⅰ〜Ⅳ（累計 `HP +1000, ATK +100`・全 14 アンカー）を収録し、未実測細部 6 件を日英検証手順付きで `pending_verifications` へ登録。マルガリータ【平和の彫像】（`ignore_in_score`）＋【護衛行動】との【破綻】ピタゴラスイッチ連鎖を 15fps エンジン上で完全再現。
+- **編成再構築 UI・アクション解放フィルタ・i18n・テスト・バージョン更新（`src/ui/{roster_editor.ts,view_helpers.ts,RosterEditorPane.tsx,CommandEditorPane.tsx,TacticalBoard.tsx,BoardActionDock.tsx,styles.css}`, `src/i18n/locales/{ja,en}.ts`, `tests/engine/reforge_and_bianca.test.ts` 新設, `package.json`, `package-lock.json`）**：
+  - `[編成]` タブの再構築対応キャラカードへ再構築パネル（段階 `OFF / Ⅰ〜Ⅳ`・ジャンプ解放・残りコスト表示・段階別アンカー ON/OFF・排他自動切替・上限超過防止・段階引き下げ時安全剪定）を統合し、Roster YAML ラウンドトリップおよび未解放 `unlock_action_ids` の編集候補自動制御を実装（0px レイアウト不変・`--ui-scale` 連動・ネイティブ `title` ゼロ・日英 42 キー 1:1 追加）。
+  - 単体テスト `tests/engine/reforge_and_bianca.test.ts`（5 スイート）を新設し、全 40 テストファイル / 269 テスト合格・`< 500ms` ベンチマーク維持・型エラーゼロ・本番ビルド警告ゼロを確認してバージョンを `v0.37.0` へ更新。
+
+---
+
 ## v0.36.0 — S 級カタリシス『マルガリータ』新規収録（全 19 コンビクト）・敵扱い召喚物＆3モードダメージ転送・詠唱遅延＆移動キャンセル・【破綻】消去連動・地面ドロップ回収基盤
 
 - **4 つの汎用データ駆動エンジン基盤の実装（`src/schema/{common,convict,breakdown}.ts`, `src/safety/safety_guard.ts`, `src/engine/{timeline,state,breakdown,damage_ledger,crimebrand_finder,lint}.ts`）**：

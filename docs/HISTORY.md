@@ -4,6 +4,21 @@
 
 ---
 
+## v0.35.0 — S 級カタリシス『イェレナ』新規収録（全 18 コンビクト）・15fps HP／自傷／吸血／溢れ回復トラッカー・術者合計クリダメ転送＆増幅キャップ・複数状態マーカー基盤
+
+- **汎用データ駆動エンジン基盤の拡張（`src/schema/{common,convict}.ts`, `src/safety/safety_guard.ts`, `src/engine/{hp_tracker,timeline,state,resources,breakdown,damage_ledger,crimebrand_finder,index}.ts`）**：
+  - **15fps 決定論的 HP・自傷消費・吸血・溢れ回復（`overflowHeal`）トラッカー（`src/engine/hp_tracker.ts` 新設）**：非対象編成を O(N) ゼロコスト通過する `hasHpTrackerMechanics` ガードを備え、対象編成では `0F` に全味方 `currentHp = maxHp` で初期化。毎フレーム自傷（`hp_drain_pct_per_sec`、最低 `1 HP` 止め・15fps 端数繰越）によるしきい値到達トリガー（術者 EG `+1` → `resources.ts` 連携＆対象味方スタックバフ）と、ダメージヒット順の逐次吸血（`lifesteal_rate`）→ `overflowHeal` → 固定 ATK 変換（術者現在 ATK 係数上限＆枷永続化）を、全ヒット直前の `preHitOverflowAtkByHitKey` 厳密記録（空オブジェクト含む）により同一フレーム post-hit 逆流ゼロかつ Hit 1 → Hit 2 以降の逐次因果で実装。
+  - **術者合計クリダメ参照 `stat_transfer` ＆ 状態連動増幅・上限キャップ（`src/engine/breakdown.ts`）**：`StatTransfer` へ `stat_basis: 'crit_dmg_total'`（基礎 `1.50` ＋ 術者の刻印・パッシブ・バフ `crit_dmg` 総計、再帰転送除外）・`ratio_by_level`・`flat_bonus` / `flat_bonus_by_level`、および `ModifierSpec` へ `state_tags` / `amplifiers`（特定バフ ID／状態タグ有効時の専属 Lv・スキル Lv 乗算増幅）/ `value_cap`（増幅後上限クランプ）を追加。
+  - **複数所持上限付き永続状態マーカー基盤（`Convict.state_markers`, `timeline.ts`, `state.ts`）**：同時保持上限（`max_bearers`＋枷増減）超過時の FIFO 最古置換（連動バフ一括解除）、既所持者への再発動昇格＆持続リフレッシュ、開幕隣接最高 ATK 自動付与、保持者後方移動（`newX < casterX`）時の自動消去、および一括昇格＆期間中新規付与自動昇格＆終了時全保持者一括消去（専属【解放】等）を完全データ駆動実装。
+  - **最適刻印ファインダー連携 ＆ `self` 評価キャッシュ最適化（`src/engine/crimebrand_finder.ts`）**：`crit_dmg_total` 転送および溢れ回復上限参照サポーターの `crit_dmg` / `atk` 刻印を `team_total` / `target_ally` 探索の枝刈りから保護し、`evaluationScope === 'self'` への `bearerCacheByKey` 適用により全 38 テスト並列実行下でも `< 500ms` ベンチマークを維持。
+- **S 級カタリシス『イェレナ（`jelena` / `MBCC-S-016`）』新規収録（`data/master/convicts/jelena.yaml`）**：
+  - 全 18 コンビクト体制として Lv1/Lv90 白値・服従度・特性（吸血 `+4%`）・狂瞳深化（回能 `+15%`）・最大 2 チャージ（消費 `22`）・通常『墜落』・必殺『悲しき涙』（【雨滴】／【活性化】）・P1『慈悲深き者の哀鳴』・P2『陰雨』・1〜5 枷・専属『寒雨侵心』【解放】を完全データ駆動定義し、攻速・服従度 50% ATK・専属 Lv2 値・増幅＆上限順序・着弾フレーム・1 枷範囲・後方移動条件・最古置換・敵被弾なし HP モデル注記の 9 項目を日英検証手順付きで `pending_verifications` へ誠実登録。
+- **盤面 HUD・計算式連動・i18n・テスト・バージョン更新（`src/ui/{board_hud.ts,TacticalBoard.tsx}`, `src/App.tsx`, `src/i18n/locales/{ja,en}.ts`, `tests/engine/jelena_support.test.ts` 新設, `tests/{schema/convicts_catalog,engine/labyrinth_and_charges,engine/verification,ui/roster_editor,ui/playback_and_filters}.test.ts`, `package.json`, `package-lock.json`）**：
+  - 盤面頭上 `topBadges` へ【雨滴】／【活性化】／【解放】状態チップを追加し、共通 `useTooltip` に現在 HP / 最大 HP・累計自傷 HP・自傷連動スタック・溢れ回復 ATK 変換を表示（0px レイアウト不変・ネイティブ `title` ゼロ・日英 5 キー 1:1 追加）。
+  - 単体テスト `tests/engine/jelena_support.test.ts`（6 テスト）を新設し、全 38 テストファイル / 259 テスト合格・型エラーゼロ・本番ビルド警告ゼロを確認してバージョンを `v0.35.0` へ更新。
+
+---
+
 ## v0.34.0 — フレーム動的クリティカル計算基盤・3 評価モード＆厳密確率集計・既存 104 刻印クリ系効果接続・ファインダー全クリ確率足切り対応
 
 - **スキーマ ＆ フレーム動的クリティカル計算基盤（`data/rules/rules.yaml`, `src/schema/{common,convict,breakdown}.ts`, `src/engine/{stats,timeline,breakdown,damage_ledger}.ts`）**：

@@ -4,6 +4,21 @@
 
 ---
 
+## v0.33.0 — リソース不足時の完全実機準拠「非消費 ＆ 完全不発」因果統合・公開チャート EG 収支整合・一時警告バナー UI 刷新
+
+- **エンジン改修：リソース非消費（0 蒸発廃止）＆ 完全不発・固定点因果連鎖収束（`src/engine/{resources,timeline,crimebrand_finder}.ts`）**：
+  - 通常 EG・局長 EG・霊感値・書籍等の消費型リソース不足時に現在値を `0` へ潰していた旧仕様を廃止し、**リソースを一切消費せず現在値を維持**しつつ、使用回数・CT・`on_potestas` 回能バフ・法陣切替・必殺エネ返還・曜再満タンおよび当該コマンド由来の全タイムラインイベント（`command_input`・ダメージ・コアダメージ・バフ／デバフ・マーク・`moves_to_target` 移動・召喚・EG 供給・周期 DoT・EventBus トリガー）を一切発生させない完全不発仕様へ刷新。
+  - `buildTimeline` に `computeBattleResources` との固定点収束パス（通常ケース＝不発 0 件時は 1 パス即終了、不発時のみ最大 8 パス＋振動ガード付きで上流 EG 供給不発による下流連鎖不発まで収束）と `SimulationTimeline.rejectedCommands` / `resourceAnalysis` キャッシュを統合。`crimebrand_finder.ts` では現行ベースラインの不発集合を 1 回のみ解決して候補探索へ引き継ぎ、`< 500ms` ベンチマークを維持。
+- **公開 3 チャート・編成の EG 収支監査＆実機準拠整合（`data/rosters/yakuzo_requiem6_roster.yaml`, `data/charts/{yakuzo_requiem6_sample,starter6_sample,waves_sample}.yaml`）**：
+  - 公開 3 チャート全件の EG 収支を監査し、`yakuzo_requiem6_roster`（ファルル 4 枷＋希望 [II]・霽川 4 枷による必殺返還連携・曜 4 枷）および `yakuzo_requiem6_sample`（局長権能『能力付与』3 発追加）・`starter6_sample`（能力付与 3 発＋実機チャージ到達フレーム `230F〜347F` へ整合）・`waves_sample`（通常／専属による Wave 1〜2 EG 温存＋Wave 3 能力付与 3 発）をすべて不発 0 件・警告 0 件の完全実機準拠へ整備。
+- **UI 刷新：居座り `[EG不足]` バッジ廃止 ＆ 一時警告バナー（ログ非残存・任意キー消去）＆ タイムライン不発ピン（`src/ui/{transient_warning.ts,TransientWarningBanner.tsx,ResourceHudStrip.tsx,TacticalBoard.tsx,TimelinePane.tsx,view_helpers.ts,types.ts,styles.css}`, `src/App.tsx`, `src/i18n/locales/{ja,en}.ts`, `vite.config.ts`）**：
+  - `ResourceHudStrip.tsx` および `TacticalBoard.tsx` から過去不足履歴に基づく常時居座り `[EG不足]` バッジ・不足強調枠を撤去し、タイムライン上へ控えめな破線装飾の不発ピン（`.tl-pin.is-rejected`、共通 `useTooltip` に残り時間・所持／必要／不足量を表示、編集モードでドラッグ修正可）を追加。
+  - 純粋コントローラ `src/ui/transient_warning.ts`（`app-ui-logic` チャンク分離）と 0px レイアウトシフトなフローティングオーバーレイ `src/ui/TransientWarningBanner.tsx` を新設。GUI 編集による新規不発発生または再生／シークによる不発フレーム到達・通過時にのみ一時表示し、戦闘ログへ一切残さず、修飾キー単体を除く任意キー押下（`INPUT`/`TEXTAREA`/`SELECT` 入力非阻害）またはクリックで即座に消去・同一フレーム静止時の無限再表示を抑止。
+- **テスト・i18n・バージョン・仕様書同期（`tests/engine/resource_fizzle.test.ts`, `tests/ui/transient_warning.test.ts`, `tests/build/vite_config.test.ts`, `package.json`, `package-lock.json`, `README.md`, `SPEC.md`, `docs/specs/engine_and_ui.md`）**：
+  - 日英 9 キーを 1:1 追加・リント文言を不発／非消費表現へ更新し、単体テスト 2 ファイル新設および既存テスト整備（全 36 テストファイル / 247 テスト合格・型エラーゼロ・本番ビルド警告ゼロ）を確認してバージョンを `v0.33.0` へ更新。
+
+---
+
 ## v0.32.1 — 2D 盤面オンユニット通常 EG 表示の 1 チャージ単位進捗バー＋右側チャージ完了アイコン方式への刷新
 
 - **純粋 HUD モデル算出ロジックの刷新（`src/ui/board_hud.ts`）**：

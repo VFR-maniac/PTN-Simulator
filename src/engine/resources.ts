@@ -75,6 +75,10 @@ export interface ResourceShortfallRecord {
   deficit: number;
 }
 
+export interface RejectedCommandRecord extends ResourceShortfallRecord {
+  reason: 'insufficient_resource';
+}
+
 export type ResourceGainEventKind =
   | 'opening_convict'
   | 'opening_crimebrand'
@@ -290,6 +294,8 @@ export interface ResourceAnalysisResult {
   chiefMaxEnergy: number;
   actionViolations: ActionResourceViolation[];
   resourceShortfalls: ResourceShortfallRecord[];
+  /** リソース不足により不発（非消費・効果ゼロ）となったコマンド一覧 */
+  rejectedCommands: RejectedCommandRecord[];
   gainEvents: ResourceGainEvent[];
   perUnitOverlimitGained: Record<string, number>;
   overflowCollectors: Record<string, OverflowCollectorSnapshot>;
@@ -550,6 +556,20 @@ function resolveEcbRefundScale(
 
 // 専属必殺の使用回数・CT、局長 EG＆限界突破共有プール、晴れ空の霧・開幕エネ刻印・必殺エネ返還を 15fps で純粋解析する
 export function analyzeBattleResources(
+  timeline: SimulationTimeline,
+  chartArg?: ChartFile,
+  rosterArg?: RosterFile,
+  masterArg?: ResourceMasterData,
+  stageArg?: Stage
+): ResourceAnalysisResult {
+  if (!chartArg && !rosterArg && !masterArg && !stageArg && timeline.resourceAnalysis) {
+    return timeline.resourceAnalysis;
+  }
+  return computeBattleResources(timeline, chartArg, rosterArg, masterArg, stageArg);
+}
+
+// buildTimeline 内部の固定点解決からも直接呼び出せるキャッシュ非経由の純粋リソース解析パス
+export function computeBattleResources(
   timeline: SimulationTimeline,
   chartArg?: ChartFile,
   rosterArg?: RosterFile,
@@ -1087,14 +1107,73 @@ export function analyzeBattleResources(
 
   // イベントを abs_f ごとにグルーピング（timeline.events は既に (abs_f, sub_f, priority) で厳密ソート済み）
   const eventsByFrame = new Map<number, TimelineEvent[]>();
+  const emittedCommandIds = new Set<string>();
   for (const ev of timeline.events) {
     if (ev.abs_f < 0) continue;
+    if (ev.kind === 'command_input') {
+      emittedCommandIds.add(ev.command.id);
+    }
     let list = eventsByFrame.get(ev.abs_f);
     if (!list) {
       list = [];
       eventsByFrame.set(ev.abs_f, list);
     }
     list.push(ev);
+  }
+
+  // 不発抑止により timeline.events から除外されたコマンドも、現在フレームの実残量に対して再評価できるよう合成挿入する。
+  // これにより固定点解決パスでも不発コマンド集合と残量・不足内訳を欠落なく整合算出できる。
+  const commandOrderMap = new Map<string, number>();
+  const sortedChartCommands = chart.commands
+    .map((cmd, idx) => ({ cmd, idx }))
+    .sort((a, b) => {
+      if (a.cmd.input_f !== b.cmd.input_f) return a.cmd.input_f - b.cmd.input_f;
+      if (a.cmd.sub_f !== b.cmd.sub_f) return a.cmd.sub_f - b.cmd.sub_f;
+      return a.idx - b.idx;
+    });
+  const dirtyFrames = new Set<number>();
+  for (let i = 0; i < sortedChartCommands.length; i += 1) {
+    const cmd = sortedChartCommands[i]!.cmd;
+    commandOrderMap.set(cmd.id, i);
+    if (cmd.input_f < 0 || cmd.action_id === 'move') continue;
+    if (emittedCommandIds.has(cmd.id) || skippedCommandIds.has(cmd.id)) continue;
+    let list = eventsByFrame.get(cmd.input_f);
+    if (!list) {
+      list = [];
+      eventsByFrame.set(cmd.input_f, list);
+    }
+    const actionSpec =
+      cmd.actor === 'chief'
+        ? master.chiefPotestas[cmd.action_id]?.action
+        : master.convicts[cmd.actor]?.actions.find((a) => a.id === cmd.action_id);
+    list.push({
+      id: `__rejected_probe_${cmd.id}`,
+      kind: 'command_input',
+      command: cmd,
+      actionCategory: actionSpec?.category ?? 'ult',
+      inputLockF: actionSpec?.input_lock_f ?? 0,
+      cancelGuardF: actionSpec?.cancel_guard_f ?? 0,
+      cancelMode: actionSpec?.cancel_mode ?? 'after_lock',
+      abs_f: cmd.input_f,
+      sub_f: cmd.sub_f,
+      priority: 10,
+      seqOrder: 1_000_000 + i,
+    });
+    dirtyFrames.add(cmd.input_f);
+  }
+  for (const frameKey of dirtyFrames) {
+    const list = eventsByFrame.get(frameKey);
+    if (!list || list.length <= 1) continue;
+    list.sort((a, b) => {
+      if (a.sub_f !== b.sub_f) return a.sub_f - b.sub_f;
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      if (a.kind === 'command_input' && b.kind === 'command_input') {
+        const oa = commandOrderMap.get(a.command.id) ?? a.seqOrder;
+        const ob = commandOrderMap.get(b.command.id) ?? b.seqOrder;
+        if (oa !== ob) return oa - ob;
+      }
+      return a.seqOrder - b.seqOrder;
+    });
   }
 
   // 周期エネルギー回復ティック（例: req_ult2 の 45F ごと +1 × 4 回）の予約キュー
@@ -1176,6 +1255,7 @@ export function analyzeBattleResources(
 
   const actionViolations: ActionResourceViolation[] = [];
   const resourceShortfalls: ResourceShortfallRecord[] = [];
+  const rejectedCommands: RejectedCommandRecord[] = [];
   const frames: CompactResourceFrame[] = new Array(maxFrame + 1);
 
   let chiefEnergy = chiefInitialEnergy;
@@ -1454,6 +1534,39 @@ export function analyzeBattleResources(
             const action = chiefPot?.action;
             const trackKey = `chief:${cmd.action_id}`;
 
+            // 局長 EG 充足チェックを最優先で実行（不足時は非消費＋完全不発：回数・CT・on_potestas 回能バフも一切発火させない）
+            const spendEg =
+              cmd.action_id === 'overlimit'
+                ? Math.max(
+                    1,
+                    Math.min(
+                      OVERLIMIT_CHIEF_MAX_ENERGY,
+                      Math.round(
+                        cmd.potestas_spend_eg ?? chiefPot?.energy_cost ?? DEFAULT_OVERLIMIT_SPEND_EG
+                      )
+                    )
+                  )
+                : (chiefPot?.energy_cost ?? action?.energy_cost ?? 0);
+
+            if (spendEg > 0 && chiefEnergy + 1e-6 < spendEg) {
+              const record: RejectedCommandRecord = {
+                kind: 'chief_energy',
+                commandId: cmd.id,
+                actor: 'chief',
+                actionId: cmd.action_id,
+                abs_f: cmd.input_f,
+                sub_f: cmd.sub_f,
+                resource: 'chief_energy',
+                required: spendEg,
+                available: roundResource(chiefEnergy),
+                deficit: roundResource(spendEg - chiefEnergy),
+                reason: 'insufficient_resource',
+              };
+              resourceShortfalls.push(record);
+              rejectedCommands.push(record);
+              continue;
+            }
+
             // 局長権能の回数・CT チェック（定義がある場合のみ）
             const maxUses = resolveActionMaxUses(action);
             const cooldownF = resolveActionCooldownF(action, chiefPot?.cooldown_f);
@@ -1505,35 +1618,8 @@ export function analyzeBattleResources(
               rec.useFrames.push(cmd.input_f);
             }
 
-            // 局長 EG 消費
-            const spendEg =
-              cmd.action_id === 'overlimit'
-                ? Math.max(
-                    1,
-                    Math.min(
-                      OVERLIMIT_CHIEF_MAX_ENERGY,
-                      Math.round(
-                        cmd.potestas_spend_eg ?? chiefPot?.energy_cost ?? DEFAULT_OVERLIMIT_SPEND_EG
-                      )
-                    )
-                  )
-                : (chiefPot?.energy_cost ?? action?.energy_cost ?? 0);
-
+            // 局長 EG 消費（充足確認済みのため実消費分のみ減算）
             if (spendEg > 0) {
-              if (chiefEnergy + 1e-6 < spendEg) {
-                resourceShortfalls.push({
-                  kind: 'chief_energy',
-                  commandId: cmd.id,
-                  actor: 'chief',
-                  actionId: cmd.action_id,
-                  abs_f: cmd.input_f,
-                  sub_f: cmd.sub_f,
-                  resource: 'chief_energy',
-                  required: spendEg,
-                  available: roundResource(chiefEnergy),
-                  deficit: roundResource(spendEg - chiefEnergy),
-                });
-              }
               chiefEnergy = Math.max(0, chiefEnergy - spendEg);
             }
 
@@ -1576,7 +1662,55 @@ export function analyzeBattleResources(
           const action = convict?.actions.find((a) => a.id === cmd.action_id);
           if (!action) continue;
 
-          // (1) 回数上限・クールタイムチェック
+          // (1) 消費リソース充足チェック（不足時は非消費＋完全不発：回数・CT・法陣切替・返還・曜再満タンを一切発火させない）
+          const costResource = resolveActionCostResource(action, convict);
+          const cost = resolveActionEnergyCost(action, rosterById.get(cmd.actor), convict);
+          if (cost > 0 && costResource !== 'none') {
+            if (costResource === 'chief_energy') {
+              if (chiefEnergy + 1e-6 < cost) {
+                const record: RejectedCommandRecord = {
+                  kind: 'chief_energy',
+                  commandId: cmd.id,
+                  actor: cmd.actor,
+                  actionId: cmd.action_id,
+                  abs_f: cmd.input_f,
+                  sub_f: cmd.sub_f,
+                  resource: 'chief_energy',
+                  required: cost,
+                  available: roundResource(chiefEnergy),
+                  deficit: roundResource(cost - chiefEnergy),
+                  reason: 'insufficient_resource',
+                };
+                resourceShortfalls.push(record);
+                rejectedCommands.push(record);
+                continue;
+              }
+              chiefEnergy = Math.max(0, chiefEnergy - cost);
+            } else {
+              const avail = unitValues[cmd.actor] ?? 0;
+              if (avail + 1e-6 < cost) {
+                const record: RejectedCommandRecord = {
+                  kind: 'unit_resource',
+                  commandId: cmd.id,
+                  actor: cmd.actor,
+                  actionId: cmd.action_id,
+                  abs_f: cmd.input_f,
+                  sub_f: cmd.sub_f,
+                  resource: costResource,
+                  required: cost,
+                  available: roundResource(avail),
+                  deficit: roundResource(cost - avail),
+                  reason: 'insufficient_resource',
+                };
+                resourceShortfalls.push(record);
+                rejectedCommands.push(record);
+                continue;
+              }
+              unitValues[cmd.actor] = Math.max(0, avail - cost);
+            }
+          }
+
+          // (2) 回数上限・クールタイムチェック（実発動時のみ使用回数・CT を記録）
           const maxUses = resolveActionMaxUses(action);
           const cooldownF = resolveActionCooldownF(action);
           if (maxUses !== null || cooldownF > 0) {
@@ -1628,46 +1762,6 @@ export function analyzeBattleResources(
               trackedActionsMap.set(trackKey, rec);
             }
             rec.useFrames.push(cmd.input_f);
-          }
-
-          // (2) 消費リソース処理（スキル Lv 連動 cost_by_level ＆ 枷連動 cost_shackle_modifiers 対応）
-          const costResource = resolveActionCostResource(action, convict);
-          const cost = resolveActionEnergyCost(action, rosterById.get(cmd.actor), convict);
-          if (cost > 0 && costResource !== 'none') {
-            if (costResource === 'chief_energy') {
-              if (chiefEnergy + 1e-6 < cost) {
-                resourceShortfalls.push({
-                  kind: 'chief_energy',
-                  commandId: cmd.id,
-                  actor: cmd.actor,
-                  actionId: cmd.action_id,
-                  abs_f: cmd.input_f,
-                  sub_f: cmd.sub_f,
-                  resource: 'chief_energy',
-                  required: cost,
-                  available: roundResource(chiefEnergy),
-                  deficit: roundResource(cost - chiefEnergy),
-                });
-              }
-              chiefEnergy = Math.max(0, chiefEnergy - cost);
-            } else {
-              const avail = unitValues[cmd.actor] ?? 0;
-              if (avail + 1e-6 < cost) {
-                resourceShortfalls.push({
-                  kind: 'unit_resource',
-                  commandId: cmd.id,
-                  actor: cmd.actor,
-                  actionId: cmd.action_id,
-                  abs_f: cmd.input_f,
-                  sub_f: cmd.sub_f,
-                  resource: costResource,
-                  required: cost,
-                  available: roundResource(avail),
-                  deficit: roundResource(cost - avail),
-                });
-              }
-              unitValues[cmd.actor] = Math.max(0, avail - cost);
-            }
           }
 
           // (3) 法陣切替による常駐回能バフの ON / OFF 更新（例: 人道陣⇔天道陣・地道陣、4枷は常駐維持）
@@ -2099,6 +2193,7 @@ export function analyzeBattleResources(
     chiefMaxEnergy,
     actionViolations,
     resourceShortfalls,
+    rejectedCommands,
     gainEvents,
     perUnitOverlimitGained: finalOverlimitGained,
     overflowCollectors: finalOverflowCollectors,

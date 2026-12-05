@@ -24,7 +24,7 @@ import { loadClonedSampleDataset } from '../engine/fixtures.ts';
 describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', () => {
   it('builds structured chronological action items from yakuzo_sample with target tiles, damage totals, core breaks, and delays', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const ledger = buildDamageLedger(sim, dataset.rules, dataset, 'ja');
     const causal = buildCommandCausalIndex(sim, ledger, 'ja');
 
@@ -95,7 +95,7 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
     expect(s5.coreBreakCount).toBe(4);
 
     // 英語ロケールでも構造・数値が一致しラベルのみ英語化されること
-    const simEn = buildTimeline(dataset, 'yakuzo_sample', 'en');
+    const simEn = buildTimeline(dataset, 'yakuzo_sample', 'en', { skipResourceFizzle: true });
     const ledgerEn = buildDamageLedger(simEn, dataset.rules, dataset, 'en');
     const causalEn = buildCommandCausalIndex(simEn, ledgerEn, 'en');
     const feedEn = buildEasyReplayFeed(simEn, ledgerEn, causalEn, 'en');
@@ -210,7 +210,7 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
     );
 
     dataset.charts.yakuzo_sample = chart;
-    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const ledger = buildDamageLedger(sim, dataset.rules, dataset, 'ja');
     const feed = buildEasyReplayFeed(sim, ledger, null, 'ja');
 
@@ -270,7 +270,7 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
 
   it('finds the active action index accurately for currentFrame and optional subF', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const feed = buildEasyReplayFeed(sim);
     // absF = [30, 72, 76, 77, 87]
 

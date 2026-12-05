@@ -284,15 +284,25 @@ describe('S-Rank Catalyst +\\L.L./+ and generic data-driven support mechanics', 
     expect(resClamp.chiefInitialEnergy).toBe(10);
     expect(resClamp.chiefMaxEnergy).toBe(10);
 
-    // 2. S5 L.L. + Empower (initialChiefEnergy = 3 -> S3 +1 で 4、S4 で自身開幕 EG 18、S2+S5 で回能 +15% = 1.15x)
+    // 2. S5 L.L. + Overlimit (6 回の権能発動を実機局長 EG 範囲内で検証: initialChiefEnergy=6 -> S3 +1 で 7、各回 spend=1 で 6 回全発火)
+    //    あわせて Empower 初期値 3 + S3(+1) = 4 も独立確認
+    const dsEmpInit = buildLlTestDataset({
+      llShackle: 5,
+      llEcbLevel: 0,
+      potestas: 'empower',
+      initialChiefEnergy: 3,
+      commands: [],
+    });
+    expect(analyzeBattleResources(buildTimeline(dsEmpInit, 'll_test_chart')).chiefInitialEnergy).toBe(4);
+
     const potestasCmds: ChartCommand[] = [15, 45, 75, 105, 135, 165].map((f, idx) => ({
       id: `pot_${idx + 1}`,
       input_f: f,
       sub_f: 0,
       actor: 'chief',
-      action_id: 'empower',
+      action_id: 'overlimit',
+      potestas_spend_eg: 1,
       purpose: 'action',
-      target_unit: 'falulu',
       depends_on: [],
       tier: 'core',
     }));
@@ -300,8 +310,8 @@ describe('S-Rank Catalyst +\\L.L./+ and generic data-driven support mechanics', 
     const dsFull = buildLlTestDataset({
       llShackle: 5,
       llEcbLevel: 0,
-      potestas: 'empower',
-      initialChiefEnergy: 3,
+      potestas: 'overlimit',
+      initialChiefEnergy: 6,
       commands: potestasCmds,
     });
     const simFull = buildTimeline(dsFull, 'll_test_chart');
@@ -309,7 +319,7 @@ describe('S-Rank Catalyst +\\L.L./+ and generic data-driven support mechanics', 
 
     // 開幕値検算
     const snap0 = getResourceSnapshotAt(resFull, 0);
-    expect(snap0.chiefEnergy).toBe(4); // 3 + S3(1)
+    expect(snap0.chiefEnergy).toBe(7); // 6 + S3(1)
     expect(snap0.units.ll?.current).toBe(18); // S4(+18)
     expect(snap0.units.ll?.energyRecoveryRateBonus).toBeCloseTo(0.15, 4); // S2(7.5%) + S5(7.5%)
     expect(snap0.units.ll?.energyRegenMultiplier).toBeCloseTo(1.15, 4);

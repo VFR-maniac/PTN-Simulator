@@ -209,7 +209,7 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
       }
     );
 
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const subIdx = buildSubFrameIndex(sim);
     expect(subIdx.get(50)).toEqual([0, 1]);
     expect(extractEventTimePoints(sim).some((p) => p.abs_f === 50 && p.sub_f === 1)).toBe(true);
@@ -303,7 +303,7 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
 
   it('enriches DMG log rows, builds DMG summary lane, and staggers overlapping timeline pins across 2 tiers', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const ledger = buildDamageLedger(sim, dataset.rules, dataset);
 
     const rows = buildLogRows(sim, ledger);
@@ -394,7 +394,7 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
       dataset,
     });
     dataset.charts.yakuzo_sample = swapFalToReq.chart;
-    const sim1 = buildTimeline(dataset, 'yakuzo_sample');
+    const sim1 = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
 
     const spans1 = deriveConditionalCrimebrandBuffSpans(sim1, sim1.timeLimitF, 'ja');
     expect(spans1).toHaveLength(1);
@@ -434,7 +434,7 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
       ...dataset,
       charts: { ...dataset.charts, yakuzo_sample: moveFal80.chart },
     };
-    const simSwitched = buildTimeline(datasetSwitched, 'yakuzo_sample');
+    const simSwitched = buildTimeline(datasetSwitched, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const switchedSpans = deriveConditionalCrimebrandBuffSpans(simSwitched, simSwitched.timeLimitF, 'ja');
     expect(switchedSpans).toHaveLength(2);
     expect(switchedSpans[0]).toMatchObject({ targetUnitId: 'requiem', startF: 54, endF: 80 });
@@ -453,7 +453,7 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
       'end_of_the_road',
     ];
     dupDataset.charts.yakuzo_sample = swapFalToReq.chart;
-    const dupSim = buildTimeline(dupDataset, 'yakuzo_sample');
+    const dupSim = buildTimeline(dupDataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     expect(deriveConditionalCrimebrandBuffSpans(dupSim, dupSim.timeLimitF, 'ja')).toHaveLength(1);
 
     // 3. 逆スワップ（レクイエム -> ファルル）時はファルル側トラックのみに道の果てバフ区間が生成される
@@ -469,7 +469,7 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
       { absF: 54, subF: 0, maxFrame: 2250, dataset: revDataset }
     );
     revDataset.charts.yakuzo_sample = swapReqToFal.chart;
-    const revSim = buildTimeline(revDataset, 'yakuzo_sample');
+    const revSim = buildTimeline(revDataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const revSpans = deriveConditionalCrimebrandBuffSpans(revSim, revSim.timeLimitF, 'ja');
     expect(revSpans).toHaveLength(1);
     expect(revSpans[0]).toMatchObject({ targetUnitId: 'falulu', startF: 54, endF: revSim.timeLimitF });
@@ -497,7 +497,7 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
       dataset: beaconDataset,
     }).chart;
     beaconDataset.charts.yakuzo_sample = beaconChart;
-    const beaconSim = buildTimeline(beaconDataset, 'yakuzo_sample');
+    const beaconSim = buildTimeline(beaconDataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
 
     const beaconSpans = deriveConditionalCrimebrandBuffSpans(beaconSim, beaconSim.timeLimitF, 'ja');
     expect(beaconSpans).toHaveLength(2);
@@ -542,7 +542,7 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
       'end_of_the_road',
     ];
     res1Dataset.charts.yakuzo_sample = swapFalToReq.chart;
-    const res1Sim = buildTimeline(res1Dataset, 'yakuzo_sample');
+    const res1Sim = buildTimeline(res1Dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const res1Lanes = buildTimelineLanes(res1Sim, res1Sim.timeLimitF, undefined, undefined, 'ja');
     const res1ReqLane = res1Lanes.find((l) => l.unitId === 'requiem')!;
     const res1BossLane = res1Lanes.find((l) => l.unitId === 'boss_yakuzo')!;
@@ -572,6 +572,6 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
   });
 
   it('syncs APP_VERSION automatically from package.json', () => {
-    expect(APP_VERSION).toBe('0.32.1');
+    expect(APP_VERSION).toBe('0.33.0');
   });
 });

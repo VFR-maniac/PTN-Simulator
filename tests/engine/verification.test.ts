@@ -212,7 +212,7 @@ describe('Verification Registry & Per-Hit Pending Verification Tracer (v0.23.0)'
       commands: [
         {
           id: 'cmd_req_u1',
-          input_f: 10,
+          input_f: 300,
           sub_f: 0,
           actor: 'requiem',
           action_id: 'req_ult1',
@@ -220,7 +220,7 @@ describe('Verification Registry & Per-Hit Pending Verification Tracer (v0.23.0)'
         },
         {
           id: 'cmd_req_u2',
-          input_f: 30,
+          input_f: 600,
           sub_f: 0,
           actor: 'requiem',
           action_id: 'req_ult2',
@@ -256,9 +256,9 @@ describe('Verification Registry & Per-Hit Pending Verification Tracer (v0.23.0)'
     expect(ult1Hit?.verification).toEqual(ult1Hit?.breakdown.verification);
 
     // 2. 仮想敵 MDF 上書き時はステージ参考 DEF/MDF 仮置きが外れること
-    const hitSnap18 = getStateAt(sim, 18, 0, { maxPriority: 20 });
+    const hitSnap308 = getStateAt(sim, 308, 0, { maxPriority: 20 });
     const overriddenBd = evaluateDamageBreakdown(
-      hitSnap18,
+      hitSnap308,
       dataset.rules,
       dataset,
       'requiem',
@@ -523,7 +523,7 @@ describe('Verification Registry & Per-Hit Pending Verification Tracer (v0.23.0)'
     dsRetro.charts.yakuzo_requiem6_sample!.commands = [
       {
         id: 'req_before',
-        input_f: 30,
+        input_f: 300,
         sub_f: 0,
         actor: 'requiem',
         action_id: 'req_ult4',
@@ -534,7 +534,7 @@ describe('Verification Registry & Per-Hit Pending Verification Tracer (v0.23.0)'
       },
       {
         id: 'jic_retro',
-        input_f: 34,
+        input_f: 304,
         sub_f: 0,
         actor: 'jichuan',
         action_id: 'jichuan_ult_human',

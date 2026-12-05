@@ -41,7 +41,6 @@ export function ResourceHudStrip({
   const stripSummary = resolveResourceStripSummary(snapshot);
 
   const anyViolation = stripSummary.anyViolation;
-  const anyShortfall = stripSummary.anyShortfall;
 
   const gaugePct = Math.max(0, Math.min(100, Math.round(snapshot.chiefOverlimitGauge)));
 
@@ -178,9 +177,6 @@ export function ResourceHudStrip({
       );
     }
   }
-  if (snapshot.chiefHasShortfallUpToFrame) {
-    chiefTipLines.push(t('resourceHud.chiefTipShortfall'));
-  }
 
   const primaryMistSummary = stripSummary.mistTriggers[0] ?? null;
 
@@ -304,20 +300,13 @@ export function ResourceHudStrip({
           </span>
         )}
 
-        {anyShortfall && (
-          <span className="resource-hud-summary-chip is-shortfall">
-            {t('resourceHud.summaryShortfallChip')}
-          </span>
-        )}
-
         {!expanded &&
           !primaryMistSummary &&
           stripSummary.activeRefundChargeCount === 0 &&
           stripSummary.refundEventCount === 0 &&
           stripSummary.coreBreakRefundCount === 0 &&
           stripSummary.cancelledSummonCount === 0 &&
-          !anyViolation &&
-          !anyShortfall && (
+          !anyViolation && (
             <span className="resource-hud-collapsed-hint">{t('resourceHud.collapsedHint')}</span>
           )}
       </div>
@@ -327,14 +316,12 @@ export function ResourceHudStrip({
           <div className="resource-hud-detail-chief-row">
             {/* 局長 EG バッジ（展開時詳細表示） */}
             <span
-              className={`resource-hud-chief-pill${
-                snapshot.chiefHasShortfallUpToFrame ? ' is-shortfall' : ''
-              }`}
+              className="resource-hud-chief-pill"
               {...tooltip.bind({
                 title: t('resourceHud.chiefTipTitle', { potestas: potestasName }),
                 lines: chiefTipLines,
                 badge: potestasName,
-                accent: snapshot.chiefHasShortfallUpToFrame ? 'amber' : 'cyan',
+                accent: 'cyan',
               })}
             >
               <span className="resource-hud-chief-label">{t('resourceHud.chiefLabel')}</span>
@@ -643,17 +630,10 @@ export function ResourceHudStrip({
             if (unit.hasViolationUpToFrame) {
               tipLines.push(t('resourceHud.unitTipViolation'));
             }
-            if (unit.hasShortfallUpToFrame) {
-              tipLines.push(t('resourceHud.unitTipShortfall'));
-            }
 
             const chipClass = [
               'resource-hud-unit-chip',
-              unit.hasViolationUpToFrame
-                ? 'is-violation'
-                : unit.hasShortfallUpToFrame
-                  ? 'is-shortfall'
-                  : '',
+              unit.hasViolationUpToFrame ? 'is-violation' : '',
             ]
               .filter(Boolean)
               .join(' ');
@@ -667,11 +647,7 @@ export function ResourceHudStrip({
                 {...tooltip.bind({
                   title: t('resourceHud.unitTipTitle', { name: unitName }),
                   lines: tipLines,
-                  accent: unit.hasViolationUpToFrame
-                    ? 'dmg'
-                    : unit.hasShortfallUpToFrame
-                      ? 'amber'
-                      : 'cyan',
+                  accent: unit.hasViolationUpToFrame ? 'dmg' : 'cyan',
                 })}
               >
                 <span className="resource-hud-unit-name">{unitName}</span>

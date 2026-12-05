@@ -66,12 +66,15 @@ describe('Vite server/preview ports, relative base, and manualChunks (vite.confi
     expect(resolveManualChunk('src\\ui\\ownership_store.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('/repo/src/ui/verification_ui.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('src\\ui\\verification_ui.ts')).toBe('app-ui-logic');
+    expect(resolveManualChunk('/repo/src/ui/transient_warning.ts')).toBe('app-ui-logic');
+    expect(resolveManualChunk('src\\ui\\transient_warning.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('/repo/src/ui/yaml_upload.ts')).toBe('app-ui-logic');
 
     // React UI components remain in index chunk (undefined)
     expect(resolveManualChunk('/repo/src/App.tsx')).toBeUndefined();
     expect(resolveManualChunk('/repo/src/ui/TacticalBoard.tsx')).toBeUndefined();
     expect(resolveManualChunk('/repo/src/ui/TimelinePane.tsx')).toBeUndefined();
+    expect(resolveManualChunk('/repo/src/ui/TransientWarningBanner.tsx')).toBeUndefined();
     expect(resolveManualChunk('/repo/src/ui/VerificationModal.tsx')).toBeUndefined();
     expect(resolveManualChunk('/repo/src/ui/StageEditorPane.tsx')).toBeUndefined();
     expect(resolveManualChunk('/repo/src/ui/StageWaveEditorSection.tsx')).toBeUndefined();

@@ -12,7 +12,7 @@ import { loadClonedSampleDataset } from './fixtures.ts';
 describe('Provenance tracking and focused causal mini-timeline (causal_graph.ts)', () => {
   it('extracts and groups active dependencies and always-on entries for yakuzo_sample 96F (req_ult4 #1)', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
 
     const state96 = getStateAt(sim, 96, 0, { maxPriority: 20 });
     const bd96 = evaluateDamageBreakdown(
@@ -90,7 +90,7 @@ describe('Provenance tracking and focused causal mini-timeline (causal_graph.ts)
 
   it('detects same-frame pri 40 freeze_mark and upcoming +2F core break near misses at 92F (fal_ecb seq1, pri<=20)', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
 
     const state92 = getStateAt(sim, 92, 0, { maxPriority: 20 });
     const bd92 = evaluateDamageBreakdown(
@@ -144,7 +144,7 @@ describe('Provenance tracking and focused causal mini-timeline (causal_graph.ts)
 
   it('promotes 92F freeze_mark to active and detects same-frame pri 30 core break near miss at 94F (fal_ecb seq2, pri<=20)', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
 
     const state94 = getStateAt(sim, 94, 0, { maxPriority: 20 });
     const bd94 = evaluateDamageBreakdown(
@@ -223,7 +223,7 @@ describe('Provenance tracking and focused causal mini-timeline (causal_graph.ts)
       }
     );
 
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
 
     // 60F（着弾コマンドのない待機フレーム）で req_ult4 を手動試算
     // この時点で req_ecb (20F発→23F付与), fal_ult 力場 (30F発→33F設置), req_ult1 (40F発→last_ult_id='req_ult1', 48F凍結付与) が成立済み

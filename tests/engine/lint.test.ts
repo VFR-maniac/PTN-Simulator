@@ -13,7 +13,7 @@ import { loadClonedSampleDataset } from './fixtures.ts';
 describe('Tactical timeline linter (lint.ts)', () => {
   it('allows movement_switch_cancel with req_switch(purpose=cancel) and flags CANCEL_GUARD_VIOLATION when omitted', () => {
     const validDataset = loadClonedSampleDataset();
-    const validSim = buildTimeline(validDataset, 'yakuzo_sample');
+    const validSim = buildTimeline(validDataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const validDiags = lintTimeline(validSim);
 
     // 72F req_ult4 -> 76F req_switch(cancel) -> 77F req_ult4 は正規キャンセルのため CANCEL_GUARD_VIOLATION が出ない
@@ -33,7 +33,7 @@ describe('Tactical timeline linter (lint.ts)', () => {
       cmd5.depends_on = [];
     }
 
-    const noCancelSim = buildTimeline(noCancelDataset, 'yakuzo_sample');
+    const noCancelSim = buildTimeline(noCancelDataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const noCancelDiags = lintTimeline(noCancelSim);
     expect(
       noCancelDiags.some(
@@ -44,7 +44,7 @@ describe('Tactical timeline linter (lint.ts)', () => {
 
   it('detects MISSING_SYNERGY_MARK on 92F first blast and clears it on 94F second blast', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const diags = lintTimeline(sim);
 
     const markDiags = diags.filter((d) => d.code === 'MISSING_SYNERGY_MARK');
@@ -113,7 +113,7 @@ describe('Tactical timeline linter (lint.ts)', () => {
       },
     ];
 
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const diags = lintTimeline(sim);
 
     expect(

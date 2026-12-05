@@ -15,6 +15,16 @@ initial_positions:
   lichen: { x: 5, y: 1 }
   yao: { x: 4, y: 3 }
 commands:
+  - id: cmd_emp_1
+    input_f: 10
+    actor: chief
+    action_id: empower
+    target_unit: jichuan
+    target_pos: { x: 5, y: 2 }
+    phase: { ja: 開幕仕込み, en: Opening Setup }
+    memo:
+      ja: 局長権能『能力付与』で霽川へEG+10供給（60F天道陣へ向けた実機収支整合）
+      en: Chief Empower grants +10 EG to Jichuan for the 60F Heaven Array cast
   - id: cmd_1
     input_f: 20
     actor: falulu
@@ -24,6 +34,16 @@ commands:
     memo:
       ja: 厄像4×5マス上へ専属起爆用の事前地雷を設置
       en: Pre-place mine on the 4x5 boss tiles for ECB detonation
+  - id: cmd_emp_2
+    input_f: 25
+    actor: chief
+    action_id: empower
+    target_unit: falulu
+    target_pos: { x: 4, y: 1 }
+    phase: { ja: 開幕仕込み, en: Opening Setup }
+    memo:
+      ja: 局長権能『能力付与』1回目でファルルへEG+10供給（87F第二必殺準備）
+      en: Chief Empower #1 grants +10 EG to Falulu for the 87F ECB detonation
   - id: cmd_2
     input_f: 30
     actor: celine
@@ -34,6 +54,16 @@ commands:
     memo:
       ja: 伝承書でレクイエムへ【書籍】1層転移
       en: Transfer 1 Tome stack to Requiem via Chronicle Transfer
+  - id: cmd_emp_3
+    input_f: 35
+    actor: chief
+    action_id: empower
+    target_unit: falulu
+    target_pos: { x: 4, y: 1 }
+    phase: { ja: 開幕仕込み, en: Opening Setup }
+    memo:
+      ja: 局長権能『能力付与』2回目でファルルへEG+10供給（87F第二必殺分のEG確保）
+      en: Chief Empower #2 grants +10 EG to Falulu to secure 24 EG for 87F ECB
   - id: cmd_3
     input_f: 60
     actor: jichuan

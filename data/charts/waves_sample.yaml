@@ -19,20 +19,21 @@ commands:
   - id: wcmd_1
     input_f: 14
     actor: requiem
-    action_id: req_ult1
+    action_id: req_normal
+    target_unit: w1_scout_a
     phase: { ja: "Wave 1: 先鋒掃討", en: "Wave 1: Vanguard Sweep" }
     memo:
-      ja: 22F着弾（14F発+8F）で先鋒斥候Aを処理（24F退場）
-      en: Lands at 22F (14F+8F) to finish Vanguard Scout A (defeated at 24F)
+      ja: 通常攻撃で先鋒斥候Aを処理（24F退場・必殺EG温存）
+      en: Finishes Vanguard Scout A with basic attack (defeated at 24F, conserving Ult EG)
   - id: wcmd_2
-    input_f: 26
+    input_f: 28
     actor: requiem
-    action_id: req_ult1
+    action_id: req_ecb
     phase: { ja: "Wave 1: 先鋒掃討", en: "Wave 1: Vanguard Sweep" }
     depends_on: [wcmd_1]
     memo:
-      ja: 34F着弾（26F発+8F）→35F全滅確定（理論最速30Fに対し+5FロスでWave 2を50Fに湧き早め）
-      en: Lands at 34F (26F+8F) -> Wave 1 cleared at 35F (+5F over 30F optimal, pulling Wave 2 to 50F)
+      ja: 専属必殺で先鋒斥候Bを処理→35F全滅確定（理論最速30Fに対し+5FロスでWave 2を50Fに湧き早め）
+      en: Finishes Vanguard Scout B via ECB -> Wave 1 cleared at 35F (+5F over 30F optimal, pulling Wave 2 to 50F)
   - id: wcmd_3
     input_f: 65
     actor: falulu
@@ -45,12 +46,13 @@ commands:
   - id: wcmd_4
     input_f: 74
     actor: requiem
-    action_id: req_ult1
+    action_id: req_normal
+    target_unit: w2_elite
     phase: { ja: "Wave 2: 中ボス処理", en: "Wave 2: Mini-Boss Clear" }
     depends_on: [wcmd_3]
     memo:
-      ja: 82F着弾（74F発+8F）で中ボス＆護衛へ凍結マーク付与
-      en: Lands at 82F (74F+8F) to apply Freeze Mark to Mini-Boss & Escort
+      ja: 通常追撃で中ボスを削りつつ次段の必殺4へ接続
+      en: Chips Mini-Boss with normal attack before Ult 4 finisher
   - id: wcmd_5
     input_f: 84
     actor: requiem
@@ -61,15 +63,36 @@ commands:
     memo:
       ja: 108F着弾で中ボス撃破（110F退場）。護衛残存のため290FタイムアウトでWave 3(305F)へ移行
       en: Lands at 108F to defeat Mini-Boss (110F). Escort remains, triggering 290F timeout into Wave 3 (305F)
+  - id: wcmd_emp_1
+    input_f: 320
+    actor: chief
+    action_id: empower
+    target_unit: requiem
+    target_pos: { x: 3, y: 2 }
+    phase: { ja: "Wave 3: 最終ボス総攻撃", en: "Wave 3: Final Boss Burst" }
+    memo:
+      ja: 局長権能『能力付与』でレクイエムの必殺4 1発目EGを確保
+      en: Chief Empower tops up Requiem EG for the first Wave 3 Ult 4
   - id: wcmd_6
     input_f: 330
     actor: requiem
     action_id: req_ult4
     target_pos: { x: 6, y: 1 }
     phase: { ja: "Wave 3: 最終ボス総攻撃", en: "Wave 3: Final Boss Burst" }
+    depends_on: [wcmd_emp_1]
     memo:
       ja: Wave 3ボス（305F出現・350Fコア露出）へ354F着弾を予約
       en: Queues 354F hit onto Wave 3 Boss (spawned 305F, cores expose at 350F)
+  - id: wcmd_emp_2
+    input_f: 332
+    actor: chief
+    action_id: empower
+    target_unit: requiem
+    target_pos: { x: 3, y: 2 }
+    phase: { ja: "Wave 3: 最終ボス総攻撃", en: "Wave 3: Final Boss Burst" }
+    memo:
+      ja: 局長権能『能力付与』で2発目の必殺4用EG+10を供給
+      en: Chief Empower supplies +10 EG toward the follow-up Ult 4
   - id: wcmd_7
     input_f: 334
     actor: requiem
@@ -80,16 +103,26 @@ commands:
     memo:
       ja: 楽章空切替で必殺4硬直をキャンセル
       en: Cancels Ult 4 recovery via Movement Switch
-  - id: wcmd_8
+  - id: wcmd_emp_3
     input_f: 336
+    actor: chief
+    action_id: empower
+    target_unit: requiem
+    target_pos: { x: 3, y: 2 }
+    phase: { ja: "Wave 3: 最終ボス総攻撃", en: "Wave 3: Final Boss Burst" }
+    memo:
+      ja: 局長権能『能力付与』で2発目の必殺4用EGを満タンへ補充
+      en: Chief Empower completes full 20 EG for the second Ult 4
+  - id: wcmd_8
+    input_f: 340
     actor: requiem
     action_id: req_ult4
     target_pos: { x: 6, y: 1 }
     phase: { ja: "Wave 3: 最終ボス総攻撃", en: "Wave 3: Final Boss Burst" }
-    depends_on: [wcmd_7]
+    depends_on: [wcmd_7, wcmd_emp_2, wcmd_emp_3]
     memo:
-      ja: 360F着弾の追撃（365F撃破退場）
-      en: Follow-up hit at 360F (boss defeated at 365F)
+      ja: 364F着弾の追撃（365F撃破退場）
+      en: Follow-up hit at 364F (boss defeated at 365F)
   - id: wcmd_9
     input_f: 345
     actor: falulu

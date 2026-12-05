@@ -407,6 +407,8 @@ export interface TimelinePin {
   isPeriodicDot?: boolean;
   dotSourceMark?: string;
   dotTickIndex?: number;
+  /** リソース不足により不発となったコマンドの控えめなタイムライン装飾フラグ */
+  isRejected?: boolean;
   pendingVerificationCount?: number;
   pendingVerificationAssumedCount?: number;
   pendingVerificationEstimatedCount?: number;

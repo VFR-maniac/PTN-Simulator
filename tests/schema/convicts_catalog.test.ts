@@ -451,16 +451,41 @@ describe('Convicts catalog (17 units), starter6 sample, 4x5 Yakuzo overlap, and 
     expect(falFrameNotesJa).toContain('+2F');
 
     // レクイエム必殺2（【氷結の残り火】力場 +20%）および必殺3（1コアダメ + 3枷【涙火】被ダメ+30% 225F）の実計算検証
+    // S5 レクイエム（開幕+18）が 30F で 20/20 EG 到達、35F/45F の能力付与2発で 90F に再満タン到達する実機収支で検証する
     const dataset = structuredClone(data);
     dataset.charts.yakuzo_sample.commands = [
       {
         id: 'cmd_req_ult2',
-        input_f: 20,
+        input_f: 30,
         sub_f: 0,
         actor: 'requiem',
         action_id: 'req_ult2',
         purpose: 'action',
         target_pos: { x: 5, y: 2 },
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'cmd_emp_1',
+        input_f: 35,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'empower',
+        purpose: 'action',
+        target_unit: 'requiem',
+        target_pos: { x: 3, y: 2 },
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'cmd_emp_2',
+        input_f: 45,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'empower',
+        purpose: 'action',
+        target_unit: 'requiem',
+        target_pos: { x: 3, y: 2 },
         depends_on: [],
         tier: 'core',
       },
@@ -479,8 +504,8 @@ describe('Convicts catalog (17 units), starter6 sample, 4x5 Yakuzo overlap, and 
 
     const sim = buildTimeline(dataset, 'yakuzo_sample');
 
-    // 24F (20+4): 【氷結の残り火】力場が展開され、レクイエムの与ダメUP乗区に +20% が適用（ファルルには非適用）
-    const st30 = getStateAt(sim, 30);
+    // 34F (30+4): 【氷結の残り火】力場が展開され、レクイエムの与ダメUP乗区に +20% が適用（ファルルには非適用）
+    const st30 = getStateAt(sim, 40);
     expect(st30.fields.some((f) => f.fieldId === 'req_frozen_embers')).toBe(true);
     const bdReqField = evaluateDamageBreakdown(
       st30,
@@ -613,25 +638,26 @@ describe('Convicts catalog (17 units), starter6 sample, 4x5 Yakuzo overlap, and 
 
     // 2. 澈の 2 コア破核 + 【追跡】マーク + P1 被ダメ UP スタックデバフがタイムライン＆evaluateDamageBreakdown へ反映されること
     const starterSim = buildTimeline(loaded.data, 'starter6_sample');
+    expect(starterSim.rejectedCommands).toEqual([]);
 
-    // 92F: 澈必殺着弾で boss_yakuzo (90F 4コア露出) が 4 -> 2 コア＆track_mark 付与
-    const st92 = getStateAt(starterSim, 92, 0);
-    expect(st92.enemies.boss_yakuzo?.currentCores).toBe(2);
-    expect(st92.enemies.boss_yakuzo?.marks.track_mark?.stacks).toBe(1);
+    // 309F: 澈必殺着弾 (305F+4F) で boss_yakuzo (90F 4コア露出) が 4 -> 2 コア＆track_mark 付与
+    const st309 = getStateAt(starterSim, 309, 0);
+    expect(st309.enemies.boss_yakuzo?.currentCores).toBe(2);
+    expect(st309.enemies.boss_yakuzo?.marks.track_mark?.stacks).toBe(1);
 
-    // 99F: EMP (1コア) + ヘカテー (2コア) で 4 コアブレイク成立
-    const st99 = getStateAt(starterSim, 99, 0);
-    expect(st99.enemies.boss_yakuzo?.coreState).toBe('broken');
+    // 316F: EMP (1コア) + ヘカテー (2コア) で 4 コアブレイク成立
+    const st316 = getStateAt(starterSim, 316, 0);
+    expect(st316.enemies.boss_yakuzo?.coreState).toBe('broken');
 
-    // 117F: 澈の通常2回 (103F, 111F) により P1 被ダメ UP が 2 層スタックしてヘラ追撃へ乗る
-    const st117 = getStateAt(starterSim, 117, 0, { maxPriority: 20 });
-    const cheDebuff = st117.enemies.boss_yakuzo?.debuffs.find(
+    // 335F: 澈の通常2回 (321F, 329F) により P1 被ダメ UP が 2 層スタックしてヘラ追撃へ乗る
+    const st335 = getStateAt(starterSim, 335, 0, { maxPriority: 20 });
+    const cheDebuff = st335.enemies.boss_yakuzo?.debuffs.find(
       (d) => d.modifier.id === 'che_p1_dmg_taken'
     );
     expect(cheDebuff?.stacks).toBe(2);
 
     const bdHella = evaluateDamageBreakdown(
-      st117,
+      st335,
       loaded.data.rules,
       loaded.data,
       'hella',
@@ -692,12 +718,12 @@ describe('Convicts catalog (17 units), starter6 sample, 4x5 Yakuzo overlap, and 
     expect(reqNotesJa).not.toContain('offset_f は 4');
     expect(reqNotesEn).not.toContain('kept at 4');
 
-    // Timeline verification: casting req_ult1 at 20F lands at 28F (20 + 8)
+    // Timeline verification: casting req_ult1 at 30F (20/20 EG) lands at 38F (30 + 8)
     const dsReq8 = structuredClone(data);
     dsReq8.charts.yakuzo_sample.commands = [
       {
         id: 'cmd_req_ult1_8f',
-        input_f: 20,
+        input_f: 30,
         sub_f: 0,
         actor: 'requiem',
         action_id: 'req_ult1',
@@ -710,7 +736,7 @@ describe('Convicts catalog (17 units), starter6 sample, 4x5 Yakuzo overlap, and 
     const ult1DmgEv = simReq8.events.find(
       (ev) => ev.kind === 'effect_hit' && ev.commandId === 'cmd_req_ult1_8f' && ev.effect.type === 'dmg'
     );
-    expect(ult1DmgEv?.abs_f).toBe(28);
+    expect(ult1DmgEv?.abs_f).toBe(38);
 
     // 2. Falulu: fal_ecb 2400% (Lv1 1200% -> Lv10 2400%) across all 3 blasts
     const falEcb = falulu.actions.find((a) => a.id === 'fal_ecb');
@@ -741,7 +767,7 @@ describe('Convicts catalog (17 units), starter6 sample, 4x5 Yakuzo overlap, and 
       { id: 'f5', input_f: 50, sub_f: 0, actor: 'requiem', action_id: 'req_ult1', purpose: 'action', depends_on: [], tier: 'core' },
       { id: 'f6', input_f: 60, sub_f: 0, actor: 'requiem', action_id: 'req_ult1', purpose: 'action', depends_on: [], tier: 'core' },
     ];
-    const simFal = buildTimeline(dsFal, 'yakuzo_sample');
+    const simFal = buildTimeline(dsFal, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
 
     // Before first freeze_mark (at 10F): P1 must be inactive_condition with condFailed (never formulaError)
     const bdBeforeFreeze = evaluateDamageBreakdown(
@@ -814,13 +840,13 @@ describe('Convicts catalog (17 units), starter6 sample, 4x5 Yakuzo overlap, and 
     // S2 (+5%) and S5 (+5% => +10% total) ATK verification + Lv1 skill scaling (P1 +3.6%x5=+18%, P2 +25%, ECB 12.0)
     const dsS2 = structuredClone(dsFal);
     dsS2.rosters.sample_roster.entries[1]!.shackle = 2;
-    const simS2 = buildTimeline(dsS2, 'yakuzo_sample');
+    const simS2 = buildTimeline(dsS2, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const bdS2 = evaluateDamageBreakdown(getStateAt(simS2, 68), dsS2.rules, dsS2, 'falulu', 'fal_ecb', 'boss_yakuzo', { seq: 1 });
     expect(bdS2.buckets.find((b) => b.bucketId === 'atk_pct')?.effectiveValue).toBeCloseTo(1.05, 6);
 
     const dsS5 = structuredClone(dsFal);
     dsS5.rosters.sample_roster.entries[1]!.shackle = 5;
-    const simS5 = buildTimeline(dsS5, 'yakuzo_sample');
+    const simS5 = buildTimeline(dsS5, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const bdS5 = evaluateDamageBreakdown(getStateAt(simS5, 68), dsS5.rules, dsS5, 'falulu', 'fal_ecb', 'boss_yakuzo', { seq: 1 });
     expect(bdS5.buckets.find((b) => b.bucketId === 'atk_pct')?.effectiveValue).toBeCloseTo(1.10, 6);
     // 24.0 * 1.10 (S2+S5) * 1.50 (P2) * 1.36 (P1 5 stacks) = 53.856
@@ -828,7 +854,7 @@ describe('Convicts catalog (17 units), starter6 sample, 4x5 Yakuzo overlap, and 
 
     const dsLv1 = structuredClone(dsFal);
     dsLv1.rosters.sample_roster.entries[1]!.skills = [1, 1, 1, 1];
-    const simLv1 = buildTimeline(dsLv1, 'yakuzo_sample');
+    const simLv1 = buildTimeline(dsLv1, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const bdLv1 = evaluateDamageBreakdown(getStateAt(simLv1, 68), dsLv1.rules, dsLv1, 'falulu', 'fal_ecb', 'boss_yakuzo', { seq: 1 });
     expect(bdLv1.baseMultiplier).toBe(12.0);
     expect(bdLv1.buckets.find((b) => b.bucketId === 'dmg_taken_up')?.effectiveValue).toBeCloseTo(1.18, 6);

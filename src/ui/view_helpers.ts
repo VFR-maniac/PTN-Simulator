@@ -2257,12 +2257,34 @@ export function buildTimelineLanes(
     });
   }
 
-  // 2. 局長レーン（chief_enabled または局長コマンドがある場合）
+  // 2. 局長レーン（chief_enabled または局長コマンド／局長不発コマンドがある場合）
   const chiefCmds = sim.events.filter(
     (ev): ev is Extract<TimelineEvent, { kind: 'command_input' }> =>
       ev.kind === 'command_input' && ev.command.actor === 'chief'
   );
-  if (sim.stage.chief_enabled || chiefCmds.length > 0) {
+  const rejectedChiefCmds = (sim.rejectedCommands ?? []).filter((r) => r.actor === 'chief');
+  const formatShortfallNum = (val: number): string => {
+    const rounded = Math.round(val * 10) / 10;
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  };
+  const resolveShortfallResourceName = (resource: string, actorId: string): string => {
+    if (resource === 'mark' && actorId === 'celine') return translate(locale, 'resource.kind.tome');
+    switch (resource) {
+      case 'energy':
+        return translate(locale, 'resource.kind.energy');
+      case 'chief_energy':
+        return translate(locale, 'resource.kind.chiefEnergy');
+      case 'inspiration':
+        return translate(locale, 'resource.kind.inspiration');
+      case 'mark':
+        return translate(locale, 'resource.kind.mark');
+      case 'm_value':
+        return translate(locale, 'resource.kind.mValue');
+      default:
+        return translate(locale, 'resource.kind.none');
+    }
+  };
+  if (sim.stage.chief_enabled || chiefCmds.length > 0 || rejectedChiefCmds.length > 0) {
     const chiefPins: TimelinePin[] = chiefCmds.map((ev) => {
       const lbl = resolveActionLabel(sim.dataset, 'chief', ev.command.action_id, locale);
       const causal = resolvedCausal.byCommandId.get(ev.command.id);
@@ -2303,6 +2325,39 @@ export function buildTimelineLanes(
         delayF: 0,
       };
     });
+
+    // リソース不足で不発となった局長権能コマンドも控えめな不発ピンとしてタイムライン上へ可視化（ドラッグ修正可能）
+    for (const rej of rejectedChiefCmds) {
+      const lbl = resolveActionLabel(sim.dataset, 'chief', rej.actionId, locale);
+      const remClock = formatRemainingTime(rej.abs_f, sim.timeLimitF, sim.fps);
+      const resName = resolveShortfallResourceName(rej.resource, 'chief');
+      const tipLines = [
+        `${translate(locale, 'actor.chief')}「${lbl}」`,
+        translate(locale, 'timeline.pinRejectedTip', {
+          clock: remClock,
+          frame: rej.abs_f,
+          available: formatShortfallNum(rej.available),
+          required: formatShortfallNum(rej.required),
+          deficit: formatShortfallNum(rej.deficit),
+        }),
+        translate(locale, 'timeline.pinRejectedResource', { resource: resName }),
+      ];
+      chiefPins.push({
+        id: `rejected_${rej.commandId}`,
+        abs_f: rej.abs_f,
+        sub_f: rej.sub_f,
+        kind: 'chief',
+        label: lbl,
+        shortLabel: makeCompactActionName(lbl),
+        tooltip: tipLines.join('\n'),
+        commandId: rej.commandId,
+        sourceUnitId: 'chief',
+        actionId: rej.actionId,
+        castAbsF: rej.abs_f,
+        delayF: 0,
+        isRejected: true,
+      });
+    }
 
     // 局長権能の遅延着弾ピン（例: 能力付与 +3F 座標ロック着弾・空振り・誤爆、起爆2段目）
     const chiefDelayedHits = sim.events.filter(
@@ -2852,6 +2907,40 @@ export function buildTimelineLanes(
           }
         }
       }
+    }
+
+    // リソース不足で不発となった味方コマンドを控えめな不発ピンとして配置（戦闘ログ非残存・ホバーで不足内訳表示・ドラッグ修正可）
+    for (const rej of sim.rejectedCommands ?? []) {
+      if (rej.actor !== entry.convict_id) continue;
+      const lbl = resolveActionLabel(sim.dataset, entry.convict_id, rej.actionId, locale);
+      const remClock = formatRemainingTime(rej.abs_f, sim.timeLimitF, sim.fps);
+      const resName = resolveShortfallResourceName(rej.resource, entry.convict_id);
+      const tipLines = [
+        `${convictName}「${lbl}」`,
+        translate(locale, 'timeline.pinRejectedTip', {
+          clock: remClock,
+          frame: rej.abs_f,
+          available: formatShortfallNum(rej.available),
+          required: formatShortfallNum(rej.required),
+          deficit: formatShortfallNum(rej.deficit),
+        }),
+        translate(locale, 'timeline.pinRejectedResource', { resource: resName }),
+      ];
+      pins.push({
+        id: `rejected_${rej.commandId}`,
+        abs_f: rej.abs_f,
+        sub_f: rej.sub_f,
+        kind: 'command',
+        label: lbl,
+        shortLabel: makeCompactActionName(lbl),
+        tooltip: tipLines.join('\n'),
+        commandId: rej.commandId,
+        sourceUnitId: entry.convict_id,
+        actionId: rej.actionId,
+        castAbsF: rej.abs_f,
+        delayF: 0,
+        isRejected: true,
+      });
     }
 
     lanes.push({

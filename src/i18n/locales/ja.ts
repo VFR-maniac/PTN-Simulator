@@ -1348,9 +1348,9 @@ export const jaMessages = {
   'engine.lint.actionOnCooldown':
     '{actor}「{action}」はクールタイム中です（経過 {elapsedF}F / CT {cooldownF}F [{cdSec}s]・残 {remainingF}F [{remSec}s]）',
   'engine.lint.chiefEnergyInsufficient':
-    '{actor}「{action}」の局長EGが不足見込みです（必要 {required} / 残 {available}・不足 {deficit}）',
+    '{actor}「{action}」は局長EG不足のため不発（リソース非消費・所持 {available} / 必要 {required}・不足 -{deficit}）',
   'engine.lint.unitResourceInsufficient':
-    '{actor}「{action}」の{resource}が不足見込みです（必要 {required} / 残 {available}・不足 {deficit}）',
+    '{actor}「{action}」は{resource}不足のため不発（リソース非消費・所持 {available} / 必要 {required}・不足 -{deficit}）',
   'resourceHud.aria': '現在フレームのリソース収支・専属回数・CT状況',
   'resourceHud.title': 'リソース',
   'resourceHud.toggleTipTitle': 'リソース状況ストリップの開閉',
@@ -1739,6 +1739,16 @@ export const jaMessages = {
   'board.allyHudAttackRegenLine': '攻撃回復型（自動回復 0 EG/s・通常命中 +{gain} EG）',
   'board.allyHudNoPassiveRegenLine': '自動回復 0 EG/s（外部EG供給のみ）',
   'board.allyHudCoreBreakRefundLine': 'コア破壊リチャージ @{frame}F: +{applied} EG（理論 +{amount}）',
+  'transientWarn.aria': 'リソース不足によるコマンド不発の一時警告',
+  'transientWarn.headlineSingle': '残 {clock} ({frame}F) {actor}「{action}」は{resource}不足のため不発',
+  'transientWarn.headlineMulti':
+    '残 {clock} ({frame}F) {actor}「{action}」は{resource}不足のため不発（他 {extra} 件）',
+  'transientWarn.detail': '所持 {available} / 必要 {required}（不足 -{deficit}・リソース非消費）',
+  'transientWarn.dismissHint': '任意のキーまたはクリックで閉じる',
+  'transientWarn.closeAria': '警告メッセージを閉じる',
+  'timeline.pinBadgeRejected': '不発',
+  'timeline.pinRejectedTip': '残 {clock} ({frame}F) 所持 {available} / 必要 {required}（不足 -{deficit}）のため不発',
+  'timeline.pinRejectedResource': '不足リソース: {resource}（リソース非消費・効果未発生）',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

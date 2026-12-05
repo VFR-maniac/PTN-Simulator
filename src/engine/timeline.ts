@@ -30,6 +30,11 @@ import {
   type Stage,
   type Timing,
 } from '../schema/index.ts';
+import {
+  computeBattleResources,
+  type RejectedCommandRecord,
+  type ResourceAnalysisResult,
+} from './resources.ts';
 import { compareEventOrder, type EventOrderKey } from './time.ts';
 import {
   resolveStageWaves,
@@ -302,6 +307,16 @@ export type TimelineEvent =
       fieldId: string;
     });
 
+export interface BuildTimelineOptions {
+  /**
+   * 刻印ファインダー等の内部探索でリソース不足による不発再解決を省略する場合に true。
+   * 通常のシミュレーションでは常に false（実機準拠の非消費＋完全不発を強制）。
+   */
+  skipResourceFizzle?: boolean;
+  /** 事前確定済みの不発コマンド ID 集合（skipResourceFizzle 時のベースライン整合引き継ぎ用） */
+  blockedCommandIds?: ReadonlySet<string>;
+}
+
 export interface SimulationTimeline {
   chartId: string;
   stageId: string;
@@ -317,6 +332,10 @@ export interface SimulationTimeline {
   events: TimelineEvent[];
   skippedSteps: SkippedStepRecord[];
   cancelledOpeningSummons: OpeningSummonCancellation[];
+  /** リソース不足により不発（非消費・効果ゼロ）となったコマンド一覧 */
+  rejectedCommands: RejectedCommandRecord[];
+  /** buildTimeline 内で収束解決済みのリソース解析キャッシュ */
+  resourceAnalysis?: ResourceAnalysisResult;
 }
 
 export function checkRequires(
@@ -631,11 +650,22 @@ function getActionForCommand(
   return convict?.actions.find((a) => a.id === cmd.action_id);
 }
 
-// 5層検証済みデータセットと対象チャートIDから、厳密ソート済み15fpsタイムラインを構築する
+const MAX_RESOURCE_RESOLUTION_PASSES = 8;
+
+function areStringSetsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
+
+// 5層検証済みデータセットと対象チャートIDから、リソース不足不発の因果連鎖を含めて収束解決した15fpsタイムラインを構築する
 export function buildTimeline(
   dataset: GameDataset,
   chartId: string,
-  locale: Locale = DEFAULT_LOCALE
+  locale: Locale = DEFAULT_LOCALE,
+  options?: BuildTimelineOptions
 ): SimulationTimeline {
   const chart = dataset.charts[chartId];
   if (!chart) {
@@ -649,6 +679,61 @@ export function buildTimeline(
   if (!roster) {
     throw new Error(`Roster '${chart.roster_id}' not found in dataset.`);
   }
+
+  if (options?.skipResourceFizzle) {
+    return buildTimelineSinglePass(
+      dataset,
+      chart,
+      stage,
+      roster,
+      locale,
+      options.blockedCommandIds ?? new Set<string>()
+    );
+  }
+
+  let blockedCommandIds = new Set<string>(options?.blockedCommandIds ?? []);
+  const seenBlockedKeys = new Set<string>();
+
+  let sim = buildTimelineSinglePass(dataset, chart, stage, roster, locale, blockedCommandIds);
+  let resAnalysis = computeBattleResources(sim);
+
+  // 通常ケース（不発 0 件）は 1 パスで即終了し無駄な再計算を一切行わない。
+  // 不発が発生した場合のみ、不発コマンドの効果（EG 供給・回能バフ・破核報酬・移動等）を除去した状態で
+  // 不発集合が変化しなくなるまで安全上限付きで固定点収束させる。
+  for (let pass = 0; pass < MAX_RESOURCE_RESOLUTION_PASSES; pass += 1) {
+    const nextBlocked = new Set<string>(resAnalysis.rejectedCommands.map((r) => r.commandId));
+    if (areStringSetsEqual(blockedCommandIds, nextBlocked)) {
+      break;
+    }
+    const stateKey = Array.from(nextBlocked).sort().join('|');
+    if (seenBlockedKeys.has(stateKey)) {
+      // 理論上の振動サイクルを検出した場合は単調合併して 1 回だけ確定再構築する
+      for (const id of nextBlocked) {
+        blockedCommandIds.add(id);
+      }
+      sim = buildTimelineSinglePass(dataset, chart, stage, roster, locale, blockedCommandIds);
+      resAnalysis = computeBattleResources(sim);
+      break;
+    }
+    seenBlockedKeys.add(stateKey);
+    blockedCommandIds = nextBlocked;
+    sim = buildTimelineSinglePass(dataset, chart, stage, roster, locale, blockedCommandIds);
+    resAnalysis = computeBattleResources(sim);
+  }
+
+  sim.rejectedCommands = resAnalysis.rejectedCommands;
+  sim.resourceAnalysis = resAnalysis;
+  return sim;
+}
+
+function buildTimelineSinglePass(
+  dataset: GameDataset,
+  chart: ChartFile,
+  stage: Stage,
+  roster: RosterFile,
+  locale: Locale,
+  blockedCommandIds: ReadonlySet<string>
+): SimulationTimeline {
 
   const rosterMap = new Map<string, RosterEntry>();
   for (const entry of roster.entries) {
@@ -1029,6 +1114,34 @@ export function buildTimeline(
       ? { satisfied: false, reason: translate(locale, 'engine.req.ecbLocked') }
       : checkRequires(action.requires, rosterEntry, locale);
 
+    if (!actionReq.satisfied) {
+      pendingQueue.push({
+        id: allocId('cmd'),
+        kind: 'command_input',
+        command: cmd,
+        actionCategory: action.category,
+        inputLockF: action.input_lock_f,
+        cancelGuardF: action.cancel_guard_f,
+        cancelMode: action.cancel_mode,
+        abs_f: cmd.input_f,
+        sub_f: cmd.sub_f,
+        priority: 10,
+        seqOrder: allocSeq(),
+      });
+      skippedSteps.push({
+        commandId: cmd.id,
+        actor: cmd.actor,
+        actionId: cmd.action_id,
+        reason: actionReq.reason ?? translate(locale, 'engine.req.fallback'),
+      });
+      continue;
+    }
+
+    // リソース不足で不発と判定されたコマンドは一切イベント化せず完全不発とする（戦闘ログ非汚染・効果ゼロ）
+    if (blockedCommandIds.has(cmd.id)) {
+      continue;
+    }
+
     pendingQueue.push({
       id: allocId('cmd'),
       kind: 'command_input',
@@ -1042,16 +1155,6 @@ export function buildTimeline(
       priority: 10,
       seqOrder: allocSeq(),
     });
-
-    if (!actionReq.satisfied) {
-      skippedSteps.push({
-        commandId: cmd.id,
-        actor: cmd.actor,
-        actionId: cmd.action_id,
-        reason: actionReq.reason ?? translate(locale, 'engine.req.fallback'),
-      });
-      continue;
-    }
 
     // 味方が chief_energy 消費必殺を発動し、かつ編成の局長権能が overlimit の場合、
     // 消費点数分の【深層狂瞳】（味方全体 ATK +4%/層・90F・最大 10 層）を自動展開する
@@ -2532,5 +2635,6 @@ export function buildTimeline(
     events: finalEvents,
     skippedSteps,
     cancelledOpeningSummons,
+    rejectedCommands: [],
   };
 }

@@ -110,7 +110,7 @@ describe('Sample YAML dataset validation', () => {
     const req6Roster = data.rosters.yakuzo_requiem6_roster;
     expect(req6Roster?.entries).toHaveLength(6);
     expect(req6Roster?.entries.find((e) => e.convict_id === 'requiem')?.shackle).toBe(5);
-    expect(req6Roster?.entries.find((e) => e.convict_id === 'falulu')?.shackle).toBe(3);
+    expect(req6Roster?.entries.find((e) => e.convict_id === 'falulu')?.shackle).toBe(4);
 
     const req6Chart = data.charts.yakuzo_requiem6_sample;
     expect(req6Chart).toBeDefined();

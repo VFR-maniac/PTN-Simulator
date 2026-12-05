@@ -1350,9 +1350,9 @@ export const enMessages: Record<MessageKey, string> = {
   'engine.lint.actionOnCooldown':
     '{actor} "{action}" is on cooldown ({elapsedF}F elapsed / CD {cooldownF}F [{cdSec}s], {remainingF}F [{remSec}s] left)',
   'engine.lint.chiefEnergyInsufficient':
-    '{actor} "{action}" may lack Chief Energy (needs {required} / avail {available}, short {deficit})',
+    '{actor} "{action}" fizzled due to insufficient Chief Energy (not consumed: avail {available} / needs {required}, short -{deficit})',
   'engine.lint.unitResourceInsufficient':
-    '{actor} "{action}" may lack {resource} (needs {required} / avail {available}, short {deficit})',
+    '{actor} "{action}" fizzled due to insufficient {resource} (not consumed: avail {available} / needs {required}, short -{deficit})',
   'resourceHud.aria': 'Current frame resource, ECB uses, and cooldown status',
   'resourceHud.title': 'Resources',
   'resourceHud.toggleTipTitle': 'Toggle Resource Status Strip',
@@ -1742,4 +1742,14 @@ export const enMessages: Record<MessageKey, string> = {
   'board.allyHudAttackRegenLine': 'Attack-Regen (0 EG/s passive, +{gain} EG per Normal hit)',
   'board.allyHudNoPassiveRegenLine': '0 EG/s passive regen (external EG grants only)',
   'board.allyHudCoreBreakRefundLine': 'Core-Break Recharge @{frame}F: +{applied} EG (raw +{amount})',
+  'transientWarn.aria': 'Transient resource shortage fizzle warning',
+  'transientWarn.headlineSingle': 'Rem {clock} ({frame}F) {actor} "{action}" fizzled — insufficient {resource}',
+  'transientWarn.headlineMulti':
+    'Rem {clock} ({frame}F) {actor} "{action}" fizzled — insufficient {resource} (+{extra} more)',
+  'transientWarn.detail': 'Avail {available} / Needs {required} (Short -{deficit} · Not consumed)',
+  'transientWarn.dismissHint': 'Press any key or click to dismiss',
+  'transientWarn.closeAria': 'Dismiss warning message',
+  'timeline.pinBadgeRejected': 'FIZZLED',
+  'timeline.pinRejectedTip': 'Rem {clock} ({frame}F) Fizzled — Avail {available} / Needs {required} (Short -{deficit})',
+  'timeline.pinRejectedResource': 'Shortage: {resource} (not consumed, no effect)',
 };

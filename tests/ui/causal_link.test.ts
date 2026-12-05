@@ -14,7 +14,7 @@ import { loadClonedSampleDataset } from '../engine/fixtures.ts';
 describe('Causal link index and board cast/hit separation (src/ui/view_helpers.ts)', () => {
   it('indexes repeated skills (#1/#2) and multi-hit branching accurately on yakuzo_sample', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const ledger = buildDamageLedger(sim, dataset.rules, dataset);
     const index = buildCommandCausalIndex(sim, ledger);
 
@@ -80,7 +80,7 @@ describe('Causal link index and board cast/hit separation (src/ui/view_helpers.t
 
   it('separates board actor casting vs delayed hit states cleanly across frames and edge cases', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const ledger = buildDamageLedger(sim, dataset.rules, dataset);
     const index = buildCommandCausalIndex(sim, ledger);
 
@@ -126,7 +126,7 @@ describe('Causal link index and board cast/hit separation (src/ui/view_helpers.t
       depends_on: [],
       tier: 'core',
     });
-    const overlapSim = buildTimeline(overlapDataset, 'yakuzo_sample');
+    const overlapSim = buildTimeline(overlapDataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const overlapIndex = buildCommandCausalIndex(overlapSim);
     const overlapAct101 = getBoardActorActivitiesAt(getStateAt(overlapSim, 101, 0), overlapIndex);
     expect(overlapAct101.requiem?.mode).toBe('both');
@@ -151,7 +151,7 @@ describe('Causal link index and board cast/hit separation (src/ui/view_helpers.t
       depends_on: [],
       tier: 'core',
     });
-    const instantSim = buildTimeline(instantDataset, 'yakuzo_sample');
+    const instantSim = buildTimeline(instantDataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const instantIndex = buildCommandCausalIndex(instantSim);
     const instantAct45 = getBoardActorActivitiesAt(getStateAt(instantSim, 45, 0), instantIndex);
     expect(instantAct45.requiem?.mode).toBe('casting');
@@ -161,7 +161,7 @@ describe('Causal link index and board cast/hit separation (src/ui/view_helpers.t
 
   it('enriches timeline pins, log rows, and compact causal time formatting consistently', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const ledger = buildDamageLedger(sim, dataset.rules, dataset);
     const index = buildCommandCausalIndex(sim, ledger);
 

@@ -16,14 +16,14 @@ entries:
     crimebrands: [belltower]
   - convict_id: falulu
     level: 90
-    shackle: 3
+    shackle: 4
     compliance_pct: 100
     ecb_level: 3
     skills: [10, 10, 10, 10]
-    crimebrands: [nightmare_revelation]
+    crimebrands: [nightmare_revelation, hope]
   - convict_id: jichuan
     level: 90
-    shackle: 1
+    shackle: 4
     compliance_pct: 100
     ecb_level: 3
     skills: [10, 10, 10, 10]
@@ -42,7 +42,7 @@ entries:
     skills: [10, 10, 10, 10]
   - convict_id: yao
     level: 90
-    shackle: 3
+    shackle: 4
     compliance_pct: 100
     ecb_level: 3
     skills: [10, 10, 10, 10]

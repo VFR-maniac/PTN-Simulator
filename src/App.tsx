@@ -12,6 +12,7 @@ import {
   getStateAt,
   lintTimeline,
   summarizeEnemyDamageAt,
+  type RejectedCommandRecord,
   type TimePoint,
 } from './engine/index.ts';
 import { useLocale } from './i18n/LocaleContext.tsx';
@@ -46,6 +47,15 @@ import { getShortcutHelpItems, resolveShortcutAction } from './ui/shortcuts.ts';
 import { TacticalBoard } from './ui/TacticalBoard.tsx';
 import { TimelinePane } from './ui/TimelinePane.tsx';
 import { TooltipProvider } from './ui/TooltipLayer.tsx';
+import { TransientWarningBanner } from './ui/TransientWarningBanner.tsx';
+import {
+  buildTransientResourceWarning,
+  detectNewlyRejectedCommands,
+  detectReachedRejectedCommands,
+  isDismissableWarningKey,
+  shouldShowTransientWarning,
+  type TransientResourceWarning,
+} from './ui/transient_warning.ts';
 import { VerificationModal } from './ui/VerificationModal.tsx';
 import {
   chooseInitialVerificationTab,
@@ -157,6 +167,23 @@ export function App() {
   const [enemyMdfOverride, setEnemyMdfOverride] = useState<number | null>(null);
   const [includeSlotStats, setIncludeSlotStats] = useState<boolean>(true);
   const [ownershipState, setOwnershipState] = useState<OwnershipState>(() => loadOwnershipState());
+  // 一時的なリソース不足不発警告（戦闘ログ・履歴へは一切書き込まず、任意キー／クリックで即時消去）
+  const [transientWarning, setTransientWarning] = useState<TransientResourceWarning | null>(null);
+  const transientWarningRef = useRef<TransientResourceWarning | null>(null);
+  transientWarningRef.current = transientWarning;
+  const prevRejectedTrackingRef = useRef<{
+    chartId: string;
+    rejected: readonly RejectedCommandRecord[];
+  } | null>(null);
+  const prevPlaybackFrameRef = useRef<{
+    chartId: string;
+    frame: number;
+  } | null>(null);
+  const lastShownWarningSigRef = useRef<string | null>(null);
+
+  const dismissTransientWarning = useCallback(() => {
+    setTransientWarning(null);
+  }, []);
 
   // UI表示倍率 (100% / 115% / 130%) をルートCSS変数 --ui-scale へ即時反映し安全に永続化する
   useEffect(() => {
@@ -379,6 +406,65 @@ export function App() {
     () => (sim ? analyzeBattleResources(sim) : null),
     [sim]
   );
+
+  // 編集トリガー：GUI 編集によって新たにリソース不足不発が発生した瞬間だけ一時警告を表示（チャート切替初回は非発火）
+  useEffect(() => {
+    if (!sim || !effectiveChartId) {
+      prevRejectedTrackingRef.current = null;
+      lastShownWarningSigRef.current = null;
+      setTransientWarning(null);
+      return;
+    }
+    const currentRejected = sim.rejectedCommands ?? [];
+    const prev = prevRejectedTrackingRef.current;
+    if (!prev || prev.chartId !== effectiveChartId) {
+      prevRejectedTrackingRef.current = { chartId: effectiveChartId, rejected: currentRejected };
+      lastShownWarningSigRef.current = null;
+      setTransientWarning(null);
+      return;
+    }
+    const newlyRejected = detectNewlyRejectedCommands(prev.rejected, currentRejected);
+    prevRejectedTrackingRef.current = { chartId: effectiveChartId, rejected: currentRejected };
+    if (newlyRejected.length > 0) {
+      const candidate = buildTransientResourceWarning(newlyRejected, sim, 'edit', locale);
+      if (shouldShowTransientWarning(candidate, lastShownWarningSigRef.current)) {
+        lastShownWarningSigRef.current = candidate.signature;
+        setTransientWarning(candidate);
+      }
+    } else if (currentRejected.length === 0 && transientWarningRef.current) {
+      lastShownWarningSigRef.current = null;
+      setTransientWarning(null);
+    }
+  }, [sim, effectiveChartId, locale]);
+
+  // 再生／シークトリガー：不発コマンドのフレームへ到達・通過した瞬間に一時警告を表示（同一フレーム静止時は重複再表示しない）
+  useEffect(() => {
+    if (!sim || !effectiveChartId) {
+      prevPlaybackFrameRef.current = null;
+      return;
+    }
+    const prev = prevPlaybackFrameRef.current;
+    const nextFrame = timePoint.abs_f;
+    if (!prev || prev.chartId !== effectiveChartId) {
+      prevPlaybackFrameRef.current = { chartId: effectiveChartId, frame: nextFrame };
+      return;
+    }
+    const prevFrame = prev.frame;
+    prevPlaybackFrameRef.current = { chartId: effectiveChartId, frame: nextFrame };
+    if (prevFrame === nextFrame) {
+      return;
+    }
+    const reached = detectReachedRejectedCommands(prevFrame, nextFrame, sim.rejectedCommands ?? []);
+    if (reached.length > 0) {
+      const candidate = buildTransientResourceWarning(reached, sim, 'playback', locale);
+      if (shouldShowTransientWarning(candidate, lastShownWarningSigRef.current)) {
+        lastShownWarningSigRef.current = candidate.signature;
+        setTransientWarning(candidate);
+      }
+    } else if (lastShownWarningSigRef.current?.startsWith('playback|')) {
+      lastShownWarningSigRef.current = null;
+    }
+  }, [sim, effectiveChartId, timePoint.abs_f, locale]);
   const resourceSnapshot = useMemo(
     () => (resourceAnalysis ? getResourceSnapshotAt(resourceAnalysis, timePoint.abs_f) : null),
     [resourceAnalysis, timePoint.abs_f]
@@ -850,6 +936,22 @@ export function App() {
   // 左手完結キーボードショートカット ＋ Fキー押しっぱなし局長権能（入力欄フォーカス時は無効化）
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      // 一時的なリソース不足不発警告が表示中の場合、修飾キー単体を除く任意キー押下で即座に消去する。
+      // preventDefault や return は行わず、INPUT 入力や既存ショートカット操作を一切阻害しない。
+      if (
+        transientWarningRef.current &&
+        isDismissableWarningKey({
+          key: event.key,
+          code: event.code,
+          shiftKey: event.shiftKey,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          altKey: event.altKey,
+        })
+      ) {
+        setTransientWarning(null);
+      }
+
       if (event.key === 'Escape') {
         if (verificationModal.open) {
           event.preventDefault();
@@ -1638,6 +1740,12 @@ export function App() {
           onDragEndEdit={editor.handleDragEndEdit}
           onDragCancelEdit={editor.handleDragCancelEdit}
           datasetRevision={datasetRevision}
+        />
+
+        {/* 一時的なリソース不足不発警告オーバーレイ（0px レイアウトシフト・ログ非残存・任意キー消去） */}
+        <TransientWarningBanner
+          warning={transientWarning}
+          onDismiss={dismissTransientWarning}
         />
 
         {/* データ検証状況 ＆ 情報募集中モーダル */}

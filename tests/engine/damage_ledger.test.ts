@@ -11,7 +11,7 @@ import { loadClonedSampleDataset } from './fixtures.ts';
 describe('DamageLedger pre-aggregation and cumulative summary (damage_ledger.ts)', () => {
   it('pre-aggregates yakuzo_sample hits at 92F, 94F, 96F, and 101F with monotonic accumulation and 100% caster shares', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const ledger = buildDamageLedger(sim, dataset.rules, dataset);
 
     // ダメージ発生ユニークフレームは 92F, 94F, 96F, 101F の 4 時点
@@ -128,7 +128,7 @@ describe('DamageLedger pre-aggregation and cumulative summary (damage_ledger.ts)
         tier: 'core',
       },
     ];
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const ledger = buildDamageLedger(sim, dataset.rules, dataset);
 
     expect(ledger.hits.some((h) => h.targetEnemyId === 'boss_yakuzo' && h.absF === 51)).toBe(true);

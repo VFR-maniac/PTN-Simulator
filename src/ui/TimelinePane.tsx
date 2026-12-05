@@ -1024,25 +1024,27 @@ export function TimelinePane({
                       pinCommandIds.some((cid) => activeCausalCommandIds.has(cid));
                     const isCausalDimmed =
                       hasCausalFocus && pinCommandIds.length > 0 && !isCausalLinked;
-                    const symbol = pin.isPeriodicDot
-                      ? '•'
-                      : pin.kind === 'damage_summary'
-                        ? '✦'
-                        : pin.kind === 'hit_dmg'
-                          ? '◆'
-                          : pin.kind === 'hit_core'
-                            ? '◇'
-                            : pin.kind === 'enemy_defeat'
-                              ? '✕'
-                              : pin.kind === 'cancel'
-                                ? '⚡'
-                                : pin.kind === 'chief'
-                                  ? '★'
-                                  : pin.kind === 'move'
-                                    ? '→'
-                                    : pin.kind === 'command'
-                                      ? '▸'
-                                      : '●';
+                    const symbol = pin.isRejected
+                      ? '✕'
+                      : pin.isPeriodicDot
+                        ? '•'
+                        : pin.kind === 'damage_summary'
+                          ? '✦'
+                          : pin.kind === 'hit_dmg'
+                            ? '◆'
+                            : pin.kind === 'hit_core'
+                              ? '◇'
+                              : pin.kind === 'enemy_defeat'
+                                ? '✕'
+                                : pin.kind === 'cancel'
+                                  ? '⚡'
+                                  : pin.kind === 'chief'
+                                    ? '★'
+                                    : pin.kind === 'move'
+                                      ? '→'
+                                      : pin.kind === 'command'
+                                        ? '▸'
+                                        : '●';
 
                     const isDraggableCommandPin =
                       isEditMode &&
@@ -1079,21 +1081,23 @@ export function TimelinePane({
                           ? [t('timeline.defeatDragHint')]
                           : []),
                     ];
-                    const pinBadge = pin.isPeriodicDot
-                      ? t('timeline.pinBadgeDot')
-                      : pin.kind === 'damage_summary' || pin.kind === 'hit_dmg'
-                        ? 'DMG'
-                        : pin.kind === 'hit_core'
-                          ? 'CORE'
-                          : pin.kind === 'hit_energy'
-                            ? 'EN'
-                            : pin.kind === 'enemy_defeat'
-                            ? t('timeline.pinBadgeDefeat')
-                            : pin.kind === 'cancel'
-                              ? 'CANCEL'
-                              : pin.kind === 'chief'
-                                ? t('timeline.pinBadgeChief')
-                                : undefined;
+                    const pinBadge = pin.isRejected
+                      ? t('timeline.pinBadgeRejected')
+                      : pin.isPeriodicDot
+                        ? t('timeline.pinBadgeDot')
+                        : pin.kind === 'damage_summary' || pin.kind === 'hit_dmg'
+                          ? 'DMG'
+                          : pin.kind === 'hit_core'
+                            ? 'CORE'
+                            : pin.kind === 'hit_energy'
+                              ? 'EN'
+                              : pin.kind === 'enemy_defeat'
+                                ? t('timeline.pinBadgeDefeat')
+                                : pin.kind === 'cancel'
+                                  ? 'CANCEL'
+                                  : pin.kind === 'chief'
+                                    ? t('timeline.pinBadgeChief')
+                                    : undefined;
 
                     const pinVerifMark =
                       isDmgPin && !pin.isPeriodicDot
@@ -1105,6 +1109,8 @@ export function TimelinePane({
                         key={pin.id}
                         type="button"
                         className={`tl-pin kind-${pin.kind} tier-${tier}${
+                          pin.isRejected ? ' is-rejected' : ''
+                        }${
                           pin.isPeriodicDot ? ' is-periodic-dot' : ''
                         }${
                           showLabel ? ' has-label' : ' is-compact'
@@ -1158,7 +1164,7 @@ export function TimelinePane({
                                 ...pinTip,
                                 lines: pinTipLines,
                                 badge: pinBadge,
-                                accent: getPinTooltipAccent(pin.kind),
+                                accent: pin.isRejected ? 'amber' : getPinTooltipAccent(pin.kind),
                               },
                           { stopPropagation: true }
                         )}

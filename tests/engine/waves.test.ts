@@ -27,7 +27,7 @@ function cloneBundled(): GameDataset {
 describe('Wave progression, relative sliding, enemy defeats, and loss analysis (src/engine/waves.ts)', () => {
   it('preserves 100% backward compatibility on stages without waves (yakuzo_sample.yaml)', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
 
     expect(sim.waveResolution.hasExplicitWaves).toBe(false);
     expect(sim.waveResolution.waves).toHaveLength(1);

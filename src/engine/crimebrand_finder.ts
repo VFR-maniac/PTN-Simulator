@@ -122,6 +122,8 @@ export interface CrimebrandFinderOptions {
   excludeCoreBreakEffects?: boolean;
   /** 4 属性ダメージフィルタ（既定 'all'：事前枝刈りの前段階で他属性専用刻印を除外） */
   damageTypeFilter?: CrimebrandDamageTypeFilter;
+  /** 内部テストフィクスチャ互換用：リソース不足不発の事前解決を省略する場合のみ true（既定 false） */
+  skipResourceFizzle?: boolean;
 }
 
 export interface CrimebrandCopyLimitConflict {
@@ -2247,9 +2249,27 @@ export function findOptimalCrimebrands(
       ? new Set<Rarity>(options.allowedRarities)
       : null;
 
-  // 1. 対象キャラ刻印を空にした中立タイムラインを 1 回だけ構築し、一次イベント有無と評価対象ヒットを事前解決する
+  // 1. 現行装備ベースラインの不発コマンド集合を 1 回だけ解決し、中立・候補タイムラインへ引き継ぐ。
+  //    これにより「すでに不発のコマンド」を水増し評価せず、かつ開幕EG刻印を剥いだ中立パスでヒットが全消滅する事故や
+  //    候補ごとの多重リソース再解析によるパフォーマンス劣化を完全に防ぐ。
   const neutralDataset = createSwappedDataset(dataset, roster, chart, unitId, []);
-  const neutralSim = buildTimeline(neutralDataset, chart.id, locale);
+  let baselineBlockedIds: Set<string>;
+  let neutralSim: ReturnType<typeof buildTimeline>;
+  if (options.skipResourceFizzle) {
+    baselineBlockedIds = new Set<string>();
+    neutralSim = buildTimeline(neutralDataset, chart.id, locale, { skipResourceFizzle: true });
+  } else if (currentCrimebrandIds.length === 0) {
+    neutralSim = buildTimeline(neutralDataset, chart.id, locale);
+    baselineBlockedIds = new Set(neutralSim.rejectedCommands.map((r) => r.commandId));
+  } else {
+    const baselineDataset = createSwappedDataset(dataset, roster, chart, unitId, currentCrimebrandIds);
+    const baselineSim = buildTimeline(baselineDataset, chart.id, locale);
+    baselineBlockedIds = new Set(baselineSim.rejectedCommands.map((r) => r.commandId));
+    neutralSim = buildTimeline(neutralDataset, chart.id, locale, {
+      skipResourceFizzle: true,
+      blockedCommandIds: baselineBlockedIds,
+    });
+  }
   const eventPresence = collectChartEventPresence(neutralSim, unitId);
   const hasCbRequires = unitHasCrimebrandRequires(dataset, unitId);
 
@@ -2932,7 +2952,10 @@ export function findOptimalCrimebrands(
           fastPathCount += 1;
         } else {
           fullSimCount += 1;
-          const simForKey = buildTimeline(candDataset, chart.id, locale);
+          const simForKey = buildTimeline(candDataset, chart.id, locale, {
+            skipResourceFizzle: true,
+            blockedCommandIds: baselineBlockedIds,
+          });
           const builtMap = new Map<string, BattleSnapshot>();
           for (const spec of singleHitSpecs) {
             const snapKey = `${spec.absF}:${spec.subF}:${spec.maxPriority ?? 'end'}`;
@@ -2994,7 +3017,10 @@ export function findOptimalCrimebrands(
         fastPathCount += 1;
       } else {
         fullSimCount += 1;
-        const candSim = buildTimeline(candDataset, chart.id, locale);
+        const candSim = buildTimeline(candDataset, chart.id, locale, {
+          skipResourceFizzle: true,
+          blockedCommandIds: baselineBlockedIds,
+        });
         chartHitsToEval = extractChartHitsFromSim(candSim);
         triggeredChartHitsCache.set(simKey, chartHitsToEval);
       }

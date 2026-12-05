@@ -40,7 +40,7 @@ describe('15fps timeline resolution and state snapshots', () => {
 
   it('expands yakuzo_sample fal_ecb (max_seq=2) into 92F and 94F with strict pri 20 -> 30 -> 40 order and core transitions', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
 
     const falEcbHits = sim.events.filter(
       (ev): ev is Extract<typeof ev, { kind: 'effect_hit' }> =>
@@ -103,7 +103,7 @@ describe('15fps timeline resolution and state snapshots', () => {
 
   it('preserves last_ult_id across switch actions and interpolates enemy movement paths', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
 
     // 72F req_ult4 入力で lastUltId = 'req_ult4'、76F req_switch (category: switch) でも上書きされない
     expect(getStateAt(sim, 71).allies.requiem?.lastUltId).toBeNull();
@@ -207,7 +207,7 @@ describe('15fps timeline resolution and state snapshots', () => {
       },
     ];
 
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const cmdInputs = sim.events.filter(
       (ev): ev is Extract<typeof ev, { kind: 'command_input' }> => ev.kind === 'command_input'
     );
@@ -250,7 +250,7 @@ describe('15fps timeline resolution and state snapshots', () => {
       falEcb.events[1].requires = { min_shackle: 2 };
     }
 
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     expect(sim.skippedSteps.some((s) => s.commandId === 'cmd_2' && s.seq === 2)).toBe(true);
     const snap = getStateAt(sim, 0);
     expect(snap.allies.falulu?.activePassives.some((p) => p.id === 'fal_p1_sanctuary')).toBe(true);

@@ -563,7 +563,7 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
   it('propagates shackle, ECB level 0, crimebrand, and level-scaling edits live into breakdown, lint, and ledger', () => {
     // 1. Baseline 96F Requiem Ult 4 = 29.364192x (12.0 * 1.24 * 1.144 * 1.15 * 1.50)
     const baseDataset = loadClonedSampleDataset();
-    const baseSim = buildTimeline(baseDataset, 'yakuzo_sample');
+    const baseSim = buildTimeline(baseDataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const baseBd96 = evaluateDamageBreakdown(
       getStateAt(baseSim, 96),
       baseDataset.rules,
@@ -592,7 +592,7 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
       'falulu',
       { shackle: 1 }
     );
-    const shackleSim = buildTimeline(shackleDataset, 'yakuzo_sample');
+    const shackleSim = buildTimeline(shackleDataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const shackleBd94Fal = evaluateDamageBreakdown(
       getStateAt(shackleSim, 94, 0, { maxPriority: 20 }),
       shackleDataset.rules,
@@ -628,7 +628,7 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
       'requiem',
       { shackle: 1 }
     );
-    const reqS1Sim = buildTimeline(reqS1Dataset, 'yakuzo_sample');
+    const reqS1Sim = buildTimeline(reqS1Dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const reqS1Bd96 = evaluateDamageBreakdown(
       getStateAt(reqS1Sim, 96),
       reqS1Dataset.rules,
@@ -663,7 +663,7 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
       'requiem',
       { ecb_level: 0 }
     );
-    const ecb0Sim = buildTimeline(ecb0Dataset, 'yakuzo_sample', 'ja');
+    const ecb0Sim = buildTimeline(ecb0Dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     expect(ecb0Sim.skippedSteps.some((s) => s.commandId === 'cmd_2' && s.actionId === 'fal_ecb')).toBe(
       true
     );
@@ -702,7 +702,7 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
       'embrace_of_the_dead',
       cbDataset.crimebrands
     ).roster;
-    const cbSim = buildTimeline(cbDataset, 'yakuzo_sample');
+    const cbSim = buildTimeline(cbDataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const cbLedger = buildDamageLedger(cbSim, cbDataset.rules, cbDataset);
     const hit96WithCb = cbLedger.hits.find(
       (h) => h.casterId === 'requiem' && h.absF === 96 && h.targetEnemyId === 'boss_yakuzo'
@@ -733,7 +733,7 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
       'requiem',
       { level: 80, skill_levels: { ult: 7 } }
     );
-    const scaleSim = buildTimeline(scaleDataset, 'yakuzo_sample');
+    const scaleSim = buildTimeline(scaleDataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const scaleBd = evaluateDamageBreakdown(
       getStateAt(scaleSim, 96),
       scaleDataset.rules,

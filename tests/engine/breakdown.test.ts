@@ -11,7 +11,7 @@ import { loadClonedSampleDataset } from './fixtures.ts';
 describe('Damage breakdown evaluation (breakdown.ts)', () => {
   it('traces multiplier progression and active/inactive transitions across 92F, 94F, and 96F', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
 
     // 92F dmg(20) 評価時点: 未ブレイク・freeze_mark 未付与
     const state92Dmg = getStateAt(sim, 92, 0, { maxPriority: 20 });
@@ -99,7 +99,7 @@ describe('Damage breakdown evaluation (breakdown.ts)', () => {
     // tag_implications (burn -> magic) 経由で選択モジュール abyss_magic_surge (+0.20) も重畳
     dataset.charts.yakuzo_sample.selected_modules = ['abyss_magic_surge'];
 
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const state96 = getStateAt(sim, 96);
     const bd = evaluateDamageBreakdown(
       state96,
@@ -151,7 +151,7 @@ describe('Damage breakdown evaluation (breakdown.ts)', () => {
       combine: 'max',
     });
 
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const state96 = getStateAt(sim, 96);
     const bd = evaluateDamageBreakdown(
       state96,
@@ -232,7 +232,7 @@ describe('Damage breakdown evaluation (breakdown.ts)', () => {
     if (boss) {
       boss.stats = { hp: 1000000, def: 300, mdf: 250 };
     }
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const state96 = getStateAt(sim, 96);
 
     const bd = evaluateDamageBreakdown(

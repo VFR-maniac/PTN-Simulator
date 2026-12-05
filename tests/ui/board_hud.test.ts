@@ -539,7 +539,7 @@ describe('Board on-unit HUD pure data-driven classification (src/ui/board_hud.ts
       commands: [
         {
           id: 'cmd_ll_ult',
-          input_f: 30,
+          input_f: 360,
           sub_f: 0,
           actor: 'll',
           action_id: 'll_ult',
@@ -576,9 +576,9 @@ describe('Board on-unit HUD pure data-driven classification (src/ui/board_hud.ts
     expect(llHud0.topBadges.some((b) => b.kind === 'mobile_token')).toBe(true);
     expect(llHud0.standardEnergyBar?.maxCharges).toBe(2);
 
-    // 32F (30F + 2F 移行後): レクイエムがトークン所持、L.L. には 75F 残余バフインジケータが出現
-    const state35 = getStateAt(sim, 35, 0);
-    const res35 = getResourceSnapshotAt(resources, 35);
+    // 362F (360F + 2F 移行後): レクイエムがトークン所持、L.L. には 75F 残余バフインジケータが出現
+    const state35 = getStateAt(sim, 365, 0);
+    const res35 = getResourceSnapshotAt(resources, 365);
     const reqHud35 = resolveAllyBoardHudModel({
       unitId: 'requiem',
       convict: dataset.convicts.requiem,
@@ -689,7 +689,7 @@ describe('Chief Potestas HUD dual-mode model (standard vs overlimit)', () => {
       commands: [
         {
           id: 'ol_cast_1',
-          input_f: 30,
+          input_f: 150,
           sub_f: 0,
           actor: 'chief',
           action_id: 'overlimit',
@@ -700,11 +700,11 @@ describe('Chief Potestas HUD dual-mode model (standard vs overlimit)', () => {
         },
         {
           id: 'ol_cast_2',
-          input_f: 75,
+          input_f: 195,
           sub_f: 0,
           actor: 'chief',
           action_id: 'overlimit',
-          potestas_spend_eg: 8,
+          potestas_spend_eg: 6,
           purpose: 'action',
           depends_on: [],
           tier: 'core',
@@ -712,8 +712,14 @@ describe('Chief Potestas HUD dual-mode model (standard vs overlimit)', () => {
       ],
     };
 
+    const baseStage = dataset.stages[baseStageId]!;
+    const testStage = {
+      ...baseStage,
+      initial_chief_energy: 9,
+    };
     const testDataset = {
       ...dataset,
+      stages: { ...dataset.stages, [baseStageId]: testStage },
       rosters: { ...dataset.rosters, [roster.id]: roster },
       charts: { ...dataset.charts, [chart.id]: chart },
     };
@@ -721,7 +727,7 @@ describe('Chief Potestas HUD dual-mode model (standard vs overlimit)', () => {
     const sim = buildTimeline(testDataset, chart.id);
     const resources = analyzeBattleResources(sim);
 
-    // 1. 発動前 (15F): バフ0層・外周ゲージ進行中
+    // 1. 発動前 (15F): バフ0層・外周ゲージ進行中 (initial_chief_energy=9 < 10)
     const st15 = getStateAt(sim, 15, 0);
     const res15 = getResourceSnapshotAt(resources, 15);
     const hud15 = resolveChiefPotestasHudModel({
@@ -739,9 +745,9 @@ describe('Chief Potestas HUD dual-mode model (standard vs overlimit)', () => {
     expect(hud15.overlimit?.buffRemainingRatio).toBe(0);
     expect(hud15.overlimit?.diamondCountText).toMatch(/^◆ \d/);
 
-    // 2. 1回目発動後 (60F = 30F + 30F 経過): 4層・残り60F/90F (2/3)
-    const st60 = getStateAt(sim, 60, 0);
-    const res60 = getResourceSnapshotAt(resources, 60);
+    // 2. 1回目発動後 (180F = 150F + 30F 経過): 4層・残り60F/90F (2/3)
+    const st60 = getStateAt(sim, 180, 0);
+    const res60 = getResourceSnapshotAt(resources, 180);
     expect(st60.overlimitBuff).not.toBeNull();
     expect(st60.overlimitBuff?.stacks).toBe(4);
     expect(st60.overlimitBuff?.remainingF).toBe(60);
@@ -755,10 +761,10 @@ describe('Chief Potestas HUD dual-mode model (standard vs overlimit)', () => {
     expect(hud60.overlimit?.isBuffActive).toBe(true);
     expect(hud60.overlimit?.buffRemainingRatio).toBeCloseTo(60 / 90, 4);
 
-    // 3. 2回目再発動後 (120F = 75F + 45F 経過、旧失効120Fを延長突破):
-    //    4 + 8 -> 最大10層キャップ、残り 45F/90F (0.5)
-    const st120 = getStateAt(sim, 120, 0);
-    const res120 = getResourceSnapshotAt(resources, 120);
+    // 3. 2回目再発動後 (240F = 195F + 45F 経過、旧失効240Fを延長突破):
+    //    4 + 6 = 10層、残り 45F/90F (0.5)
+    const st120 = getStateAt(sim, 240, 0);
+    const res120 = getResourceSnapshotAt(resources, 240);
     expect(st120.overlimitBuff?.stacks).toBe(10);
     expect(st120.overlimitBuff?.remainingF).toBe(45);
     const hud120 = resolveChiefPotestasHudModel({
@@ -770,8 +776,8 @@ describe('Chief Potestas HUD dual-mode model (standard vs overlimit)', () => {
     expect(hud120.overlimit?.buffStacks).toBe(10);
     expect(hud120.overlimit?.buffRemainingRatio).toBeCloseTo(0.5, 4);
 
-    // 4. 失効後 (165F = 75F + 90F): バフ0層へ復帰
-    const st165 = getStateAt(sim, 165, 0);
+    // 4. 失効後 (285F = 195F + 90F): バフ0層へ復帰
+    const st165 = getStateAt(sim, 285, 0);
     expect(st165.overlimitBuff).toBeNull();
 
     // 5. 10/10 満タン到達状態の検証

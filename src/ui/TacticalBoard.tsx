@@ -2968,13 +2968,11 @@ export function TacticalBoard({
                           stroke={
                             allyHud.hasViolation
                               ? '#fb7185'
-                              : allyHud.hasShortfall
-                                ? '#fbbf24'
-                                : bar?.isMaxFull || sg?.isFull || sg?.isSpecialActive
-                                  ? 'rgba(253, 224, 71, 0.85)'
-                                  : bar?.isReady
-                                    ? 'rgba(125, 211, 252, 0.78)'
-                                    : 'rgba(148, 163, 184, 0.45)'
+                              : bar?.isMaxFull || sg?.isFull || sg?.isSpecialActive
+                                ? 'rgba(253, 224, 71, 0.85)'
+                                : bar?.isReady
+                                  ? 'rgba(125, 211, 252, 0.78)'
+                                  : 'rgba(148, 163, 184, 0.45)'
                           }
                           strokeWidth={bar?.isMaxFull || bar?.isReady || sg?.isFull ? 1.15 : 0.9}
                         />
@@ -4982,11 +4980,7 @@ export function TacticalBoard({
                       title: `${chiefName}「${potName}」`,
                       badge: isEditMode ? 'F' : `${formatHudNumber(chiefPotestasHud.currentEnergy)}/${chiefPotestasHud.maxEnergy}`,
                       lines: potTooltipLines,
-                      accent: chiefPotestasHud.hasShortfall
-                        ? 'dmg'
-                        : isOverlimit
-                          ? 'dmg'
-                          : 'amber',
+                      accent: isOverlimit ? 'dmg' : 'amber',
                     })}
                   >
                     {/* 左上部分弧（8時→12時）＆右下赤丸バフ SVG オーバーレイ（限界突破モード専用・幾何学的非交差） */}
@@ -5140,9 +5134,7 @@ export function TacticalBoard({
 
                   {/* アイコン直下の局長 EG インジケータ（通常権能: ひし形ドット / 限界突破: ◆ 数字） */}
                   <div
-                    className={`board-potestas-eg-bar${
-                      chiefPotestasHud.hasShortfall ? ' is-shortfall' : ''
-                    }${isOverlimit ? ' is-overlimit' : ' is-standard'}`}
+                    className={`board-potestas-eg-bar${isOverlimit ? ' is-overlimit' : ' is-standard'}`}
                     aria-hidden="true"
                   >
                     {isOverlimit && ol ? (

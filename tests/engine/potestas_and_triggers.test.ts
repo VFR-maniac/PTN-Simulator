@@ -427,7 +427,7 @@ describe('Swap move ordering, lastMovedAllyId, and spatial/battle expression con
       'break_cause',
     ];
 
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const snap = getStateAt(sim, 96, 0, { maxPriority: 20 });
     expect(snap.teamProfessionCount).toBe(2); // arcane + catalyst
 
@@ -528,7 +528,7 @@ describe('Event-triggered crimebrands (timeline, state, causal graph, safety, an
       },
     ];
 
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const enEvents = sim.events.filter(
       (ev): ev is Extract<typeof ev, { kind: 'energy_gain' }> =>
         ev.kind === 'energy_gain' && ev.crimebrandId === 'tuning_zero_trig'
@@ -596,7 +596,7 @@ describe('Event-triggered crimebrands (timeline, state, causal graph, safety, an
       tier: 'core',
     });
 
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
 
     // 94F (有効最終F): 牧者 +12% が 1 回分のみ適用（二重加算なし）
     const st94 = getStateAt(sim, 94, 0, { maxPriority: 20 });
@@ -670,7 +670,7 @@ describe('Event-triggered crimebrands (timeline, state, causal graph, safety, an
         tier: 'core',
       });
     }
-    const citySim = buildTimeline(cityDataset, 'yakuzo_sample');
+    const citySim = buildTimeline(cityDataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const stCity = getStateAt(citySim, 96, 0, { maxPriority: 20 });
     const cityBuff = stCity.allies.requiem?.activeBuffs.find((b) => b.modifier.id === 'cb_city_atk');
     expect(cityBuff?.stacks).toBe(8);
@@ -749,7 +749,7 @@ describe('Event-triggered crimebrands (timeline, state, causal graph, safety, an
       'early_demise',
     ];
 
-    const simIn = buildTimeline(dataset, 'yakuzo_sample');
+    const simIn = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     // 30F で falulu が fal_ult 発動 -> 30F..209F の間 requiem(3x3内) に残照 +10% 付与、falulu 自身には付かない
     const st96 = getStateAt(simIn, 96, 0, { maxPriority: 20 });
     expect(st96.ultCastCountByUnit.falulu).toBe(1);
@@ -1017,6 +1017,7 @@ describe('Event-triggered crimebrands (timeline, state, causal graph, safety, an
       dataset,
       roster: dataset.rosters.sample_roster!,
       chart: dataset.charts.yakuzo_sample!,
+      skipResourceFizzle: true,
       locale: 'ja',
       unitId: 'falulu',
       mode: 'single_hit',
@@ -1061,6 +1062,7 @@ describe('Event-triggered crimebrands (timeline, state, causal graph, safety, an
       dataset,
       roster: dataset.rosters.sample_roster!,
       chart: withPotChart,
+      skipResourceFizzle: true,
       locale: 'ja',
       unitId: 'falulu',
       mode: 'single_hit',
@@ -1204,7 +1206,7 @@ describe('All 8 Global Chief Potestas catalog, Dark Sound core break, Overlimit 
       },
     ];
 
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
 
     // 1回発動後 (35F): 3層 -> ATK +12%
     const st35 = getStateAt(sim, 35);
@@ -1334,7 +1336,7 @@ describe('All 8 Global Chief Potestas catalog, Dark Sound core break, Overlimit 
       },
     ];
 
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     expect(getStateAt(sim, 90).enemies.boss_yakuzo?.currentCores).toBe(3);
     expect(getStateAt(sim, 96).enemies.boss_yakuzo?.coreState).toBe('broken');
     expect(getStateAt(sim, 103).enemies.boss_yakuzo?.marks.stun_mark?.stacks).toBe(1);

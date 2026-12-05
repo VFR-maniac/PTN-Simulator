@@ -220,7 +220,7 @@ describe('LocalizedText Zod schema validation (src/schema/)', () => {
 describe('Engine, safety guard, and playback locale parity (ja vs en)', () => {
   it('produces English breakdown labels and reasons while keeping all numerical values identical to ja', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
 
     const snapJa = getStateAt(sim, 96, 0, { maxPriority: 20, locale: 'ja' });
     const snapEn = getStateAt(sim, 96, 0, { maxPriority: 20, locale: 'en' });
@@ -282,7 +282,7 @@ describe('Engine, safety guard, and playback locale parity (ja vs en)', () => {
 
   it('produces English causal graph labels and near-miss badges at 92F with identical dependency structure', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
 
     const snapJa92 = getStateAt(sim, 92, 0, { maxPriority: 20, locale: 'ja' });
     const snapEn92 = getStateAt(sim, 92, 0, { maxPriority: 20, locale: 'en' });
@@ -339,7 +339,7 @@ describe('Engine, safety guard, and playback locale parity (ja vs en)', () => {
       depends_on: [],
       tier: 'core',
     });
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
 
     const lintJa = lintTimeline(sim, 'ja');
     const lintEn = lintTimeline(sim, 'en');

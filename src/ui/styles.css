@@ -7524,3 +7524,118 @@ input {
   filter: drop-shadow(0 0 3.4px rgba(253, 224, 71, 0.92));
 }
 
+/* ============================================================================
+   Timeline Fizzled Command Pin & Transient Resource Warning Overlay (0px Shift)
+   ============================================================================ */
+
+.tl-pin.is-rejected {
+  border-style: dashed;
+  border-color: rgba(251, 191, 36, 0.82);
+  background: rgba(120, 53, 15, 0.42);
+  color: #fde68a;
+  opacity: 0.88;
+}
+
+.tl-pin.is-rejected .tl-pin-symbol {
+  color: #fbbf24;
+  font-weight: 800;
+}
+
+.tl-pin.is-rejected:hover,
+.tl-pin.is-rejected.is-current {
+  opacity: 1;
+  border-color: #fbbf24;
+  background: rgba(146, 64, 14, 0.68);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.45);
+}
+
+.transient-warn-layer {
+  position: fixed;
+  top: calc(56px * var(--ui-scale, 1));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1180;
+  pointer-events: none;
+  max-width: min(92vw, calc(640px * var(--ui-scale, 1)));
+  width: max-content;
+}
+
+.transient-warn-banner {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: calc(10px * var(--ui-scale, 1));
+  padding: calc(10px * var(--ui-scale, 1)) calc(14px * var(--ui-scale, 1));
+  border-radius: 10px;
+  border: 1px solid rgba(251, 191, 36, 0.78);
+  background: rgba(24, 17, 9, 0.95);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(251, 191, 36, 0.2);
+  color: #fef3c7;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+}
+
+.transient-warn-icon {
+  flex-shrink: 0;
+  font-size: calc(1.05rem * var(--ui-scale, 1));
+  line-height: 1.25;
+  color: #fbbf24;
+}
+
+.transient-warn-body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(3px * var(--ui-scale, 1));
+  min-width: 0;
+}
+
+.transient-warn-headline {
+  font-size: calc(0.86rem * var(--ui-scale, 1));
+  font-weight: 700;
+  line-height: 1.35;
+  color: #fef3c7;
+  word-break: break-word;
+}
+
+.transient-warn-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(6px * var(--ui-scale, 1)) calc(12px * var(--ui-scale, 1));
+  font-size: calc(0.76rem * var(--ui-scale, 1));
+  line-height: 1.3;
+}
+
+.transient-warn-detail {
+  color: #fcd34d;
+  font-family: var(--font-mono);
+}
+
+.transient-warn-hint {
+  color: #cbd5e1;
+  opacity: 0.9;
+}
+
+.transient-warn-close {
+  flex-shrink: 0;
+  margin-left: calc(4px * var(--ui-scale, 1));
+  width: calc(22px * var(--ui-scale, 1));
+  height: calc(22px * var(--ui-scale, 1));
+  border-radius: 6px;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  background: rgba(251, 191, 36, 0.12);
+  color: #fde68a;
+  font-size: calc(0.92rem * var(--ui-scale, 1));
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.transient-warn-close:hover {
+  background: rgba(251, 191, 36, 0.26);
+  color: #ffffff;
+}
+
+

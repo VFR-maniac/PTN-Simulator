@@ -250,6 +250,7 @@ describe('Crimebrand Finder — single_hit, chart_total, dilution, supporter sco
       unitId: 'requiem',
       mode: 'single_hit',
       evaluationScope: 'self',
+      skipResourceFizzle: true,
       hitTarget: {
         enemyId: 'boss_yakuzo',
         absF: 96,
@@ -268,7 +269,7 @@ describe('Crimebrand Finder — single_hit, chart_total, dilution, supporter sco
     expect(singleRes.rankings[0]?.activeHighlights.length).toBeGreaterThanOrEqual(2);
 
     // Chart total for Requiem (hits on boss_yakuzo + mob_1 = 4 hits, matching buildDamageLedger 100%)
-    const baseSim = buildTimeline(dataset, 'yakuzo_sample');
+    const baseSim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const baseLedger = buildDamageLedger(baseSim, dataset.rules, dataset);
     const reqLedgerHits = baseLedger.hits.filter((h) => h.casterId === 'requiem');
     const reqLedgerTotal = reqLedgerHits.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
@@ -281,6 +282,7 @@ describe('Crimebrand Finder — single_hit, chart_total, dilution, supporter sco
       unitId: 'requiem',
       mode: 'chart_total',
       evaluationScope: 'self',
+      skipResourceFizzle: true,
     });
 
     expect(chartRes.meta.evaluatedHitCount).toBe(reqLedgerHits.length);
@@ -437,6 +439,7 @@ describe('Crimebrand Finder — single_hit, chart_total, dilution, supporter sco
       mode: 'single_hit',
       evaluationScope: 'target_ally',
       targetAllyId: 'requiem',
+      skipResourceFizzle: true,
       hitTarget: {
         enemyId: 'boss_yakuzo',
         absF: 96,
@@ -466,6 +469,7 @@ describe('Crimebrand Finder — single_hit, chart_total, dilution, supporter sco
       unitId: 'falulu',
       mode: 'chart_total',
       evaluationScope: 'team_total',
+      skipResourceFizzle: true,
     });
     expect(teamRes.meta.evaluatedHitCount).toBe(6);
     expect(teamRes.rankings[0]?.score).toBeGreaterThan(teamRes.baseline.score);
@@ -826,6 +830,7 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
       mode: 'single_hit',
       evaluationScope: 'target_ally',
       targetAllyId: 'requiem',
+      skipResourceFizzle: true,
       hitTarget: {
         enemyId: 'boss_yakuzo',
         absF: 96,
@@ -851,6 +856,7 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
       unitId: 'requiem',
       mode: 'single_hit',
       evaluationScope: 'self',
+      skipResourceFizzle: true,
       hitTarget: {
         enemyId: 'boss_yakuzo',
         absF: 96,
@@ -942,6 +948,7 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
       mode: 'single_hit',
       evaluationScope: 'self',
       excludeCrimebrandIds: new Set(['belltower']),
+      skipResourceFizzle: true,
       hitTarget: {
         enemyId: 'boss_yakuzo',
         absF: 96,
@@ -1095,6 +1102,7 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
       unitId: 'requiem',
       mode: 'single_hit',
       evaluationScope: 'self',
+      skipResourceFizzle: true,
       hitTarget: {
         enemyId: 'boss_yakuzo',
         absF: 96,
@@ -1156,6 +1164,7 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
       unitId: 'requiem',
       mode: 'single_hit',
       evaluationScope: 'self',
+      skipResourceFizzle: true,
       hitTarget: {
         enemyId: 'boss_yakuzo',
         absF: 96,
@@ -1220,6 +1229,7 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
       mode: 'chart_total',
       evaluationScope: 'self',
       topN,
+      skipResourceFizzle: true,
     });
 
     // belltower がスコア上位にグレーアウト行（isCopyLimitBlocked: true, availableRank: null）として出現
@@ -1276,6 +1286,7 @@ describe('Crimebrand Finder — full 104-crimebrand catalog, rarity filtering, f
       mode: 'chart_total',
       evaluationScope: 'self',
       topN,
+      skipResourceFizzle: true,
     });
 
     expect(assistRes.meta.excludedCopyLimitCount).toBe(0);
@@ -1873,7 +1884,7 @@ describe('Crimebrand Finder — core-break effect exclusion (0-core burst) & 4-w
       }
     );
 
-    const baseSim = buildTimeline(directDs, 'yakuzo_sample', 'ja');
+    const baseSim = buildTimeline(directDs, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const baseState96 = getStateAt(baseSim, 96, 0, { maxPriority: 20, locale: 'ja' });
     const baseBd = evaluateDamageBreakdown(
       baseState96,
@@ -1889,7 +1900,7 @@ describe('Crimebrand Finder — core-break effect exclusion (0-core burst) & 4-w
     directDs.rosters.sample_roster!.entries.find((e) => e.convict_id === 'falulu')!.crimebrands = [
       'city_of_nonexistence',
     ];
-    const citySim = buildTimeline(directDs, 'yakuzo_sample', 'ja');
+    const citySim = buildTimeline(directDs, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const cityState96 = getStateAt(citySim, 96, 0, { maxPriority: 20, locale: 'ja' });
 
     const bdWithBreak = evaluateDamageBreakdown(

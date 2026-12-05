@@ -203,6 +203,7 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
     //    1800F に potestas_spend_eg: 5 を消費 -> 10 -> 5、さらに 2100F で 100 点以上再蓄積して EG 変換が再開
     const ds = loadClonedSampleDataset();
     ds.rosters.yakuzo_requiem6_roster!.chief_potestas = 'overlimit';
+    ds.rosters.yakuzo_requiem6_roster!.entries.find((e) => e.convict_id === 'jichuan')!.shackle = 1;
     // 霽川以外の余計なコマンドを外し、1800F に overlimit (spend 5) を配置
     ds.charts.yakuzo_requiem6_sample.commands = [
       {
@@ -462,8 +463,10 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
       expect(getResourceSnapshotAt(resLic, 0).units.lichen?.current).toBe(expectedInit);
       // 30F（empower 着弾後・自然経過後）でも誤加算されない
       expect(getResourceSnapshotAt(resLic, 30).units.lichen?.current).toBe(expectedInit);
-      // 60F 必殺消費 60: Lv3 なら不足なし・残 0、Lv0-2 なら UNIT_RESOURCE_INSUFFICIENT (info)
-      expect(getResourceSnapshotAt(resLic, 60).units.lichen?.current).toBe(0);
+      // 60F 必殺消費 60: Lv3 なら不足なし・残 0、Lv0-2 なら不発・非消費（expectedInit をそのまま維持）＆ UNIT_RESOURCE_INSUFFICIENT (info)
+      expect(getResourceSnapshotAt(resLic, 60).units.lichen?.current).toBe(
+        ecbLv === 3 ? 0 : expectedInit
+      );
       const shortfalls = resLic.resourceShortfalls.filter(
         (s) => s.actor === 'lichen' && s.actionId === 'lichen_ult'
       );
@@ -831,7 +834,7 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
       ds.charts.yakuzo_requiem6_sample.commands = [
         {
           id: 'jic_human',
-          input_f: 20,
+          input_f: 300,
           sub_f: 0,
           actor: 'jichuan',
           action_id: 'jichuan_ult_human',
@@ -841,7 +844,7 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
         },
         {
           id: 'req_u1',
-          input_f: 30,
+          input_f: 310,
           sub_f: 0,
           actor: 'requiem',
           action_id: 'req_ult4',
@@ -853,7 +856,7 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
         // 同一活性化中の 2 回目必殺（1 回限定のため返還されないこと）
         {
           id: 'fal_u2',
-          input_f: 45,
+          input_f: 325,
           sub_f: 0,
           actor: 'falulu',
           action_id: 'fal_ult',
@@ -955,7 +958,7 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
       ds.charts.yakuzo_requiem6_sample.commands = [
         {
           id: 'jic_h',
-          input_f: 10,
+          input_f: 300,
           sub_f: 0,
           actor: 'jichuan',
           action_id: 'jichuan_ult_human',
@@ -965,7 +968,7 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
         },
         {
           id: 'req_chief_cast',
-          input_f: 15,
+          input_f: 305,
           sub_f: 0,
           actor: 'requiem',
           action_id: 'req_chief_ult',
@@ -979,7 +982,7 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
       expect(refLv1?.resource).toBe('chief_energy');
       expect(refLv1?.targetUnitId).toBe('chief');
       expect(refLv1?.amount).toBeCloseTo(2.2, 3);
-      expect(getResourceSnapshotAt(resLv1, 15).chiefEnergy).toBeCloseTo(8.2, 3);
+      expect(getResourceSnapshotAt(resLv1, 305).chiefEnergy).toBeCloseTo(8.2, 3);
 
       // Lv3 (100%): raw = 4.4 -> 6 + 4.4 = 10.4 -> 上限 10 クランプ
       const dsLv3 = structuredClone(ds);
@@ -988,7 +991,7 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
       const refLv3 = resLv3.gainEvents.find((e) => e.kind === 'ult_energy_refund');
       expect(refLv3?.amount).toBeCloseTo(4.4, 3);
       expect(refLv3?.appliedAmount).toBeCloseTo(4.0, 3);
-      expect(getResourceSnapshotAt(resLv3, 15).chiefEnergy).toBe(10);
+      expect(getResourceSnapshotAt(resLv3, 305).chiefEnergy).toBe(10);
     }
 
     // 4. 後出し返還（Retroactive Window）の厳密境界検証: 同一F (0F) / +6F 成立 vs +7F 不成立 ＋ 返還後連続必殺で不足誤爆ゼロ
@@ -997,15 +1000,15 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
       const roster = ds.rosters.yakuzo_requiem6_roster!;
       const jic = roster.entries.find((e) => e.convict_id === 'jichuan')!;
       const req = roster.entries.find((e) => e.convict_id === 'requiem')!;
-      jic.shackle = 1; // bonus = 1.10, Lv3 -> refund = 22 -> clamp 20
+      jic.shackle = 1; // bonus = 1.10, Lv3 -> refund = 22 -> clamp 20 (300F 時点で 36/36 EG 満タン)
       jic.ecb_level = 3;
       jic.crimebrands = [];
-      req.shackle = 4; // 開幕 18 -> 30F で 20 満タン
+      req.shackle = 0; // 開幕 0 -> 300F 時点で 24 EG (1チャージ分のみ保有: 返還なしだと2発目が確実に不足する)
       req.crimebrands = [];
       ds.charts.yakuzo_requiem6_sample.commands = [
         {
           id: 'req_first',
-          input_f: 30,
+          input_f: 300,
           sub_f: 0,
           actor: 'requiem',
           action_id: 'req_ult4',
@@ -1044,28 +1047,28 @@ describe('Battle resources, ECB uses/CD, Overlimit shared pool, and per-unit tra
       return { sim, res: analyzeBattleResources(sim), lint: lintTimeline(sim, 'ja') };
     };
 
-    // 同一実フレーム (30F, sub_f: 0 -> sub_f: 1): 後出し成立 (delay = 0)
-    const sameFrame = runRetroCase(30, 1);
+    // 同一実フレーム (300F, sub_f: 0 -> sub_f: 1): 後出し成立 (delay = 0)
+    const sameFrame = runRetroCase(300, 1);
     const sameRef = sameFrame.res.gainEvents.filter((e) => e.kind === 'ult_energy_refund');
     expect(sameRef).toHaveLength(1);
     expect(sameRef[0]?.isRetroactive).toBe(true);
     expect(sameRef[0]?.retroactiveDelayF).toBe(0);
 
-    // +6F (30F -> 36F): 猶予ウィンドウ上限ちょうどで後出し成立 ＋ 37F 連続必殺で不足リント誤爆ゼロ
-    const plus6 = runRetroCase(36, 0, true);
+    // +6F (300F -> 306F): 猶予ウィンドウ上限ちょうどで後出し成立 ＋ 307F 連続必殺で不足リント誤爆ゼロ
+    const plus6 = runRetroCase(306, 0, true);
     const plus6Ref = plus6.res.gainEvents.filter((e) => e.kind === 'ult_energy_refund');
     expect(plus6Ref).toHaveLength(1);
     expect(plus6Ref[0]?.isRetroactive).toBe(true);
     expect(plus6Ref[0]?.retroactiveDelayF).toBe(6);
-    expect(plus6Ref[0]?.abs_f).toBe(36);
+    expect(plus6Ref[0]?.abs_f).toBe(306);
     expect(
       plus6.lint.some(
         (d) => d.code === 'UNIT_RESOURCE_INSUFFICIENT' && d.commandId === 'req_second'
       )
     ).toBe(false);
 
-    // +7F (30F -> 37F): 猶予超過で後出し不成立（チャージは未消費で残存するため 38F の req_second に先出し適用されるが、38F 時点の消費前残量は不足する）
-    const plus7 = runRetroCase(37, 0, true);
+    // +7F (300F -> 307F): 猶予超過で後出し不成立（308F の req_second は不足で不発となり返還も発火しない）
+    const plus7 = runRetroCase(307, 0, true);
     const plus7Retro = plus7.res.gainEvents.filter(
       (e) => e.kind === 'ult_energy_refund' && e.isRetroactive
     );

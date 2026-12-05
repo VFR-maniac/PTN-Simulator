@@ -259,7 +259,7 @@ describe('Base stat growth interpolation & Convict Overflow green-value separati
 describe('Estimated real damage, zero double-counting, green dilution, defense floor & slot_stats (breakdown.ts)', () => {
   it('proves zero double-counting of atk_pct: enemyDef=0, atkFlat=0, overflow=0, no slot_stats => estimatedDamage === baseAtk * effectiveMultiplier', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const state96 = getStateAt(sim, 96, 0, { maxPriority: 20 });
 
     // 霽川天道陣 (+40%) + シーリン 3枷 (+30%) 相当の ATK% バフを積んだ状態で検証
@@ -435,7 +435,7 @@ describe('Estimated real damage, zero double-counting, green dilution, defense f
 
   it('enforces the 5% minimum guarantee floor when enemy defense >= finalAtk', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const st92 = getStateAt(sim, 92, 0, { maxPriority: 20 });
 
     const bd = evaluateDamageBreakdown(
@@ -459,7 +459,7 @@ describe('Estimated real damage, zero double-counting, green dilution, defense f
 
   it('applies freeze_mark MDF -2%/stack (max -10% at 5 stacks) ONLY to magic damage and never to physical or true damage', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const st96 = getStateAt(sim, 96, 0, { maxPriority: 20 });
 
     // 敵の freeze_mark を 5 層（最大）へ設定
@@ -539,7 +539,7 @@ describe('Estimated real damage, zero double-counting, green dilution, defense f
     const slotSummary = collectEquippedCrimebrandSlotStats(reqEntry, dataset.crimebrands);
     expect(slotSummary.totals.atk_pct).toBeGreaterThan(0);
 
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const st96 = getStateAt(sim, 96, 0, { maxPriority: 20 });
 
     // 既定呼び出し（includeCrimebrandSlotStats 省略 = false）: 従来倍率完全一致
@@ -572,7 +572,7 @@ describe('Estimated real damage, zero double-counting, green dilution, defense f
 
   it('populates estimatedDamage sums in DamageLedger & summarizeEnemyDamageAt and persists DamageDisplayMode safely', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const ledger = buildDamageLedger(sim, dataset.rules, dataset, 'ja', {
       includeCrimebrandSlotStats: true,
     });
@@ -609,7 +609,7 @@ describe('Estimated real damage, zero double-counting, green dilution, defense f
 describe('DEF/MDF down, penetration, flat ATK, Lichen Unsealed swap & Yao Calamity stat transfer (v0.19.1)', () => {
   it('applies stat-only buckets exclusively to statContext/estimatedDamage without altering effectiveMultiplier, isolating physical/magic/true and summing freeze MDF', () => {
     const dataset = loadClonedSampleDataset();
-    const sim = buildTimeline(dataset, 'yakuzo_sample');
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
     const st96 = getStateAt(sim, 96, 0, { maxPriority: 20 });
 
     // 凍結マークを 5 層（-10% MDF）に設定

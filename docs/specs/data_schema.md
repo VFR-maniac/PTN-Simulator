@@ -128,7 +128,13 @@
 - **モジュール（`data/master/modules.yaml`）**：`modules` 配列。ステージ固有バフや限定モード効果として `id`, `name: LocalizedText`, `category`, `modifiers: ModifierSpec[]`, `listeners: ListenerSpec[]`, `description?: LocalizedText`, `notes?: LocalizedText` を持つ。
 
 ### 3.4. Stages（`src/schema/stage.ts`）
-- `grid`：`cols`, `rows`, `blocked_tiles`, `spawn_tiles`, `chief_pos`。
+- `grid`：`cols`, `rows`, `blocked_tiles`（既定 `[]`）, `ally_blocked_tiles`（既定 `[]`）, `spawn_tiles`（既定 `[]`）, `chief_pos`。
+  - **盤面タイル属性（`BoardTileType = 'normal' | 'blocked' | 'ally_blocked'`）と後方互換契約**：
+    - `'normal'`（通常）：未指定マスの既定値。味方・敵ともに配置・侵入可能。既存ステージ YAML で `blocked_tiles` / `ally_blocked_tiles` が省略された場合は全マス `'normal'` として後方互換ロードする。
+    - `'blocked'`（完全侵入不可：`grid.blocked_tiles`）：岩・柱・壁などの障害物。**味方・敵ともに配置・侵入不可**。
+    - `'ally_blocked'`（味方侵入不可：`grid.ally_blocked_tiles`）：敵湧き口・穴・敵専用レーンなど。**味方は配置・移動不可だが、敵は出現・滞在・通過可能**。
+    - `StageGridSchema` の Zod `.superRefine` により、`blocked_tiles` / `ally_blocked_tiles` / `spawn_tiles` / `chief_pos` の盤面範囲外座標（`x < 0 || x >= cols || y < 0 || y >= rows`）、同一配列内の重複座標、および `blocked_tiles` と `ally_blocked_tiles` の双方に同一座標を指定する矛盾をスキーマ段階で即時棄却する。
+    - 純粋ヘルパ `isStageTileInBounds(stage, x, y)`、`getBoardTileType(stage, x, y)`、`canAllyOccupyTile(stage, x, y)`、`canEnemyOccupyTile(stage, x, y)` を `src/schema/stage.ts` に定義し、エンジン・リント・UI のすべてから単一ソースとして参照する。
 - `name: LocalizedText`, `description?: LocalizedText`, `time_limit_f`（既定 `2250`＝150 秒）、`chief_enabled`（既定 `true`）、任意 `initial_chief_energy?: number`（未指定時既定 `3`）、`waves?: StageWave[]`、`stage_modifiers`、`enemies`。
 - `StageWave`（任意・マルチ Wave ステージ用）：
   - `id`（非空一意 ID）、`name?: LocalizedText`、`order`（1 以上の整数、進行順）、`initial_delay_f?`（先頭 Wave の開始オフセット F、既定 `0`）、`timeout_f?: number | null`（当該 Wave 開始から強制的に次 Wave を起動するタイマー上限 F。`null` または未指定は全滅のみ／最終 Wave 扱い）、`next_wave_delay_f?`（全滅またはタイムアウト確定から次 Wave タイマー開始までの遷移遅延 F、既定 `0`）。
@@ -167,7 +173,7 @@
    - `EnemyInstance.core_spec`：`has_core === false` なのに `initial_state !== 'none'`、`initial_cores > 0`、または `expose_events.length > 0` の場合は論理矛盾として即時棄却。
    - `EnemyInstance.core_spec`：`has_core === true` かつ `initial_state === 'none'` の論理矛盾も即時棄却。
    - `Convict.ecb.action_id`：指定されているにもかかわらず `convict.actions` 内に該当 `id` が存在しない場合は棄却。
-   - ステージ盤面境界：`blocked_tiles`, `spawn_tiles`, `chief_pos`, 各敵の `spawn.pos` および `path[*].pos` が `0 <= x < cols`、`0 <= y < rows`（さらに `2x2` / `3x3` / `1x2` / `2x1` 占有フットプリント全体が盤面内）を満たすこと。
+   - ステージ盤面境界・タイル属性整合：`blocked_tiles`, `ally_blocked_tiles`, `spawn_tiles`, `chief_pos`, 各敵の `spawn.pos` および `path[*].pos` が `0 <= x < cols`、`0 <= y < rows`（さらに `2x2` / `3x3` / `1x2` / `2x1` / `4x5` 等の占有フットプリント全体が盤面内）を満たすこと。また `blocked_tiles` / `ally_blocked_tiles` 内の重複座標・双方の矛盾座標、および `chief_pos` と `blocked_tiles` の重複は `TILE_CONFLICT` として即時棄却すること。
    - `Stage.waves`：`id` および `order` に重複がないこと。また `Stage.enemies[*].wave_id` 指定時は同ステージの `waves[*].id` に実在すること。
 5. **クロスリファレンス整合性チェック**：
    - `Chart.stage_id` がロード済みステージに存在すること。

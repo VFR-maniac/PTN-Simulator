@@ -4,6 +4,22 @@
 
 ---
 
+## v0.27.0 — 盤面タイル属性（通常／岩［完全侵入不可］／味方侵入不可［敵専用］）スキーマ・リント検証・2D 盤面描画＆GUI 移動ガード基盤
+
+- **ステージスキーマ拡張 ＆ 安全弁強化（`src/schema/stage.ts`, `src/safety/safety_guard.ts`）**：
+  - `StageGridSchema` へタイル属性 `BoardTileType = 'normal' | 'blocked' | 'ally_blocked'` および後方互換オプショナル配列 `ally_blocked_tiles`（既定 `[]`・省略時は全マス `'normal'`）を追加し、既存の `blocked_tiles` / `spawn_tiles` / `chief_pos` と一貫したデータ表現を確立。
+  - Zod `.superRefine` および `safety_guard.ts`（`TILE_CONFLICT` コード追加）により、盤面範囲外座標、配列内の重複座標、`blocked_tiles` と `ally_blocked_tiles` 間の矛盾座標、および `chief_pos` と `blocked_tiles` の重複を即時棄却。
+  - 単一ソース純粋ヘルパ `isStageTileInBounds` / `getBoardTileType` / `canAllyOccupyTile` / `canEnemyOccupyTile` を `src/schema/stage.ts` へ集約し、エンジン・リント・UI 間の二重実装を排除。
+- **タイル侵入違反リント 2 種追加（`src/engine/lint.ts`、全 18 種へ拡張）**：
+  - `ALLY_ON_BLOCKED_TILE`（`error`）：味方の初期配置（`initial_positions`）・移動先（2 人スワップ移動双方を含む、`unit_move` 優先走査で同一コマンド二重発報を抑止）が `'blocked'` / `'ally_blocked'` 上にある場合、および局長マス（`chief_pos`）が `'blocked'` 上にある場合を検知。
+  - `ENEMY_ON_BLOCKED_TILE`（`error`）：敵の出現位置・マルチマスフットプリント・キーフレームおよび線形補間移動経路が `'blocked'`（岩）と重なる場合を検知しつつ、`'ally_blocked'` 上の敵配置・通過は正常仕様として許容。既存の公開 3 チャート（`yakuzo_requiem6_sample`, `starter6_sample`, `waves_sample`）で誤爆 0 件を確認。
+- **2D 盤面タイル描画 ＆ GUI 編集移動先ガード ＆ テスト（`src/ui/{TacticalBoard.tsx,chart_editor.ts,view_helpers.ts,useChartEditor.ts,styles.css}`, `src/App.tsx`, `src/i18n/locales/{ja,en}.ts`, `tests/`, `package.json`, `package-lock.json`）**：
+  - `resolveBoardTileVisualMeta` / `summarizeStageTileAttributes` を新設し、`'blocked'`（斜線ハッチ＋幾何学岩アイコン＋ラベル）と `'ally_blocked'`（破線枠＋斜線＋立入禁止アイコン＋ラベル）を明確に区別描画。ホバー時は共通 `useTooltip`（ネイティブ `title` ゼロ）で意味を表示し、制限タイル存在時のみ固定高さ `.board-footer` へ条件付き凡例スウォッチを 0px レイアウトシフトで表示。
+  - `canMoveUnitToTile` を `canAllyOccupyTile` 単一ソースへ委譲し、さらに `isAllyMoveCommand` / `canPickTileForCommand` を追加して D&D・盤面マス指定・移動ターゲティングで味方移動先のみを視覚的・操作的にガード（スキル／局長権能の対象マス指定は敵が `'ally_blocked'` 上に居るケースを妨げないよう許容）。
+  - スキーマ 3 種別マトリクス・Zod／安全弁棄却・新規リント 2 種・公開チャート誤爆ゼロ・GUI 移動／スキル対象ガード・盤面視覚メタデータおよび `APP_VERSION` (`0.27.0`) を Vitest でロック（全 29 ファイル / 209 テスト合格・本番ビルド警告ゼロ）。
+
+---
+
 ## v0.26.0 — 汎用データ駆動「周期 DoT（Periodic DoT）」ティック自動生成基盤 ＆ 離塵『離火』15F 燃焼 DoT 接続
 
 - **汎用 Periodic DoT スキーマ ＆ 離塵『離火』マスタ接続（`src/schema/{common,convict,rules,stage,roster_chart,breakdown}.ts`, `src/safety/safety_guard.ts`, `data/master/convicts/lichen.yaml`）**：

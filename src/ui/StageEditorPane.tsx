@@ -19,6 +19,7 @@ import {
 import {
   detectMoveRestrictionPreset,
   getEnemyMaxCoreCount,
+  getStagePaintToolLabelKey,
   STAGE_MOVE_LIMIT_ABYSS,
   STAGE_MOVE_LIMIT_SHADOW,
   summarizeStageTiles,
@@ -144,22 +145,7 @@ const CLASS_BADGE_LABELS: Record<EnemyInstance['classification'], string> = {
   summon: 'SUMMON',
 };
 
-export function getStagePaintToolLabelKey(tool: StagePaintTool): MessageKey {
-  switch (tool) {
-    case 'normal':
-      return 'stageEditor.tool.normal';
-    case 'blocked':
-      return 'stageEditor.tool.blocked';
-    case 'ally_blocked':
-      return 'stageEditor.tool.ally_blocked';
-    case 'spawn':
-      return 'stageEditor.tool.spawn';
-    case 'chief':
-      return 'stageEditor.tool.chief';
-    default:
-      return 'stageEditor.tool.none';
-  }
-}
+export { getStagePaintToolLabelKey };
 
 export function StageEditorPane({
   sim,

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import yaml from 'js-yaml';
-import type { Locale } from '../i18n/index.ts';
+import type { Locale, MessageKey } from '../i18n/index.ts';
 import {
   canEnemyOccupyTile,
   isStageTileInBounds,
@@ -56,6 +56,23 @@ export function detectMoveRestrictionPreset(
 }
 
 export type StagePaintTool = 'none' | 'normal' | 'blocked' | 'ally_blocked' | 'spawn' | 'chief';
+
+export function getStagePaintToolLabelKey(tool: StagePaintTool): MessageKey {
+  switch (tool) {
+    case 'normal':
+      return 'stageEditor.tool.normal';
+    case 'blocked':
+      return 'stageEditor.tool.blocked';
+    case 'ally_blocked':
+      return 'stageEditor.tool.ally_blocked';
+    case 'spawn':
+      return 'stageEditor.tool.spawn';
+    case 'chief':
+      return 'stageEditor.tool.chief';
+    default:
+      return 'stageEditor.tool.none';
+  }
+}
 
 export interface StageEditorState {
   baseStage: Stage;

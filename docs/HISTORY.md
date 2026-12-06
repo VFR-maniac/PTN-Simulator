@@ -4,6 +4,18 @@
 
 ---
 
+## v0.48.4 — バフ帯・15fps詳細ログ時刻列へのフレーム数併記 ＆ 解像度モード名の先頭番号削除
+
+- **`[ログ]` タブ（バフ帯・15fps詳細）時刻列への整数フレーム数サブ行追加（`src/ui/view_helpers.ts`, `src/ui/InspectorPane.tsx`, `src/ui/styles.css`）**：
+  - 純粋ヘルパ `formatLogFrameSubLabel` を新設し、時間表記が `remaining` / `elapsed` の場合に既存表記規約（`formatFrameLabel`: `132F`、時停 `sub_f > 0` 時は `132F.1`）を返し、`frame` 表記時は上段との二重表示を自動抑止するため `null` を返却（かんたんリプレイ側も同一ヘルパ経由で非重複整合）。
+  - `.log-row` 第 1 カラムを `.log-time-col`（`.log-time` ＋控えめな `.log-time-sub`・等幅 `tabular-nums`・左揃え／上揃え）へ整備し、PC 固定 3 カラム（`8.6rem 6.8rem minmax(0, 1fr)`）・3 ペイン配置・固定高 Row 3 の 0px レイアウト不変、モバイル `360px` 横オーバーフローゼロ、ネイティブ `title` 属性ゼロ、および既存クリックシーク・`hitKey` 選択・因果ハイライト・フィルタ機能の 100% 非破壊を維持。
+- **解像度モード名の先頭番号削除（`src/i18n/locales/{ja,en}.ts`）**：
+  - ヘッダおよびモバイルメニューの解像度切替ラベル `header.res1Label` / `header.res2Label` / `header.res3Label` から先頭の不要な連番（`1: ` / `2: ` / `3: `）を取り除き、日本語 `かんたんリプレイ` / `バフ帯` / `15fps詳細`・英語 `Easy Replay` / `Buffs` / `15fps` へ統一（`1` / `2` / `3` キーボードショートカット機能およびショートカット案内ツールチップ／モーダルは維持）。
+- **回帰テスト補強 ＆ バージョン・仕様書同期（`tests/ui/{playback_and_filters,mobile_layout}.test.ts`, `tests/i18n/i18n.test.ts`, `docs/specs/engine_and_ui.md`, `package.json`, `package-lock.json`）**：
+  - `formatLogFrameSubLabel` の `remaining`/`elapsed`/`frame`・`sub_f > 0`・重複抑止、`.log-row` / `.log-time-col` / `.log-time-sub` の PC 3 カラム＆モバイル封じ込め CSS/TSX ロック、日英解像度モード名の先頭番号なし＆ショートカット案内維持、および `APP_VERSION === '0.48.4'` を単体テストで物理ロックし、型チェック 0 エラー・本番ビルド警告ゼロ・全 46 テストファイル / 345 テスト合格（`--maxWorkers=2`・単独実行確認）を確認して `v0.48.4` へ更新。
+
+---
+
 ## v0.48.3 — 周期マーク消去（`periodic_auto`）の由来ソース名明示（UI 詳細ログ＆構造化ログ出力）
 
 - **データ駆動の由来ソースメタ情報付与（`src/schema/convict.ts`, `src/engine/timeline.ts`, `data/master/convicts/{bianca,margaret}.yaml`）**：

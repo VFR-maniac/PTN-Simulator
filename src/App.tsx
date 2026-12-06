@@ -288,6 +288,7 @@ export function App() {
     useState<CrimebrandFinderPresetRequest | null>(null);
   const [selectedEnemyId, setSelectedEnemyId] = useState<string | null>(null);
   const [selectedAllyId, setSelectedAllyId] = useState<string | null>(null);
+  const [selectedAllySummonId, setSelectedAllySummonId] = useState<string | null>(null);
   const [hoveredSourceUnitId, setHoveredSourceUnitId] = useState<string | null>(null);
   const [hoveredCommandId, setHoveredCommandId] = useState<string | null>(null);
   const [hoveredEasyReplayItem, setHoveredEasyReplayItem] = useState<EasyReplayActionItem | null>(
@@ -960,6 +961,7 @@ export function App() {
       setTimePoint({ abs_f: 0, sub_f: 0 });
       setSelectedEnemyId(null);
       setSelectedAllyId(null);
+      setSelectedAllySummonId(null);
       setHoveredSourceUnitId(null);
       setHoveredCommandId(null);
       setHoveredEasyReplayItem(null);
@@ -1070,6 +1072,7 @@ export function App() {
       if (targetEnemyId) {
         setSelectedEnemyId(targetEnemyId);
         setSelectedAllyId(null);
+        setSelectedAllySummonId(null);
       }
       setManualFormulaAction(null);
       setActiveTab('formula');
@@ -1232,6 +1235,7 @@ export function App() {
           }
           editor.deactivateEditorActor();
           setSelectedAllyId(null);
+          setSelectedAllySummonId(null);
           return;
         }
         if (isMobileMenuOpen) {
@@ -1250,6 +1254,7 @@ export function App() {
           return;
         }
         setPinnedEasyReplayId(null);
+        setSelectedAllySummonId(null);
       }
 
       const target = event.target as HTMLElement | null;
@@ -1586,6 +1591,7 @@ export function App() {
     setPinnedEasyReplayId(null);
     setSelectedEnemyId(enemyId);
     setSelectedAllyId(null);
+    setSelectedAllySummonId(null);
     setActiveTab('formula');
   }, []);
 
@@ -1593,12 +1599,21 @@ export function App() {
     setPinnedEasyReplayId(null);
     setSelectedAllyId((prev) => (prev === allyId ? null : allyId));
     setSelectedEnemyId(null);
+    setSelectedAllySummonId(null);
+  }, []);
+
+  const handleSelectAllySummonFromBoard = useCallback((summonInstanceId: string) => {
+    setPinnedEasyReplayId(null);
+    setSelectedAllySummonId((prev) => (prev === summonInstanceId ? null : summonInstanceId));
+    setSelectedAllyId(null);
+    setSelectedEnemyId(null);
   }, []);
 
   const handleClearSelection = useCallback(() => {
     setPinnedEasyReplayId(null);
     setSelectedEnemyId(null);
     setSelectedAllyId(null);
+    setSelectedAllySummonId(null);
     if (targetingActionRef.current?.source === 'hotkey_f') {
       fKeyConsumedRef.current = true;
     }
@@ -1804,6 +1819,7 @@ export function App() {
             onSelectEnemy={(enemyId) => {
               setSelectedEnemyId(enemyId);
               setSelectedAllyId(null);
+              setSelectedAllySummonId(null);
             }}
             onJumpToHit={(f, sf, enemyId) => handleClickDamagePin(f, sf, enemyId)}
             availableActions={availableDamageActions}
@@ -1949,11 +1965,13 @@ export function App() {
                 causalIndex={causalIndex}
                 selectedEnemyId={selectedEnemyId}
                 selectedAllyId={selectedAllyId}
+                selectedAllySummonId={selectedAllySummonId}
                 hoveredSourceUnitId={hoveredSourceUnitId}
                 hoveredCommandId={hoveredCommandId}
                 activeBreakdown={activeBreakdown}
                 onSelectEnemy={handleSelectEnemyFromBoard}
                 onSelectAlly={handleSelectAllyFromBoard}
+                onSelectAllySummon={handleSelectAllySummonFromBoard}
                 onClearSelection={handleClearSelection}
                 onHoverSource={setHoveredSourceUnitId}
                 onHoverCommand={setHoveredCommandId}

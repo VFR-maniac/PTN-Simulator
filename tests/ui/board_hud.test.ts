@@ -28,6 +28,8 @@ import {
   OVERLIMIT_ARC_START_ANGLE_DEG,
   OVERLIMIT_HUD_CENTER,
   resolveAllyBoardHudModel,
+  resolveBoardAllySummonTokens,
+  resolveBoardFocusRangeOverlay,
   resolveChiefPotestasDockTarget,
   resolveChiefPotestasHudModel,
   resolveResourceStripSummary,
@@ -39,6 +41,7 @@ import {
   BOARD_PAD_TOP,
   BOARD_PAD_X,
   computeBoardUnitPopupPosition,
+  getTendencyColor,
 } from '../../src/ui/view_helpers.ts';
 
 function makeUnitResource(
@@ -1130,5 +1133,535 @@ describe('Chief Potestas HUD dual-mode model (standard vs overlimit)', () => {
     expect(unlimitedHud.remainingMoves).toBeNull();
     expect(unlimitedHud.maxMoves).toBeNull();
     expect(unlimitedHud.hasRestriction).toBe(false);
+  });
+});
+
+describe('Board ally summon tokens & focus range/aura overlays (src/ui/board_hud.ts)', () => {
+  function makeCommand(
+    cmd: Pick<ChartFile['commands'][number], 'id' | 'input_f' | 'actor' | 'action_id' | 'target_pos'>
+  ): ChartFile['commands'][number] {
+    return {
+      ...cmd,
+      sub_f: 0,
+      purpose: cmd.action_id === 'move' ? 'reposition' : 'action',
+      depends_on: [],
+      tier: 'core',
+    };
+  }
+
+  function buildOwOScenario(options: {
+    shackle: number;
+    rousingLion?: boolean;
+    commands?: ChartFile['commands'];
+    extraAllies?: Array<{ id: string; pos: { x: number; y: number } }>;
+  }) {
+    const loaded = loadBundledDataset();
+    if (!loaded.ok) {
+      throw new Error(`Failed to load dataset: ${loaded.issues.map((e) => e.message).join('; ')}`);
+    }
+    const baseDataset = loaded.data;
+    const stageId = 'black_abyss_yakuzo';
+    const roster: RosterFile = {
+      id: 'test_owo_overlay_roster',
+      name: 'OwO Overlay Roster',
+      chief_potestas: 'empower',
+      entries: [
+        {
+          convict_id: 'owo',
+          level: 90,
+          shackle: options.shackle,
+          ecb_level: 1,
+          skills: [10, 10, 10, 10],
+          crimebrands: [],
+          reconstructions: [],
+          reforge: options.rousingLion
+            ? {
+                stage: 4,
+                selected_anchor_ids: ['owo_s4_rousing_lion'],
+                selected_ex_anchor_ids: [],
+              }
+            : undefined,
+        },
+        ...(options.extraAllies ?? []).map((a) => ({
+          convict_id: a.id,
+          level: 90,
+          shackle: 0,
+          ecb_level: 0,
+          skills: [10, 10, 10, 10] as [number, number, number, number],
+          crimebrands: [] as string[],
+          reconstructions: [] as string[],
+        })),
+      ],
+    };
+    const initial_positions: Record<string, { x: number; y: number }> = {
+      owo: { x: 2, y: 2 },
+    };
+    for (const a of options.extraAllies ?? []) {
+      initial_positions[a.id] = a.pos;
+    }
+    const chart: ChartFile = {
+      id: 'test_owo_overlay_chart',
+      name: 'OwO Overlay Chart',
+      stage_id: stageId,
+      roster_id: roster.id,
+      selected_buffs: [],
+      selected_modules: [],
+      lint_config: baseDataset.charts.yakuzo_requiem6_sample!.lint_config,
+      initial_positions,
+      commands: options.commands ?? [
+        makeCommand({
+          id: 'cmd_owo_move_1',
+          input_f: 15,
+          actor: 'owo',
+          action_id: 'move',
+          target_pos: { x: 4, y: 2 },
+        }),
+      ],
+    };
+    const dataset = {
+      ...baseDataset,
+      rosters: { ...baseDataset.rosters, [roster.id]: roster },
+      charts: { ...baseDataset.charts, [chart.id]: chart },
+    };
+    const sim = buildTimeline(dataset, chart.id);
+    return { dataset, roster, sim };
+  }
+
+  it('builds ally summon tokens from BattleSnapshot.allySummons with localization, owner color, relocation, and same-tile coexistence offsets', () => {
+    const { dataset, roster, sim } = buildOwOScenario({
+      shackle: 1,
+      extraAllies: [{ id: 'bianca', pos: { x: 0, y: 2 } }],
+      commands: [
+        makeCommand({
+          id: 'cmd_owo_move_1',
+          input_f: 15,
+          actor: 'owo',
+          action_id: 'move',
+          target_pos: { x: 4, y: 2 },
+        }),
+        // Move Bianca onto Qixing's tile (2, 2) to test ally coexistence offset
+        makeCommand({
+          id: 'cmd_bianca_overlap',
+          input_f: 30,
+          actor: 'bianca',
+          action_id: 'move',
+          target_pos: { x: 2, y: 2 },
+        }),
+        // After Qixing CD (300F), OwO moves again from (4, 2) to (4, 3) -> Qixing relocates to (4, 2)
+        makeCommand({
+          id: 'cmd_owo_move_2',
+          input_f: 330,
+          actor: 'owo',
+          action_id: 'move',
+          target_pos: { x: 4, y: 3 },
+        }),
+      ],
+    });
+
+    // Before OwO moves: no ally summons
+    const snapBefore = getStateAt(sim, 0, 0, { maxPriority: 999 });
+    expect(resolveBoardAllySummonTokens({ snapshot: snapBefore, dataset, roster, locale: 'ja' })).toHaveLength(0);
+
+    // After first move (15F): Qixing at (2, 2), solo (yakuzo giant boss is at x=4..7, y=0..4)
+    const snapSoloJa = getStateAt(sim, 20, 0, { maxPriority: 999 });
+    const tokensSoloJa = resolveBoardAllySummonTokens({
+      snapshot: snapSoloJa,
+      dataset,
+      roster,
+      board: { cols: 8, rows: 5 },
+      locale: 'ja',
+    });
+    expect(tokensSoloJa).toHaveLength(1);
+    const qixingJa = tokensSoloJa[0]!;
+    expect(qixingJa.summonId).toBe('qixing');
+    expect(qixingJa.name).toBe('七星');
+    expect(qixingJa.ownerUnitId).toBe('owo');
+    expect(qixingJa.ownerColor).toBe(getTendencyColor('endura'));
+    expect(qixingJa.pos).toEqual({ x: 2, y: 2 });
+    expect(qixingJa.isPermanent).toBe(true);
+    expect(qixingJa.remainingF).toBeNull();
+    expect(qixingJa.coexistence).toBe('solo');
+    expect(qixingJa.isCompact).toBe(false);
+    expect(qixingJa.activeAuras).toHaveLength(1);
+
+    // EN locale resolves 'Qixing'
+    const tokensSoloEn = resolveBoardAllySummonTokens({
+      snapshot: snapSoloJa,
+      dataset,
+      roster,
+      board: { cols: 8, rows: 5 },
+      locale: 'en',
+    });
+    expect(tokensSoloEn[0]!.name).toBe('Qixing');
+
+    // At 35F, Bianca stands on (2, 2) with Qixing -> compact coexistence offset strictly inside tile
+    const snapCoexist = getStateAt(sim, 35, 0, { maxPriority: 999 });
+    const tokensCoexist = resolveBoardAllySummonTokens({
+      snapshot: snapCoexist,
+      dataset,
+      roster,
+      board: { cols: 8, rows: 5 },
+      locale: 'ja',
+    });
+    expect(tokensCoexist).toHaveLength(1);
+    const qixingCoexist = tokensCoexist[0]!;
+    expect(qixingCoexist.coexistence).toBe('with_ally');
+    expect(qixingCoexist.isCompact).toBe(true);
+    expect(Math.abs(qixingCoexist.offsetX)).toBeGreaterThan(0);
+    // Highlight halo radius 13.5 + offset must stay strictly within half-cell (37)
+    expect(Math.abs(qixingCoexist.offsetX) + 13.5).toBeLessThan(BOARD_CELL_SIZE / 2);
+    expect(Math.abs(qixingCoexist.offsetY) + 13.5).toBeLessThan(BOARD_CELL_SIZE / 2);
+
+    // At 335F, Qixing relocated to (4, 2) which overlaps Yakuzo giant boss floor (allow_ally_overlap)
+    const snapRelocated = getStateAt(sim, 335, 0, { maxPriority: 999 });
+    const tokensRelocated = resolveBoardAllySummonTokens({
+      snapshot: snapRelocated,
+      dataset,
+      roster,
+      board: { cols: 8, rows: 5 },
+      locale: 'ja',
+    });
+    expect(tokensRelocated).toHaveLength(1);
+    expect(tokensRelocated[0]!.pos).toEqual({ x: 4, y: 2 });
+    expect(tokensRelocated[0]!.coexistence).toBe('with_giant_boss');
+    expect(tokensRelocated[0]!.isCompact).toBe(false);
+  });
+
+  it('computes timed ally summons (Countess Chelsea Sitri) with finite remainingF', () => {
+    const loaded = loadBundledDataset();
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    const baseDataset = loaded.data;
+    const roster: RosterFile = {
+      id: 'test_chelsea_roster',
+      name: 'Chelsea Roster',
+      chief_potestas: 'empower',
+      entries: [
+        {
+          convict_id: 'countess_chelsea',
+          level: 90,
+          shackle: 0,
+          ecb_level: 0,
+          skills: [10, 10, 10, 10],
+          crimebrands: [],
+          reconstructions: [],
+        },
+      ],
+    };
+    const chart: ChartFile = {
+      id: 'test_chelsea_chart',
+      name: 'Chelsea Chart',
+      stage_id: 'black_abyss_yakuzo',
+      roster_id: roster.id,
+      selected_buffs: [],
+      selected_modules: [],
+      lint_config: baseDataset.charts.yakuzo_requiem6_sample!.lint_config,
+      initial_positions: { countess_chelsea: { x: 2, y: 2 } },
+      commands: [
+        makeCommand({
+          id: 'cmd_chelsea_ult',
+          input_f: 600,
+          actor: 'countess_chelsea',
+          action_id: 'chelsea_ult',
+          target_pos: { x: 3, y: 2 },
+        }),
+      ],
+    };
+    const dataset = {
+      ...baseDataset,
+      rosters: { ...baseDataset.rosters, [roster.id]: roster },
+      charts: { ...baseDataset.charts, [chart.id]: chart },
+    };
+    const sim = buildTimeline(dataset, chart.id);
+    const snap = getStateAt(sim, 615, 0, { maxPriority: 999 });
+    const tokens = resolveBoardAllySummonTokens({ snapshot: snap, dataset, roster, locale: 'ja' });
+    expect(tokens).toHaveLength(1);
+    expect(tokens[0]!.summonId).toBe('chelsea_sitri');
+    expect(tokens[0]!.name).toBe('シディー');
+    expect(tokens[0]!.isPermanent).toBe(false);
+    expect(tokens[0]!.remainingF).not.toBeNull();
+    expect(tokens[0]!.remainingF!).toBeGreaterThan(0);
+    expect(tokens[0]!.remainingF!).toBeLessThan(300);
+  });
+
+  it('computes effective attack range for defined units (Bianca/EMP), reflects dynamic buff patches and restoration, and returns empty for undefined units', () => {
+    const { dataset, roster, sim } = buildOwOScenario({
+      shackle: 0,
+      extraAllies: [
+        { id: 'bianca', pos: { x: 2, y: 2 } },
+        { id: 'emp', pos: { x: 6, y: 0 } },
+      ],
+      commands: [],
+    });
+
+    const snap = getStateAt(sim, 0, 0, { maxPriority: 999 });
+
+    // Bianca at (2, 2): front_3x4 -> x=2..5, y=1..3 (12 tiles)
+    const biancaOverlay = resolveBoardFocusRangeOverlay({
+      dataset,
+      roster,
+      snapshot: snap,
+      board: { cols: 8, rows: 5 },
+      selectedAllyId: 'bianca',
+      locale: 'ja',
+    });
+    expect(biancaOverlay.hasAttackRange).toBe(true);
+    expect(biancaOverlay.attackRangeHasDynamicPatches).toBe(false);
+    expect(biancaOverlay.attackRangeIsAllBoard).toBe(false);
+    expect(biancaOverlay.attackRangeTiles).toHaveLength(12);
+    expect(biancaOverlay.attackRangeTiles[0]).toEqual({ x: 2, y: 1 });
+    expect(biancaOverlay.attackRangeTiles[11]).toEqual({ x: 5, y: 3 });
+
+    // EMP at (6, 0): front_3x4 clipped to x=6..7, y=0..1 (4 tiles)
+    const empOverlay = resolveBoardFocusRangeOverlay({
+      dataset,
+      roster,
+      snapshot: snap,
+      board: { cols: 8, rows: 5 },
+      hoveredAllyId: 'emp',
+      selectedAllyId: 'bianca', // hover takes precedence over selection
+      locale: 'ja',
+    });
+    expect(empOverlay.focus).toEqual({ kind: 'ally', unitId: 'emp' });
+    expect(empOverlay.focusSource).toBe('hover');
+    expect(empOverlay.hasAttackRange).toBe(true);
+    expect(empOverlay.attackRangeTiles).toHaveLength(4);
+
+    // Dynamic attack_range_patch buff active on Bianca -> expands range; removing buff restores base 12 tiles
+    const patchedSnap: BattleSnapshot = {
+      ...snap,
+      allies: {
+        ...snap.allies,
+        bianca: {
+          ...snap.allies.bianca!,
+          activeBuffs: [
+            ...snap.allies.bianca!.activeBuffs,
+            {
+              sourceUnitId: 'bianca',
+              sourceType: 'convict',
+              modifier: {
+                id: 'test_range_expand_buff',
+                label: 'Test Range Expand',
+                scope: 'self',
+                bucket: 'dmg_up',
+                attack_range_patch: { add_offsets: [[4, 0]] },
+              },
+              stacks: 1,
+              appliedAtF: 0,
+              expiresAtF: 150,
+              remainingF: 150,
+            },
+          ],
+        },
+      },
+    };
+    const patchedOverlay = resolveBoardFocusRangeOverlay({
+      dataset,
+      roster,
+      snapshot: patchedSnap,
+      board: { cols: 8, rows: 5 },
+      selectedAllyId: 'bianca',
+      locale: 'ja',
+    });
+    expect(patchedOverlay.hasAttackRange).toBe(true);
+    expect(patchedOverlay.attackRangeHasDynamicPatches).toBe(true);
+    expect(patchedOverlay.attackRangeTiles).toHaveLength(13);
+    expect(patchedOverlay.attackRangeTiles).toContainEqual({ x: 6, y: 2 });
+
+    // After buff expires (base snapshot): restored back to 12 tiles
+    const restoredOverlay = resolveBoardFocusRangeOverlay({
+      dataset,
+      roster,
+      snapshot: snap,
+      board: { cols: 8, rows: 5 },
+      selectedAllyId: 'bianca',
+      locale: 'ja',
+    });
+    expect(restoredOverlay.attackRangeHasDynamicPatches).toBe(false);
+    expect(restoredOverlay.attackRangeTiles).toHaveLength(12);
+
+    // OwO has undefined attack_range -> must remain empty (never guessed as 'tile')
+    const owoOverlay = resolveBoardFocusRangeOverlay({
+      dataset,
+      roster,
+      snapshot: snap,
+      board: { cols: 8, rows: 5 },
+      selectedAllyId: 'owo',
+      locale: 'ja',
+    });
+    expect(owoOverlay.hasAttackRange).toBe(false);
+    expect(owoOverlay.attackRangeTiles).toHaveLength(0);
+  });
+
+  it('classifies OwO + Qixing spatial aura (body_only / summon_only / overlap) across S0, S1, summon focus, and Reforge IV all_board 2-stack mode', () => {
+    // 1. S0: Qixing exists at (2, 2) but does NOT emit P2 aura (requires S1)
+    const s0 = buildOwOScenario({ shackle: 0 });
+    const s0Snap = getStateAt(s0.sim, 20, 0, { maxPriority: 999 });
+    const s0Ov = resolveBoardFocusRangeOverlay({
+      dataset: s0.dataset,
+      roster: s0.roster,
+      snapshot: s0Snap,
+      board: { cols: 8, rows: 5 },
+      selectedAllyId: 'owo',
+      locale: 'ja',
+    });
+    expect(s0Ov.spatialAuras).toHaveLength(1);
+    expect(s0Ov.spatialAuras[0]!.isAllBoard).toBe(false);
+    expect(s0Ov.spatialAuras[0]!.maxStacks).toBe(1);
+    expect(s0Ov.spatialAuras[0]!.bodyTiles).toHaveLength(9);
+    expect(s0Ov.spatialAuras[0]!.summonTiles).toHaveLength(0);
+    expect(s0Ov.spatialAuras[0]!.overlapTiles).toHaveLength(0);
+
+    // 2. S1: OwO at (4, 2) 3x3 + Qixing at (2, 2) 3x3 -> 6 body_only + 6 summon_only + 3 overlap at x=3, y=1..3
+    const s1 = buildOwOScenario({ shackle: 1 });
+    const s1Snap = getStateAt(s1.sim, 20, 0, { maxPriority: 999 });
+    const s1Ov = resolveBoardFocusRangeOverlay({
+      dataset: s1.dataset,
+      roster: s1.roster,
+      snapshot: s1Snap,
+      board: { cols: 8, rows: 5 },
+      selectedAllyId: 'owo',
+      locale: 'ja',
+    });
+    expect(s1Ov.spatialAuras).toHaveLength(1);
+    const s1Aura = s1Ov.spatialAuras[0]!;
+    expect(s1Aura.isAllBoard).toBe(false);
+    expect(s1Aura.maxStacks).toBe(1);
+    expect(s1Aura.bodyTiles).toHaveLength(9);
+    expect(s1Aura.summonTiles).toHaveLength(9);
+    expect(s1Aura.overlapTiles).toEqual([
+      { x: 3, y: 1 },
+      { x: 3, y: 2 },
+      { x: 3, y: 3 },
+    ]);
+    expect(s1Aura.tiles.filter((t) => t.kind === 'body_only')).toHaveLength(6);
+    expect(s1Aura.tiles.filter((t) => t.kind === 'summon_only')).toHaveLength(6);
+    expect(s1Aura.tiles.filter((t) => t.kind === 'overlap')).toHaveLength(3);
+    expect(s1Aura.tiles.find((t) => t.pos.x === 3 && t.pos.y === 2)?.effectiveStacks).toBe(1);
+
+    // 3. Focus directly on Qixing summon -> shows Qixing's 9 tiles + owner link to OwO
+    const qixingInstanceId = s1Snap.allySummons[0]!.instanceId;
+    const summonFocusOv = resolveBoardFocusRangeOverlay({
+      dataset: s1.dataset,
+      roster: s1.roster,
+      snapshot: s1Snap,
+      board: { cols: 8, rows: 5 },
+      hoveredAllySummonId: qixingInstanceId,
+      locale: 'ja',
+    });
+    expect(summonFocusOv.focus).toEqual({ kind: 'ally_summon', instanceId: qixingInstanceId });
+    expect(summonFocusOv.linkedOwnerUnitId).toBe('owo');
+    expect(summonFocusOv.hasAttackRange).toBe(false);
+    expect(summonFocusOv.spatialAuras).toHaveLength(1);
+    expect(summonFocusOv.spatialAuras[0]!.bodyTiles).toHaveLength(0);
+    expect(summonFocusOv.spatialAuras[0]!.summonTiles).toHaveLength(9);
+    expect(summonFocusOv.spatialAuras[0]!.overlapTiles).toHaveLength(3);
+
+    // 4. Reforge IV 'Rousing Lion' (owo_s4_rousing_lion): all_board + max_stacks = 2
+    const rf4 = buildOwOScenario({ shackle: 1, rousingLion: true });
+    const rf4Before = getStateAt(rf4.sim, 0, 0, { maxPriority: 999 });
+    const rf4BeforeOv = resolveBoardFocusRangeOverlay({
+      dataset: rf4.dataset,
+      roster: rf4.roster,
+      snapshot: rf4Before,
+      board: { cols: 8, rows: 5 },
+      selectedAllyId: 'owo',
+      locale: 'ja',
+    });
+    expect(rf4BeforeOv.spatialAuras[0]!.isAllBoard).toBe(true);
+    expect(rf4BeforeOv.spatialAuras[0]!.maxStacks).toBe(2);
+    expect(rf4BeforeOv.spatialAuras[0]!.maxActiveStacksOnBoard).toBe(1);
+
+    const rf4After = getStateAt(rf4.sim, 20, 0, { maxPriority: 999 });
+    const rf4AfterOv = resolveBoardFocusRangeOverlay({
+      dataset: rf4.dataset,
+      roster: rf4.roster,
+      snapshot: rf4After,
+      board: { cols: 8, rows: 5 },
+      selectedAllyId: 'owo',
+      locale: 'ja',
+    });
+    const rf4Aura = rf4AfterOv.spatialAuras[0]!;
+    expect(rf4Aura.isAllBoard).toBe(true);
+    expect(rf4Aura.maxStacks).toBe(2);
+    expect(rf4Aura.targetFilter).toBe('ally_convicts');
+    expect(rf4Aura.maxActiveStacksOnBoard).toBe(2);
+    expect(rf4Aura.overlapTiles).toHaveLength(40);
+    expect(rf4Aura.tiles[0]!.effectiveStacks).toBe(2);
+  });
+
+  it('suppresses focus range/aura overlays during skill preview, unit D&D, move guide, tile pick, stage editing, or when unfocused', () => {
+    const { dataset, roster, sim } = buildOwOScenario({
+      shackle: 1,
+      extraAllies: [{ id: 'bianca', pos: { x: 1, y: 2 } }],
+    });
+    const snap = getStateAt(sim, 20, 0, { maxPriority: 999 });
+
+    // Unfocused -> clean empty overlay
+    const unfocused = resolveBoardFocusRangeOverlay({
+      dataset,
+      roster,
+      snapshot: snap,
+      board: { cols: 8, rows: 5 },
+    });
+    expect(unfocused.focus).toBeNull();
+    expect(unfocused.isSuppressed).toBe(false);
+    expect(unfocused.hasAttackRange).toBe(false);
+    expect(unfocused.attackRangeTiles).toHaveLength(0);
+    expect(unfocused.spatialAuras).toHaveLength(0);
+
+    // Skill preview active -> suppressed
+    const bySkillPreview = resolveBoardFocusRangeOverlay({
+      dataset,
+      roster,
+      snapshot: snap,
+      board: { cols: 8, rows: 5 },
+      selectedAllyId: 'owo',
+      hoveredAllyId: 'bianca',
+      suppression: { hasSkillPreview: true },
+    });
+    expect(bySkillPreview.isSuppressed).toBe(true);
+    expect(bySkillPreview.suppressedReason).toBe('skill_preview');
+    expect(bySkillPreview.attackRangeTiles).toHaveLength(0);
+    expect(bySkillPreview.spatialAuras).toHaveLength(0);
+
+    // Unit drag -> suppressed
+    const byDrag = resolveBoardFocusRangeOverlay({
+      dataset,
+      roster,
+      snapshot: snap,
+      board: { cols: 8, rows: 5 },
+      selectedAllyId: 'owo',
+      suppression: { isUnitDragging: true },
+    });
+    expect(byDrag.isSuppressed).toBe(true);
+    expect(byDrag.suppressedReason).toBe('unit_drag');
+    expect(byDrag.spatialAuras).toHaveLength(0);
+
+    // Move restriction guide -> suppressed
+    const byMoveGuide = resolveBoardFocusRangeOverlay({
+      dataset,
+      roster,
+      snapshot: snap,
+      board: { cols: 8, rows: 5 },
+      selectedAllyId: 'bianca',
+      suppression: { hasMoveRestrictionGuide: true },
+    });
+    expect(byMoveGuide.isSuppressed).toBe(true);
+    expect(byMoveGuide.suppressedReason).toBe('move_guide');
+    expect(byMoveGuide.attackRangeTiles).toHaveLength(0);
+
+    // Stage / enemy path editing -> suppressed
+    const byStageEdit = resolveBoardFocusRangeOverlay({
+      dataset,
+      roster,
+      snapshot: snap,
+      board: { cols: 8, rows: 5 },
+      selectedAllyId: 'owo',
+      suppression: { isStageEditing: true },
+    });
+    expect(byStageEdit.isSuppressed).toBe(true);
+    expect(byStageEdit.suppressedReason).toBe('stage_edit');
+    expect(byStageEdit.spatialAuras).toHaveLength(0);
   });
 });

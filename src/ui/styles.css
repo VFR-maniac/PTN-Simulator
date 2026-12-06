@@ -557,6 +557,33 @@ input {
   border: 1px dashed #f472b6;
 }
 
+.legend-swatch-ally-summon {
+  background: rgba(16, 185, 129, 0.25);
+  border: 1.5px dashed #34d399;
+  transform: rotate(45deg) scale(0.84);
+}
+
+.legend-swatch-attack-range {
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid #38bdf8;
+}
+
+.legend-swatch-spatial-aura {
+  background: rgba(52, 211, 153, 0.2);
+  border: 1px solid #34d399;
+}
+
+.legend-swatch-aura-overlap {
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(250, 204, 21, 0.24) 0,
+    rgba(250, 204, 21, 0.24) 2px,
+    rgba(45, 212, 191, 0.28) 2px,
+    rgba(45, 212, 191, 0.28) 4px
+  );
+  border: 1px solid #fde047;
+}
+
 /* 右ペイン：タブ切替インスペクタ（6タブ・日英両言語・--ui-scale 130% でも2段崩れしないコンパクト設計） */
 .tab-bar {
   display: flex;
@@ -8995,6 +9022,11 @@ input {
 .mobile-entity-kind-tag.kind-summon {
   background: rgba(192, 132, 252, 0.22);
   color: #e9d5ff;
+}
+
+.mobile-entity-kind-tag.kind-ally_summon {
+  background: rgba(16, 185, 129, 0.24);
+  color: #a7f3d0;
 }
 
 .mobile-entity-kind-tag.kind-drop {

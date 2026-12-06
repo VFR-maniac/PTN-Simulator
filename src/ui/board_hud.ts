@@ -1,7 +1,14 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import {
+  applyReforgePassivePatches,
+  checkRequires,
   formatAreaSpecLabel,
+  resolveAreaTiles,
+  resolveSnapshotUnitAttackRange,
+  resolveSnapshotUnitAttackRangeTiles,
+  resolveUnitReforge,
+  type ActiveAllySummonSnapshot,
   type ActiveBuffInstance,
   type AllySnapshot,
   type BattleSnapshot,
@@ -16,13 +23,19 @@ import {
   resolveStageInitialMoves,
   resolveStageMoveRestriction,
   usesStandardEnergy,
+  type AreaSpec,
   type ChiefPotestas,
   type ConcreteAreaSpec,
   type Convict,
   type GameDataset,
+  type GridPos,
+  type ModifierSpec,
   type MoveRestrictionAnchor,
+  type RosterEntry,
+  type RosterFile,
   type Stage,
 } from '../schema/index.ts';
+import { getTendencyBg, getTendencyColor } from './view_helpers.ts';
 
 export const MAX_BOARD_HUD_TOP_BADGES = 2;
 /** 個別チャージ完了アイコンをバー右側へ横並び表示する最大数（これを超過時はコンパクト集約表示へ切替） */
@@ -1734,5 +1747,887 @@ export function resolveStageMoveHudModel(input: {
     restrictionAreaLabel,
     restrictionAnchorLabel,
     recentRecoveryEvents,
+  };
+}
+
+// =============================================================================
+// 味方召喚物トークン描画モデル ＆ フォーカス現在有効射程・空間オーラ範囲オーバーレイ
+// =============================================================================
+
+export type AllySummonTileCoexistence =
+  | 'solo'
+  | 'with_ally'
+  | 'with_enemy'
+  | 'with_giant_boss'
+  | 'crowded';
+
+export interface BoardSummonAuraSummary {
+  modifierId: string;
+  label: string;
+  area: AreaSpec;
+  areaLabel: string;
+  maxStacks: number;
+  targetFilter: 'all_allies' | 'ally_convicts';
+  isAllBoard: boolean;
+  isActive: boolean;
+  inactiveReason?: string;
+}
+
+export interface BoardAllySummonToken {
+  instanceId: string;
+  summonId: string;
+  name: string;
+  shortName: string;
+  ownerUnitId: string;
+  ownerName: string;
+  ownerColor: string;
+  ownerBg: string;
+  pos: GridPos;
+  spawnedAtF: number;
+  expiresAtF: number | null;
+  remainingF: number | null;
+  isPermanent: boolean;
+  coexistence: AllySummonTileCoexistence;
+  sameTileSummonIndex: number;
+  sameTileSummonCount: number;
+  /** タイル中心 (cx, cy) からの SVG 座標系オフセット（BOARD_CELL_SIZE = 74 基準） */
+  offsetX: number;
+  offsetY: number;
+  /** 同マス共存時はコンパクト配置にして味方 D&D・オンユニット HUD を非干渉保護する */
+  isCompact: boolean;
+  isSelected: boolean;
+  isHovered: boolean;
+  isOwnerFocused: boolean;
+  activeAuras: BoardSummonAuraSummary[];
+  inactiveAuras: BoardSummonAuraSummary[];
+}
+
+export interface ResolveBoardAllySummonTokensInput {
+  snapshot: Pick<BattleSnapshot, 'allySummons' | 'allies' | 'enemies' | 'fps'>;
+  dataset: GameDataset;
+  roster?: RosterFile;
+  board?: { cols: number; rows: number };
+  locale?: Locale;
+  selectedSummonInstanceId?: string | null;
+  hoveredSummonInstanceId?: string | null;
+  focusedOwnerUnitId?: string | null;
+}
+
+export type BoardFocusTarget =
+  | { kind: 'ally'; unitId: string }
+  | { kind: 'ally_summon'; instanceId: string };
+
+export type BoardFocusSuppressionReason =
+  | 'skill_preview'
+  | 'unit_drag'
+  | 'move_guide'
+  | 'tile_pick'
+  | 'stage_edit';
+
+export interface BoardFocusOverlaySuppression {
+  hasSkillPreview?: boolean;
+  isUnitDragging?: boolean;
+  hasMoveRestrictionGuide?: boolean;
+  isPickingTile?: boolean;
+  isStageEditing?: boolean;
+}
+
+export type SpatialAuraTileKind = 'body_only' | 'summon_only' | 'overlap';
+
+export interface ClassifiedSpatialAuraTile {
+  pos: GridPos;
+  kind: SpatialAuraTileKind;
+  sourceCount: number;
+  effectiveStacks: number;
+}
+
+export interface BoardSpatialAuraOverlay {
+  modifierId: string;
+  label: string;
+  ownerUnitId: string;
+  area: AreaSpec;
+  areaLabel: string;
+  maxStacks: number;
+  targetFilter: 'all_allies' | 'ally_convicts';
+  isAllBoard: boolean;
+  bodyTiles: GridPos[];
+  summonTiles: GridPos[];
+  overlapTiles: GridPos[];
+  tiles: ClassifiedSpatialAuraTile[];
+  emittingSummonInstanceIds: string[];
+  maxActiveStacksOnBoard: number;
+}
+
+export interface BoardFocusRangeOverlay {
+  focus: BoardFocusTarget | null;
+  focusSource: 'hover' | 'select' | null;
+  isSuppressed: boolean;
+  suppressedReason: BoardFocusSuppressionReason | null;
+  ownerUnitId: string | null;
+  ownerColor: string | null;
+  linkedOwnerUnitId: string | null;
+  linkedSummonInstanceIds: string[];
+  hasAttackRange: boolean;
+  attackRangeHasDynamicPatches: boolean;
+  attackRangeIsAllBoard: boolean;
+  attackRangeLabel: string | null;
+  attackRangeTiles: GridPos[];
+  spatialAuras: BoardSpatialAuraOverlay[];
+}
+
+export interface ResolveBoardFocusRangeOverlayInput {
+  dataset: GameDataset;
+  roster: RosterFile;
+  snapshot: BattleSnapshot;
+  board?: { cols: number; rows: number };
+  hoveredAllyId?: string | null;
+  selectedAllyId?: string | null;
+  hoveredAllySummonId?: string | null;
+  selectedAllySummonId?: string | null;
+  suppression?: BoardFocusOverlaySuppression;
+  locale?: Locale;
+}
+
+function formatCompactSummonName(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) return '?';
+  const isAscii = /^[\x20-\x7e]+$/.test(trimmed);
+  if (isAscii) {
+    return trimmed.length <= 9 ? trimmed : `${trimmed.slice(0, 8)}…`;
+  }
+  return trimmed.length <= 4 ? trimmed : `${trimmed.slice(0, 4)}…`;
+}
+
+function resolveAllySummonLocalizedName(
+  summon: ActiveAllySummonSnapshot,
+  dataset: GameDataset,
+  locale: Locale
+): string {
+  const convict = dataset.convicts[summon.sourceUnitId];
+  if (convict) {
+    for (const mts of convict.move_triggered_summons ?? []) {
+      if (mts.summon_id === summon.summonId && mts.label !== undefined) {
+        return resolveLocalizedText(mts.label, locale, undefined, summon.label || summon.summonId);
+      }
+    }
+    for (const action of convict.actions) {
+      for (const ev of action.events) {
+        for (const eff of ev.effects) {
+          if (
+            eff.type === 'summon' &&
+            eff.summon_id === summon.summonId &&
+            eff.label !== undefined
+          ) {
+            return resolveLocalizedText(
+              eff.label,
+              locale,
+              undefined,
+              summon.label || summon.summonId
+            );
+          }
+        }
+      }
+    }
+  }
+  return summon.label || summon.summonId;
+}
+
+function isAreaSpecAllBoardLiteral(area: AreaSpec): boolean {
+  return area === 'all_board' || area === 'global' || area === 'all_enemy_tiles';
+}
+
+function formatOverlayAreaLabel(area: AreaSpec, locale: Locale): string {
+  if (area === 'all_board' || area === 'global') {
+    return translate(locale, 'board.overlayAreaAllBoard');
+  }
+  if (area === 'self_attack_range') {
+    return formatAreaSpecLabel(area);
+  }
+  return formatMoveRestrictionShortLabel(area, locale);
+}
+
+function hasActiveSummonMatching(
+  snapshot: Pick<BattleSnapshot, 'allySummons' | 'enemies'>,
+  ownerUnitId: string,
+  summonId: string
+): boolean {
+  for (const s of snapshot.allySummons ?? []) {
+    if (s.sourceUnitId === ownerUnitId && s.summonId === summonId) {
+      return true;
+    }
+  }
+  for (const e of Object.values(snapshot.enemies)) {
+    if (
+      e.isSummon &&
+      e.appeared &&
+      !e.defeated &&
+      e.summonSourceUnitId === ownerUnitId &&
+      e.summonId === summonId
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * ユニットの現在有効なパッシブ・バフから、再構築パッシブパッチ適用済みの spatial_aura 所持モディファイアを抽出する。
+ * state.ts の applyReforgePassivePatches はべき等のため、単体テスト等で部分スナップショットを渡された場合も単一真実で整合する。
+ */
+function collectEffectiveSpatialAuraModifiers(
+  allySnap: AllySnapshot | undefined,
+  convict: Convict | undefined,
+  rosterEntry: RosterEntry | undefined,
+  dataset: GameDataset,
+  snapshot: Pick<BattleSnapshot, 'allySummons' | 'enemies'>
+): ModifierSpec[] {
+  if (!allySnap) return [];
+  const resolvedReforge =
+    convict && rosterEntry
+      ? resolveUnitReforge(convict, rosterEntry, dataset.reforgeExAnchors)
+      : undefined;
+  const result: ModifierSpec[] = [];
+  const seenIds = new Set<string>();
+
+  for (const passive of allySnap.activePassives) {
+    const patched = applyReforgePassivePatches(passive, resolvedReforge);
+    if (patched.disabled) continue;
+    const mod = patched.modifier;
+    if (!mod.spatial_aura) continue;
+    if (
+      mod.require_active_summon_id &&
+      !hasActiveSummonMatching(snapshot, allySnap.convictId, mod.require_active_summon_id)
+    ) {
+      continue;
+    }
+    if (!seenIds.has(mod.id)) {
+      seenIds.add(mod.id);
+      result.push(mod);
+    }
+  }
+
+  for (const buff of allySnap.activeBuffs) {
+    const mod = buff.modifier;
+    if (!mod.spatial_aura) continue;
+    if (
+      mod.require_active_summon_id &&
+      !hasActiveSummonMatching(snapshot, allySnap.convictId, mod.require_active_summon_id)
+    ) {
+      continue;
+    }
+    if (!seenIds.has(mod.id)) {
+      seenIds.add(mod.id);
+      result.push(mod);
+    }
+  }
+
+  return result;
+}
+
+function collectSummonAuraSummaries(
+  summon: ActiveAllySummonSnapshot,
+  snapshot: Pick<BattleSnapshot, 'allySummons' | 'allies' | 'enemies'>,
+  dataset: GameDataset,
+  roster: RosterFile | undefined,
+  board: { cols: number; rows: number } | undefined,
+  locale: Locale
+): { activeAuras: BoardSummonAuraSummary[]; inactiveAuras: BoardSummonAuraSummary[] } {
+  const ownerAlly = snapshot.allies[summon.sourceUnitId];
+  const convict = dataset.convicts[summon.sourceUnitId];
+  const rosterEntry = roster?.entries.find((e) => e.convict_id === summon.sourceUnitId);
+  const auraMods = collectEffectiveSpatialAuraModifiers(
+    ownerAlly,
+    convict,
+    rosterEntry,
+    dataset,
+    snapshot
+  );
+  if (auraMods.length === 0) {
+    return { activeAuras: [], inactiveAuras: [] };
+  }
+
+  const totalBoardTiles = board ? board.cols * board.rows : 0;
+  const activeAuras: BoardSummonAuraSummary[] = [];
+  const inactiveAuras: BoardSummonAuraSummary[] = [];
+
+  for (const mod of auraMods) {
+    const aura = mod.spatial_aura;
+    if (!aura || !aura.emit_from_summons || aura.emit_from_summons.length === 0) continue;
+    for (const sSpec of aura.emit_from_summons) {
+      if (sSpec.summon_id !== summon.summonId) continue;
+      const effArea = sSpec.area ?? aura.area;
+      const req = checkRequires(sSpec.requires, rosterEntry, locale);
+      let isAllBoard = isAreaSpecAllBoardLiteral(effArea);
+      if (!isAllBoard && board && totalBoardTiles > 0) {
+        const tiles = resolveAreaTiles(effArea, { anchor: summon.pos, board });
+        if (tiles.length >= totalBoardTiles) {
+          isAllBoard = true;
+        }
+      }
+      const summary: BoardSummonAuraSummary = {
+        modifierId: mod.id,
+        label: resolveLocalizedText(mod.label, locale, undefined, mod.id),
+        area: effArea,
+        areaLabel: formatOverlayAreaLabel(effArea, locale),
+        maxStacks: aura.max_stacks,
+        targetFilter: aura.target_filter,
+        isAllBoard,
+        isActive: req.satisfied,
+        inactiveReason: req.satisfied ? undefined : req.reason,
+      };
+      if (req.satisfied) {
+        activeAuras.push(summary);
+      } else {
+        inactiveAuras.push(summary);
+      }
+    }
+  }
+
+  return { activeAuras, inactiveAuras };
+}
+
+const ALLY_COEXIST_OFFSETS: ReadonlyArray<{ x: number; y: number }> = [
+  { x: 22, y: -3 },
+  { x: -22, y: -3 },
+  { x: 22, y: 18 },
+  { x: -22, y: 18 },
+];
+
+const ENEMY_COEXIST_OFFSETS: ReadonlyArray<{ x: number; y: number }> = [
+  { x: -22, y: -19 },
+  { x: 22, y: -19 },
+  { x: -22, y: 18 },
+  { x: 22, y: 18 },
+];
+
+const MULTI_SOLO_OFFSETS: ReadonlyArray<{ x: number; y: number }> = [
+  { x: -17, y: -2 },
+  { x: 17, y: -2 },
+  { x: 0, y: 17 },
+  { x: 0, y: -17 },
+];
+
+/**
+ * BattleSnapshot.allySummons から盤面描画用の味方召喚物トークンモデルを純粋構築する。
+ * 同マスに味方本体・通常敵・巨大ボス（allow_ally_overlap）・複数召喚物が共存する場合も
+ * セル境界内へ収まる衝突回避オフセットとコンパクト表示フラグを決定論的に算出する。
+ */
+export function resolveBoardAllySummonTokens(
+  input: ResolveBoardAllySummonTokensInput
+): BoardAllySummonToken[] {
+  const rawSummons = input.snapshot.allySummons ?? [];
+  if (rawSummons.length === 0) {
+    return [];
+  }
+  const locale = input.locale ?? DEFAULT_LOCALE;
+  const allyTiles = new Set<string>();
+  for (const ally of Object.values(input.snapshot.allies)) {
+    allyTiles.add(`${ally.pos.x},${ally.pos.y}`);
+  }
+  const normalEnemyTiles = new Set<string>();
+  const giantBossTiles = new Set<string>();
+  for (const enemy of Object.values(input.snapshot.enemies)) {
+    if (!enemy.appeared || enemy.defeated) continue;
+    const targetSet = enemy.allowAllyOverlap ? giantBossTiles : normalEnemyTiles;
+    for (const ft of enemy.footprint) {
+      targetSet.add(`${ft.x},${ft.y}`);
+    }
+  }
+
+  const tileCounts = new Map<string, number>();
+  for (const s of rawSummons) {
+    const key = `${s.pos.x},${s.pos.y}`;
+    tileCounts.set(key, (tileCounts.get(key) ?? 0) + 1);
+  }
+  const tileSeen = new Map<string, number>();
+
+  return rawSummons.map((s) => {
+    const key = `${s.pos.x},${s.pos.y}`;
+    const sameTileSummonIndex = tileSeen.get(key) ?? 0;
+    tileSeen.set(key, sameTileSummonIndex + 1);
+    const sameTileSummonCount = tileCounts.get(key) ?? 1;
+
+    const hasAlly = allyTiles.has(key);
+    const hasNormalEnemy = normalEnemyTiles.has(key);
+    const hasGiantBoss = giantBossTiles.has(key);
+
+    const coexistence: AllySummonTileCoexistence =
+      hasAlly && hasNormalEnemy
+        ? 'crowded'
+        : hasAlly
+          ? 'with_ally'
+          : hasNormalEnemy
+            ? 'with_enemy'
+            : hasGiantBoss
+              ? 'with_giant_boss'
+              : 'solo';
+
+    let isCompact = false;
+    let offsetX = 0;
+    let offsetY = -2;
+
+    if (coexistence === 'solo' || coexistence === 'with_giant_boss') {
+      if (sameTileSummonCount > 1) {
+        isCompact = true;
+        const slot = MULTI_SOLO_OFFSETS[sameTileSummonIndex % MULTI_SOLO_OFFSETS.length]!;
+        offsetX = slot.x;
+        offsetY = slot.y;
+      }
+    } else if (coexistence === 'with_ally') {
+      isCompact = true;
+      const slot = ALLY_COEXIST_OFFSETS[sameTileSummonIndex % ALLY_COEXIST_OFFSETS.length]!;
+      offsetX = slot.x;
+      offsetY = slot.y;
+    } else {
+      isCompact = true;
+      const slot = ENEMY_COEXIST_OFFSETS[sameTileSummonIndex % ENEMY_COEXIST_OFFSETS.length]!;
+      offsetX = slot.x;
+      offsetY = slot.y;
+    }
+
+    const ownerConvict = input.dataset.convicts[s.sourceUnitId];
+    const ownerName = resolveLocalizedText(
+      ownerConvict?.name,
+      locale,
+      undefined,
+      input.snapshot.allies[s.sourceUnitId]?.name ?? s.sourceUnitId
+    );
+    const ownerColor = getTendencyColor(ownerConvict?.tendency);
+    const ownerBg = getTendencyBg(ownerConvict?.tendency);
+    const name = resolveAllySummonLocalizedName(s, input.dataset, locale);
+    const shortName = formatCompactSummonName(name);
+    const remainingF = s.remainingF ?? null;
+    const isPermanent = s.expiresAtF === null || remainingF === null;
+
+    const { activeAuras, inactiveAuras } = collectSummonAuraSummaries(
+      s,
+      input.snapshot,
+      input.dataset,
+      input.roster,
+      input.board,
+      locale
+    );
+
+    return {
+      instanceId: s.instanceId,
+      summonId: s.summonId,
+      name,
+      shortName,
+      ownerUnitId: s.sourceUnitId,
+      ownerName,
+      ownerColor,
+      ownerBg,
+      pos: { x: s.pos.x, y: s.pos.y },
+      spawnedAtF: s.spawnedAtF,
+      expiresAtF: s.expiresAtF,
+      remainingF,
+      isPermanent,
+      coexistence,
+      sameTileSummonIndex,
+      sameTileSummonCount,
+      offsetX,
+      offsetY,
+      isCompact,
+      isSelected: input.selectedSummonInstanceId === s.instanceId,
+      isHovered: input.hoveredSummonInstanceId === s.instanceId,
+      isOwnerFocused: input.focusedOwnerUnitId === s.sourceUnitId,
+      activeAuras,
+      inactiveAuras,
+    };
+  });
+}
+
+function resolveSuppressionReason(
+  suppression: BoardFocusOverlaySuppression | undefined
+): BoardFocusSuppressionReason | null {
+  if (!suppression) return null;
+  if (suppression.hasSkillPreview) return 'skill_preview';
+  if (suppression.isUnitDragging) return 'unit_drag';
+  if (suppression.hasMoveRestrictionGuide) return 'move_guide';
+  if (suppression.isPickingTile) return 'tile_pick';
+  if (suppression.isStageEditing) return 'stage_edit';
+  return null;
+}
+
+function sortTileKeyMap(
+  tileCounts: Map<number, number>,
+  cols: number
+): GridPos[] {
+  return Array.from(tileCounts.keys())
+    .sort((a, b) => a - b)
+    .map((key) => ({ x: key % cols, y: Math.floor(key / cols) }));
+}
+
+/**
+ * フォーカス中（ホバー優先・非ホバー時は選択中）の味方ユニットまたは味方召喚物について、
+ * 単一ソースのエンジン関数経由で現在有効攻撃射程・空間オーラ範囲（本体／召喚物／重複分類・all_board 判定）を純粋算出する。
+ * スキル対象プレビュー・D&D 移動・移動制限ガイド・ステージ編集等の操作プレビュー中は自動抑制する。
+ */
+export function resolveBoardFocusRangeOverlay(
+  input: ResolveBoardFocusRangeOverlayInput
+): BoardFocusRangeOverlay {
+  const locale = input.locale ?? DEFAULT_LOCALE;
+  const stageGrid = input.dataset.stages[input.snapshot.stageId]?.grid;
+  const board = input.board ?? {
+    cols: stageGrid?.cols ?? 8,
+    rows: stageGrid?.rows ?? 5,
+  };
+  const cols = Math.max(1, board.cols);
+  const rows = Math.max(1, board.rows);
+  const totalBoardTiles = cols * rows;
+
+  // フォーカス対象解決（ホバー優先 > 選択）
+  let focus: BoardFocusTarget | null = null;
+  let focusSource: 'hover' | 'select' | null = null;
+
+  const findAllySummon = (id: string | null | undefined): ActiveAllySummonSnapshot | undefined =>
+    id ? (input.snapshot.allySummons ?? []).find((s) => s.instanceId === id) : undefined;
+
+  const hoveredSummon = findAllySummon(input.hoveredAllySummonId);
+  const selectedSummon = findAllySummon(input.selectedAllySummonId);
+
+  if (hoveredSummon) {
+    focus = { kind: 'ally_summon', instanceId: hoveredSummon.instanceId };
+    focusSource = 'hover';
+  } else if (input.hoveredAllyId && input.snapshot.allies[input.hoveredAllyId]) {
+    focus = { kind: 'ally', unitId: input.hoveredAllyId };
+    focusSource = 'hover';
+  } else if (selectedSummon) {
+    focus = { kind: 'ally_summon', instanceId: selectedSummon.instanceId };
+    focusSource = 'select';
+  } else if (input.selectedAllyId && input.snapshot.allies[input.selectedAllyId]) {
+    focus = { kind: 'ally', unitId: input.selectedAllyId };
+    focusSource = 'select';
+  }
+
+  const suppressedReason = resolveSuppressionReason(input.suppression);
+  if (suppressedReason !== null || focus === null) {
+    return {
+      focus,
+      focusSource,
+      isSuppressed: suppressedReason !== null,
+      suppressedReason,
+      ownerUnitId: null,
+      ownerColor: null,
+      linkedOwnerUnitId: null,
+      linkedSummonInstanceIds: [],
+      hasAttackRange: false,
+      attackRangeHasDynamicPatches: false,
+      attackRangeIsAllBoard: false,
+      attackRangeLabel: null,
+      attackRangeTiles: [],
+      spatialAuras: [],
+    };
+  }
+
+  const ownerUnitId =
+    focus.kind === 'ally'
+      ? focus.unitId
+      : (findAllySummon(focus.instanceId)?.sourceUnitId ?? null);
+  if (!ownerUnitId) {
+    return {
+      focus,
+      focusSource,
+      isSuppressed: false,
+      suppressedReason: null,
+      ownerUnitId: null,
+      ownerColor: null,
+      linkedOwnerUnitId: null,
+      linkedSummonInstanceIds: [],
+      hasAttackRange: false,
+      attackRangeHasDynamicPatches: false,
+      attackRangeIsAllBoard: false,
+      attackRangeLabel: null,
+      attackRangeTiles: [],
+      spatialAuras: [],
+    };
+  }
+
+  const ownerConvict = input.dataset.convicts[ownerUnitId];
+  const ownerAllySnap = input.snapshot.allies[ownerUnitId];
+  const ownerRosterEntry = input.roster.entries.find((e) => e.convict_id === ownerUnitId);
+  const ownerColor = getTendencyColor(ownerConvict?.tendency);
+
+  // 1. 現在有効攻撃射程（ユニットフォーカス時のみ。attack_range 未定義かつ動的パッチ無しの場合は推測表示しない）
+  let hasAttackRange = false;
+  let attackRangeHasDynamicPatches = false;
+  let attackRangeIsAllBoard = false;
+  let attackRangeLabel: string | null = null;
+  let attackRangeTiles: GridPos[] = [];
+
+  const resolvedSelfRange = ownerAllySnap
+    ? resolveSnapshotUnitAttackRange(input.dataset, input.roster, input.snapshot, ownerUnitId)
+    : undefined;
+
+  if (focus.kind === 'ally' && ownerAllySnap && resolvedSelfRange) {
+    const isExplicitlyDefined =
+      ownerConvict?.attack_range !== undefined || resolvedSelfRange.hasDynamicPatches;
+    if (isExplicitlyDefined) {
+      attackRangeTiles = resolveSnapshotUnitAttackRangeTiles(
+        input.dataset,
+        input.roster,
+        input.snapshot,
+        ownerUnitId,
+        { anchor: ownerAllySnap.pos, board: { cols, rows } }
+      );
+      hasAttackRange = attackRangeTiles.length > 0;
+      attackRangeHasDynamicPatches = resolvedSelfRange.hasDynamicPatches;
+      attackRangeIsAllBoard =
+        hasAttackRange &&
+        (isAreaSpecAllBoardLiteral(resolvedSelfRange.baseSpec) ||
+          attackRangeTiles.length >= totalBoardTiles);
+      attackRangeLabel = formatOverlayAreaLabel(resolvedSelfRange.baseSpec, locale);
+    }
+  }
+
+  // 2. 空間オーラ範囲（本体・召喚物・重複分類、再構築パッチ適用後の現在有効範囲＆ max_stacks）
+  const auraMods = collectEffectiveSpatialAuraModifiers(
+    ownerAllySnap,
+    ownerConvict,
+    ownerRosterEntry,
+    input.dataset,
+    input.snapshot
+  );
+
+  const spatialAuras: BoardSpatialAuraOverlay[] = [];
+  const linkedSummonSet = new Set<string>();
+
+  if (focus.kind === 'ally' && ownerAllySnap) {
+    // 召喚物フォーカス連動のため、当該ユニットに属する全生存味方召喚物を関連対象へ記録
+    for (const s of input.snapshot.allySummons ?? []) {
+      if (s.sourceUnitId === ownerUnitId) {
+        linkedSummonSet.add(s.instanceId);
+      }
+    }
+
+    for (const mod of auraMods) {
+      const aura = mod.spatial_aura;
+      if (!aura) continue;
+
+      const bodyCountMap = new Map<number, number>();
+      const summonCountMap = new Map<number, number>();
+      const emittingSummons: string[] = [];
+
+      if (aura.emit_from_self) {
+        const tiles = resolveAreaTiles(aura.area, {
+          anchor: ownerAllySnap.pos,
+          board: { cols, rows },
+          selfAttackRange: resolvedSelfRange,
+        });
+        for (const t of tiles) {
+          const k = t.y * cols + t.x;
+          bodyCountMap.set(k, (bodyCountMap.get(k) ?? 0) + 1);
+        }
+      }
+
+      for (const sSpec of aura.emit_from_summons ?? []) {
+        if (!checkRequires(sSpec.requires, ownerRosterEntry, locale).satisfied) {
+          continue;
+        }
+        const sArea = sSpec.area ?? aura.area;
+        for (const s of input.snapshot.allySummons ?? []) {
+          if (s.sourceUnitId !== ownerUnitId || s.summonId !== sSpec.summon_id) continue;
+          emittingSummons.push(s.instanceId);
+          linkedSummonSet.add(s.instanceId);
+          const tiles = resolveAreaTiles(sArea, {
+            anchor: s.pos,
+            board: { cols, rows },
+            selfAttackRange: resolvedSelfRange,
+          });
+          for (const t of tiles) {
+            const k = t.y * cols + t.x;
+            summonCountMap.set(k, (summonCountMap.get(k) ?? 0) + 1);
+          }
+        }
+        for (const e of Object.values(input.snapshot.enemies)) {
+          if (
+            !e.isSummon ||
+            !e.appeared ||
+            e.defeated ||
+            e.summonSourceUnitId !== ownerUnitId ||
+            e.summonId !== sSpec.summon_id
+          ) {
+            continue;
+          }
+          emittingSummons.push(e.instanceId);
+          const tiles = resolveAreaTiles(sArea, {
+            anchor: e.gridPos,
+            board: { cols, rows },
+            selfAttackRange: resolvedSelfRange,
+          });
+          for (const t of tiles) {
+            const k = t.y * cols + t.x;
+            summonCountMap.set(k, (summonCountMap.get(k) ?? 0) + 1);
+          }
+        }
+      }
+
+      const unionKeys = new Set<number>([...bodyCountMap.keys(), ...summonCountMap.keys()]);
+      if (unionKeys.size === 0) continue;
+
+      const sortedUnionKeys = Array.from(unionKeys).sort((a, b) => a - b);
+      const overlapTiles: GridPos[] = [];
+      const classifiedTiles: ClassifiedSpatialAuraTile[] = [];
+      let maxActiveStacksOnBoard = 0;
+
+      for (const key of sortedUnionKeys) {
+        const pos = { x: key % cols, y: Math.floor(key / cols) };
+        const bCount = bodyCountMap.get(key) ?? 0;
+        const sCount = summonCountMap.get(key) ?? 0;
+        const sourceCount = bCount + sCount;
+        const effectiveStacks = Math.min(aura.max_stacks, sourceCount);
+        if (effectiveStacks > maxActiveStacksOnBoard) {
+          maxActiveStacksOnBoard = effectiveStacks;
+        }
+        const kind: SpatialAuraTileKind =
+          (bCount > 0 && sCount > 0) || sourceCount >= 2
+            ? 'overlap'
+            : bCount > 0
+              ? 'body_only'
+              : 'summon_only';
+        if (kind === 'overlap') {
+          overlapTiles.push(pos);
+        }
+        classifiedTiles.push({
+          pos,
+          kind,
+          sourceCount,
+          effectiveStacks,
+        });
+      }
+
+      const bodyTiles = sortTileKeyMap(bodyCountMap, cols);
+      const summonTiles = sortTileKeyMap(summonCountMap, cols);
+      const isAllBoard =
+        isAreaSpecAllBoardLiteral(aura.area) ||
+        bodyTiles.length >= totalBoardTiles ||
+        summonTiles.length >= totalBoardTiles;
+
+      spatialAuras.push({
+        modifierId: mod.id,
+        label: resolveLocalizedText(mod.label, locale, undefined, mod.id),
+        ownerUnitId,
+        area: aura.area,
+        areaLabel: formatOverlayAreaLabel(aura.area, locale),
+        maxStacks: aura.max_stacks,
+        targetFilter: aura.target_filter,
+        isAllBoard,
+        bodyTiles,
+        summonTiles,
+        overlapTiles,
+        tiles: classifiedTiles,
+        emittingSummonInstanceIds: emittingSummons,
+        maxActiveStacksOnBoard,
+      });
+    }
+  } else if (focus.kind === 'ally_summon') {
+    const targetSummon = findAllySummon(focus.instanceId);
+    if (targetSummon && ownerAllySnap) {
+      for (const mod of auraMods) {
+        const aura = mod.spatial_aura;
+        if (!aura || !aura.emit_from_summons || aura.emit_from_summons.length === 0) continue;
+
+        const matchingSpecs = aura.emit_from_summons.filter(
+          (sSpec) =>
+            sSpec.summon_id === targetSummon.summonId &&
+            checkRequires(sSpec.requires, ownerRosterEntry, locale).satisfied
+        );
+        if (matchingSpecs.length === 0) continue;
+
+        const effArea = matchingSpecs[0]!.area ?? aura.area;
+        const summonCountMap = new Map<number, number>();
+        for (const sSpec of matchingSpecs) {
+          const sArea = sSpec.area ?? aura.area;
+          const tiles = resolveAreaTiles(sArea, {
+            anchor: targetSummon.pos,
+            board: { cols, rows },
+            selfAttackRange: resolvedSelfRange,
+          });
+          for (const t of tiles) {
+            const k = t.y * cols + t.x;
+            summonCountMap.set(k, (summonCountMap.get(k) ?? 0) + 1);
+          }
+        }
+        if (summonCountMap.size === 0) continue;
+
+        // 本体オーラとの重なり分類のみ参照（召喚物フォーカス時は本体専用マスは広げず召喚物自身の範囲へ集中表示）
+        const ownerBodyKeySet = new Set<number>();
+        if (aura.emit_from_self) {
+          const ownerTiles = resolveAreaTiles(aura.area, {
+            anchor: ownerAllySnap.pos,
+            board: { cols, rows },
+            selfAttackRange: resolvedSelfRange,
+          });
+          for (const t of ownerTiles) {
+            ownerBodyKeySet.add(t.y * cols + t.x);
+          }
+        }
+
+        const sortedKeys = Array.from(summonCountMap.keys()).sort((a, b) => a - b);
+        const summonTiles: GridPos[] = [];
+        const overlapTiles: GridPos[] = [];
+        const classifiedTiles: ClassifiedSpatialAuraTile[] = [];
+        let maxActiveStacksOnBoard = 0;
+
+        for (const key of sortedKeys) {
+          const pos = { x: key % cols, y: Math.floor(key / cols) };
+          summonTiles.push(pos);
+          const sCount = summonCountMap.get(key) ?? 0;
+          const bCount = ownerBodyKeySet.has(key) ? 1 : 0;
+          const sourceCount = sCount + bCount;
+          const effectiveStacks = Math.min(aura.max_stacks, sourceCount);
+          if (effectiveStacks > maxActiveStacksOnBoard) {
+            maxActiveStacksOnBoard = effectiveStacks;
+          }
+          const kind: SpatialAuraTileKind = bCount > 0 ? 'overlap' : 'summon_only';
+          if (kind === 'overlap') {
+            overlapTiles.push(pos);
+          }
+          classifiedTiles.push({
+            pos,
+            kind,
+            sourceCount,
+            effectiveStacks,
+          });
+        }
+
+        const isAllBoard =
+          isAreaSpecAllBoardLiteral(effArea) || summonTiles.length >= totalBoardTiles;
+
+        spatialAuras.push({
+          modifierId: mod.id,
+          label: resolveLocalizedText(mod.label, locale, undefined, mod.id),
+          ownerUnitId,
+          area: effArea,
+          areaLabel: formatOverlayAreaLabel(effArea, locale),
+          maxStacks: aura.max_stacks,
+          targetFilter: aura.target_filter,
+          isAllBoard,
+          bodyTiles: [],
+          summonTiles,
+          overlapTiles,
+          tiles: classifiedTiles,
+          emittingSummonInstanceIds: [targetSummon.instanceId],
+          maxActiveStacksOnBoard,
+        });
+      }
+    }
+  }
+
+  return {
+    focus,
+    focusSource,
+    isSuppressed: false,
+    suppressedReason: null,
+    ownerUnitId,
+    ownerColor,
+    linkedOwnerUnitId: focus.kind === 'ally_summon' ? ownerUnitId : null,
+    linkedSummonInstanceIds: Array.from(linkedSummonSet),
+    hasAttackRange,
+    attackRangeHasDynamicPatches,
+    attackRangeIsAllBoard,
+    attackRangeLabel,
+    attackRangeTiles,
+    spatialAuras,
   };
 }

@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { useLocale } from '../i18n/LocaleContext.tsx';
 import type { TooltipAccent } from './types.ts';
 
-export type MobileEntityKind = 'ally' | 'enemy' | 'summon' | 'drop' | 'chief';
+export type MobileEntityKind = 'ally' | 'ally_summon' | 'enemy' | 'summon' | 'drop' | 'chief';
 
 export interface MobileEntityCardData {
   id: string;
@@ -46,13 +46,15 @@ export function MobileEntityCard({ card, onClose, onOpenFormula }: MobileEntityC
   const kindLabel =
     card.kind === 'ally'
       ? t('mobile.entityCardKindAlly')
-      : card.kind === 'summon'
-        ? t('mobile.entityCardKindSummon')
-        : card.kind === 'drop'
-          ? t('mobile.entityCardKindDrop')
-          : card.kind === 'chief'
-            ? t('mobile.entityCardKindChief')
-            : t('mobile.entityCardKindEnemy');
+      : card.kind === 'ally_summon'
+        ? t('mobile.entityCardKindAllySummon')
+        : card.kind === 'summon'
+          ? t('mobile.entityCardKindSummon')
+          : card.kind === 'drop'
+            ? t('mobile.entityCardKindDrop')
+            : card.kind === 'chief'
+              ? t('mobile.entityCardKindChief')
+              : t('mobile.entityCardKindEnemy');
 
   return (
     <div

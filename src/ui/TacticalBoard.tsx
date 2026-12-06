@@ -52,10 +52,14 @@ import {
   getOverlimitBuffBadgeGeometry,
   OVERLIMIT_HUD_VIEWBOX_SIZE,
   resolveAllyBoardHudModel,
+  resolveBoardAllySummonTokens,
+  resolveBoardFocusRangeOverlay,
   resolveChiefPotestasDockTarget,
   resolveChiefPotestasHudModel,
   resolveStageMoveHudModel,
   type AllyBoardHudModel,
+  type BoardAllySummonToken,
+  type BoardFocusRangeOverlay,
 } from './board_hud.ts';
 import {
   canMoveUnitToTile,
@@ -116,11 +120,13 @@ export interface TacticalBoardProps {
   causalIndex: CommandCausalIndex;
   selectedEnemyId: string | null;
   selectedAllyId: string | null;
+  selectedAllySummonId?: string | null;
   hoveredSourceUnitId: string | null;
   hoveredCommandId: string | null;
   activeBreakdown: DamageBreakdown | null;
   onSelectEnemy: (enemyId: string) => void;
   onSelectAlly: (allyId: string) => void;
+  onSelectAllySummon?: (summonInstanceId: string) => void;
   onClearSelection: () => void;
   onHoverSource: (unitId: string | null) => void;
   onHoverCommand: (commandId: string | null) => void;
@@ -219,6 +225,15 @@ function enemyCenter(
   };
 }
 
+function buildHexPoints(cx: number, cy: number, r: number): string {
+  const pts: string[] = [];
+  for (let i = 0; i < 6; i += 1) {
+    const angle = ((i * 60 - 90) * Math.PI) / 180;
+    pts.push(`${(cx + r * Math.cos(angle)).toFixed(2)},${(cy + r * Math.sin(angle)).toFixed(2)}`);
+  }
+  return pts.join(' ');
+}
+
 export function TacticalBoard({
   sim,
   snapshot,
@@ -227,11 +242,13 @@ export function TacticalBoard({
   causalIndex,
   selectedEnemyId,
   selectedAllyId,
+  selectedAllySummonId = null,
   hoveredSourceUnitId,
   hoveredCommandId,
   activeBreakdown,
   onSelectEnemy,
   onSelectAlly,
+  onSelectAllySummon,
   onClearSelection,
   onHoverSource,
   onHoverCommand,
@@ -281,10 +298,26 @@ export function TacticalBoard({
   const [tappedEntity, setTappedEntity] = useState<{ kind: MobileEntityKind; id: string } | null>(
     null
   );
+  const [hoveredAllySummonId, setHoveredAllySummonId] = useState<string | null>(null);
+  const [localSelectedSummonId, setLocalSelectedSummonId] = useState<string | null>(null);
+  const effectiveSelectedSummonId = onSelectAllySummon
+    ? selectedAllySummonId
+    : localSelectedSummonId;
+  const handleSelectAllySummon = useCallback(
+    (summonInstanceId: string) => {
+      if (onSelectAllySummon) {
+        onSelectAllySummon(summonInstanceId);
+      } else {
+        setLocalSelectedSummonId((prev) => (prev === summonInstanceId ? null : summonInstanceId));
+      }
+    },
+    [onSelectAllySummon]
+  );
   const lastPointerTypeRef = useRef<string>('mouse');
   const shouldUseTapCard = () => isMobileViewport || lastPointerTypeRef.current === 'touch';
   const handleBoardClearSelection = useCallback(() => {
     setTappedEntity(null);
+    setLocalSelectedSummonId(null);
     onClearSelection();
   }, [onClearSelection]);
   const boardWrapRef = useRef<HTMLDivElement | null>(null);
@@ -1368,19 +1401,6 @@ export function TacticalBoard({
     : null;
   const totalWaves = sim.waveResolution.waves.length;
 
-  const selectedLabel =
-    isEditMode && activeEditorActorId
-      ? t('board.activeEditAlly', {
-          name: resolveActorName(sim.dataset, activeEditorActorId, locale),
-        })
-      : selectedEnemyId
-        ? t('board.selectedEnemy', {
-            name: snapshot.enemies[selectedEnemyId]?.name ?? selectedEnemyId,
-          })
-        : selectedAllyId
-          ? t('board.selectedAlly', { name: resolveActorName(sim.dataset, selectedAllyId, locale) })
-          : t('board.selectHint');
-
   // スキル D&D または ターゲティング待機（クリック／F押下）の盤面プレビュー算出
   const activePreviewSpec = skillDrag
     ? { actorId: skillDrag.actorId, actionId: skillDrag.actionId, tile: skillDrag.hoveredTile }
@@ -1559,6 +1579,152 @@ export function TacticalBoard({
     return new Set(allowed.map((p) => `${p.x},${p.y}`));
   }, [sim.stage, moveGuideAnchorPos]);
 
+  // フォーカス対象（ホバー優先＞選択）の現在有効攻撃射程＆空間オーラ範囲（操作プレビュー中は自動抑制）
+  const focusRangeOverlay = useMemo<BoardFocusRangeOverlay>(
+    () =>
+      resolveBoardFocusRangeOverlay({
+        dataset: sim.dataset,
+        roster: sim.roster,
+        snapshot,
+        board: { cols, rows },
+        hoveredAllyId: hoveredSourceUnitId,
+        selectedAllyId,
+        hoveredAllySummonId,
+        selectedAllySummonId: effectiveSelectedSummonId,
+        suppression: {
+          hasSkillPreview: Boolean(activePreviewSpec || highlightedActionPreview),
+          isUnitDragging: Boolean(unitDrag),
+          hasMoveRestrictionGuide: Boolean(moveGuideAllowedSet),
+          isPickingTile,
+          isStageEditing:
+            isStageBoardModeActive ||
+            Boolean(stagePreviewEnemy && stagePreviewEnemy.path.length > 0),
+        },
+        locale,
+      }),
+    [
+      sim.dataset,
+      sim.roster,
+      snapshot,
+      cols,
+      rows,
+      hoveredSourceUnitId,
+      selectedAllyId,
+      hoveredAllySummonId,
+      effectiveSelectedSummonId,
+      activePreviewSpec,
+      highlightedActionPreview,
+      unitDrag,
+      moveGuideAllowedSet,
+      isPickingTile,
+      isStageBoardModeActive,
+      stagePreviewEnemy,
+      locale,
+    ]
+  );
+
+  // 生存中味方召喚物トークン描画モデル（同マス共存オフセット・召喚主特化カラー継承・オーラ要約付き）
+  const boardAllySummons = useMemo<BoardAllySummonToken[]>(
+    () =>
+      resolveBoardAllySummonTokens({
+        snapshot,
+        dataset: sim.dataset,
+        roster: sim.roster,
+        board: { cols, rows },
+        locale,
+        selectedSummonInstanceId: effectiveSelectedSummonId,
+        hoveredSummonInstanceId: hoveredAllySummonId,
+        focusedOwnerUnitId: focusRangeOverlay.ownerUnitId,
+      }),
+    [
+      snapshot,
+      sim.dataset,
+      sim.roster,
+      cols,
+      rows,
+      locale,
+      effectiveSelectedSummonId,
+      hoveredAllySummonId,
+      focusRangeOverlay.ownerUnitId,
+    ]
+  );
+
+  // 味方ユニットごとのツールチップ用・現在有効射程＆空間オーラ要約（単一ソース算出）
+  const allyRangeAuraTipMap = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const allyId of Object.keys(snapshot.allies)) {
+      const ov = resolveBoardFocusRangeOverlay({
+        dataset: sim.dataset,
+        roster: sim.roster,
+        snapshot,
+        board: { cols, rows },
+        selectedAllyId: allyId,
+        locale,
+      });
+      const lines: string[] = [];
+      if (ov.hasAttackRange && ov.attackRangeLabel) {
+        lines.push(
+          t(
+            ov.attackRangeHasDynamicPatches
+              ? 'board.allyTipAttackRangePatched'
+              : 'board.allyTipAttackRange',
+            {
+              area: ov.attackRangeLabel,
+              count: ov.attackRangeTiles.length,
+            }
+          )
+        );
+      }
+      for (const aura of ov.spatialAuras) {
+        if (aura.overlapTiles.length > 0 && !aura.isAllBoard) {
+          lines.push(
+            t('board.allyTipSpatialAuraOverlap', {
+              label: aura.label,
+              area: aura.areaLabel,
+              overlapCount: aura.overlapTiles.length,
+              maxStacks: aura.maxStacks,
+            })
+          );
+        } else {
+          lines.push(
+            t('board.allyTipSpatialAura', {
+              label: aura.label,
+              area: aura.areaLabel,
+              maxStacks: aura.maxStacks,
+            })
+          );
+        }
+      }
+      if (lines.length > 0) {
+        map.set(allyId, lines);
+      }
+    }
+    return map;
+  }, [sim.dataset, sim.roster, snapshot, cols, rows, locale, t]);
+
+  const selectedAllySummonToken =
+    boardAllySummons.find((s) => s.instanceId === effectiveSelectedSummonId) ?? null;
+
+  const selectedLabel =
+    isEditMode && activeEditorActorId
+      ? t('board.activeEditAlly', {
+          name: resolveActorName(sim.dataset, activeEditorActorId, locale),
+        })
+      : selectedEnemyId
+        ? t('board.selectedEnemy', {
+            name: snapshot.enemies[selectedEnemyId]?.name ?? selectedEnemyId,
+          })
+        : selectedAllySummonToken
+          ? t('board.selectedAllySummon', {
+              name: selectedAllySummonToken.name,
+              owner: selectedAllySummonToken.ownerName,
+            })
+          : selectedAllyId
+            ? t('board.selectedAlly', {
+                name: resolveActorName(sim.dataset, selectedAllyId, locale),
+              })
+            : t('board.selectHint');
+
   // ユニット直接 D&D プレビュー用の相手味方・有効性チェック（moveUnitOnBoard と同一の占有解決ヘルパを共有）
   const unitDragHoveredTile = unitDrag?.hoveredTile ?? null;
   const unitDragIsValid = unitDragHoveredTile
@@ -1725,7 +1891,7 @@ export function TacticalBoard({
         </div>
         <div className="header-group board-header-status">
           <span className="pane-subtitle board-selected-label">{selectedLabel}</span>
-          {(selectedEnemyId || selectedAllyId || activeEditorActorId) && (
+          {(selectedEnemyId || selectedAllyId || selectedAllySummonToken || activeEditorActorId) && (
             <button type="button" className="btn btn-sm" onClick={handleBoardClearSelection}>
               {t('board.clearSelection')}
             </button>
@@ -1800,6 +1966,38 @@ export function TacticalBoard({
                 y2="16"
                 stroke="rgba(225, 29, 72, 0.16)"
                 strokeWidth="2"
+              />
+            </pattern>
+            <pattern
+              id="spatialAuraOverlapHatch"
+              width="10"
+              height="10"
+              patternTransform="rotate(45 0 0)"
+              patternUnits="userSpaceOnUse"
+            >
+              <line
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="10"
+                stroke="rgba(250, 204, 21, 0.28)"
+                strokeWidth="1.9"
+              />
+            </pattern>
+            <pattern
+              id="spatialAuraOverlapSingleHatch"
+              width="10"
+              height="10"
+              patternTransform="rotate(45 0 0)"
+              patternUnits="userSpaceOnUse"
+            >
+              <line
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="10"
+                stroke="rgba(94, 234, 212, 0.24)"
+                strokeWidth="1.7"
               />
             </pattern>
             <linearGradient id="boardEgBarReadyGrad" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -2290,6 +2488,280 @@ export function TacticalBoard({
               </g>
             );
           })}
+
+          {/* 2.2. フォーカス対象の現在有効攻撃射程 ＆ 空間オーラ範囲（pointer-events: none で操作を一切妨害しない） */}
+          {!focusRangeOverlay.isSuppressed &&
+            (focusRangeOverlay.hasAttackRange || focusRangeOverlay.spatialAuras.length > 0) && (
+              <g className="board-focus-range-overlay" style={{ pointerEvents: 'none' }}>
+                {/* 2.2a. 現在有効攻撃射程（未定義キャラは空・再構築／バフ変化をリアルタイム反映） */}
+                {focusRangeOverlay.hasAttackRange &&
+                  (focusRangeOverlay.attackRangeIsAllBoard ? (
+                    <g>
+                      <rect
+                        x={PAD_X - 2}
+                        y={PAD_TOP - 2}
+                        width={cols * CELL_SIZE + 4}
+                        height={rows * CELL_SIZE + 4}
+                        rx={8}
+                        fill="rgba(56, 189, 248, 0.03)"
+                        stroke="#38bdf8"
+                        strokeWidth={2}
+                        strokeOpacity={0.72}
+                        strokeDasharray="6 3"
+                      />
+                      {!focusRangeOverlay.spatialAuras.some((a) => a.isAllBoard) &&
+                        focusRangeOverlay.ownerUnitId && (() => {
+                          const pillText = t('board.overlayAllBoardRangePill', {
+                            owner: resolveActorName(
+                              sim.dataset,
+                              focusRangeOverlay.ownerUnitId,
+                              locale
+                            ),
+                          });
+                          const isAscii = /^[\x20-\x7e]+$/.test(pillText);
+                          const pillW = Math.min(
+                            svgW - 12,
+                            Math.max(120, Math.ceil(pillText.length * (isAscii ? 5.6 : 7.8) + 16))
+                          );
+                          const pillY = PAD_TOP + rows * CELL_SIZE + 6;
+                          return (
+                            <g>
+                              <rect
+                                x={(svgW - pillW) / 2}
+                                y={pillY}
+                                width={pillW}
+                                height={17}
+                                rx={5}
+                                fill="rgba(8, 22, 38, 0.92)"
+                                stroke="#38bdf8"
+                                strokeWidth={1.1}
+                              />
+                              <text
+                                x={svgW / 2}
+                                y={pillY + 11.6}
+                                textAnchor="middle"
+                                fontSize="9.2"
+                                fontWeight="700"
+                                fill="#bae6fd"
+                              >
+                                {pillText}
+                              </text>
+                            </g>
+                          );
+                        })()}
+                    </g>
+                  ) : (
+                    <g>
+                      {focusRangeOverlay.attackRangeTiles.map((tile) => {
+                        const tx = PAD_X + tile.x * CELL_SIZE;
+                        const ty = PAD_TOP + tile.y * CELL_SIZE;
+                        return (
+                          <g key={`focus-atk-range-${tile.x}-${tile.y}`}>
+                            <rect
+                              x={tx + 3}
+                              y={ty + 3}
+                              width={CELL_SIZE - 6}
+                              height={CELL_SIZE - 6}
+                              rx={5}
+                              fill={
+                                focusRangeOverlay.attackRangeHasDynamicPatches
+                                  ? 'rgba(56, 189, 248, 0.13)'
+                                  : 'rgba(56, 189, 248, 0.095)'
+                              }
+                              stroke={
+                                focusRangeOverlay.attackRangeHasDynamicPatches
+                                  ? '#7dd3fc'
+                                  : 'rgba(56, 189, 248, 0.56)'
+                              }
+                              strokeWidth={
+                                focusRangeOverlay.attackRangeHasDynamicPatches ? 1.65 : 1.3
+                              }
+                              strokeDasharray={
+                                focusRangeOverlay.attackRangeHasDynamicPatches ? '5 3' : undefined
+                              }
+                            />
+                          </g>
+                        );
+                      })}
+                    </g>
+                  ))}
+
+                {/* 2.2b. 空間オーラ範囲（本体／召喚物／重複分類・戦場全体時は目に優しい外周フレーム表現へ自動切替） */}
+                {focusRangeOverlay.spatialAuras.map((aura) => {
+                  if (aura.isAllBoard) {
+                    const isDoubleActive = aura.maxActiveStacksOnBoard >= 2;
+                    const frameStroke = isDoubleActive ? '#fde047' : '#34d399';
+                    const veilFill = isDoubleActive
+                      ? 'rgba(250, 204, 21, 0.032)'
+                      : 'rgba(52, 211, 153, 0.032)';
+                    const pillText = t('board.overlayAllBoardAuraPill', {
+                      label: aura.label,
+                      maxStacks: aura.maxStacks,
+                      activeStacks: aura.maxActiveStacksOnBoard,
+                    });
+                    const isAscii = /^[\x20-\x7e]+$/.test(pillText);
+                    const pillW = Math.min(
+                      svgW - 12,
+                      Math.max(150, Math.ceil(pillText.length * (isAscii ? 5.2 : 7.0) + 18))
+                    );
+                    const pillY = PAD_TOP + rows * CELL_SIZE + 6;
+                    return (
+                      <g key={`focus-aura-all-${aura.modifierId}`}>
+                        <rect
+                          x={PAD_X - 3}
+                          y={PAD_TOP - 3}
+                          width={cols * CELL_SIZE + 6}
+                          height={rows * CELL_SIZE + 6}
+                          rx={9}
+                          fill={veilFill}
+                          stroke={frameStroke}
+                          strokeWidth={2.2}
+                          strokeOpacity={0.82}
+                        />
+                        {isDoubleActive && (
+                          <rect
+                            x={PAD_X + 1}
+                            y={PAD_TOP + 1}
+                            width={cols * CELL_SIZE - 2}
+                            height={rows * CELL_SIZE - 2}
+                            rx={6}
+                            fill="none"
+                            stroke="#34d399"
+                            strokeWidth={1.3}
+                            strokeOpacity={0.68}
+                            strokeDasharray="6 4"
+                          />
+                        )}
+                        <rect
+                          x={(svgW - pillW) / 2}
+                          y={pillY}
+                          width={pillW}
+                          height={17}
+                          rx={5}
+                          fill="rgba(7, 20, 24, 0.94)"
+                          stroke={frameStroke}
+                          strokeWidth={1.15}
+                        />
+                        <text
+                          x={svgW / 2}
+                          y={pillY + 11.6}
+                          textAnchor="middle"
+                          fontSize="8.8"
+                          fontWeight="700"
+                          fill={isDoubleActive ? '#fef08a' : '#a7f3d0'}
+                        >
+                          {pillText}
+                        </text>
+                      </g>
+                    );
+                  }
+
+                  return (
+                    <g key={`focus-aura-${aura.modifierId}`}>
+                      {aura.tiles.map((tile) => {
+                        const tx = PAD_X + tile.pos.x * CELL_SIZE;
+                        const ty = PAD_TOP + tile.pos.y * CELL_SIZE;
+                        const isOverlap = tile.kind === 'overlap';
+                        const isSummonOnly = tile.kind === 'summon_only';
+                        const isStackable = aura.maxStacks > 1;
+                        return (
+                          <g key={`aura-${aura.modifierId}-${tile.pos.x}-${tile.pos.y}`}>
+                            <rect
+                              x={tx + 4}
+                              y={ty + 4}
+                              width={CELL_SIZE - 8}
+                              height={CELL_SIZE - 8}
+                              rx={5}
+                              fill={
+                                isOverlap
+                                  ? isStackable
+                                    ? 'rgba(250, 204, 21, 0.13)'
+                                    : 'rgba(45, 212, 191, 0.15)'
+                                  : isSummonOnly
+                                    ? 'rgba(251, 191, 36, 0.11)'
+                                    : 'rgba(52, 211, 153, 0.12)'
+                              }
+                              stroke={
+                                isOverlap
+                                  ? isStackable
+                                    ? '#fde047'
+                                    : '#5eead4'
+                                  : isSummonOnly
+                                    ? 'rgba(251, 191, 36, 0.68)'
+                                    : 'rgba(52, 211, 153, 0.58)'
+                              }
+                              strokeWidth={isOverlap ? 1.85 : 1.4}
+                              strokeDasharray={isSummonOnly ? '5 3' : undefined}
+                            />
+                            {isOverlap && (
+                              <>
+                                <rect
+                                  x={tx + 4}
+                                  y={ty + 4}
+                                  width={CELL_SIZE - 8}
+                                  height={CELL_SIZE - 8}
+                                  rx={5}
+                                  fill={
+                                    isStackable
+                                      ? 'url(#spatialAuraOverlapHatch)'
+                                      : 'url(#spatialAuraOverlapSingleHatch)'
+                                  }
+                                />
+                                <text
+                                  x={tx + CELL_SIZE - 6}
+                                  y={ty + 13}
+                                  textAnchor="end"
+                                  fontSize="7.5"
+                                  fontWeight="800"
+                                  fill={isStackable ? '#fef08a' : '#99f6e4'}
+                                  opacity={0.92}
+                                >
+                                  {tile.effectiveStacks >= 2
+                                    ? `×${tile.effectiveStacks}`
+                                    : t('board.overlayAuraOverlapTag')}
+                                </text>
+                              </>
+                            )}
+                          </g>
+                        );
+                      })}
+                    </g>
+                  );
+                })}
+              </g>
+            )}
+
+          {/* 2.3. 召喚物フォーカス時の召喚主紐付きライン（pointer-events: none） */}
+          {!focusRangeOverlay.isSuppressed &&
+            focusRangeOverlay.focus?.kind === 'ally_summon' &&
+            focusRangeOverlay.linkedOwnerUnitId && (() => {
+              const focusSummonId = focusRangeOverlay.focus.instanceId;
+              const focusedSummon = boardAllySummons.find(
+                (s) => s.instanceId === focusSummonId
+              );
+              const ownerAlly = snapshot.allies[focusRangeOverlay.linkedOwnerUnitId];
+              if (!focusedSummon || !ownerAlly) return null;
+              const sumBase = tileCenter(focusedSummon.pos.x, focusedSummon.pos.y);
+              const sx = sumBase.cx + focusedSummon.offsetX;
+              const sy = sumBase.cy + focusedSummon.offsetY;
+              const ownerPt = tileCenter(ownerAlly.pos.x, ownerAlly.pos.y);
+              const ox = ownerPt.cx;
+              const oy = ownerPt.cy - 4;
+              if (Math.hypot(sx - ox, sy - oy) < 8) return null;
+              const midX = (sx + ox) / 2;
+              const midY = (sy + oy) / 2 - 18;
+              return (
+                <path
+                  d={`M ${ox} ${oy} Q ${midX} ${midY} ${sx} ${sy}`}
+                  fill="none"
+                  stroke={focusedSummon.ownerColor}
+                  strokeWidth={2}
+                  strokeDasharray="5 3"
+                  strokeOpacity={0.85}
+                  style={{ pointerEvents: 'none' }}
+                />
+              );
+            })()}
 
           {/* 3. 選択ユニット連動の供給ライン（未選択時は描画しない） */}
           {supplyLines.map((line) => {
@@ -3180,6 +3652,12 @@ export function TacticalBoard({
                 }
               }
             }
+            const extraRangeAuraLines = allyRangeAuraTipMap.get(ally.convictId);
+            if (extraRangeAuraLines && extraRangeAuraLines.length > 0) {
+              for (const line of extraRangeAuraLines) {
+                allyTipLines.push(line);
+              }
+            }
             allyTipLines.push(
               isEditMode ? t('board.allyTipEditHint') : t('board.allyTipClickHint')
             );
@@ -3187,6 +3665,9 @@ export function TacticalBoard({
             const isEditorActive = isEditMode && activeEditorActorId === ally.convictId;
             const isBeingDragged = unitDrag?.unitId === ally.convictId;
             const isPreviewTargetAlly = previewMatchedAllyId === ally.convictId;
+            const isLinkedSummonOwner =
+              !focusRangeOverlay.isSuppressed &&
+              focusRangeOverlay.linkedOwnerUnitId === ally.convictId;
 
             const allyTooltip: TooltipContent = {
               title: t('board.allyTitle', { name: ally.name, tendency: tendencyLabel }),
@@ -3291,6 +3772,19 @@ export function TacticalBoard({
                       strokeDasharray="5 3"
                     />
                   </>
+                )}
+                {isLinkedSummonOwner && (
+                  <circle
+                    cx={cx}
+                    cy={circleCy}
+                    r={25}
+                    fill="none"
+                    stroke={color}
+                    strokeWidth={2.2}
+                    strokeDasharray="5 3"
+                    strokeOpacity={0.92}
+                    style={{ pointerEvents: 'none' }}
+                  />
                 )}
                 {isPreviewTargetAlly && (
                   <circle
@@ -3840,6 +4334,252 @@ export function TacticalBoard({
                       LOCK {ally.inputLockRemainingF}F
                     </text>
                   </g>
+                )}
+              </g>
+            );
+          })}
+
+          {/* 5.2. 味方召喚物トークン（六角破線枠＋召喚主特化カラー継承＋同マス共存非干渉レイアウト） */}
+          {boardAllySummons.map((token) => {
+            const base = tileCenter(token.pos.x, token.pos.y);
+            const sx = base.cx + token.offsetX;
+            const sy = base.cy + token.offsetY;
+            const isHighlighted = token.isSelected || token.isHovered || token.isOwnerFocused;
+
+            const summonTipLines: string[] = [
+              t('board.allySummonTipOwner', {
+                owner: token.ownerName,
+                x: token.pos.x,
+                y: token.pos.y,
+              }),
+              token.isPermanent
+                ? t('board.allySummonTipPermanent')
+                : t('board.allySummonTipRemaining', {
+                    sec: ((token.remainingF ?? 0) / Math.max(1, sim.fps)).toFixed(1),
+                    frames: token.remainingF ?? 0,
+                  }),
+            ];
+            for (const aura of token.activeAuras) {
+              summonTipLines.push(
+                t('board.allySummonTipAuraActive', {
+                  label: aura.label,
+                  area: aura.areaLabel,
+                  maxStacks: aura.maxStacks,
+                })
+              );
+            }
+            for (const aura of token.inactiveAuras) {
+              summonTipLines.push(
+                t('board.allySummonTipAuraInactive', {
+                  label: aura.label,
+                  reason: aura.inactiveReason ?? '',
+                })
+              );
+            }
+            summonTipLines.push(t('board.allySummonTipClickHint'));
+
+            const summonTooltip: TooltipContent = {
+              title: t('board.allySummonTipTitle', { name: token.name }),
+              badge: t('board.allySummonBadge'),
+              lines: summonTipLines,
+              accent: 'emerald',
+            };
+
+            if (
+              tappedEntity &&
+              tappedEntity.kind === 'ally_summon' &&
+              tappedEntity.id === token.instanceId
+            ) {
+              resolvedTappedCard = {
+                id: token.instanceId,
+                kind: 'ally_summon',
+                title: summonTooltip.title,
+                badge: summonTooltip.badge,
+                accent: summonTooltip.accent,
+                pos: token.pos,
+                lines: summonTooltip.lines ?? [],
+              };
+            }
+
+            const isAsciiShort = /^[\x20-\x7e]+$/.test(token.shortName);
+            const nameFontSize = isAsciiShort
+              ? token.shortName.length <= 6
+                ? 8.8
+                : 7.8
+              : token.shortName.length <= 3
+                ? 9.2
+                : 8.4;
+            const nameCharW = isAsciiShort ? nameFontSize * 0.62 : nameFontSize + 0.8;
+            const namePillW = Math.max(
+              38,
+              Math.min(CELL_SIZE - 6, Math.ceil(token.shortName.length * nameCharW + 10))
+            );
+            const compactGlyph = isAsciiShort
+              ? token.shortName.slice(0, 2).toUpperCase()
+              : token.shortName.slice(0, 2);
+
+            return (
+              <g
+                key={token.instanceId}
+                className="board-ally-summon-token"
+                style={{ cursor: 'pointer' }}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleSelectAllySummon(token.instanceId);
+                  if (shouldUseTapCard()) {
+                    setTappedEntity({ kind: 'ally_summon', id: token.instanceId });
+                  }
+                }}
+                onMouseEnter={() => setHoveredAllySummonId(token.instanceId)}
+                onMouseLeave={() => setHoveredAllySummonId(null)}
+                {...tooltip.bind(summonTooltip, { stopPropagation: true, includeFocus: false })}
+              >
+                {token.isCompact ? (
+                  <>
+                    {isHighlighted && (
+                      <polygon
+                        points={buildHexPoints(sx, sy, 13.5)}
+                        fill="rgba(52, 211, 153, 0.22)"
+                        stroke={token.isHovered ? '#fde047' : token.ownerColor}
+                        strokeWidth={1.6}
+                      />
+                    )}
+                    <polygon
+                      points={buildHexPoints(sx, sy, 10.5)}
+                      fill={token.ownerBg}
+                      stroke={token.isSelected ? '#fde047' : token.ownerColor}
+                      strokeWidth={1.7}
+                      strokeDasharray="3 1.5"
+                    />
+                    <polygon
+                      points={buildHexPoints(sx, sy, 8.2)}
+                      fill="rgba(6, 12, 24, 0.55)"
+                      stroke={token.ownerColor}
+                      strokeWidth={0.7}
+                      strokeOpacity={0.72}
+                    />
+                    <text
+                      x={sx}
+                      y={sy + 2.6}
+                      textAnchor="middle"
+                      fontSize={compactGlyph.length >= 2 ? '6.6' : '7.4'}
+                      fontWeight="800"
+                      fill="#f8fafc"
+                      style={{ pointerEvents: 'none' }}
+                    >
+                      {compactGlyph}
+                    </text>
+                  </>
+                ) : (
+                  <>
+                    {isHighlighted && (
+                      <polygon
+                        points={buildHexPoints(sx, sy - 2, 20.5)}
+                        fill={
+                          token.isHovered
+                            ? 'rgba(253, 224, 71, 0.22)'
+                            : 'rgba(52, 211, 153, 0.18)'
+                        }
+                        stroke={token.isHovered || token.isSelected ? '#fde047' : token.ownerColor}
+                        strokeWidth={2}
+                      />
+                    )}
+                    {/* 外周破線六角バッジ（召喚主の特化カラーを継承） */}
+                    <polygon
+                      points={buildHexPoints(sx, sy - 2, 16.5)}
+                      fill={token.ownerBg}
+                      stroke={token.isSelected ? '#fde047' : token.ownerColor}
+                      strokeWidth={2}
+                      strokeDasharray="4 2"
+                    />
+                    <polygon
+                      points={buildHexPoints(sx, sy - 2, 13.2)}
+                      fill="rgba(8, 15, 28, 0.52)"
+                      stroke={token.ownerColor}
+                      strokeWidth={0.9}
+                      strokeOpacity={0.72}
+                    />
+                    {/* 中央4芒星エンブレム */}
+                    <polygon
+                      points={`${sx},${sy - 8.5} ${sx + 2.4},${sy - 4.4} ${sx + 6.5},${sy - 2} ${sx + 2.4},${sy + 0.4} ${sx},${sy + 4.5} ${sx - 2.4},${sy + 0.4} ${sx - 6.5},${sy - 2} ${sx - 2.4},${sy - 4.4}`}
+                      fill={token.ownerColor}
+                      opacity={0.95}
+                      style={{ pointerEvents: 'none' }}
+                    />
+                    {/* 上部「召喚 / SUM」識別マーク */}
+                    <rect
+                      x={sx - 13}
+                      y={sy - 28}
+                      width={26}
+                      height={11}
+                      rx={3.5}
+                      fill="rgba(7, 17, 26, 0.94)"
+                      stroke={token.ownerColor}
+                      strokeWidth={0.95}
+                    />
+                    <text
+                      x={sx}
+                      y={sy - 20.1}
+                      textAnchor="middle"
+                      fontSize="7.2"
+                      fontWeight="800"
+                      fill={token.ownerColor}
+                      style={{ pointerEvents: 'none' }}
+                    >
+                      {t('board.allySummonBadge')}
+                    </text>
+                    {/* 有限持続時間時のコンパクト残り秒数チップ */}
+                    {!token.isPermanent && token.remainingF !== null && (
+                      <g style={{ pointerEvents: 'none' }}>
+                        <rect
+                          x={sx + 10}
+                          y={sy - 16}
+                          width={24}
+                          height={10.5}
+                          rx={3}
+                          fill="rgba(15, 23, 42, 0.94)"
+                          stroke="#fbbf24"
+                          strokeWidth={0.8}
+                        />
+                        <text
+                          x={sx + 22}
+                          y={sy - 8.5}
+                          textAnchor="middle"
+                          fontSize="6.6"
+                          fontWeight="700"
+                          fontFamily="Consolas, monospace"
+                          fill="#fde68a"
+                        >
+                          {(token.remainingF / Math.max(1, sim.fps)).toFixed(0)}s
+                        </text>
+                      </g>
+                    )}
+                    {/* 下部コンパクト名称ピル（セル境界内収容保証） */}
+                    <rect
+                      x={sx - namePillW / 2}
+                      y={sy + 14}
+                      width={namePillW}
+                      height={14.5}
+                      rx={4}
+                      fill="rgba(9, 14, 24, 0.94)"
+                      stroke={token.isSelected ? '#fde047' : token.ownerColor}
+                      strokeWidth={1.05}
+                    />
+                    <text
+                      x={sx}
+                      y={sy + 24}
+                      textAnchor="middle"
+                      fontSize={nameFontSize}
+                      fontWeight="700"
+                      fill="#f1f5f9"
+                      style={{ pointerEvents: 'none' }}
+                    >
+                      {token.shortName}
+                    </text>
+                  </>
                 )}
               </g>
             );
@@ -5897,6 +6637,41 @@ export function TacticalBoard({
               {t('board.legendAllyBlocked')}
             </span>
           )}
+          {boardAllySummons.length > 0 && (
+            <span
+              className="legend-item"
+              {...tooltip.bind(
+                {
+                  title: t('board.legendAllySummon'),
+                  lines: [t('board.legendAllySummonDesc')],
+                  accent: 'emerald',
+                },
+                { includeFocus: false }
+              )}
+            >
+              <span className="legend-dot legend-swatch-ally-summon" />
+              {t('board.legendAllySummon')}
+            </span>
+          )}
+          {!focusRangeOverlay.isSuppressed && focusRangeOverlay.hasAttackRange && (
+            <span className="legend-item">
+              <span className="legend-dot legend-swatch-attack-range" />
+              {t('board.legendAttackRange')}
+            </span>
+          )}
+          {!focusRangeOverlay.isSuppressed && focusRangeOverlay.spatialAuras.length > 0 && (
+            <span className="legend-item">
+              <span className="legend-dot legend-swatch-spatial-aura" />
+              {t('board.legendSpatialAura')}
+            </span>
+          )}
+          {!focusRangeOverlay.isSuppressed &&
+            focusRangeOverlay.spatialAuras.some((a) => !a.isAllBoard && a.overlapTiles.length > 0) && (
+              <span className="legend-item">
+                <span className="legend-dot legend-swatch-aura-overlap" />
+                {t('board.legendAuraOverlap')}
+              </span>
+            )}
         </div>
         <span
           className="board-footer-hint"

@@ -4,6 +4,20 @@
 
 ---
 
+## v0.39.0 — 再構築コスト上限 21 累計確定・深化/ジャンプ実機解放条件＆個別未開放 UI・特化制限付き汎用 EX（限突鋲地点）基盤
+
+- **コスト上限累計加算確定（最大 `21`）・実機解放条件メタデータ・既定全開放＋個別未開放 I/F（`src/schema/{convict,roster_chart}.ts`, `src/engine/reforge.ts`, `data/master/convicts/bianca.yaml`）**：
+  - `ReforgeSpecSchema.jump_bonus_mode` の既定値を実機確定の `'cumulative'` へ変更し、深化ノード（`ReforgeStatNodeSpecSchema`）およびジャンプノード（`ReforgeJumpNodeSpecSchema`）の実機解放条件（`required_unlocked_nodes`：深化 1〜4 累計 `4 / 6 / 10 / 14` 鋲、ジャンプ 1〜2 累計 `8 / 12` 鋲）を標準正規化。`bianca.yaml` を累計方式（段階Ⅳ全開放 `16 + 2 + 3 = 21`・深化合計 `HP +1000 / ATK +100`）へ確定し、`pending_verifications` からジャンプ加算方式の未検証エントリを削除。
+  - `RosterReforgeConfigSchema` へ `disabled_stat_node_ids?: string[]` および `disabled_jump_stages?: (1|2|3|4)[]` を追加し、省略・空配列時は到達段階までの全深化・全ジャンプを既定全開放とする一方、旧 `jump_unlocked: false` 明示 YAML の全ジャンプ未開放後方互換と、非再構築キャラの `EMPTY_RESOLVED_REFORGE` ゼロアロケーション高速経路を維持。
+- **再構築実装済み限定＆特化制限対応の汎用 EX（限突鋲地点）カタログ基盤・安全弁・リント（`data/master/reforge_ex.yaml` 新設, `src/schema/{convict,master,roster_chart,index}.ts`, `src/data/loader.ts`, `src/ui/yaml_upload.ts`, `src/engine/{reforge,timeline,state,breakdown,resources,lint}.ts`, `src/safety/safety_guard.ts`）**：
+  - 通常アンカーと効果構造を共通化した `ReforgeExAnchorSpecSchema`（`allowed_tendencies` 特化制限・`cost`・`min_stage`・`modifiers` / `action_patches` / `unlock_action_ids` / `on_mark_reactions`）および本番用空カタログ `data/master/reforge_ex.yaml`（YAML 追記・ドロップ読込のみで UI と計算エンジンへ即時反映）を新設。
+  - `convict.reforge` 未定義（再構築未実装）コンビクトおよび `stage === 0` での EX 装備を、特化一致であってもエンジン・安全弁・リントの三層で厳格拒否（効果ゼロ）し、特化不一致（`REFORGE_EX_TENDENCY_MISMATCH`）・未知/重複 EX・同時装備上限超過（`> 1`）・EX コスト込みの上限超過（`REFORGE_COST_EXCEEDED`）を検出（全 25 種リント）。
+- **編成 UI 刷新・i18n・単体テスト・バージョン更新（`src/ui/{roster_editor.ts,RosterEditorPane.tsx,BoardActionDock.tsx,TacticalBoard.tsx,view_helpers.ts,styles.css}`, `src/i18n/locales/{ja,en}.ts`, `tests/{engine/reforge_and_bianca,ui/roster_editor,ui/playback_and_filters}.test.ts`, `package.json`, `package-lock.json`）**：
+  - 構造化 `reforge` 対応キャラで編成上段の旧「再構築ATK」手動数値入力欄を非表示化し、再構築パネルへ累計コスト内訳・深化加算合計・折りたたみ式「深化・ジャンプ解放設定」（`全解放` / `未開放 N件` バッジ＋実機解放条件注記付き個別トグル）および段階Ⅰ以上専用の IME レス「EX（限突鋲地点）」セレクタ（特化不一致グレーアウト＆`useTooltip` 表示、空カタログ時は省スペース 1 行案内）を実装（PC 0px 不変・モバイル `360px` 横溢れゼロ・ネイティブ `title` ゼロ・日英 1:1 同期）。
+  - コスト上限 `21 / 19 / 18 / 16`・深化 4 未開放のダメージ試算反映・EX 装備可否 3 パターン（実装済み特化一致／実装済み特化不一致／未実装特化一致の厳格拒否）・クリーンな YAML ラウンドトリップを網羅検証し、全 41 テストファイル / 283 テスト合格・型エラーゼロ・本番ビルド警告ゼロを確認して `v0.39.0` へ更新。
+
+---
+
 ## v0.38.2 — モバイル実機 UI 5 件一括修正（盤面非重複局長権能ドック・シークバー端見切れ解消・横画面全画面切替・重複トグル＆メニュー整理）
 
 - **モバイル局長権能 HUD の再生バー右端 2 段ぶち抜きドック移設 ＆ シークバー左右見切れ根治（`src/ui/board_hud.ts`, `src/ui/TacticalBoard.tsx`, `src/ui/MobilePlaybackBar.tsx`, `src/ui/MobileEntityCard.tsx`, `src/ui/styles.css`）**：

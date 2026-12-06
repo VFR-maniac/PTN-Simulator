@@ -44,6 +44,7 @@ import type { ResolutionMode, TimeDisplayMode } from './types.ts';
 import { APP_VERSION } from './version.ts';
 import {
   formatEstimatedDamage,
+  formatMarkConsumeSourceLabel,
   formatWaveAdvanceReason,
   resolveActionLabel,
   resolveActorName,
@@ -1277,11 +1278,15 @@ export function buildBattleLogExportText(options: BattleLogExportOptions): strin
         const consumerName = resolveActorName(sim.dataset, ev.consumerUnitId, locale);
         const enemyName = resolveEntityName(sim, summonLabelById, ev.enemyId, locale);
         const markStr = resolveMarkDisplay(sim, ev.tag, locale);
+        const sourceDisplay = formatMarkConsumeSourceLabel(sim.dataset, ev, locale);
+        const triggerDetail = sourceDisplay
+          ? `${ev.triggerKind} / ${sourceDisplay}`
+          : ev.triggerKind;
         lines.push(
           `${ts(ev.abs_f, ev.sub_f)} [MARK] ${consumerName} | ${translate(
             locale,
             'logExport.timeline.markConsume'
-          )}: ${markStr} (-${ev.stacksConsumed}, ${ev.triggerKind}) | -> ${enemyName}(${ev.enemyId})`
+          )}: ${markStr} (-${ev.stacksConsumed}, ${triggerDetail}) | -> ${enemyName}(${ev.enemyId})`
         );
         break;
       }

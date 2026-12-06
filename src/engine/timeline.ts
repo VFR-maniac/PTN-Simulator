@@ -13,6 +13,7 @@ import {
   type AreaSpec,
   type ChartCommand,
   type ChartFile,
+  type Convict,
   type CrimebrandTriggerActorFilter,
   type CrimebrandTriggerEvent,
   type CrimebrandTriggerTargetScope,
@@ -475,6 +476,10 @@ export type TimelineEvent =
       sourceUnitId: string;
       commandId?: string;
       actionId?: string;
+      /** 周期自動消去等の由来モディファイア ID（任意・UI/ログ追跡用メタ情報） */
+      sourceModifierId?: string;
+      /** 由来スキル／パッシブ／バフの多言語表示名（任意・UI/ログ追跡用メタ情報） */
+      sourceLabel?: LocalizedText;
       triggerKind: 'periodic_auto' | 'action' | 'manual';
       stacksConsumed: number;
     })
@@ -2917,9 +2922,82 @@ function buildTimelineSinglePass(
     ownerUnitId: string;
     rosterEntry: RosterEntry;
     spec: PeriodicMarkConsumerSpec;
+    sourceModifierId?: string;
+    sourceLabel?: LocalizedText;
     sessionSeq: number;
     startF: number;
   }
+
+  /**
+   * 周期的マーク自動消去（periodic_mark_consumers）の由来ソース名・関連バフ ID を
+   * 特定キャラ ID 非依存のデータ駆動優先順で解決する。
+   * 優先順: 明示 label → required_stack_buff_id / required_self_buff_id のモディファイア label
+   * → consumer_state_marker_id の label → trigger_action_ids[0] のアクション name → spec.id
+   */
+  const resolvePeriodicMarkConsumerSource = (
+    convict: Convict,
+    spec: PeriodicMarkConsumerSpec
+  ): { sourceModifierId?: string; sourceLabel?: LocalizedText } => {
+    const sourceModifierId = spec.required_stack_buff_id ?? spec.required_self_buff_id;
+    if (spec.label !== undefined) {
+      return { sourceModifierId, sourceLabel: spec.label };
+    }
+
+    const findModifierLabelById = (modId: string): LocalizedText | undefined => {
+      for (const passive of convict.passives) {
+        if (passive.id === modId) return passive.label;
+      }
+      for (const marker of convict.state_markers ?? []) {
+        for (const mod of marker.modifiers ?? []) {
+          if (mod.id === modId) return mod.label;
+        }
+      }
+      for (const action of convict.actions) {
+        for (const step of action.events) {
+          for (const eff of step.effects) {
+            if (eff.type === 'buff' && eff.modifier.id === modId) {
+              return eff.modifier.label;
+            }
+            if (eff.type === 'summon') {
+              for (const auraMod of eff.aura_modifiers ?? []) {
+                if (auraMod.id === modId) return auraMod.label;
+              }
+            }
+          }
+        }
+      }
+      for (const rx of convict.on_mark_consumed ?? []) {
+        for (const buffSpec of rx.on_consume_buffs ?? []) {
+          if (buffSpec.modifier.id === modId) return buffSpec.modifier.label;
+        }
+      }
+      return undefined;
+    };
+
+    if (sourceModifierId) {
+      const modLabel = findModifierLabelById(sourceModifierId);
+      if (modLabel !== undefined) {
+        return { sourceModifierId, sourceLabel: modLabel };
+      }
+    }
+
+    if (spec.consumer_state_marker_id) {
+      const marker = convict.state_markers?.find((m) => m.id === spec.consumer_state_marker_id);
+      if (marker?.label !== undefined) {
+        return { sourceModifierId, sourceLabel: marker.label };
+      }
+    }
+
+    const triggerActionId = spec.trigger_action_ids?.[0];
+    if (triggerActionId) {
+      const action = convict.actions.find((a) => a.id === triggerActionId);
+      if (action?.name !== undefined) {
+        return { sourceModifierId, sourceLabel: action.name };
+      }
+    }
+
+    return { sourceModifierId, sourceLabel: spec.id };
+  };
   interface RegisteredMarkConsumeReaction {
     key: string;
     ownerUnitId: string;
@@ -2975,11 +3053,14 @@ function buildTimelineSinglePass(
     for (const pc of convict.periodic_mark_consumers ?? []) {
       if (!checkRequires(pc.requires, rEntry).satisfied) continue;
       const key = `${rEntry.convict_id}:${pc.id}`;
+      const resolvedSource = resolvePeriodicMarkConsumerSource(convict, pc);
       periodicMarkConsumers.set(key, {
         key,
         ownerUnitId: rEntry.convict_id,
         rosterEntry: rEntry,
         spec: pc,
+        sourceModifierId: resolvedSource.sourceModifierId,
+        sourceLabel: resolvedSource.sourceLabel,
         sessionSeq: 0,
         startF: 0,
       });
@@ -3996,7 +4077,11 @@ function buildTimelineSinglePass(
     triggerKind: 'periodic_auto' | 'action' | 'manual',
     stacksRequested = 1,
     commandId?: string,
-    actionId?: string
+    actionId?: string,
+    sourceMeta?: {
+      sourceModifierId?: string;
+      sourceLabel?: LocalizedText;
+    }
   ): boolean => {
     const rt = enemyRuntime.get(enemyId);
     if (!rt || rt.defeated || !rt.targetable) return false;
@@ -4018,6 +4103,10 @@ function buildTimelineSinglePass(
       sourceUnitId,
       commandId,
       actionId,
+      ...(sourceMeta?.sourceModifierId !== undefined
+        ? { sourceModifierId: sourceMeta.sourceModifierId }
+        : {}),
+      ...(sourceMeta?.sourceLabel !== undefined ? { sourceLabel: sourceMeta.sourceLabel } : {}),
       triggerKind,
       stacksConsumed: stacksRequested,
       abs_f: absF,
@@ -5058,7 +5147,11 @@ function buildTimelineSinglePass(
           'periodic_auto',
           1,
           undefined,
-          spec.id
+          spec.id,
+          {
+            sourceModifierId: pcRt.sourceModifierId,
+            sourceLabel: pcRt.sourceLabel,
+          }
         );
         if (consumed && spec.on_consume_follow_up) {
           executeFollowUpSpec(
@@ -5551,6 +5644,10 @@ function buildTimelineSinglePass(
           });
         }
       } else if (eff.type === 'mark_consume') {
+        const actionSourceLabel =
+          ev.actor === 'chief'
+            ? dataset.chiefPotestas[ev.actionId]?.name
+            : dataset.convicts[ev.actor]?.actions.find((a) => a.id === ev.actionId)?.name;
         for (const enemyId of ev.targetEnemyIds) {
           executeMarkConsume(
             enemyId,
@@ -5563,7 +5660,8 @@ function buildTimelineSinglePass(
             'action',
             eff.stacks,
             ev.commandId,
-            ev.actionId
+            ev.actionId,
+            actionSourceLabel !== undefined ? { sourceLabel: actionSourceLabel } : undefined
           );
         }
       } else if (eff.type === 'mark') {

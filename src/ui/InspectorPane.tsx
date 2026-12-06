@@ -1182,6 +1182,37 @@ export function InspectorPane({
                           timeDisplayMode
                         )} (+${h.delayF}F / ${h.hitAbsF}F)`
                     );
+                    const markConsumeTooltipPayload = row.markConsumeTriggerKind
+                      ? {
+                          title: t('inspector.logMarkConsumeTipTitle'),
+                          lines: [
+                            ...(row.markConsumeSourceDisplay
+                              ? [
+                                  t('inspector.logMarkConsumeTipSource', {
+                                    source: row.markConsumeSourceDisplay,
+                                  }),
+                                ]
+                              : []),
+                            t('inspector.logMarkConsumeTipTrigger', {
+                              trigger:
+                                row.markConsumeTriggerKind === 'periodic_auto'
+                                  ? t('inspector.logMarkTriggerPeriodicAuto')
+                                  : row.markConsumeTriggerKind === 'action'
+                                    ? t('inspector.logMarkTriggerAction')
+                                    : t('inspector.logMarkTriggerManual'),
+                            }),
+                            t('inspector.logMarkConsumeTipActor', { actor: row.actorName }),
+                            ...(row.markConsumeSourceModifierId
+                              ? [
+                                  t('inspector.logMarkConsumeTipModifierId', {
+                                    id: row.markConsumeSourceModifierId,
+                                  }),
+                                ]
+                              : []),
+                          ],
+                          accent: 'cyan' as const,
+                        }
+                      : null;
 
                     return (
                       <div
@@ -1253,6 +1284,12 @@ export function InspectorPane({
                               style={{
                                 fontWeight: row.kind === 'command' || row.isDamageHit ? 700 : 500,
                               }}
+                              {...(markConsumeTooltipPayload
+                                ? tooltip.bind(markConsumeTooltipPayload, {
+                                    stopPropagation: true,
+                                    includeFocus: false,
+                                  })
+                                : {})}
                             >
                               {row.actionLabel}
                             </span>
@@ -1299,6 +1336,12 @@ export function InspectorPane({
                                             ? 'badge-dmg'
                                             : 'badge-muted'
                                 }`}
+                                {...(markConsumeTooltipPayload
+                                  ? tooltip.bind(markConsumeTooltipPayload, {
+                                      stopPropagation: true,
+                                      includeFocus: false,
+                                    })
+                                  : {})}
                               >
                                 {row.detailBadge}
                               </span>

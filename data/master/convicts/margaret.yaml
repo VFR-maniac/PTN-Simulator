@@ -106,6 +106,7 @@ state_markers:
 
 periodic_mark_consumers:
   - id: margaret_trait_auto_weakspot
+    label: { ja: "【護衛】", en: "[Escort]" }
     mark_tag: weakspot
     interval_frames: 37.5
     consumer_state_marker_id: protector

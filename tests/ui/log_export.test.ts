@@ -428,4 +428,129 @@ describe('Structured battle log export (src/ui/log_export.ts)', () => {
     expect(margOpeningLines[0]).toContain('energy +20');
     expect(margOpeningLines[0]).not.toContain('energy +10');
   });
+
+  it('distinguishes Bianca P1 vs Margaret [Escort] periodic_auto mark_consume sources in engine events, UI log rows, and JA/EN structured logs', () => {
+    const { sim } = buildBiancaMargaretExportScenario();
+
+    const periodicConsumes = sim.events.filter(
+      (ev): ev is Extract<typeof ev, { kind: 'mark_consume' }> =>
+        ev.kind === 'mark_consume' && ev.triggerKind === 'periodic_auto'
+    );
+    const biancaP1Events = periodicConsumes.filter(
+      (ev) => ev.sourceUnitId === 'bianca' && ev.actionId === 'bianca_p1_auto_weakspot'
+    );
+    const margaretEscortEvents = periodicConsumes.filter(
+      (ev) => ev.sourceUnitId === 'margaret' && ev.actionId === 'margaret_trait_auto_weakspot'
+    );
+
+    expect(biancaP1Events.length).toBeGreaterThan(0);
+    expect(margaretEscortEvents.length).toBeGreaterThan(0);
+
+    // 実行アクター（consumerUnitId）はいずれもビアンカのまま不変、由来メタ情報で明確に区別されること
+    for (const ev of biancaP1Events) {
+      expect(ev.consumerUnitId).toBe('bianca');
+      expect(ev.sourceModifierId).toBe('bianca_ult_focus_state');
+      expect(ev.sourceLabel).toEqual({ ja: 'P1『#タグを追記する』', en: "P1 '#AddTag'" });
+    }
+    for (const ev of margaretEscortEvents) {
+      expect(ev.consumerUnitId).toBe('bianca');
+      expect(ev.sourceModifierId).toBe('margaret_escort_stacks');
+      expect(ev.sourceLabel).toEqual({ ja: '【護衛】', en: '[Escort]' });
+    }
+
+    // 構造化ログ出力（日本語・英語双方）で由来ソース名が区別して出力されること
+    const jaLog = buildBattleLogExportText({ sim, locale: 'ja', mode: 'full' });
+    const enLog = buildBattleLogExportText({ sim, locale: 'en', mode: 'full' });
+
+    const jaBiancaP1Lines = jaLog
+      .split('\n')
+      .filter((line) =>
+        line.includes('[MARK] ビアンカ | マーク消去:') &&
+        line.includes('(-1, periodic_auto / ビアンカ P1『#タグを追記する』)')
+      );
+    const jaMargaretEscortLines = jaLog
+      .split('\n')
+      .filter((line) =>
+        line.includes('[MARK] ビアンカ | マーク消去:') &&
+        line.includes('(-1, periodic_auto / マルガリータ【護衛】)') &&
+        line.includes('statue_of_peace#1')
+      );
+    expect(jaBiancaP1Lines.length).toBe(biancaP1Events.length);
+    expect(jaMargaretEscortLines.length).toBe(margaretEscortEvents.length);
+
+    const enBiancaP1Lines = enLog
+      .split('\n')
+      .filter((line) =>
+        line.includes('[MARK] Bianca | consume mark:') &&
+        line.includes("(-1, periodic_auto / Bianca P1 '#AddTag')")
+      );
+    const enMargaretEscortLines = enLog
+      .split('\n')
+      .filter((line) =>
+        line.includes('[MARK] Bianca | consume mark:') &&
+        line.includes('(-1, periodic_auto / Margaret [Escort])') &&
+        line.includes('statue_of_peace#1')
+      );
+    expect(enBiancaP1Lines.length).toBe(biancaP1Events.length);
+    expect(enMargaretEscortLines.length).toBe(margaretEscortEvents.length);
+
+    // UI 詳細ログ（buildLogRows）でも日本語・英語双方で両由来が明確に区別されること
+    const jaUiRows = buildLogRows(sim, undefined, undefined, 'ja');
+    const enUiRows = buildLogRows(sim, undefined, undefined, 'en');
+
+    const jaUiBiancaP1 = jaUiRows.filter(
+      (r) =>
+        r.detailBadge === 'MARK' &&
+        r.markConsumeTriggerKind === 'periodic_auto' &&
+        r.markConsumeSourceUnitId === 'bianca'
+    );
+    const jaUiMargaretEscort = jaUiRows.filter(
+      (r) =>
+        r.detailBadge === 'MARK' &&
+        r.markConsumeTriggerKind === 'periodic_auto' &&
+        r.markConsumeSourceUnitId === 'margaret'
+    );
+    expect(jaUiBiancaP1.length).toBe(biancaP1Events.length);
+    expect(jaUiMargaretEscort.length).toBe(margaretEscortEvents.length);
+    expect(jaUiBiancaP1[0]?.actorId).toBe('bianca');
+    expect(jaUiBiancaP1[0]?.actionLabel).toContain('ビアンカ P1『#タグを追記する』');
+    expect(jaUiMargaretEscort[0]?.actorId).toBe('bianca');
+    expect(jaUiMargaretEscort[0]?.actionLabel).toContain('マルガリータ【護衛】');
+
+    const enUiBiancaP1 = enUiRows.filter(
+      (r) =>
+        r.detailBadge === 'MARK' &&
+        r.markConsumeTriggerKind === 'periodic_auto' &&
+        r.markConsumeSourceUnitId === 'bianca'
+    );
+    const enUiMargaretEscort = enUiRows.filter(
+      (r) =>
+        r.detailBadge === 'MARK' &&
+        r.markConsumeTriggerKind === 'periodic_auto' &&
+        r.markConsumeSourceUnitId === 'margaret'
+    );
+    expect(enUiBiancaP1[0]?.actionLabel).toContain("Bianca P1 '#AddTag'");
+    expect(enUiMargaretEscort[0]?.actionLabel).toContain('Margaret [Escort]');
+  });
+
+  it('automatically derives periodic_auto sourceLabel from referenced modifier label when spec.label is omitted', () => {
+    const { dataset, sim: baseSim } = buildBiancaMargaretExportScenario();
+    // 明示的 label を意図的に削除して、データ駆動フォールバック（required_self_buff_id / required_stack_buff_id の modifier.label 解決）を検証
+    const bianca = dataset.convicts.bianca;
+    const margaret = dataset.convicts.margaret;
+    expect(bianca?.periodic_mark_consumers?.[0]).toBeDefined();
+    expect(margaret?.periodic_mark_consumers?.[0]).toBeDefined();
+    delete bianca!.periodic_mark_consumers![0]!.label;
+    delete margaret!.periodic_mark_consumers![0]!.label;
+
+    const sim = buildTimeline(dataset, baseSim.chart.id, 'ja');
+    const jaLog = buildBattleLogExportText({ sim, locale: 'ja', mode: 'full' });
+    const enLog = buildBattleLogExportText({ sim, locale: 'en', mode: 'full' });
+
+    // label 未指定時は required_self_buff_id / required_stack_buff_id に対応する modifier.label が自動採用されること
+    expect(jaLog).toContain('periodic_auto / ビアンカ 必殺『焦点』（【フォーカス】変身・180F）');
+    expect(jaLog).toContain('periodic_auto / マルガリータ【護衛】（残スタック・300F）');
+    expect(enLog).toContain("periodic_auto / Bianca Ult 'Focus' ([Focus] State, 180F)");
+    expect(enLog).toContain('periodic_auto / Margaret [Escort] (Stacks, 300F)');
+  });
 });

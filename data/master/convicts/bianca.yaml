@@ -59,6 +59,7 @@ opening_resource_bonuses:
 
 periodic_mark_consumers:
   - id: bianca_p1_auto_weakspot
+    label: { ja: "P1『#タグを追記する』", en: "P1 '#AddTag'" }
     mark_tag: weakspot
     interval_frames: 22.5
     required_self_buff_id: bianca_ult_focus_state

@@ -239,6 +239,10 @@ export interface LogRow {
   castSubF?: number;
   delayF?: number;
   isMultiHit?: boolean;
+  markConsumeSourceUnitId?: string;
+  markConsumeSourceDisplay?: string;
+  markConsumeSourceModifierId?: string;
+  markConsumeTriggerKind?: 'periodic_auto' | 'action' | 'manual';
 }
 
 export type CausalEffectKind = 'dmg' | 'core' | 'mark' | 'field' | 'buff' | 'energy';

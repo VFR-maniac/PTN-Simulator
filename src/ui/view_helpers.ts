@@ -844,7 +844,41 @@ export function formatWaveCumulativeLossLabel(
     : translate(locale, 'wave.cumLossLabel', { lossF: cumulativeLossF });
 }
 
-// タイムラインからログ行を生成する（Wave開始・敵撃破・コマンド・着弾・コア露出・ブレイク）
+// マーク消去イベントの由来ソース表記をデータ駆動・日英対応で整形する
+// （由来ユニット名と由来スキル／バフ・パッシブ名を結合し、アクターと由来が異なる場合も判別可能にする）
+export function formatMarkConsumeSourceLabel(
+  dataset: GameDataset,
+  ev: Pick<
+    Extract<TimelineEvent, { kind: 'mark_consume' }>,
+    'consumerUnitId' | 'sourceUnitId' | 'actionId' | 'sourceLabel' | 'triggerKind'
+  >,
+  locale: Locale = DEFAULT_LOCALE
+): string | undefined {
+  const rawLabel = ev.sourceLabel
+    ? resolveLocalizedText(ev.sourceLabel, locale).trim()
+    : ev.actionId
+      ? resolveActionLabel(dataset, ev.sourceUnitId, ev.actionId, locale).trim()
+      : '';
+  const sourceUnitName = resolveActorName(dataset, ev.sourceUnitId, locale).trim();
+
+  if (rawLabel.length > 0) {
+    if (sourceUnitName.length === 0 || rawLabel.startsWith(sourceUnitName)) {
+      return rawLabel;
+    }
+    if (locale === 'ja' && /^[【『（(]/.test(rawLabel)) {
+      return `${sourceUnitName}${rawLabel}`;
+    }
+    return `${sourceUnitName} ${rawLabel}`;
+  }
+
+  if (ev.sourceUnitId !== ev.consumerUnitId && sourceUnitName.length > 0) {
+    return sourceUnitName;
+  }
+
+  return undefined;
+}
+
+// タイムラインからログ行を生成する（Wave開始・敵撃破・コマンド・着弾・コア露出・ブレイク・マーク消去）
 export function buildLogRows(
   sim: SimulationTimeline,
   ledger?: DamageLedger,
@@ -1246,6 +1280,47 @@ export function buildLogRows(
         castAbsF: ev.castAbsF,
         castSubF: ev.castSubF,
         delayF: ev.castAbsF !== undefined ? ev.abs_f - ev.castAbsF : 0,
+      });
+    }
+
+    if (ev.kind === 'mark_consume') {
+      const markLabel = resolveMarkLabel(ev.tag, locale, sim.dataset.rules.mark_labels);
+      const sourceDisplay = formatMarkConsumeSourceLabel(sim.dataset, ev, locale);
+      const actionLabel = sourceDisplay
+        ? translate(locale, 'inspector.logMarkConsumeWithSource', {
+            mark: markLabel,
+            stacks: ev.stacksConsumed,
+            source: sourceDisplay,
+          })
+        : translate(locale, 'inspector.logMarkConsume', {
+            mark: markLabel,
+            stacks: ev.stacksConsumed,
+          });
+      const summonLabel = summonLabelById.get(ev.enemyId);
+      const enemyObj = sim.stage.enemies.find((e) => e.instance_id === ev.enemyId);
+      const targetName = summonLabel
+        ? resolveLocalizedText(summonLabel, locale, undefined, ev.enemyId)
+        : resolveLocalizedText(enemyObj?.name, locale, undefined, ev.enemyId);
+      rows.push({
+        id: ev.id,
+        abs_f: ev.abs_f,
+        sub_f: ev.sub_f,
+        priority: ev.priority,
+        kind: 'hit',
+        actorId: ev.consumerUnitId,
+        actorName: resolveActorName(sim.dataset, ev.consumerUnitId, locale),
+        actionId: ev.actionId ?? `mark_consume:${ev.tag}`,
+        actionLabel,
+        targetLabel: targetName,
+        isMove: false,
+        isCancel: false,
+        commandId: ev.commandId,
+        detailBadge: 'MARK',
+        targetEnemyId: ev.enemyId,
+        markConsumeSourceUnitId: ev.sourceUnitId,
+        markConsumeSourceDisplay: sourceDisplay,
+        markConsumeSourceModifierId: ev.sourceModifierId,
+        markConsumeTriggerKind: ev.triggerKind,
       });
     }
   }

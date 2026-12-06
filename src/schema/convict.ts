@@ -335,6 +335,8 @@ export const MarkConsumeFollowUpAttackSpecSchema = z.object({
 // 周期的マーク自動消去定義（例: 【護衛】保持中 2.5秒=37.5F ごと、または必殺継続中 1.5秒=22.5F ごとの自動消去）
 export const PeriodicMarkConsumerSpecSchema = z.object({
   id: z.string().min(1),
+  // 任意：由来パッシブ／バフの多言語表示名（未指定時は関連バフ・状態マーカー・起動アクション名へ自動フォールバック）
+  label: LocalizedTextSchema.optional(),
   mark_tag: z.string().min(1),
   interval_frames: z.number().positive(),
   consumer_state_marker_id: z.string().min(1).optional(),

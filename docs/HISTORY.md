@@ -4,6 +4,18 @@
 
 ---
 
+## v0.47.0 — 同フレーム同時発生ダメージのヒット切替 UI ＆ 因果グラフ／計算式連動
+
+- **同フレーム全ダメージヒットの純粋解決＆単一状態管理（`src/ui/view_helpers.ts`, `src/ui/types.ts`, `src/engine/causal_graph.ts`, `src/App.tsx`）**：
+  - `listSameFrameDamageHits` および `resolveSameFrameDamageHitSelection` を `src/ui/view_helpers.ts` へ新設し、現在の `abs_f` に存在する `DamageLedger` 上の全ダメージヒットを `(subF, priority, seqOrder, hitId)` の決定論的順序で漏れなく列挙・解決する純粋モデルを整備。フレーム移動時に前フレームの `selectedDamageHitKey` が新フレームに存在しない場合は、対象敵・直前選択ユニット・非 DoT 優先の自然な既定ヒットへ自動フォールバックし無効参照を残さない設計とした。
+  - `buildBreakdownCausalTimeline`（`src/engine/causal_graph.ts`）へ `options.eventId` 厳密照合を追加し、`resolveBreakdownMaxPriority` へヒット固有 `priority` 対応を追加。マルガリータ【護衛行動】（`pri 42`）→ デバフ付与（`pri 43`）→ ビアンカ【特殊フォーカス】（`pri 44`）のような同一フレーム内の連鎖追撃ヒットでも、自動モードで `DamageLedger` と完全一致する `breakdown`・`evalSnapshot`・`BreakdownCausalTimeline` を観測できるよう修正。
+- **コンパクトヒット切替ストリップ ＆ 履歴／ログ／タイムライン連動・i18n・単体テスト（`src/ui/SameFrameHitSwitcher.tsx` 新設, `src/ui/FormulaInspector.tsx`, `src/ui/BreakdownCausalTimeline.tsx`, `src/ui/InspectorPane.tsx`, `src/ui/TimelinePane.tsx`, `src/ui/styles.css`, `src/i18n/locales/{ja,en}.ts`, `tests/ui/{causal_link,playback_and_filters}.test.ts`, `package.json`, `package-lock.json`）**：
+  - 同一フレームに 2 件以上のダメージヒットが存在する場合のみ表示する `SameFrameHitSwitcher`（1 ヒット以下時は非描画でノイズゼロ、ネイティブ `title` ゼロ＆共通 `useTooltip`、PC 0px レイアウト不変、モバイル 360px 横オーバーフローゼロ）を `FormulaInspector` 操作部直下および `BreakdownCausalTimeline` ヘッダ直下の双方へ配置。
+  - 計算式タブのダメージ発生履歴行（表示中ヒット強調バッジ付き）・`[ログ]` タブのダメージ着弾行・下段タイムラインの `hit_dmg` ピンそれぞれに `hitKey` 選択を結線し、任意ヒットのクリックでフレーム移動と同時に計算式詳細・着弾成立タイムラインが対象ヒットへ切り替わるよう統一。
+  - `tests/ui/causal_link.test.ts` へマルガリータ×ビアンカ×ガオ同フレーム連鎖ヒットの全件列挙・`selectedHitKey` 切替による `breakdown`／`causal_graph` 同期・フレーム移動フォールバック・0/1 ヒット時クリーン挙動・ログ＆タイムライン `hitKey` 結線の単体テストを追加し、全 46 テストファイル / 334 テスト合格・型エラーゼロ・ビルド警告ゼロを確認して `v0.47.0` へ更新。
+
+---
+
 ## v0.46.0 — 盤面 UI 視覚強化：味方召喚物トークン描画 ＆ 選択・ホバー時の現在有効射程／空間オーラ範囲ハイライト
 
 - **純粋盤面トークン＆フォーカス範囲算出ヘルパ新設（`src/ui/board_hud.ts`）**：

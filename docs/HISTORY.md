@@ -4,6 +4,19 @@
 
 ---
 
+## v0.45.0 — S 級エンデュア『ガオ（OwO）』収録（極域再構築Ⅰ〜Ⅳ）＆ 召喚連動・空間オーラ・再構築バフ乗算汎用基盤
+
+- **汎用スキーマ・純粋エンジン基盤拡張（`src/schema/{common,convict}.ts`, `src/engine/{reforge,timeline,state,resources,breakdown}.ts`, `src/ui/log_export.ts`）**：
+  - **移動トリガー自動召喚＆味方召喚物ライフサイクル**：`Convict.move_triggered_summons`（`place_at: 'from_pos' | 'to_pos'`, `cooldown_frames`, `delay_frames`, `max_active` 置換制御）および `ally_summon_spawn` / `ally_summon_despawn` イベント・`BattleSnapshot.allySummons` を追加。残移動不足・移動範囲制限外による不発移動を固定点収束で完全除外し、不可分 2 人スワップでの実移動は同フレームスナップショットへ原子反映。`ModifierSpec.require_active_summon_id` および `EnergyRecoveryBonusSpec.require_active_summon_id` で召喚生存連動をデータ駆動化。
+  - **召喚物連動同時発動＆常駐空間オーラパッチ**：`ActionSpec.summon_co_cast`（フレームズレ受け皿 `summon_delay_frames`・`anchor_mode: 'summon_pos' | 'inherit_target'`）、`ActionEventStep.area_anchor`、`EffectAtom(buff).area_filter_allies` / `exclude_self`、および `ModifierSpec.spatial_aura` ＋再構築 `passive_patches`（パッシブ置換無効化・オーラ範囲拡大／スタック上限／対象フィルタ書換）を実装。
+  - **再構築バフ持続延長＆乗算スケール＆高速経路最適化**：`ReforgeActionPatch.buff_duration_delta_f`、再構築 `energy_recovery_bonuses`、および `ReforgeBuffMultiplierSpec`（`resolveReforgeBuffMultiplier`：対象バフ ID 群限定および特定マーク所持者限定の乗算スケール）を実装。あわせて `breakdown.ts` の空バケット遅延確保・`state.ts` の非再構築ゼロアロケーション高速経路を整備し、`crimebrand_finder` `< 500ms` 応答予算を保全。
+- **マスタデータ収録 ＆ 単体テスト拡充（`data/rules/rules.yaml`, `data/master/convicts/owo.yaml`, `tests/engine/owo_and_reforge_aura.test.ts`, `tests/schema/convicts_catalog.test.ts`, `package.json`, `package-lock.json`）**：
+  - `data/rules/rules.yaml` へ【宝珠】マーク（`pearl_mark`）および非乗区耐久ステータスバケット（`hp_pct`, `dmg_reduction_pct`, `healing_received_pct`）を追加。
+  - 21 体目コンビクトとして S 級エンデュア『ガオ（OwO / MBCC-S-168）』（通常仕様＋極域再構築段階Ⅰ〜Ⅳ全 14 アンカー・累計コスト上限 21・深化 HP `+3600` / DEF `+80`・未実測 4 項目の日英 `pending_verifications`）を収録。
+  - 新設 `tests/engine/owo_and_reforge_aura.test.ts` で移動召喚・CT 300F・不発移動非召喚・2 コア破壊＆重複不可クリ率／ATK・【宝珠】1〜2 層・回能 `+24% + +15%`・P2 戦場全体 2 重化・実機確定乗算検算（クリ率 `46.875%` / 枷 3 ATK `18.75%` / P2 2 重 ATK `20%`［合算 `38.75%`］ / 【宝珠】与ダメ `25%`）を物理ロックし、全 46 テストファイル / 327 テスト合格・型エラーゼロ・ビルド警告ゼロを確認して `v0.45.0` へ更新。
+
+---
+
 ## v0.44.0 — ステージ移動回数・回復フック ＆ 汎用レンジ移動範囲制限
 
 - **ステージ・スキル・バフ・刻印の移動回数＆移動制限スキーマ拡張（`src/schema/{stage,common,master}.ts`, `src/safety/safety_guard.ts`, `data/stages/black_abyss_{yakuzo,waves_sample}.yaml`）**：

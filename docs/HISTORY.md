@@ -4,6 +4,22 @@
 
 ---
 
+## v0.50.0 — 通常攻撃モーションサイクル ＆ 15fps 自動 AA・移動キャンセル（AC）純粋エンジン基盤 ＋ 人間向け検証記録・TODO ドキュメント新設
+
+- **100% 後方互換のデータ駆動スキーマ ＆ 安全弁拡張（`src/schema/{roster_chart,convict,common}.ts`, `src/safety/safety_guard.ts`, `src/ui/chart_editor.ts`）**：
+  - `ChartFileSchema` へオプトイン `auto_attack_mode?: 'off' | 'on'`（既定 `'off'` で既存公開 3 チャート・全既存テスト 100% 非破壊、`serializeChartToYaml` ラウンドトリップ対応）を追加。
+  - `ConvictSchema` へ `AutoAttackSpecSchema` / `AutoAttackMotionSchema` / `AutoAttackOverrideSpecSchema`（`acquire_delay_f`, `move_lock_f`, `motions[*].{id, duration_f, guarantee_f, steps, energy_gain}`, `overrides[*].{id, required_self_buff_id, action_id, motions, reset_cycle_on_enter, reset_cycle_on_exit, suppress_legacy_action_ids}`）を、`ActionSpecSchema` へ `cast_lock_f` / `cancelable_from_f` を追加し、`safety_guard.ts` へ `auto_attack` 内モディファイアのバケット検証を統合。
+- **15fps 自動通常攻撃・モーションサイクル・AC 純粋エンジン ＆ タイムライン／リソース／ログ統合（`src/engine/{auto_attack,timeline,resources,index}.ts`, `src/ui/log_export.ts`, `src/i18n/locales/{ja,en}.ts`）**：
+  - 特定キャラ ID ハードコードゼロの純粋状態機械 `src/engine/auto_attack.ts` を新設し、待機（Idle）索敵遅延 `acquire_delay_f`（開幕・戦闘途中侵入へ同一適用）・移動後ロック `move_lock_f`・保証フレーム通過時のみ進行する `motionIndex` と累積 `attackCount` の厳密分離・後隙 AC と保証前早すぎキャンセル（不発＆段維持）・遠距離弾（`offset_f > guarantee_f`）の保証通過後着弾成立・必殺詠唱硬直 `cast_lock_f` と `cancelable_from_f` 硬直モーキャン・不発移動／召喚物移動の完全非干渉・15fps 階段式攻速スケーリング（`acquire_delay_f` / `move_lock_f` 非対象・安全下限クランプ）・`auto_attack` 未定義キャラの `Math.ceil(15 / base_atk_speed)` 単段フォールバックを実装。
+  - 生成された自動 AA イベントを `timeline.ts` メインイベントループ（バフ／デバフ・マーク・`on_normal_attack` 刻印・HP トラッカー完全連動、同フレーム移動 AC 時の `self_attack_range` 座標スナップショット保護）および `resources.ts`（`normal_attack_energy`・モーション単位 `energy_gain` 上書き）の固定点収束へ統合し、`SimulationTimeline` へ `autoAttackSpans` / `castCancelSpans` を構造化出力、`log_export.ts` へ日英診断ログを統合。
+- **ビアンカ実機 15fps 実測ゴールデンデータ ＆ 単体テスト物理ロック（`data/master/convicts/bianca.yaml`, `tests/engine/auto_attack.test.ts`, `tests/ui/playback_and_filters.test.ts`, `package.json`, `package-lock.json`）**：
+  - ビアンカへ候補 A 暫定正本（`acquire_delay_f: 1, move_lock_f: 0`、通常 2 段 `16F` 保証 `9F/10F`、必殺 `cast_lock_f: 20, cancelable_from_f: 1`、強化通常【フォーカス】`23F` 保証 `18F`）を反映し、未確定境界 4 項目を `pending_verifications` へ透明登録（P1 1.5 秒周期【破綻】自動消去の独立稼働を維持）。
+  - `tests/engine/auto_attack.test.ts`（11 テスト）で全実測ゴールデンケース（放置 `10/27/42/59/74F`・途中侵入 `17F→27F`・連続 AC `10/20/29F`・後隙 AC `15F→25F` ＆ 1F 早すぎキャンセル `24F→34F`・必殺無キャンセル `53/76/99F`・必殺 AC `22F→40F`・候補 B 互換・不発移動／召喚物移動非干渉・攻速スケーリング＆遠距離弾＆ラビリンス AC→EG 固定点収束・既存 3 チャート非破壊＆ログ出力・P1 独立動作）を 0F 誤差で物理ロック。
+- **人間向け検証記録＆TODO ドキュメント新設 ＆ 仕様書同期（`docs/AUTO_ATTACK_VERIFICATION.md`, `README.md`, `SPEC.md`, `docs/specs/{data_schema,engine_and_ui}.md`）**：
+  - 15fps 階段式攻速の仕様と落とし穴・ビアンカ実機検証ログと確定法則・候補 A vs 候補 B 比較表・実測手順＆判定表付き 6 件の検証 TODO チェックリストをまとめた `docs/AUTO_ATTACK_VERIFICATION.md` を新設し、全仕様書・索引を横串同期。型チェック 0 エラー・本番ビルド警告ゼロ・全 47 テストファイル / 358 テスト合格を確認して `v0.50.0` へ更新。
+
+---
+
 ## v0.49.0 — かんたんリプレイのメモ第 4 カラム横配置（縦圧縮）＆ コマンドメモ GUI 編集対応
 
 - **かんたんリプレイ行の PC 4 カラム横配置＆縦圧縮（`src/ui/InspectorPane.tsx`, `src/ui/styles.css`）**：

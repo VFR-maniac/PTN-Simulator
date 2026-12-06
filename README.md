@@ -85,6 +85,7 @@ ptn_simulator/
 │   └── charts/                   # 15fps 戦術タイムライン譜面
 ├── docs/                         # 階層化ドキュメント群
 │   ├── CODING_STYLE.md           # TypeScript/React 規約・バージョニング・Git 運用
+│   ├── AUTO_ATTACK_VERIFICATION.md # 通常攻撃モーションサイクル＆15fps AC 実機検証記録・TODO
 │   ├── HISTORY.md                # リリースマイルストーン履歴
 │   └── specs/
 │       ├── data_schema.md        # 5 層 YAML スキーマ・境界検証仕様
@@ -107,7 +108,8 @@ ptn_simulator/
 │   │   ├── expr.ts               # ホワイトリスト型・安全式評価器（eval 不使用、AST メモ化キャッシュ、空間・距離・バフスタック判定ヘルパ含む）
 │   │   ├── reforge.ts            # 汎用再構築（Reforge）＆汎用 EX（限突鋲地点）純粋解決モジュール（特定キャラ ID 非依存・検証／累計コスト上限 21＆深化 1〜4・ジャンプ 1〜2 実機解放条件＆個別未開放算出／白値 4 ステ累計加算／特化制限付き EX＆アンカー効果・アクションパッチ［持続延長含む］・パッシブ／空間オーラパッチ・バフ乗算スケール・回能速度ボーナス・解放アクション解決・非対象ゼロアロケーション高速経路）
 │   │   ├── waves.ts              # 動的 Wave 開始・全滅湧き早め／タイムアウト移行・理論最速ロス算出・敵相対フレーム解決
-│   │   ├── timeline.ts           # 5層データからの 15fps 離散タイムライン展開（リソース不足コマンドの非消費＋完全不発＆固定点因果連鎖収束・rejectedCommands 構造化返却、全8種局長権能・overlimit 任意消費EG＆味方 chief_energy 必殺連動【深層狂瞳】自動付与・能力付与+3F座標ロック・移動伴う必殺 moves_to_target・実命中敵記録 hitEnemyIds・イベント起動型刻印トリガー［on_normal_attack / on_damage_dealt 含む］・POTESTAS_CAST リスナー・単一移動トークン型バフ＆離脱後残余持続・複数所持上限付き永続状態マーカー［最古置換／後方移動消去／再付与昇格／開幕隣接自動付与＆自身フォールバック／専属一括昇格＆終了時一括消去］・開幕召喚キャンセル判定・汎用詠唱遅延＆詠唱中移動キャンセル（cast_delay_frames / cancel_on_move_during_cast）・敵扱い召喚物ライフサイクル＆3モード damage_routing・13マス菱形 AoE＆枷範囲拡張・マーク消去トリガー（mark_consume / periodic_mark_consumers / on_mark_consumed 追撃・スタック消費・永続累積・N消費毎EG・無限再帰ガード）・地面ドロップ生成＆移動踏破回収コア破壊・汎用データ駆動 Periodic DoT 周期ティック自動展開・Wave開始・敵撃破退場含む）
+│   │   ├── timeline.ts           # 5層データからの 15fps 離散タイムライン展開（リソース不足コマンドの非消費＋完全不発＆固定点因果連鎖収束・rejectedCommands 構造化返却、オプトイン auto_attack_mode による自動通常攻撃統合、全8種局長権能・overlimit 任意消費EG＆味方 chief_energy 必殺連動【深層狂瞳】自動付与・能力付与+3F座標ロック・移動伴う必殺 moves_to_target・実命中敵記録 hitEnemyIds・イベント起動型刻印トリガー［on_normal_attack / on_damage_dealt 含む］・POTESTAS_CAST リスナー・単一移動トークン型バフ＆離脱後残余持続・複数所持上限付き永続状態マーカー［最古置換／後方移動消去／再付与昇格／開幕隣接自動付与＆自身フォールバック／専属一括昇格＆終了時一括消去］・開幕召喚キャンセル判定・汎用詠唱遅延＆詠唱中移動キャンセル（cast_delay_frames / cancel_on_move_during_cast）・敵扱い召喚物ライフサイクル＆3モード damage_routing・13マス菱形 AoE＆枷範囲拡張・マーク消去トリガー（mark_consume / periodic_mark_consumers / on_mark_consumed 追撃・スタック消費・永続累積・N消費毎EG・無限再帰ガード）・地面ドロップ生成＆移動踏破回収コア破壊・汎用データ駆動 Periodic DoT 周期ティック自動展開・Wave開始・敵撃破退場含む）
+│   │   ├── auto_attack.ts        # 15fps 自動通常攻撃（AA）・多段モーションサイクル・待機索敵遅延（acquire_delay_f）・移動ロック（move_lock_f）・後隙移動キャンセル（AC）／保証前早すぎキャンセル・必殺詠唱硬直（cast_lock_f / cancelable_from_f）＆変身差し替え（overrides）・15fps 階段式攻速スケーリング純粋エンジン（autoAttackSpans / castCancelSpans 構造化出力）
 │   │   ├── hp_tracker.ts         # 15fps 決定論的「味方 HP・自傷消費（最低1HP止め・15fps端数繰越＆しきい値EG／スタック発火）・吸血・溢れ回復（overflowHeal）→ 固定ATK逐次変換（術者現在ATK上限クランプ・3枷永続化）」トラッカー（非対象編成ゼロコスト高速経路付き）
 │   │   ├── state.ts              # 任意 (abs_f, sub_f) の盤面・戦闘状態スナップショット（残移動回数／上限／使用回数／移動制限・敵扱い召喚物＆オーラ力場・地面ドロップオブジェクト groundDrops・直近移動味方・権能/必殺/撃破回数・特化種類数・単一移動トークン所持者＆残余持続・複数状態マーカー保持者＆昇格状態・味方HP／自傷／溢れ回復スナップショット hpState・限界突破【深層狂瞳】バフスナップショット overlimitBuff・stat_transfer 対象／術者スナップショット・期限切れバフ履歴含む）
 │   │   ├── resources.ts          # 実機準拠のリソース不足／移動回数枯渇／移動範囲制限外時の非消費＆完全不発（rejectedCommands 記録）・ステージ移動回数上限（通常1消費・不可分2人スワップ1消費・moves_to_target 0消費・ステージ／バフ／スキル／刻印回復＆上限クランプ／超過許可）・複数チャージ必殺（max_charges・cost_by_level・枷連動 cost_shackle_modifiers / max_charges_shackle_modifiers）・攻撃回復型（passive_energy_regen_per_sec: 0 ＋ energy_gain_on_normal_attack）・コア破壊時エネルギーリチャージ（core_break_energy_refund）・完全データ駆動の開幕自身/局長EGボーナス（opening_resource_bonuses）・専属必殺の使用回数・CT 管理、局長 EG＆限界突破共有プール（100点→EG+1・上限10停止/再開・キャラ別累計追跡）、開幕エネルギー刻印（opening_energy_gain）・『晴れ空の霧』（チーム累計200点→装備者+4・CT 75F・局長EG上限10到達中も継続）・局長権能トリガー時限回能バフ・遅延味方EG供給＆溢れEG収集貯蔵プール（毎秒上限・変換率・必殺時全放出・開幕召喚キャンセル連動停止）・霽川専属【活性化-人印】必殺エネ返還（回能速度連動・通常/局長EG・先出し/後出し猶予ウィンドウ）、キャラ別リソース収支の 15fps 純粋解析モジュール
@@ -183,5 +185,6 @@ ptn_simulator/
 - **全体設計とコア不変条件**：`SPEC.md`
 - **データ構造と境界検証**：`docs/specs/data_schema.md`
 - **計算エンジンと 3 ペイン UI 設計**：`docs/specs/engine_and_ui.md`
+- **通常攻撃モーションサイクル ＆ 15fps AC 検証記録・TODO**：`docs/AUTO_ATTACK_VERIFICATION.md`
 - **コーディング規約と開発フロー**：`docs/CODING_STYLE.md`
 - **変更履歴**：`docs/HISTORY.md`

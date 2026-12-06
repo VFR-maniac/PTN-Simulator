@@ -12,6 +12,7 @@ import {
   type ResourceFrameSnapshot,
   type SimulationTimeline,
 } from '../engine/index.ts';
+import type { Locale } from '../i18n/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
 import type {
   ChartFile,
@@ -149,6 +150,12 @@ export interface InspectorPaneProps {
   activeEditorActorId?: string | null;
   explicitCommandSelectSeq?: number;
   onUpdateCommand: (commandId: string, patch: CommandUpdatePatch) => void;
+  onUpdateCommandMemo?: (
+    commandId: string,
+    nextRawMemo: string | null,
+    locale: Locale,
+    secondaryCommandId?: string
+  ) => void;
   onDuplicateCommand: (commandId: string) => void;
   onDeleteCommand: (commandId: string) => void;
   onSetEnemyDefeat: (enemyId: string, absF: number | null) => void;
@@ -318,6 +325,7 @@ export function InspectorPane({
   activeEditorActorId = null,
   explicitCommandSelectSeq = 0,
   onUpdateCommand,
+  onUpdateCommandMemo,
   onDuplicateCommand,
   onDeleteCommand,
   onSetEnemyDefeat,
@@ -404,8 +412,60 @@ export function InspectorPane({
   const [waveSummaryOpen, setWaveSummaryOpen] = useState<boolean>(true);
   const [easyReplayShowMoves, setEasyReplayShowMoves] = useState<boolean>(true);
   const [easyReplayAutoFollow, setEasyReplayAutoFollow] = useState<boolean>(true);
+  const [editingNoteRowId, setEditingNoteRowId] = useState<string | null>(null);
+  const [editingNoteDraft, setEditingNoteDraft] = useState<string>('');
   const inspectorBodyRef = useRef<HTMLDivElement | null>(null);
   const easyReplayRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const inlineNoteInputRef = useRef<HTMLInputElement | null>(null);
+  const inlineNoteCancelledRef = useRef<boolean>(false);
+
+  // 編集モード解除・チャート切替時はインラインメモ編集中状態を安全に閉じる
+  useEffect(() => {
+    if (!isEditMode) {
+      setEditingNoteRowId(null);
+    }
+  }, [isEditMode]);
+
+  useEffect(() => {
+    setEditingNoteRowId(null);
+  }, [sim.chartId]);
+
+  useEffect(() => {
+    if (editingNoteRowId !== null) {
+      const inputEl = inlineNoteInputRef.current;
+      if (inputEl) {
+        inputEl.focus();
+        inputEl.select();
+      }
+    }
+  }, [editingNoteRowId]);
+
+  const openInlineNoteEditor = (item: EasyReplayActionItem) => {
+    if (!isEditMode) return;
+    tooltip.hideAll();
+    inlineNoteCancelledRef.current = false;
+    setEditingNoteRowId(item.id);
+    setEditingNoteDraft(item.note ?? '');
+  };
+
+  const cancelInlineNote = () => {
+    inlineNoteCancelledRef.current = true;
+    setEditingNoteRowId(null);
+  };
+
+  const commitInlineNote = (item: EasyReplayActionItem) => {
+    if (inlineNoteCancelledRef.current) {
+      inlineNoteCancelledRef.current = false;
+      return;
+    }
+    if (onUpdateCommandMemo) {
+      onUpdateCommandMemo(item.commandId, editingNoteDraft, locale, item.secondaryCommandId);
+    } else {
+      const trimmed = editingNoteDraft.trim();
+      onUpdateCommand(item.commandId, { memo: trimmed.length > 0 ? trimmed : null });
+    }
+    setEditingNoteRowId(null);
+  };
 
   const easyReplayMoveCount = useMemo(
     () => countEasyReplayMoveItems(easyReplayFeed),
@@ -946,6 +1006,10 @@ export function InspectorPane({
                           { includeFocus: false }
                         );
 
+                        const hasNoteText = Boolean(item.note);
+                        const isEditingThisNote = isEditMode && editingNoteRowId === item.id;
+                        const showNoteColumn = hasNoteText || isEditMode;
+
                         return (
                           <div key={item.id} className="easy-replay-entry-wrap">
                             {showPhaseDivider && (
@@ -972,6 +1036,8 @@ export function InspectorPane({
                                 isFuture ? ' is-future' : ''
                               }${isPinned ? ' is-pinned' : ''}${
                                 isCausalLinked ? ' is-causal-linked' : ''
+                              }${showNoteColumn ? ' has-note-col' : ' no-note-col'}${
+                                isEditingThisNote ? ' is-editing-note' : ''
                               }`}
                               onClick={() => onSelectEasyReplayItem(item)}
                               onKeyDown={(e) => {
@@ -1010,7 +1076,7 @@ export function InspectorPane({
                                 <span className="easy-replay-actor">{item.actorLabel}</span>
                               </div>
 
-                              {/* 第 3 カラム：アクション本文列（行動・対象・結果・メモをすべて右カラム内で完結） */}
+                              {/* 第 3 カラム：アクション本文列（メモ非表示時は第 3〜4 列を貫通展開） */}
                               <div className="easy-replay-body">
                                 <div className="easy-replay-action-line">
                                   <span className={`easy-replay-kind kind-${item.kind}`}>
@@ -1087,11 +1153,118 @@ export function InspectorPane({
                                     )}
                                   </div>
                                 )}
-
-                                {item.note && (
-                                  <div className="easy-replay-note">{item.note}</div>
-                                )}
                               </div>
+
+                              {/* 第 4 カラム：メモ列（PC 横配置で縦幅を圧縮・編集モード時はインライン編集対応） */}
+                              {showNoteColumn && (
+                                <div className="easy-replay-note-col">
+                                  {isEditingThisNote ? (
+                                    <div
+                                      className="easy-replay-note-editor"
+                                      onClick={(e) => e.stopPropagation()}
+                                      onKeyDown={(e) => e.stopPropagation()}
+                                    >
+                                      <input
+                                        ref={inlineNoteInputRef}
+                                        type="text"
+                                        className="ui-input easy-replay-note-input"
+                                        aria-label={t('easyReplay.noteInputAria')}
+                                        placeholder={t('easyReplay.noteInputPlaceholder')}
+                                        value={editingNoteDraft}
+                                        onChange={(e) => setEditingNoteDraft(e.target.value)}
+                                        onBlur={() => commitInlineNote(item)}
+                                        onKeyDown={(e) => {
+                                          e.stopPropagation();
+                                          if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                                            return;
+                                          }
+                                          if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            commitInlineNote(item);
+                                          } else if (e.key === 'Escape') {
+                                            e.preventDefault();
+                                            cancelInlineNote();
+                                          }
+                                        }}
+                                      />
+                                      <button
+                                        type="button"
+                                        className="easy-replay-note-action-btn is-save"
+                                        aria-label={t('easyReplay.noteSaveAria')}
+                                        onMouseDown={(e) => e.preventDefault()}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          commitInlineNote(item);
+                                        }}
+                                      >
+                                        ✓
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="easy-replay-note-action-btn is-cancel"
+                                        aria-label={t('easyReplay.noteCancelAria')}
+                                        onMouseDown={(e) => e.preventDefault()}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          cancelInlineNote();
+                                        }}
+                                      >
+                                        ×
+                                      </button>
+                                    </div>
+                                  ) : hasNoteText && isEditMode ? (
+                                    <button
+                                      type="button"
+                                      className="easy-replay-note is-editable"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openInlineNoteEditor(item);
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                          e.stopPropagation();
+                                        }
+                                      }}
+                                      {...tooltip.bind(
+                                        {
+                                          title: t('easyReplay.editNoteTipTitle'),
+                                          lines: [t('easyReplay.editNoteTipLine')],
+                                          accent: 'cyan',
+                                        },
+                                        { stopPropagation: true, includeFocus: false }
+                                      )}
+                                    >
+                                      {item.note}
+                                    </button>
+                                  ) : hasNoteText ? (
+                                    <div className="easy-replay-note">{item.note}</div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="easy-replay-note-add-btn"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openInlineNoteEditor(item);
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                          e.stopPropagation();
+                                        }
+                                      }}
+                                      {...tooltip.bind(
+                                        {
+                                          title: t('easyReplay.addNoteTipTitle'),
+                                          lines: [t('easyReplay.addNoteTipLine')],
+                                          accent: 'cyan',
+                                        },
+                                        { stopPropagation: true, includeFocus: false }
+                                      )}
+                                    >
+                                      {t('easyReplay.addNoteBtn')}
+                                    </button>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           </div>
                         );
@@ -1607,6 +1780,7 @@ export function InspectorPane({
               activeEditorActorId={activeEditorActorId}
               explicitCommandSelectSeq={explicitCommandSelectSeq}
               onUpdateCommand={onUpdateCommand}
+              onUpdateCommandMemo={onUpdateCommandMemo}
               onDuplicateCommand={onDuplicateCommand}
               onDeleteCommand={onDeleteCommand}
               onSetEnemyDefeat={onSetEnemyDefeat}

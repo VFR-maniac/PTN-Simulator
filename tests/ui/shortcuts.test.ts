@@ -187,4 +187,13 @@ describe('Keyboard shortcuts controller (src/ui/shortcuts.ts)', () => {
     expect(resolveShortcutAction({ key: 'd' }, { isEditMode: true })?.action).toBe('step_forward');
     expect(resolveShortcutAction({ key: 'r' }, { isEditMode: true })?.action).toBe('reset_start');
   });
+
+  it('suppresses all shortcuts while IME composition is active', () => {
+    expect(resolveShortcutAction({ key: ' ', isComposing: true })).toBeNull();
+    expect(resolveShortcutAction({ key: 'a', isComposing: true }, { isEditMode: true })).toBeNull();
+    expect(resolveShortcutAction({ key: 'f', isComposing: true }, { isEditMode: true })).toBeNull();
+    expect(
+      resolveShortcutAction({ key: 'z', ctrlKey: true, isComposing: true }, { isEditMode: true })
+    ).toBeNull();
+  });
 });

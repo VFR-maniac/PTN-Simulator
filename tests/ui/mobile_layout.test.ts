@@ -243,6 +243,8 @@ describe('Viewport 3-mode layout resolver & mobile helpers (src/ui/viewport_layo
     expect(stylesCss).toContain('.app-shell.is-mobile-viewport .log-time-sub');
     expect(stylesCss).toContain('.app-shell.is-mobile-viewport .easy-replay-row');
     expect(stylesCss).toContain('.app-shell.is-mobile-viewport .easy-replay-body');
+    expect(stylesCss).toContain('.app-shell.is-mobile-viewport .easy-replay-note-col');
+    expect(stylesCss).toContain('.app-shell.is-mobile-viewport .editor-memo-row');
     expect(stylesCss).not.toContain('.inspector-pane');
     expect(stylesCss).not.toContain('.board-pane');
     expect(stylesCss).not.toContain('.inspector-tabs');

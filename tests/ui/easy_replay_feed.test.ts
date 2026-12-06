@@ -337,7 +337,7 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
     expect(formatEasyReplayActionName('必殺', 'ult', '必殺')).toBeNull();
   });
 
-  it('locks Easy Replay fixed 3-column grid layout, typography >= Detailed Log, contrast, and mobile containment in CSS and TSX', async () => {
+  it('locks Easy Replay 4-column grid layout, typography >= Detailed Log, contrast, inline memo edit guards, and mobile containment in CSS and TSX', async () => {
     const fsModuleId = 'node:fs';
     const fs = (await import(/* @vite-ignore */ fsModuleId)) as {
       readFileSync: (path: URL, encoding: 'utf8') => string;
@@ -394,22 +394,31 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
     expect(readRemFontSize(erDelayRule)).toBeGreaterThanOrEqual(0.9);
     expect(readRemFontSize(erPhaseRule)).toBeGreaterThanOrEqual(0.92);
 
-    // PC デスクトップ行は詳細ログ準拠の固定幅 3 カラムグリッド（時刻列｜アクター名列｜本文列、上揃え）であること
+    // PC デスクトップ行は 4 カラムグリッド（時刻列｜アクター名列｜本文列｜メモ列、上揃え）であること
     expect(erRowRule).toContain('display: grid');
-    expect(erRowRule).toMatch(/grid-template-columns:\s*[0-9.]+rem\s+[0-9.]+rem\s+minmax\(0,\s*1fr\)/);
+    expect(erRowRule).toMatch(
+      /grid-template-columns:\s*8\.6rem\s+7\.4rem\s+minmax\(0,\s*[0-9.]+fr\)\s+minmax\([0-9.]+rem,\s*[0-9.]+fr\)/
+    );
     expect(erRowRule).toContain('align-items: start');
     expect(erRowRule).toContain('column-gap:');
 
-    // 第 1〜3 カラム定義が CSS と TSX で 1:1 整合し、行動・対象・メモが左 2 列へ回り込まないこと
+    // メモ列非表示時（閲覧モードのメモなし行）は第 3〜4 列を貫通展開すること
+    const erSpanRule = readRule(/^\.easy-replay-row\.no-note-col\s+\.easy-replay-body\s*\{[^}]*\}/m);
+    expect(erSpanRule).toContain('grid-column: 3 / -1');
+
+    // 第 1〜4 カラム定義が CSS と TSX で 1:1 整合し、行動・対象・メモが左 2 列へ回り込まないこと
     const erTimeColRule = readRule(/^\.easy-replay-time-col\s*\{[^}]*\}/m);
     const erActorColRule = readRule(/^\.easy-replay-actor-col\s*\{[^}]*\}/m);
     const erBodyRule = readRule(/^\.easy-replay-body\s*\{[^}]*\}/m);
+    const erNoteColRule = readRule(/^\.easy-replay-note-col\s*\{[^}]*\}/m);
     const erActionLineRule = readRule(/^\.easy-replay-action-line\s*\{[^}]*\}/m);
     expect(erTimeColRule).toContain('font-variant-numeric: tabular-nums');
     expect(erActorColRule).toContain('min-width: 0');
     expect(erBodyRule).toContain('display: flex');
     expect(erBodyRule).toContain('flex-direction: column');
     expect(erBodyRule).toContain('min-width: 0');
+    expect(erNoteColRule).toContain('min-width: 0');
+    expect(erNoteColRule).toContain('border-left:');
     expect(erActionLineRule).toContain('flex-wrap: wrap');
 
     // 0F 初期表示を含む未到達行で opacity を下げてコントラストを破壊しないこと
@@ -429,34 +438,59 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
     const erMetaRule = readRule(/^\.easy-replay-meta\s*\{[^}]*\}/m);
     expect(erMetaRule).toContain('flex-wrap: wrap');
 
-    // モバイル 360px 向け 2 カラムヘッダ＋本文インデント折り返し・横オーバーフロー防止ルールが定義されていること
+    // モバイル 360px 向け 2 カラムヘッダ＋本文＆メモ列のインデント折り返し・横オーバーフロー防止ルールが定義されていること
     const mobileErRowRule = readRule(/^\.app-shell\.is-mobile-viewport\s+\.easy-replay-row\s*\{[^}]*\}/m);
     const mobileErBodyRule = readRule(/^\.app-shell\.is-mobile-viewport\s+\.easy-replay-body\s*\{[^}]*\}/m);
+    const mobileErNoteColRule = readRule(
+      /^\.app-shell\.is-mobile-viewport\s+\.easy-replay-note-col\s*\{[^}]*\}/m
+    );
     expect(mobileErRowRule).toMatch(/grid-template-columns:\s*[0-9.]+rem\s+minmax\(0,\s*1fr\)/);
     expect(mobileErRowRule).toContain('max-width: 100%');
     expect(mobileErRowRule).toContain('min-width: 0');
     expect(mobileErBodyRule).toContain('grid-column: 1 / -1');
     expect(mobileErBodyRule).toContain('max-width: 100%');
     expect(mobileErBodyRule).toContain('min-width: 0');
+    expect(mobileErNoteColRule).toContain('grid-column: 1 / -1');
+    expect(mobileErNoteColRule).toContain('max-width: 100%');
+    expect(mobileErNoteColRule).toContain('min-width: 0');
     expect(stylesCss).toContain('.app-shell.is-mobile-viewport .easy-replay-meta');
 
     expect(inspectorTsx).toContain('className="easy-replay-time-col"');
     expect(inspectorTsx).toContain('className="easy-replay-actor-col"');
     expect(inspectorTsx).toContain('className="easy-replay-body"');
+    expect(inspectorTsx).toContain('className="easy-replay-note-col"');
     expect(inspectorTsx).toContain('className="easy-replay-action-line"');
     expect(inspectorTsx).toContain('className="easy-replay-meta"');
+    expect(inspectorTsx).toContain('className="easy-replay-note-editor"');
+    expect(inspectorTsx).toContain('className="easy-replay-note-add-btn"');
     expect(inspectorTsx).not.toContain('className="easy-replay-right"');
     expect(inspectorTsx).not.toContain('className="easy-replay-main"');
     expect(inspectorTsx).not.toContain('className="easy-replay-core"');
     expect(inspectorTsx).toContain('formatEasyReplayActionName(');
 
-    // easy-replay-meta と easy-replay-note が easy-replay-body の内側に閉じていること
+    // メモ列 (.easy-replay-note-col) が本文列 (.easy-replay-body) の後ろに独立した第 4 カラムとして配置されていること
     const bodyIdx = inspectorTsx.indexOf('className="easy-replay-body"');
     const metaIdx = inspectorTsx.indexOf('className="easy-replay-meta"');
+    const noteColIdx = inspectorTsx.indexOf('className="easy-replay-note-col"');
     const noteIdx = inspectorTsx.indexOf('className="easy-replay-note"');
     expect(bodyIdx).toBeGreaterThan(-1);
     expect(metaIdx).toBeGreaterThan(bodyIdx);
-    expect(noteIdx).toBeGreaterThan(metaIdx);
+    expect(noteColIdx).toBeGreaterThan(metaIdx);
+    expect(noteIdx).toBeGreaterThan(noteColIdx);
+
+    // ネイティブ title 属性を使用せず、インライン編集時の stopPropagation ＆ IME 変換保護を具備すること
+    expect(inspectorTsx).not.toMatch(/\btitle=/);
+    expect(inspectorTsx).toContain('e.stopPropagation()');
+    expect(inspectorTsx).toContain('e.nativeEvent.isComposing');
+
+    const commandEditorTsx = fs.readFileSync(
+      new URL('../../src/ui/CommandEditorPane.tsx', import.meta.url),
+      'utf8'
+    );
+    expect(commandEditorTsx).not.toMatch(/\btitle=/);
+    expect(commandEditorTsx).toContain('editor-memo-row');
+    expect(commandEditorTsx).toContain('editor-memo-clear-btn');
+    expect(commandEditorTsx).toContain('e.nativeEvent.isComposing');
   });
 });
 

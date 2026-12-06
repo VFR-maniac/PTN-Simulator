@@ -41,6 +41,7 @@ import {
   transitionLiveAutoHold,
   undoChartEdit,
   updateCommand,
+  updateCommandMemo,
   updateLocalizedTextField,
 } from '../../src/ui/chart_editor.ts';
 import { buildEasyReplayFeed } from '../../src/ui/easy_replay_feed.ts';
@@ -1301,5 +1302,118 @@ describe('Chart editor state & Undo/Redo invariants (src/ui/chart_editor.ts)', (
     const logText = buildBattleLogExportText({ sim, locale: 'en', mode: 'full' });
     expect(logText).toContain('OwO [Qixing]');
     expect(logText).toContain('summon=qixing');
+  });
+
+  it('supports pure updateCommandMemo with trimming, empty removal, no-op preservation, Undo/Redo, swap secondary sync, YAML round-trip, and log export', () => {
+    const dataset = loadClonedSampleDataset();
+    const baseChart = dataset.charts.yakuzo_sample!;
+    const targetId = 'cmd_3';
+
+    // 1. 初期状態から空白のみのメモ更新は無変化（同一参照・履歴を積まない）
+    const chartWithoutMemo = updateCommand(baseChart, targetId, { memo: null });
+    let state = createChartEditorState(chartWithoutMemo);
+    const noopBlank = updateCommandMemo(state.draftChart, targetId, '   ', 'ja');
+    expect(noopBlank).toBe(state.draftChart);
+    state = commitChartEdit(state, noopBlank);
+    expect(state.past).toHaveLength(0);
+    expect(state.isDirty).toBe(false);
+
+    // 2. 前後空白付きテキストをトリムして設定（Undo 履歴に 1 件積まれる）
+    const withMemo = updateCommandMemo(state.draftChart, targetId, '  2コア破壊後に即発動  ', 'ja');
+    expect(withMemo).not.toBe(state.draftChart);
+    expect(withMemo.commands.find((c) => c.id === targetId)?.memo).toBe('2コア破壊後に即発動');
+    state = commitChartEdit(state, withMemo);
+    expect(state.past).toHaveLength(1);
+    expect(state.isDirty).toBe(true);
+
+    // 3. トリム後同値の再更新は無変化（不要な Undo 履歴を積まない）
+    const noopSame = updateCommandMemo(state.draftChart, targetId, ' 2コア破壊後に即発動 ', 'ja');
+    expect(noopSame).toBe(state.draftChart);
+    state = commitChartEdit(state, noopSame);
+    expect(state.past).toHaveLength(1);
+
+    // 4. Chart YAML シリアライズ＆再パース、かんたんリプレイ、構造化ログへ自動反映される
+    const yamlWithMemo = serializeChartToYaml(state.draftChart);
+    expect(yamlWithMemo).toContain('memo: 2コア破壊後に即発動');
+    const parsedWithMemo = parseAndValidateYaml(yamlWithMemo, ChartFileSchema, {
+      source: 'memo_roundtrip.yaml',
+    });
+    expect(parsedWithMemo.ok).toBe(true);
+    if (!parsedWithMemo.ok) return;
+    expect(parsedWithMemo.data.commands.find((c) => c.id === targetId)?.memo).toBe(
+      '2コア破壊後に即発動'
+    );
+
+    const simWithMemo = buildTimeline(
+      { ...dataset, charts: { ...dataset.charts, yakuzo_sample: state.draftChart } },
+      'yakuzo_sample',
+      'ja'
+    );
+    const feedWithMemo = buildEasyReplayFeed(simWithMemo, null, null, 'ja');
+    expect(feedWithMemo.find((item) => item.commandId === targetId)?.note).toBe(
+      '2コア破壊後に即発動'
+    );
+    const logWithMemo = buildBattleLogExportText({ sim: simWithMemo, locale: 'ja', mode: 'full' });
+    expect(logWithMemo).toContain('memo="2コア破壊後に即発動"');
+
+    // 5. 空文字（空白のみ含む）で memo プロパティを完全削除し、YAML 出力・フィードからも除去される
+    const cleared = updateCommandMemo(state.draftChart, targetId, '   ', 'ja');
+    const clearedCmd = cleared.commands.find((c) => c.id === targetId)!;
+    expect(clearedCmd.memo).toBeUndefined();
+    expect('memo' in clearedCmd).toBe(false);
+    state = commitChartEdit(state, cleared);
+    expect(state.past).toHaveLength(2);
+    expect(state.isDirty).toBe(false);
+
+    const yamlCleared = serializeChartToYaml(state.draftChart);
+    const parsedCleared = parseAndValidateYaml(yamlCleared, ChartFileSchema, {
+      source: 'memo_cleared.yaml',
+    });
+    expect(parsedCleared.ok).toBe(true);
+    if (!parsedCleared.ok) return;
+    expect(parsedCleared.data.commands.find((c) => c.id === targetId)?.memo).toBeUndefined();
+    const simCleared = buildTimeline(
+      { ...dataset, charts: { ...dataset.charts, yakuzo_sample: state.draftChart } },
+      'yakuzo_sample',
+      'ja'
+    );
+    const feedCleared = buildEasyReplayFeed(simCleared, null, null, 'ja');
+    expect(feedCleared.find((item) => item.commandId === targetId)?.note).toBeUndefined();
+
+    // 6. Undo / Redo でメモ設定・削除が完全復元される
+    state = undoChartEdit(state);
+    expect(state.draftChart.commands.find((c) => c.id === targetId)?.memo).toBe(
+      '2コア破壊後に即発動'
+    );
+    state = redoChartEdit(state);
+    expect(state.draftChart.commands.find((c) => c.id === targetId)?.memo).toBeUndefined();
+
+    // 7. LocalizedText マップ保持更新および空文字での完全削除
+    const multiChart = updateCommand(chartWithoutMemo, targetId, {
+      memo: { ja: '日本語メモ', en: 'English note' },
+    });
+    const multiUpdated = updateCommandMemo(multiChart, targetId, '  更新後  ', 'ja');
+    expect(multiUpdated.commands.find((c) => c.id === targetId)?.memo).toEqual({
+      ja: '更新後',
+      en: 'English note',
+    });
+    const multiCleared = updateCommandMemo(multiUpdated, targetId, '', 'ja');
+    expect(multiCleared.commands.find((c) => c.id === targetId)?.memo).toBeUndefined();
+
+    // 8. 2人スワップ統合行: 副コマンド側のみメモを持つ場合も重複せず更新・空確定で双方クリアされる
+    const secondId = 'cmd_4';
+    let swapChart = updateCommand(chartWithoutMemo, secondId, { memo: '副側メモ' });
+    swapChart = updateCommandMemo(swapChart, targetId, 'スワップ更新', 'ja', secondId);
+    expect(swapChart.commands.find((c) => c.id === targetId)?.memo).toBeUndefined();
+    expect(swapChart.commands.find((c) => c.id === secondId)?.memo).toBe('スワップ更新');
+
+    const swapCleared = updateCommandMemo(swapChart, targetId, '', 'ja', secondId);
+    expect(swapCleared.commands.find((c) => c.id === targetId)?.memo).toBeUndefined();
+    expect(swapCleared.commands.find((c) => c.id === secondId)?.memo).toBeUndefined();
+
+    // 9. 存在しないコマンド ID は同一参照を返却
+    expect(updateCommandMemo(chartWithoutMemo, 'non_existent_cmd', 'test', 'ja')).toBe(
+      chartWithoutMemo
+    );
   });
 });

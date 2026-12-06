@@ -10,7 +10,7 @@ import {
   type ActiveCommandDatasetLike,
   type BattleSnapshot,
 } from '../engine/index.ts';
-import type { Locale } from '../i18n/index.ts';
+import { DEFAULT_LOCALE, type Locale } from '../i18n/index.ts';
 import {
   canAllyOccupyTile,
   getConvictComplianceMaxPct,
@@ -528,6 +528,91 @@ export function updateCommand(
 
   next.commands[idx] = cleanCommand(merged);
   return next;
+}
+
+function areLocalizedTextsEqual(
+  a: LocalizedText | undefined,
+  b: LocalizedText | undefined
+): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (!a || !b || typeof a === 'string' || typeof b === 'string') {
+    return false;
+  }
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) {
+    return false;
+  }
+  for (const key of aKeys) {
+    if (a[key] !== b[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * 既存コマンドの memo を純粋関数で更新する（前後空白トリム・空文字で memo プロパティ削除・無変化時は同一参照返却）。
+ * 2人スワップ統合行のように副コマンド（secondaryCommandId）の memo がフォールバック表示される場合は、
+ * 空文字クリア時に主副双方から除去し、非空更新時は現在メモを保持する側を優先更新して残留を防ぐ。
+ */
+export function updateCommandMemo(
+  chart: ChartFile,
+  commandId: string,
+  nextRawMemo: string | null | undefined,
+  locale: Locale = DEFAULT_LOCALE,
+  secondaryCommandId?: string
+): ChartFile {
+  const primaryIdx = chart.commands.findIndex((c) => c.id === commandId);
+  if (primaryIdx < 0) {
+    return chart;
+  }
+  const secondaryIdx =
+    secondaryCommandId && secondaryCommandId !== commandId
+      ? chart.commands.findIndex((c) => c.id === secondaryCommandId)
+      : -1;
+
+  const primaryCmd = chart.commands[primaryIdx]!;
+  const secondaryCmd = secondaryIdx >= 0 ? chart.commands[secondaryIdx]! : undefined;
+  const trimmed = typeof nextRawMemo === 'string' ? nextRawMemo.trim() : '';
+
+  if (trimmed.length === 0) {
+    const primaryCleaned = cleanLocalizedText(primaryCmd.memo);
+    const secondaryCleaned = secondaryCmd ? cleanLocalizedText(secondaryCmd.memo) : undefined;
+    if (primaryCleaned === undefined && secondaryCleaned === undefined) {
+      return chart;
+    }
+    const next = cloneChart(chart);
+    if (primaryCleaned !== undefined) {
+      next.commands[primaryIdx] = cleanCommand({
+        ...next.commands[primaryIdx]!,
+        memo: undefined,
+      });
+    }
+    if (secondaryIdx >= 0 && secondaryCleaned !== undefined) {
+      next.commands[secondaryIdx] = cleanCommand({
+        ...next.commands[secondaryIdx]!,
+        memo: undefined,
+      });
+    }
+    return next;
+  }
+
+  const targetIdx =
+    secondaryCmd &&
+    cleanLocalizedText(primaryCmd.memo) === undefined &&
+    cleanLocalizedText(secondaryCmd.memo) !== undefined
+      ? secondaryIdx
+      : primaryIdx;
+  const targetCmd = chart.commands[targetIdx]!;
+  const currentMemo = cleanLocalizedText(targetCmd.memo);
+  const nextMemo = cleanLocalizedText(updateLocalizedTextField(targetCmd.memo, trimmed, locale));
+  if (areLocalizedTextsEqual(currentMemo, nextMemo)) {
+    return chart;
+  }
+  return updateCommand(chart, targetCmd.id, { memo: nextMemo ?? null });
 }
 
 export function addCommand(

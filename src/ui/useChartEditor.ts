@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { BattleSnapshot, SimulationTimeline } from '../engine/index.ts';
+import { DEFAULT_LOCALE, type Locale } from '../i18n/index.ts';
 import {
   resolveChartRoster,
   type ChartFile,
@@ -34,6 +35,7 @@ import {
   transitionLiveAutoHold,
   undoChartEdit,
   updateCommand,
+  updateCommandMemo,
   type AddCommandInput,
   type ChartEditorState,
   type CommandUpdatePatch,
@@ -451,6 +453,41 @@ export function useChartEditor({
       });
     },
     [runtimeRef]
+  );
+
+  const handleUpdateCommandMemo = useCallback(
+    (
+      commandId: string,
+      nextRawMemo: string | null,
+      locale: Locale = DEFAULT_LOCALE,
+      secondaryCommandId?: string
+    ) => {
+      const cur = activeEditorStateRef.current;
+      if (!cur) return;
+      const previewNext = updateCommandMemo(
+        cur.draftChart,
+        commandId,
+        nextRawMemo,
+        locale,
+        secondaryCommandId
+      );
+      if (previewNext === cur.draftChart) {
+        return;
+      }
+      setIsEditMode(true);
+      setEditorState((prev) => {
+        const latest = prev ?? cur;
+        const nextChart = updateCommandMemo(
+          latest.draftChart,
+          commandId,
+          nextRawMemo,
+          locale,
+          secondaryCommandId
+        );
+        return commitChartEdit(latest, nextChart);
+      });
+    },
+    []
   );
 
   const handleDuplicateCommand = useCallback(
@@ -1146,6 +1183,7 @@ export function useChartEditor({
     handleSelectCommandForEdit,
     handleAddCommand,
     handleUpdateCommand,
+    handleUpdateCommandMemo,
     handleDuplicateCommand,
     handleDeleteCommand,
     handleSetEnemyDefeat,

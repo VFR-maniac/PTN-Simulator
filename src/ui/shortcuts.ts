@@ -46,6 +46,7 @@ export interface ShortcutKeyEventLike {
   ctrlKey?: boolean;
   metaKey?: boolean;
   altKey?: boolean;
+  isComposing?: boolean;
   target?: ShortcutTargetLike | null;
 }
 
@@ -76,8 +77,8 @@ export function resolveShortcutAction(
   event: ShortcutKeyEventLike,
   options: ResolveShortcutOptions = {}
 ): ShortcutMatch | null {
-  // モーダル表示中および編集フィールド入力中は背面ショートカットの誤爆を完全に抑止する
-  if (options.isModalOpen || isEditableTarget(event.target)) {
+  // モーダル表示中・IME 変換中・編集フィールド入力中は背面ショートカットの誤爆を完全に抑止する
+  if (event.isComposing || options.isModalOpen || isEditableTarget(event.target)) {
     return null;
   }
 

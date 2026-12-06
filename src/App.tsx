@@ -1416,7 +1416,7 @@ export function App() {
         setTransientWarning(null);
       }
 
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
         if (verificationModal.open) {
           event.preventDefault();
           handleCloseVerificationModal();
@@ -1474,6 +1474,7 @@ export function App() {
           ctrlKey: event.ctrlKey,
           metaKey: event.metaKey,
           altKey: event.altKey,
+          isComposing: event.isComposing,
           target: target
             ? {
                 tagName: target.tagName,
@@ -2085,6 +2086,7 @@ export function App() {
             activeEditorActorId={editor.activeEditorActorId}
             explicitCommandSelectSeq={editor.explicitCommandSelectSeq}
             onUpdateCommand={editor.handleUpdateCommand}
+            onUpdateCommandMemo={editor.handleUpdateCommandMemo}
             onDuplicateCommand={editor.handleDuplicateCommand}
             onDeleteCommand={editor.handleDeleteCommand}
             onSetEnemyDefeat={editor.handleSetEnemyDefeat}

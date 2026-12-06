@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatCommandActorLabel,
   resolveWaveDisplayName,
   type SimulationTimeline,
 } from '../engine/index.ts';
+import type { Locale } from '../i18n/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
 import {
   listConvictMovableAllySummons,
@@ -42,6 +43,12 @@ export interface CommandEditorPaneProps {
   activeEditorActorId?: string | null;
   explicitCommandSelectSeq?: number;
   onUpdateCommand: (commandId: string, patch: CommandUpdatePatch) => void;
+  onUpdateCommandMemo?: (
+    commandId: string,
+    nextRawMemo: string | null,
+    locale: Locale,
+    secondaryCommandId?: string
+  ) => void;
   onDuplicateCommand: (commandId: string) => void;
   onDeleteCommand: (commandId: string) => void;
   onSetEnemyDefeat: (enemyId: string, absF: number | null) => void;
@@ -72,6 +79,7 @@ export function CommandEditorPane({
   activeEditorActorId = null,
   explicitCommandSelectSeq = 0,
   onUpdateCommand,
+  onUpdateCommandMemo,
   onDuplicateCommand,
   onDeleteCommand,
   onSetEnemyDefeat,
@@ -92,6 +100,8 @@ export function CommandEditorPane({
   const [advancedOpen, setAdvancedOpen] = useState<boolean>(false);
   const [defeatsOpen, setDefeatsOpen] = useState<boolean>(false);
   const [showAllCommandsOverride, setShowAllCommandsOverride] = useState<boolean>(false);
+  const [memoDraft, setMemoDraft] = useState<string>('');
+  const memoEscapeCancelledRef = useRef<boolean>(false);
 
   // アクティブキャラが切り替わったら毎回そのキャラ優先の整合表示へリセットする
   useEffect(() => {
@@ -161,6 +171,26 @@ export function CommandEditorPane({
       onSelectCommand(null);
     }
   }, [shouldShowActiveActorNotice, selectedCommand, selectedCommandId, onSelectCommand]);
+
+  // 選択コマンド切替・Undo/Redo・言語切替時にメモ下書きを同期する（スペース入力や IME 変換を阻害しないため確定時のみコミット）
+  const selectedCommandMemoText = selectedCommand ? resolveText(selectedCommand.memo) : '';
+  useEffect(() => {
+    memoEscapeCancelledRef.current = false;
+    setMemoDraft(selectedCommandMemoText);
+  }, [selectedCommand?.id, selectedCommandMemoText, locale]);
+
+  const commitMemoDraft = (command: ChartCommand, rawValue: string | null) => {
+    if (onUpdateCommandMemo) {
+      onUpdateCommandMemo(command.id, rawValue, locale);
+      return;
+    }
+    onUpdateCommand(command.id, {
+      memo:
+        rawValue !== null
+          ? (updateLocalizedTextField(command.memo, rawValue, locale) ?? null)
+          : null,
+    });
+  };
 
   const selectedActionOptions = useMemo(
     () =>
@@ -564,22 +594,64 @@ export function CommandEditorPane({
             </div>
 
             {/* メモ */}
-            <label className="editor-field">
+            <div className="editor-field">
               <span className="editor-label">{t('editor.memoLabel')}</span>
-              <input
-                type="text"
-                className="ui-input"
-                placeholder={t('editor.optionalPlaceholder')}
-                value={resolveText(selectedCommand.memo)}
-                onChange={(e) =>
-                  onUpdateCommand(selectedCommand.id, {
-                    memo:
-                      updateLocalizedTextField(selectedCommand.memo, e.target.value, locale) ??
-                      null,
-                  })
-                }
-              />
-            </label>
+              <div className="editor-memo-row">
+                <input
+                  type="text"
+                  className="ui-input editor-memo-input"
+                  aria-label={t('editor.memoLabel')}
+                  placeholder={t('editor.memoPlaceholder')}
+                  value={memoDraft}
+                  onChange={(e) => {
+                    memoEscapeCancelledRef.current = false;
+                    setMemoDraft(e.target.value);
+                  }}
+                  onBlur={() => {
+                    if (memoEscapeCancelledRef.current) {
+                      memoEscapeCancelledRef.current = false;
+                      return;
+                    }
+                    commitMemoDraft(selectedCommand, memoDraft);
+                  }}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                      return;
+                    }
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitMemoDraft(selectedCommand, memoDraft);
+                      e.currentTarget.blur();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      memoEscapeCancelledRef.current = true;
+                      setMemoDraft(selectedCommandMemoText);
+                      e.currentTarget.blur();
+                    }
+                  }}
+                />
+                {(memoDraft.trim().length > 0 || selectedCommand.memo !== undefined) && (
+                  <button
+                    type="button"
+                    className="btn btn-sm editor-memo-clear-btn"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      memoEscapeCancelledRef.current = false;
+                      setMemoDraft('');
+                      commitMemoDraft(selectedCommand, null);
+                    }}
+                    {...tooltip.bind({
+                      title: t('editor.memoClearTipTitle'),
+                      lines: [t('editor.memoClearTipLine')],
+                      accent: 'amber',
+                    })}
+                  >
+                    {t('editor.memoClearBtn')}
+                  </button>
+                )}
+              </div>
+            </div>
 
             {/* クイック操作ボタン群 */}
             <div className="editor-action-bar">

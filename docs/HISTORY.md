@@ -4,6 +4,20 @@
 
 ---
 
+## v0.43.0 — 1フレーム能動コマンド排他制限・即時警告バー＆再生強制停止ガード
+
+- **純粋エンジン同フレーム能動コマンド衝突検知 ＆ リント統合（`src/engine/lint.ts`）**：
+  - プレイヤーの手動操作（移動・局長権能・必殺・専属・切替等）と自動行動（通常攻撃 AA・パッシブ・開幕自動行動）を厳密区別する単一純粋ヘルパ `isPlayerActiveCommand`、および同一 `input_f` の能動コマンド重複を `input_f` 昇順で構造化抽出する `detectSameFrameActiveCommandConflicts` を実装。盤面 D&D の不可分 2 人スワップ（連続 `sub_f` で 2 味方の座標を完全交換するペア）は実機仕様どおり単一の能動操作スロットとして扱い、誤検知および自動解消時のスワップ崩壊を防止。
+  - `lintTimeline` へ新規エラー診断 `SAME_FRAME_ACTIVE_COMMAND_CONFLICT`（日英 1:1 同期・全 26 種リント）を統合し、同梱公開 3 チャート（`yakuzo_requiem6_sample` / `starter6_sample` / `waves_sample`）の重複 0 件を点検・テストロック。
+- **1クリック空きフレーム自動後ろずらし解消 ＆ 再生強制停止ガード（`src/ui/chart_editor.ts`, `src/ui/useChartEditor.ts`, `src/ui/playback.ts`, `src/App.tsx`）**：
+  - `resolveSameFrameConflict` および `resolveAllSameFrameConflicts` を新設し、先頭 1 操作（スワップはペア維持）を残して 2 操作目以降を次の空き能動フレーム（`f+1` 埋まり時は `f+2` へ連鎖回避・ステージ制限時間上限保護・`input_f` 安定ソート維持）へ押し出し、`useChartEditor` 経由で Undo / Redo 履歴へ 1 操作として積まれるよう統合。
+  - `stepPlaybackFrameWithConflictGuard` および `evaluatePlayStartWithConflictGuard` を `src/ui/playback.ts` へ実装し、再生中（`playing`）に衝突フレーム到達・通過時および衝突フレーム上での再生開始試行時に進行させず強制停止＋警告バー強調を行う一方、手動コマ送り・イベントジャンプ・シークバー・編集操作および重複手前区間の再生は妨げない安全設計を確立。
+- **常駐・即時警告バー UI ＆ i18n・テスト・バージョン更新（`src/ui/SameFrameConflictBanner.tsx` 新設, `src/ui/TransientWarningBanner.tsx`, `src/ui/styles.css`, `src/i18n/locales/{ja,en}.ts`, `tests/{engine/lint,ui/chart_editor,ui/playback_and_filters,build/vite_config}.test.ts`, `package.json`, `package-lock.json`）**：
+  - 重複発生と同時に表示され解消まで消えない `SameFrameConflictBanner` を `.floating-warning-stack` オーバーレイ層で `TransientWarningBanner` と非重複縦積み共存（PC 0px レイアウト不変・モバイル 360px 縦横オーバーフローゼロ・ログ非残存・ネイティブ `title` ゼロ＆共通 `useTooltip` 使用）。残り時間 `mm:ss.mm`（`F` 併記）・重複概要・強制停止強調・`該当フレームへ移動`・`+1F 後ろへずらす`・2 箇所以上時の `すべて自動解消` ボタンを日英 1:1 同期で実装。
+  - 全 44 テストファイル / 309 テスト合格・型エラーゼロ・本番ビルド警告ゼロを確認して `v0.43.0` へ更新。
+
+---
+
 ## v0.42.0 — 汎用レンジ（盤面エリア）基盤の統一と動的攻撃範囲（`self_attack_range`）対応
 
 - **汎用レンジ型スキーマ拡張 ＆ 動的攻撃範囲パッチ契約（`src/schema/common.ts`, `src/schema/convict.ts`）**：

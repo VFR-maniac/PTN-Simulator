@@ -8,6 +8,7 @@ import {
   countEasyReplayMoveItems,
   filterEasyReplayFeed,
   findActiveEasyReplayIndex,
+  formatEasyReplayActionName,
 } from '../../src/ui/easy_replay_feed.ts';
 import {
   buildCommandCausalIndex,
@@ -296,6 +297,121 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
     expect(findActiveEasyReplayIndex(multiSub, 50, 1)).toBe(1);
     expect(findActiveEasyReplayIndex(multiSub, 50)).toBe(0);
     expect(findActiveEasyReplayIndex(multiSub, 55, 0)).toBe(1);
+  });
+
+  it('formats action names cleanly without hiding skill titles or truncating meaningful numbers', () => {
+    // 移動・入替は種別バッジ＋経路表示へ集約するため null
+    expect(formatEasyReplayActionName('移動', 'move', '移動')).toBeNull();
+    expect(formatEasyReplayActionName('位置入替', 'swap', '入替')).toBeNull();
+
+    // 先頭の重複カテゴリ接頭辞のみを除去し、固有スキル名をそのまま保持すること
+    expect(formatEasyReplayActionName('必殺『幸福降臨式』', 'ult', '必殺')).toBe('『幸福降臨式』');
+    expect(
+      formatEasyReplayActionName('必殺『焦点』（180F変身・自然EG停止）', 'ult', '必殺')
+    ).toBe('『焦点』（180F変身・自然EG停止）');
+    expect(formatEasyReplayActionName('専属 絶響のカデンツァ', 'ecb', '専属')).toBe(
+      '絶響のカデンツァ'
+    );
+    expect(
+      formatEasyReplayActionName('専属【特殊フォーカス】（全体自動追撃）', 'ecb', '専属')
+    ).toBe('【特殊フォーカス】（全体自動追撃）');
+    expect(formatEasyReplayActionName('Ult: Advent of Bliss', 'ult', 'Ult')).toBe(
+      'Advent of Bliss'
+    );
+    expect(formatEasyReplayActionName('ECB: Center of Attention', 'ecb', 'ECB')).toBe(
+      'Center of Attention'
+    );
+
+    // 数字付き必殺や第二必殺・局長権能・その他スキルは名称を一切削らず保持すること
+    expect(formatEasyReplayActionName('必殺4 挽歌-憤怒の炎', 'ult', '必殺')).toBe(
+      '必殺4 挽歌-憤怒の炎'
+    );
+    expect(formatEasyReplayActionName('Ult 4: Elegy - Wrath Flame', 'ult', 'Ult')).toBe(
+      'Ult 4: Elegy - Wrath Flame'
+    );
+    expect(formatEasyReplayActionName('第二必殺『注目の的』', 'ecb', '専属')).toBe(
+      '第二必殺『注目の的』'
+    );
+    expect(formatEasyReplayActionName('能力付与', 'potestas', '権能')).toBe('能力付与');
+    expect(formatEasyReplayActionName('楽章空切替', 'other', '操作')).toBe('楽章空切替');
+    expect(formatEasyReplayActionName('必殺', 'ult', '必殺')).toBeNull();
+  });
+
+  it('locks Easy Replay typography, contrast, and 2-tier card layout >= Detailed Log in CSS and TSX', async () => {
+    const fsModuleId = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ fsModuleId)) as {
+      readFileSync: (path: URL, encoding: 'utf8') => string;
+    };
+    const stylesCss = fs.readFileSync(new URL('../../src/ui/styles.css', import.meta.url), 'utf8');
+    const inspectorTsx = fs.readFileSync(
+      new URL('../../src/ui/InspectorPane.tsx', import.meta.url),
+      'utf8'
+    );
+
+    const readRule = (selectorRegex: RegExp): string => {
+      const m = stylesCss.match(selectorRegex);
+      expect(m, `CSS rule not found for ${selectorRegex}`).not.toBeNull();
+      return m![0];
+    };
+    const readRemFontSize = (rule: string): number => {
+      const m = rule.match(/font-size:\s*([0-9.]+)rem/);
+      expect(m, `rem font-size missing in rule: ${rule}`).not.toBeNull();
+      return Number(m![1]);
+    };
+
+    // 詳細ログ (.log-row / .log-time / .log-actor / .log-target / .log-memo / .badge) の基準サイズを取得
+    const logRowSize = readRemFontSize(readRule(/^\.log-row\s*\{[^}]*\}/m));
+    const logTimeSize = readRemFontSize(readRule(/^\.log-time\s*\{[^}]*\}/m));
+    const logActorSize = readRemFontSize(readRule(/^\.log-actor\s*\{[^}]*\}/m));
+    const logTargetSize = readRemFontSize(readRule(/^\.log-target\s*\{[^}]*\}/m));
+    const logMemoSize = readRemFontSize(readRule(/^\.log-memo\s*\{[^}]*\}/m));
+    const badgeSize = readRemFontSize(readRule(/^\.badge\s*\{[^}]*\}/m));
+
+    // かんたんリプレイの全主要要素が詳細ログと同等以上の rem 文字サイズ（--ui-scale 比例連動）を満たすこと
+    const erRowRule = readRule(/^\.easy-replay-row\s*\{[^}]*\}/m);
+    const erTimeRule = readRule(/^\.easy-replay-time\s*\{[^}]*\}/m);
+    const erFrameRule = readRule(/^\.easy-replay-frame\s*\{[^}]*\}/m);
+    const erSeqRule = readRule(/^\.easy-replay-seq\s*\{[^}]*\}/m);
+    const erActorRule = readRule(/^\.easy-replay-actor\s*\{[^}]*\}/m);
+    const erKindRule = readRule(/^\.easy-replay-kind\s*\{[^}]*\}/m);
+    const erActionRule = readRule(/^\.easy-replay-action-name\s*\{[^}]*\}/m);
+    const erTargetRule = readRule(/^\.easy-replay-target\s*\{[^}]*\}/m);
+    const erMiniBadgeRule = readRule(/^\.easy-replay-mini-badge\s*\{[^}]*\}/m);
+    const erDelayRule = readRule(/^\.easy-replay-delay\s*\{[^}]*\}/m);
+    const erNoteRule = readRule(/^\.easy-replay-note\s*\{[^}]*\}/m);
+    const erPhaseRule = readRule(/^\.easy-replay-phase-label\s*\{[^}]*\}/m);
+
+    expect(readRemFontSize(erRowRule)).toBeGreaterThanOrEqual(logRowSize);
+    expect(readRemFontSize(erTimeRule)).toBeGreaterThanOrEqual(logTimeSize);
+    expect(readRemFontSize(erActorRule)).toBeGreaterThanOrEqual(logActorSize);
+    expect(readRemFontSize(erActionRule)).toBeGreaterThanOrEqual(logRowSize);
+    expect(readRemFontSize(erTargetRule)).toBeGreaterThanOrEqual(logTargetSize);
+    expect(readRemFontSize(erNoteRule)).toBeGreaterThanOrEqual(logMemoSize);
+    expect(readRemFontSize(erKindRule)).toBeGreaterThanOrEqual(badgeSize);
+    expect(readRemFontSize(erMiniBadgeRule)).toBeGreaterThanOrEqual(badgeSize);
+    expect(readRemFontSize(erFrameRule)).toBeGreaterThanOrEqual(0.9);
+    expect(readRemFontSize(erSeqRule)).toBeGreaterThanOrEqual(0.9);
+    expect(readRemFontSize(erDelayRule)).toBeGreaterThanOrEqual(0.9);
+    expect(readRemFontSize(erPhaseRule)).toBeGreaterThanOrEqual(0.92);
+
+    // 0F 初期表示を含む未到達行で opacity を下げてコントラストを破壊しないこと
+    const erFutureRule = readRule(/^\.easy-replay-row\.is-future\s*\{[^}]*\}/m);
+    expect(erFutureRule).toContain('opacity: 1');
+
+    // メモ行・対象チップが 1 行省略で切り詰められず安全折り返しされること
+    expect(erNoteRule).toContain('white-space: normal');
+    expect(erNoteRule).toContain('overflow-wrap: anywhere');
+    expect(erTargetRule).toContain('white-space: normal');
+    expect(erTargetRule).toContain('overflow-wrap: anywhere');
+
+    // 左右間延び (.easy-replay-right + margin-left: auto) を廃し、2段左寄せ構成 (.easy-replay-meta) で TSX と 1:1 整合すること
+    expect(stylesCss).not.toContain('.easy-replay-right');
+    const erMetaRule = readRule(/^\.easy-replay-meta\s*\{[^}]*\}/m);
+    expect(erMetaRule).toContain('flex-wrap: wrap');
+    expect(stylesCss).toContain('.app-shell.is-mobile-viewport .easy-replay-meta');
+    expect(inspectorTsx).toContain('className="easy-replay-meta"');
+    expect(inspectorTsx).not.toContain('className="easy-replay-right"');
+    expect(inspectorTsx).toContain('formatEasyReplayActionName(');
   });
 });
 

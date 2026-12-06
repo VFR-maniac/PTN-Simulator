@@ -441,6 +441,38 @@ export function buildEasyReplayFeed(
 }
 
 /**
+ * かんたんリプレイ行で行動種別バッジの隣に表示する行動名を整形する純粋ヘルパ。
+ *
+ * - 移動・位置入替は種別バッジと座標経路で十分なため重複表示を省く（null 返却）。
+ * - 必殺・専属は先頭の重複カテゴリ接頭辞（例: 「必殺『…』」「専属 …」「Ult: …」）のみを
+ *   数字付き区別名（例: 「必殺4 …」「Ult 4: …」「第二必殺…」）を損なわない範囲で取り除き、
+ *   スキル固有名称を切り詰めずに読みやすく残す。
+ */
+export function formatEasyReplayActionName(
+  actionLabel: string,
+  kind: EasyReplayActionKind,
+  kindLabel: string
+): string | null {
+  if (kind === 'move' || kind === 'swap') {
+    return null;
+  }
+  const trimmed = actionLabel.trim();
+  if (!trimmed || trimmed === kindLabel) {
+    return null;
+  }
+  if (kind === 'ult' || kind === 'ecb') {
+    const stripped = trimmed
+      .replace(/^(?:必殺|専属)(?=[『「【(（])/, '')
+      .replace(/^(?:必殺|専属|Ult|ECB)(?:\s*[:：]\s*|\s+(?![0-9０-９]))/i, '')
+      .trim();
+    if (stripped.length > 0 && stripped !== kindLabel) {
+      return stripped;
+    }
+  }
+  return trimmed;
+}
+
+/**
  * 移動・スワップ表示トグルに応じたフィルタリングを行う純粋ヘルパ。
  */
 export function filterEasyReplayFeed(

@@ -27,6 +27,7 @@ import {
   countEasyReplayMoveItems,
   filterEasyReplayFeed,
   findActiveEasyReplayIndex,
+  formatEasyReplayActionName,
 } from './easy_replay_feed.ts';
 import { FormulaInspector } from './FormulaInspector.tsx';
 import { sanitizeExportFilenameSegment } from './log_export.ts';
@@ -75,7 +76,6 @@ import {
   formatWaveCumulativeLossLabel,
   formatWaveLossLabel,
   getWaveAdvanceReasonIcon,
-  makeCompactActionName,
 } from './view_helpers.ts';
 
 export interface InspectorPaneProps {
@@ -677,7 +677,7 @@ export function InspectorPane({
 
             {resolutionMode === 1 ? (
               <div className="easy-replay-container">
-                {/* 上部ミニツールバー（1行固定高・折り返しなし） */}
+                {/* 上部スティッキーツールバー（件数・表示切替・ログ出力） */}
                 <div className="easy-replay-toolbar">
                   <span className="easy-replay-count">
                     {visibleEasyReplayItems.length !== easyReplayFeed.length
@@ -809,11 +809,11 @@ export function InspectorPane({
                           timeDisplayMode === 'frame' ? remStr : frameStr;
 
                         const kindLabel = kindLabels[item.kind];
-                        const compactAction = makeCompactActionName(item.actionLabel);
-                        const showActionName =
-                          item.kind !== 'move' &&
-                          item.kind !== 'swap' &&
-                          compactAction !== kindLabel;
+                        const displayActionName = formatEasyReplayActionName(
+                          item.actionLabel,
+                          item.kind,
+                          kindLabel
+                        );
 
                         // 指定マス＆対象チップ表示
                         let targetChipText = '';
@@ -828,6 +828,17 @@ export function InspectorPane({
                           const labelPart = item.targetLabel ?? '';
                           targetChipText = `→ ${coordPart}${coordPart && labelPart ? ' ' : ''}${labelPart}`;
                         }
+
+                        const hasMetaRow = Boolean(
+                          targetChipText ||
+                            item.potestasOutcome === 'missed' ||
+                            item.potestasOutcome === 'retargeted' ||
+                            (item.totalDamageMultiplier !== null &&
+                              item.totalDamageMultiplier !== undefined) ||
+                            (item.coreBreakCount !== undefined && item.coreBreakCount > 0) ||
+                            (item.impactDelayF !== undefined && item.impactDelayF > 0) ||
+                            isPinned
+                        );
 
                         // リッチカスタムツールチップ（全文メモ・正確な座標・倍率・権能判定）
                         const tipLines: string[] = [
@@ -982,19 +993,19 @@ export function InspectorPane({
                             >
                               <div className="easy-replay-main">
                                 <div className="easy-replay-time-col">
+                                  <span className="easy-replay-seq">#{item.index}</span>
                                   <span className="easy-replay-time">{primaryTime}</span>
                                   <span className="easy-replay-frame">{secondaryTime}</span>
                                 </div>
 
                                 <div className="easy-replay-core">
-                                  <span className="easy-replay-seq">#{item.index}</span>
                                   <span className="easy-replay-actor">{item.actorLabel}</span>
                                   <span className={`easy-replay-kind kind-${item.kind}`}>
                                     {kindLabel}
                                   </span>
-                                  {showActionName && (
+                                  {displayActionName && (
                                     <span className="easy-replay-action-name">
-                                      {compactAction}
+                                      {displayActionName}
                                     </span>
                                   )}
                                   {item.instanceLabel && (
@@ -1006,8 +1017,10 @@ export function InspectorPane({
                                     </span>
                                   )}
                                 </div>
+                              </div>
 
-                                <div className="easy-replay-right">
+                              {hasMetaRow && (
+                                <div className="easy-replay-meta">
                                   {targetChipText && (
                                     <span
                                       className={`easy-replay-target${
@@ -1052,7 +1065,7 @@ export function InspectorPane({
                                     </span>
                                   )}
                                 </div>
-                              </div>
+                              )}
 
                               {item.note && (
                                 <div className="easy-replay-note">{item.note}</div>

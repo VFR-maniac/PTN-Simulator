@@ -4,6 +4,18 @@
 
 ---
 
+## v0.46.0 — 盤面 UI 視覚強化：味方召喚物トークン描画 ＆ 選択・ホバー時の現在有効射程／空間オーラ範囲ハイライト
+
+- **純粋盤面トークン＆フォーカス範囲算出ヘルパ新設（`src/ui/board_hud.ts`）**：
+  - `resolveBoardAllySummonTokens` を追加し、`BattleSnapshot.allySummons` から生存中の味方召喚物トークン（日英名称・短縮表記・召喚主の特化カラー継承・永続／時限の残り持続フレーム・有効／未開放空間オーラ要約・同マス共存状態 `solo` / `with_ally` / `with_enemy` / `with_giant_boss` / `crowded` に応じたコンパクト化＆SVG 座標オフセット）を React/DOM 非依存の純粋関数で算出。
+  - `resolveBoardFocusRangeOverlay` を追加し、味方本体または味方召喚物のフォーカス（ホバー優先 ＞ クリック選択）に対する現在有効攻撃射程（`resolveSnapshotUnitAttackRangeTiles` 連携・動的再構築／バフ反映＆失効復元・未定義キャラ非描画）と `spatial_aura` 範囲（`body_only` / `summon_only` / `overlap` 分類・再構築 `all_board` 2 重化モード対応）を単一ソースで算出。スキル範囲プレビュー・味方 D&D・移動制限ガイド・盤面マス指定・ステージ編集中の操作優先自動抑制（`BoardFocusOverlaySuppression`）を組み込み。
+- **2D 盤面 SVG 描画・選択連携・モバイル詳細カード・i18n ＆ 単体テスト（`src/ui/TacticalBoard.tsx`, `src/App.tsx`, `src/ui/MobileEntityCard.tsx`, `src/ui/styles.css`, `src/i18n/locales/{ja,en}.ts`, `tests/ui/{board_hud,playback_and_filters}.test.ts`, `package.json`, `package-lock.json`）**：
+  - `TacticalBoard.tsx` へ六角形の味方召喚物トークン、フォーカス時の召喚主への破線リンク曲線、現在有効攻撃射程オーバーレイ、空間オーラ範囲＆重複斜線ハッチ、`all_board` 時の盤面外周枠＋下端ピル、味方ツールチップの射程／オーラ要約行、および固定高 `.board-footer` の条件付き凡例スウォッチを 0px レイアウトシフト・ネイティブ `title` ゼロ（共通 `useTooltip`）で実装。
+  - `App.tsx` へ `selectedAllySummonId` 選択状態（トグル・`Escape`／空きマス／チャート切替クリア）を結線し、`MobileEntityCard.tsx` へ `ally_summon` 種別タグを追加してタッチ環境の詳細確認にも対応。
+  - `tests/ui/board_hud.test.ts` へ味方召喚物トークン（ガオ【七星】・チェルシー伯爵【シトリー】・共存オフセット）、ビアンカ／EMP 有効射程の動的パッチ反映＆復元、ガオ S0／S1／召喚物フォーカス／再構築Ⅳ `all_board` 2 重化オーラ分類、および各種操作中抑制の 5 テストケースを追加（全 46 テストファイル / 332 テスト合格・型エラーゼロ・ビルド警告ゼロを確認して `v0.46.0` へ更新）。
+
+---
+
 ## v0.45.0 — S 級エンデュア『ガオ（OwO）』収録（極域再構築Ⅰ〜Ⅳ）＆ 召喚連動・空間オーラ・再構築バフ乗算汎用基盤
 
 - **汎用スキーマ・純粋エンジン基盤拡張（`src/schema/{common,convict}.ts`, `src/engine/{reforge,timeline,state,resources,breakdown}.ts`, `src/ui/log_export.ts`）**：

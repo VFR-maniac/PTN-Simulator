@@ -9,6 +9,7 @@ import {
   buildTimeline,
   detectSameFrameActiveCommandConflicts,
   evaluateDamageBreakdown,
+  formatCommandActorLabel,
   getResourceSnapshotAt,
   getStateAt,
   lintTimeline,
@@ -127,7 +128,6 @@ import {
   loadSkillPaletteMode,
   loadUiScale,
   resolveActionLabel,
-  resolveActorName,
   resolveAutoFormulaTarget,
   resolveBreakdownMaxPriority,
   resolveSameFrameDamageHitSelection,
@@ -1872,7 +1872,12 @@ export function App() {
         ? null
         : (editor.activeEditorState.draftChart.commands[0] ?? null);
   const pickingTargetLabel = selectedCommandForEdit
-    ? `${resolveActorName(sim.dataset, selectedCommandForEdit.actor, locale)}「${resolveActionLabel(
+    ? `${formatCommandActorLabel(
+        sim.dataset,
+        selectedCommandForEdit.actor,
+        selectedCommandForEdit.summon_id,
+        locale
+      )}「${resolveActionLabel(
         sim.dataset,
         selectedCommandForEdit.actor,
         selectedCommandForEdit.action_id,
@@ -1880,6 +1885,20 @@ export function App() {
       )}」 (${selectedCommandForEdit.id})`
     : undefined;
   const pickingIsAllyMove = isAllyMoveCommand(sim.dataset, selectedCommandForEdit);
+  const pickingMoveAnchorPos: GridPos | null = (() => {
+    if (!pickingIsAllyMove || !selectedCommandForEdit || !boardSnapshot) {
+      return null;
+    }
+    if (selectedCommandForEdit.summon_id) {
+      const matchedSummon = (boardSnapshot.allySummons ?? []).find(
+        (s) =>
+          s.sourceUnitId === selectedCommandForEdit.actor &&
+          s.summonId === selectedCommandForEdit.summon_id
+      );
+      return matchedSummon ? matchedSummon.pos : null;
+    }
+    return boardSnapshot.allies[selectedCommandForEdit.actor]?.pos ?? null;
+  })();
 
   return (
     <TooltipProvider>
@@ -2197,6 +2216,7 @@ export function App() {
                 onHoverCommand={setHoveredCommandId}
                 isPickingTile={editor.isPickingTile}
                 pickingIsAllyMove={pickingIsAllyMove}
+                pickingMoveAnchorPos={pickingMoveAnchorPos}
                 pickingTargetLabel={pickingTargetLabel}
                 pickedPos={selectedCommandForEdit?.target_pos ?? null}
                 onPickTile={editor.handlePickTile}
@@ -2214,6 +2234,7 @@ export function App() {
                 onExecuteTargetingAtTile={handleExecuteTargetingAtTile}
                 onCancelTargeting={handleCancelTargeting}
                 onMoveUnitOnBoard={editor.handleMoveUnitOnBoard}
+      onMoveAllySummonOnBoard={editor.handleMoveAllySummonOnBoard}
                 onCastSkillOnBoard={editor.handleCastSkillOnBoard}
                 onBeginLiveHold={editor.beginLiveHold}
                 onEndLiveHold={editor.endLiveHold}

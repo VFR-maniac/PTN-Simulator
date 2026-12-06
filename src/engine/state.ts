@@ -267,6 +267,7 @@ export interface ActiveAllySummonSnapshot {
   spawnedAtF: number;
   expiresAtF: number | null;
   remainingF: number | null;
+  movable: boolean;
 }
 
 export interface BattleSnapshot {
@@ -458,15 +459,21 @@ function sameGridPos(a: GridPos, b: GridPos): boolean {
   return a.x === b.x && a.y === b.y;
 }
 
+function getUnitMoveMoverKey(mv: UnitMoveEvent): string {
+  return mv.summonId ? `summon:${mv.actor}:${mv.summonId}` : mv.actor;
+}
+
 // 2人同時スワップ移動（操作主体 sub_f -> 押し出された交換相手 sub_f + 1）の相方 unit_move を検出する。
 // 実機上スワップは同一フレーム内で不可分に成立するため、操作主体の (abs_f, sub_f) 時点で
 // 相方の押し出し移動が未適用となって同マス重複が発生するのを防止する。
+// 味方本体⇔移動可能な味方召喚物（例: ガオ⇔【七星】）のスワップも同じ moverKey 分離で不可分解決する。
 function findAtomicSwapPartnerMove(
   events: readonly TimelineEvent[],
   startIndex: number,
   primaryMove: UnitMoveEvent
 ): UnitMoveEvent | null {
   const primaryStationary = sameGridPos(primaryMove.fromPos, primaryMove.toPos);
+  const primaryMoverKey = getUnitMoveMoverKey(primaryMove);
   for (let j = startIndex + 1; j < events.length; j += 1) {
     const cand = events[j];
     if (!cand || cand.abs_f !== primaryMove.abs_f || cand.sub_f > primaryMove.sub_f + 1) {
@@ -477,7 +484,7 @@ function findAtomicSwapPartnerMove(
       !cand.isSkillMove &&
       cand.sub_f >= primaryMove.sub_f &&
       cand.sub_f <= primaryMove.sub_f + 1 &&
-      cand.actor !== primaryMove.actor
+      getUnitMoveMoverKey(cand) !== primaryMoverKey
     ) {
       // 通常スワップ（相方が操作主体の移動元へ入る）および同フレーム再スワップ戻し（双方元座標へ戻る）を不可分ペア扱い
       if (
@@ -636,6 +643,7 @@ export function getStateAt(
       spawnedAtF: ev.abs_f,
       expiresAtF: ev.expiresAtF,
       remainingF: null,
+      movable: Boolean(ev.movable),
     });
   };
   const applyAllySummonDespawn = (
@@ -680,6 +688,28 @@ export function getStateAt(
   const teamProfessionCount = uniqueProfessions.size;
 
   const applyUnitMove = (mv: UnitMoveEvent): void => {
+    // 移動可能な味方召喚物（例: ガオ【七星】）の移動は対象召喚物の座標のみ更新し、
+    // 召喚主本体の座標や直近移動味方（lastMovedAllyId）には干渉させない
+    if (mv.summonId) {
+      let targetSummon: ActiveAllySummonSnapshot | undefined;
+      if (mv.summonInstanceId) {
+        targetSummon = activeAllySummons.find((s) => s.instanceId === mv.summonInstanceId);
+      }
+      if (!targetSummon) {
+        for (let idx = activeAllySummons.length - 1; idx >= 0; idx -= 1) {
+          const cand = activeAllySummons[idx];
+          if (cand && cand.sourceUnitId === mv.actor && cand.summonId === mv.summonId) {
+            targetSummon = cand;
+            break;
+          }
+        }
+      }
+      if (targetSummon) {
+        targetSummon.pos = { x: mv.toPos.x, y: mv.toPos.y };
+      }
+      return;
+    }
+
     const ally = allyStates.get(mv.actor);
     if (!ally) return;
     ally.pos = { x: mv.toPos.x, y: mv.toPos.y };
@@ -985,7 +1015,7 @@ export function getStateAt(
             } else if (
               follow.kind === 'ally_summon_spawn' &&
               follow.sub_f === swapPartner.sub_f &&
-              follow.commandId === swapPartner.commandId &&
+              (follow.commandId === swapPartner.commandId || follow.commandId === ev.commandId) &&
               follow.priority <= maxPriority
             ) {
               applyAllySummonSpawn(follow);

@@ -10,6 +10,7 @@ import {
 import {
   getStructuredCrimebrandTriggers,
   resolveChartRoster,
+  resolveConvictSummonSpec,
   type ChartCommand,
   type Convict,
   type EnemyCoreSpec,
@@ -46,7 +47,8 @@ export type SafetyIssueCode =
   | 'REFORGE_EX_TENDENCY_MISMATCH'
   | 'REFORGE_EX_LIMIT_EXCEEDED'
   | 'REFORGE_COST_EXCEEDED'
-  | 'REFORGE_ACTION_LOCKED';
+  | 'REFORGE_ACTION_LOCKED'
+  | 'INVALID_SUMMON_COMMAND';
 
 export interface SafetyValidationIssue {
   code: SafetyIssueCode;
@@ -1398,6 +1400,17 @@ export function validateDatasetIntegrity(
       }
 
       if (cmd.actor === 'chief') {
+        if (cmd.summon_id) {
+          issues.push({
+            code: 'INVALID_SUMMON_COMMAND',
+            source,
+            path: `commands[${idx}].summon_id`,
+            message: translate(locale, 'safety.summonMoveChiefUnsupported', {
+              summonId: cmd.summon_id,
+              cmdId: cmd.id,
+            }),
+          });
+        }
         if (stage && !stage.chief_enabled) {
           issues.push({
             code: 'CHIEF_DISABLED',
@@ -1437,6 +1450,33 @@ export function validateDatasetIntegrity(
                 rosterId: roster.id,
               }),
             });
+          }
+          if (cmd.summon_id) {
+            if (cmd.action_id !== 'move') {
+              issues.push({
+                code: 'INVALID_SUMMON_COMMAND',
+                source,
+                path: `commands[${idx}].summon_id`,
+                message: translate(locale, 'safety.summonIdOnlyOnMove', {
+                  summonId: cmd.summon_id,
+                  actionId: cmd.action_id,
+                  cmdId: cmd.id,
+                }),
+              });
+            }
+            const summonSpec = resolveConvictSummonSpec(convict, cmd.summon_id);
+            if (!summonSpec) {
+              issues.push({
+                code: 'MISSING_REFERENCE',
+                source,
+                path: `commands[${idx}].summon_id`,
+                message: translate(locale, 'safety.undefinedCommandSummon', {
+                  actor: cmd.actor,
+                  summonId: cmd.summon_id,
+                  cmdId: cmd.id,
+                }),
+              });
+            }
           }
           if (cmd.action_id !== 'move') {
             const hasAction = convict.actions.some((a) => a.id === cmd.action_id);

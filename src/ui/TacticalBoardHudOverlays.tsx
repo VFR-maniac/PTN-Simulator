@@ -337,7 +337,10 @@ export function TacticalBoardHudOverlays({
                       key={action.id}
                       type="button"
                       className={`board-popup-skill-btn cat-${action.category}`}
-                      onPointerDown={(e) =>
+                      onPointerDown={(e) => {
+                        if (!targeting.requiresTile) {
+                          return;
+                        }
                         onStartSkillButtonDrag(
                           e,
                           activeEditorActorId,
@@ -345,8 +348,8 @@ export function TacticalBoardHudOverlays({
                           fullLabel,
                           actorName,
                           actorColor
-                        )
-                      }
+                        );
+                      }}
                       onClick={() => onActionButtonClick(activeEditorActorId, action.id)}
                       {...tooltip.bind({
                         title: `${actorName} — ${fullLabel}`,

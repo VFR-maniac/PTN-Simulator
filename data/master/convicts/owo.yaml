@@ -63,6 +63,7 @@ move_triggered_summons:
     cooldown_frames: 300
     delay_frames: 0
     max_active: 1
+    movable: true
     block: 2
     hit_shield_count: 6
     control_immune: true

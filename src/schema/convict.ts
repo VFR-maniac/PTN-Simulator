@@ -25,6 +25,7 @@ import {
   TendencySchema,
   type ActionSpec,
   type CostResource,
+  type LocalizedText,
   type SkillSlot,
 } from './common.ts';
 
@@ -163,6 +164,8 @@ export const MoveTriggeredSummonSpecSchema = z.object({
   duration_frames: z.number().int().min(1).optional(),
   max_active: z.number().int().min(1).default(1),
   trigger_on_skill_move: z.boolean().default(false),
+  /** 盤面上でプレイヤーによる移動操作が可能な味方召喚物か（既定 false・移動回数 1 消費＆移動範囲制限連動） */
+  movable: z.boolean().optional(),
   block: z.number().int().min(0).optional(),
   hit_shield_count: z.number().int().min(1).optional(),
   control_immune: z.boolean().optional(),
@@ -769,6 +772,90 @@ export type ConvictCode = z.infer<typeof ConvictCodeSchema>;
 export type ConvictEcb = z.infer<typeof ConvictEcbSchema>;
 export type EnergyRecoveryBonusSpec = z.infer<typeof EnergyRecoveryBonusSpecSchema>;
 export type MoveTriggeredSummonSpec = z.infer<typeof MoveTriggeredSummonSpecSchema>;
+
+export interface ResolvedConvictSummonSpec {
+  summonId: string;
+  label: LocalizedText;
+  faction: 'ally' | 'enemy_targetable';
+  movable: boolean;
+}
+
+/**
+ * コンビクト定義から指定 summon_id の召喚物メタ（move_triggered_summons または actions 内の summon 効果）を解決する純粋ヘルパ。
+ * enemy_targetable 召喚物は movable 指定の有無に関わらず常に movable: false として扱う。
+ */
+export function resolveConvictSummonSpec(
+  convict: Convict | undefined,
+  summonId: string
+): ResolvedConvictSummonSpec | null {
+  if (!convict || !summonId) return null;
+  for (const ms of convict.move_triggered_summons ?? []) {
+    if (ms.summon_id === summonId) {
+      return {
+        summonId: ms.summon_id,
+        label: ms.label,
+        faction: ms.faction,
+        movable: ms.faction === 'ally' && Boolean(ms.movable),
+      };
+    }
+  }
+  for (const action of convict.actions) {
+    for (const step of action.events) {
+      for (const eff of step.effects) {
+        if (eff.type === 'summon' && eff.summon_id === summonId) {
+          return {
+            summonId: eff.summon_id,
+            label: eff.label,
+            faction: eff.faction,
+            movable: eff.faction === 'ally' && Boolean(eff.movable),
+          };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/** コンビクトが持つ移動可能な味方召喚物（faction === 'ally' && movable === true）の一覧を重複排除して返す */
+export function listConvictMovableAllySummons(
+  convict: Convict | undefined
+): ResolvedConvictSummonSpec[] {
+  if (!convict) return [];
+  const seen = new Set<string>();
+  const list: ResolvedConvictSummonSpec[] = [];
+  for (const ms of convict.move_triggered_summons ?? []) {
+    if (ms.faction === 'ally' && ms.movable && !seen.has(ms.summon_id)) {
+      seen.add(ms.summon_id);
+      list.push({
+        summonId: ms.summon_id,
+        label: ms.label,
+        faction: 'ally',
+        movable: true,
+      });
+    }
+  }
+  for (const action of convict.actions) {
+    for (const step of action.events) {
+      for (const eff of step.effects) {
+        if (
+          eff.type === 'summon' &&
+          eff.faction === 'ally' &&
+          eff.movable &&
+          !seen.has(eff.summon_id)
+        ) {
+          seen.add(eff.summon_id);
+          list.push({
+            summonId: eff.summon_id,
+            label: eff.label,
+            faction: 'ally',
+            movable: true,
+          });
+        }
+      }
+    }
+  }
+  return list;
+}
 export type OpeningResourceBonusSpec = z.infer<typeof OpeningResourceBonusSpecSchema>;
 export type OverflowEnergyCollectorSpec = z.infer<typeof OverflowEnergyCollectorSpecSchema>;
 export type MobileTokenModifierEntry = z.infer<typeof MobileTokenModifierEntrySchema>;

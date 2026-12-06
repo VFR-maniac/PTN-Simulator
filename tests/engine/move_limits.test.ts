@@ -5,6 +5,7 @@ import { loadBundledDataset } from '../../src/data/loader.ts';
 import {
   analyzeBattleResources,
   buildTimeline,
+  detectSameFrameActiveCommandConflicts,
   getResourceSnapshotAt,
   getStateAt,
   isMoveTargetAllowedByRestriction,
@@ -674,5 +675,194 @@ describe('stage move limits, recovery hooks, and move range restrictions', () =>
     const simSkipped = buildTimeline(sc.dataset, sc.chartId, 'ja', { skipResourceFizzle: true });
     expect(simSkipped.rejectedCommands).toHaveLength(0);
     expect(getStateAt(simSkipped, 10, 0).allies.labyrinth!.pos).toEqual({ x: 2, y: 1 });
+  });
+
+  it('enforces move_limit, stage.move_restriction (diamond & diamond_5, anchor=unit), atomic swaps, and 1F conflict exclusion on movable ally summons (OwO Qixing)', () => {
+    const base = getBundledDataset();
+    const ds = cloneDataset(base);
+    const stageId = 'test_qixing_move_limits_stage';
+    const rosterId = 'test_qixing_move_limits_roster';
+    const chartId = 'test_qixing_move_limits_chart';
+
+    ds.stages[stageId] = {
+      id: stageId,
+      name: { ja: '七星移動制限テスト', en: 'Qixing Move Limits Test' },
+      grid: {
+        cols: 8,
+        rows: 5,
+        chief_pos: { x: 0, y: 2 },
+        blocked_tiles: [],
+        ally_blocked_tiles: [],
+        spawn_tiles: [],
+      },
+      time_limit_f: 1800,
+      chief_enabled: true,
+      move_limit: 3,
+      move_restriction: 'diamond', // Manhattan distance <= 2 from mover's tile
+      move_restriction_anchor: 'unit',
+      stage_modifiers: [],
+      enemies: [
+        {
+          instance_id: 'boss',
+          name: { ja: 'ボス', en: 'Boss' },
+          classification: 'boss',
+          size: '1x1',
+          allow_ally_overlap: false,
+          stat_grades: {},
+          stats: { hp: 100000, def: 100, mdf: 100 },
+          spawn: { appear_f: 0, targetable_f: 0, pos: { x: 6, y: 2 } },
+          core_spec: {
+            has_core: false,
+            initial_state: 'none',
+            initial_cores: 0,
+            break_duration_f: 150,
+            expose_events: [],
+          },
+          path: [],
+        },
+      ],
+    };
+
+    ds.rosters[rosterId] = {
+      id: rosterId,
+      name: { ja: 'ガオ＋ビアンカ', en: 'OwO + Bianca' },
+      entries: [
+        {
+          convict_id: 'owo',
+          level: 90,
+          shackle: 4,
+          ecb_level: 3,
+          skills: [10, 10, 10, 10],
+          crimebrands: [],
+          reconstructions: [],
+        },
+        {
+          convict_id: 'bianca',
+          level: 90,
+          shackle: 0,
+          ecb_level: 0,
+          skills: [10, 10, 10, 10],
+          crimebrands: [],
+          reconstructions: [],
+        },
+      ],
+    };
+
+    const makeQixingMove = (
+      id: string,
+      inputF: number,
+      x: number,
+      y: number,
+      subF = 0
+    ): ChartCommand => ({
+      id,
+      input_f: inputF,
+      sub_f: subF,
+      actor: 'owo',
+      summon_id: 'qixing',
+      action_id: 'move',
+      purpose: 'reposition',
+      target_pos: { x, y },
+      depends_on: [],
+      tier: 'core',
+    });
+
+    ds.charts[chartId] = {
+      id: chartId,
+      name: { ja: '七星移動制限テスト譜面', en: 'Qixing Move Limits Chart' },
+      stage_id: stageId,
+      roster_id: rosterId,
+      selected_buffs: [],
+      selected_modules: [],
+      initial_positions: {
+        owo: { x: 2, y: 2 },
+        bianca: { x: 5, y: 2 },
+      },
+      lint_config: { min_global_input_gap_f: 2 },
+      commands: [
+        // 15F: OwO (2,2)->(3,2) [dist 1 <= 2, moves 3->2], spawns Qixing at (2,2)
+        makeMoveCmd('m_owo', 'owo', 15, 3, 2),
+        // 30F: Qixing (2,2)->(5,2) swap with Bianca (5,2)->(2,2): dist 3 > 2 -> BOTH fizzle, moves stay 2!
+        makeQixingMove('swap_far_q', 30, 5, 2, 0),
+        makeMoveCmd('swap_far_b', 'bianca', 30, 2, 2, 1),
+        // 45F: Qixing (2,2)->(4,2) [dist 2 <= 2, moves 2->1]
+        makeQixingMove('q_ok', 45, 4, 2, 0),
+        // 60F: Qixing (4,2)->(5,2) swap with Bianca (5,2)->(4,2) [dist 1 <= 2, atomic pair 1 move: moves 1->0]
+        makeQixingMove('swap_ok_q', 60, 5, 2, 0),
+        makeMoveCmd('swap_ok_b', 'bianca', 60, 4, 2, 1),
+        // 75F: Qixing (5,2)->(5,3) at 0 remaining moves -> fizzles with INSUFFICIENT_MOVE_COUNT
+        makeQixingMove('q_exhausted', 75, 5, 3, 0),
+      ],
+    };
+
+    // Valid atomic swaps must NOT trigger 1F active command conflict
+    expect(detectSameFrameActiveCommandConflicts(ds.charts[chartId]!, ds)).toEqual([]);
+
+    const sim = buildTimeline(ds, chartId);
+    expect(sim.rejectedCommands.map((r) => ({ id: r.commandId, reason: r.reason, summonId: r.summonId }))).toEqual([
+      { id: 'swap_far_q', reason: 'move_out_of_restricted_range', summonId: 'qixing' },
+      { id: 'swap_far_b', reason: 'move_out_of_restricted_range', summonId: undefined },
+      { id: 'q_exhausted', reason: 'insufficient_move_count', summonId: 'qixing' },
+    ]);
+
+    // 30F: out-of-range swap left both Qixing and Bianca unmoved and moves unchanged at 2
+    const snap30 = getStateAt(sim, 30, 0);
+    expect(snap30.allySummons[0]!.pos).toEqual({ x: 2, y: 2 });
+    expect(snap30.allies.bianca!.pos).toEqual({ x: 5, y: 2 });
+    expect(snap30.remainingMoves).toBe(2);
+
+    // 45F: in-range Qixing move succeeded (2 -> 1)
+    const snap45 = getStateAt(sim, 45, 0);
+    expect(snap45.allySummons[0]!.pos).toEqual({ x: 4, y: 2 });
+    expect(snap45.remainingMoves).toBe(1);
+
+    // 60F: in-range Qixing <-> Bianca swap succeeded and consumed 1 move total (1 -> 0)
+    const snap60 = getStateAt(sim, 60, 0);
+    expect(snap60.allySummons[0]!.pos).toEqual({ x: 5, y: 2 });
+    expect(snap60.allies.bianca!.pos).toEqual({ x: 4, y: 2 });
+    expect(snap60.remainingMoves).toBe(0);
+
+    // 75F: exhausted move left Qixing at (5,2)
+    const snap75 = getStateAt(sim, 75, 0);
+    expect(snap75.allySummons[0]!.pos).toEqual({ x: 5, y: 2 });
+    expect(snap75.remainingMoves).toBe(0);
+
+    // Lint + transient warning + log export all name Qixing cleanly
+    const diags = lintTimeline(sim, 'ja');
+    const restrictDiags = diags.filter((d) => d.code === 'MOVE_OUT_OF_RESTRICTED_RANGE');
+    const countDiags = diags.filter((d) => d.code === 'INSUFFICIENT_MOVE_COUNT');
+    expect(restrictDiags).toHaveLength(1);
+    expect(restrictDiags[0]!.message).toContain('七星');
+    expect(countDiags).toHaveLength(1);
+    expect(countDiags[0]!.message).toContain('七星');
+
+    const warnExhausted = buildTransientResourceWarning(
+      sim.rejectedCommands.filter((r) => r.commandId === 'q_exhausted'),
+      sim,
+      'edit',
+      'ja'
+    );
+    expect(warnExhausted?.headline).toContain('七星');
+
+    const exportText = buildBattleLogExportText({ sim, locale: 'ja', mode: 'full' });
+    expect(exportText).toContain('ガオ【七星】');
+    expect(exportText).toContain('summon=qixing');
+
+    // Verify diamond_5 (Manhattan <= 1) restriction on Qixing as well, plus 1F non-swap conflict detection
+    ds.stages[stageId]!.move_restriction = 'diamond_5';
+    ds.stages[stageId]!.move_limit = 10;
+    ds.charts[chartId]!.commands = [
+      makeMoveCmd('d5_owo', 'owo', 15, 3, 2),
+      makeQixingMove('d5_bad_diag', 30, 3, 3, 0), // Manhattan dist 2 from (2,2) -> out of diamond_5
+      makeQixingMove('d5_ok_adj', 45, 2, 3, 0), // Manhattan dist 1 from (2,2) -> allowed
+      makeMoveCmd('d5_conflict_bianca', 'bianca', 45, 5, 3, 0), // non-swap same-frame active command -> conflict!
+    ];
+    const d5Conflicts = detectSameFrameActiveCommandConflicts(ds.charts[chartId]!, ds);
+    expect(d5Conflicts).toHaveLength(1);
+    expect(d5Conflicts[0]!.frame).toBe(45);
+
+    const simD5 = buildTimeline(ds, chartId);
+    expect(simD5.rejectedCommands.map((r) => r.commandId)).toEqual(['d5_bad_diag']);
+    expect(getStateAt(simD5, 45, 0).allySummons[0]!.pos).toEqual({ x: 2, y: 3 });
   });
 });

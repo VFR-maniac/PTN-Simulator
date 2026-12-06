@@ -1787,6 +1787,7 @@ export interface BoardAllySummonToken {
   expiresAtF: number | null;
   remainingF: number | null;
   isPermanent: boolean;
+  movable: boolean;
   coexistence: AllySummonTileCoexistence;
   sameTileSummonIndex: number;
   sameTileSummonCount: number;
@@ -2222,6 +2223,7 @@ export function resolveBoardAllySummonTokens(
       expiresAtF: s.expiresAtF,
       remainingF,
       isPermanent,
+      movable: Boolean(s.movable),
       coexistence,
       sameTileSummonIndex,
       sameTileSummonCount,

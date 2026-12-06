@@ -5,6 +5,7 @@ import {
   compareTimePoint,
   DEFAULT_FPS,
   formatAreaSpecLabel,
+  formatCommandActorLabel,
   formatElapsedTime,
   formatFrameLabel,
   formatRemainingTime,
@@ -31,6 +32,7 @@ import {
 } from '../i18n/index.ts';
 import {
   getBoardTileType,
+  resolveConvictSummonSpec,
   type BoardTileType,
   type ChartCommand,
   type EnemyInstance,
@@ -940,7 +942,7 @@ export function buildLogRows(
         priority: ev.priority,
         kind: 'command',
         actorId: cmd.actor,
-        actorName: resolveActorName(sim.dataset, cmd.actor, locale),
+        actorName: formatCommandActorLabel(sim.dataset, cmd.actor, cmd.summon_id, locale),
         actionId: cmd.action_id,
         actionLabel: resolveActionLabel(sim.dataset, cmd.actor, cmd.action_id, locale),
         targetLabel: formatTargetLabel(sim, cmd.target_pos, cmd.target_unit, locale),
@@ -1588,6 +1590,7 @@ export function deriveConditionalCrimebrandBuffSpans(
   const zeroMoves = movesByFrame.get(0);
   if (zeroMoves) {
     for (const mv of zeroMoves) {
+      if (mv.summonId) continue;
       allyPositions[mv.actor] = { x: mv.toPos.x, y: mv.toPos.y };
       lastMovedAllyId = mv.actor;
     }
@@ -1599,6 +1602,7 @@ export function deriveConditionalCrimebrandBuffSpans(
     const moves = movesByFrame.get(frameF);
     if (!moves) continue;
     for (const mv of moves) {
+      if (mv.summonId) continue;
       allyPositions[mv.actor] = { x: mv.toPos.x, y: mv.toPos.y };
       lastMovedAllyId = mv.actor;
     }
@@ -2939,10 +2943,25 @@ export function buildTimelineLanes(
 
         const causal = resolvedCausal.byCommandId.get(cmd.id);
         const instSuffix = causal?.instanceLabel ? ` ${causal.instanceLabel}` : '';
-        const compactAction = makeCompactActionName(actionLabel);
+        const summonSpec = cmd.summon_id
+          ? resolveConvictSummonSpec(sim.dataset.convicts[entry.convict_id], cmd.summon_id)
+          : null;
+        const summonLabel = cmd.summon_id
+          ? resolveLocalizedText(summonSpec?.label, locale, undefined, cmd.summon_id)
+          : '';
+        const displayActor = cmd.summon_id
+          ? formatCommandActorLabel(sim.dataset, entry.convict_id, cmd.summon_id, locale)
+          : convictName;
+        const pinActionLabel = summonLabel
+          ? translate(locale, 'timeline.summonMovePinLabel', {
+              summon: summonLabel,
+              action: actionLabel,
+            })
+          : actionLabel;
+        const compactAction = makeCompactActionName(pinActionLabel);
         const cmdTipLines: string[] = [
           translate(locale, 'format.actorAction', {
-            actor: convictName,
+            actor: displayActor,
             action: `${actionLabel}${instSuffix}`,
           }),
           translate(locale, 'timeline.laneCastTime', { time: fmtTipTime(ev.abs_f) }),
@@ -2990,7 +3009,7 @@ export function buildTimelineLanes(
               : cmd.action_id === 'move'
                 ? 'move'
                 : 'command',
-          label: `${actionLabel}${instSuffix}`,
+          label: `${pinActionLabel}${instSuffix}`,
           shortLabel: `${compactAction}${instSuffix}`,
           tooltip: cmdTipLines.join('\n'),
           commandId: cmd.id,
@@ -3289,15 +3308,48 @@ export function buildTimelineLanes(
       }
     }
 
-    // リソース不足・移動回数枯渇・移動制限外で不発となった味方コマンドを控えめな不発ピンとして配置（戦闘ログ非残存・ホバーで詳細表示・ドラッグ修正可）
+    // リソース不足・移動回数枯渇・移動制限外・召喚物移動不可/未召喚で不発となった味方コマンドを控えめな不発ピンとして配置（戦闘ログ非残存・ホバーで詳細表示・ドラッグ修正可）
     for (const rej of sim.rejectedCommands ?? []) {
       if (rej.actor !== entry.convict_id) continue;
       const lbl = resolveActionLabel(sim.dataset, entry.convict_id, rej.actionId, locale);
+      const displayActor = formatCommandActorLabel(
+        sim.dataset,
+        entry.convict_id,
+        rej.summonId,
+        locale
+      );
+      const summonSpec = rej.summonId
+        ? resolveConvictSummonSpec(sim.dataset.convicts[entry.convict_id], rej.summonId)
+        : null;
+      const summonName = rej.summonId
+        ? resolveLocalizedText(summonSpec?.label, locale, undefined, rej.summonId)
+        : '';
+      const pinLbl = summonName
+        ? translate(locale, 'timeline.summonMovePinLabel', {
+            summon: summonName,
+            action: lbl,
+          })
+        : lbl;
       const remClock = formatRemainingTime(rej.abs_f, sim.timeLimitF, sim.fps);
       let tipLines: string[];
-      if (rej.kind === 'move_count') {
+      if (rej.kind === 'summon_move_invalid') {
         tipLines = [
-          `${convictName}「${lbl}」`,
+          `${displayActor}「${lbl}」`,
+          translate(
+            locale,
+            rej.reason === 'summon_not_movable'
+              ? 'timeline.pinRejectedSummonNotMovable'
+              : 'timeline.pinRejectedSummonNotActive',
+            {
+              clock: remClock,
+              frame: rej.abs_f,
+              summon: summonName,
+            }
+          ),
+        ];
+      } else if (rej.kind === 'move_count') {
+        tipLines = [
+          `${displayActor}「${lbl}」`,
           translate(locale, 'timeline.pinRejectedMoveCount', {
             clock: remClock,
             frame: rej.abs_f,
@@ -3306,7 +3358,7 @@ export function buildTimelineLanes(
         ];
       } else if (rej.kind === 'move_restriction') {
         tipLines = [
-          `${convictName}「${lbl}」`,
+          `${displayActor}「${lbl}」`,
           translate(locale, 'timeline.pinRejectedMoveRestrict', {
             clock: remClock,
             frame: rej.abs_f,
@@ -3320,7 +3372,7 @@ export function buildTimelineLanes(
       } else {
         const resName = resolveShortfallResourceName(rej.resource, entry.convict_id);
         tipLines = [
-          `${convictName}「${lbl}」`,
+          `${displayActor}「${lbl}」`,
           translate(locale, 'timeline.pinRejectedTip', {
             clock: remClock,
             frame: rej.abs_f,
@@ -3336,8 +3388,8 @@ export function buildTimelineLanes(
         abs_f: rej.abs_f,
         sub_f: rej.sub_f,
         kind: 'command',
-        label: lbl,
-        shortLabel: makeCompactActionName(lbl),
+        label: pinLbl,
+        shortLabel: makeCompactActionName(pinLbl),
         tooltip: tipLines.join('\n'),
         commandId: rej.commandId,
         sourceUnitId: entry.convict_id,

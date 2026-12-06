@@ -556,7 +556,7 @@ function collectChartEventPresence(
           hasUltByBearer = true;
         }
       }
-    } else if (ev.kind === 'unit_move') {
+    } else if (ev.kind === 'unit_move' && !ev.summonId) {
       hasMoveAnyAlly = true;
       if (ev.actor === unitId) {
         hasMoveByBearer = true;

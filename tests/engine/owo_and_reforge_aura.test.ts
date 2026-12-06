@@ -6,6 +6,7 @@ import {
   analyzeBattleResources,
   buildDamageLedger,
   buildTimeline,
+  detectSameFrameActiveCommandConflicts,
   evaluateDamageBreakdown,
   getReforgeCumulativeStatBonuses,
   getResourceSnapshotAt,
@@ -14,6 +15,7 @@ import {
   resolveUnitCombatStats,
   resolveUnitReforge,
 } from '../../src/engine/index.ts';
+import { validateDatasetIntegrity } from '../../src/safety/safety_guard.ts';
 import {
   ConvictSchema,
   formatConvictCode,
@@ -721,5 +723,229 @@ describe('S-Rank Endura OwO (Reforge I-IV) & Generic Summon Co-Cast / Aura / Buf
     }
     const elapsedMs = performance.now() - t0;
     expect(elapsedMs).toBeLessThan(500);
+  });
+
+  it('casts OwO Ult instantaneously without target_pos and propagates moved Qixing coordinates to snapshot, Ult co-cast, and P2 spatial aura', () => {
+    const sc = buildOwoTestScenario({
+      owoShackle: 4,
+      owoPos: { x: 2, y: 2 },
+      allyId: 'bianca',
+      allyPos: { x: 6, y: 2 }, // outside (2,2) 3x3 and (3,2) 3x3, inside (5,2) 3x3
+      extraAllies: [{ id: 'emp', pos: { x: 1, y: 2 } }], // inside old Qixing (2,2) 3x3, outside new Qixing (5,2) 3x3 and OwO (3,2) 3x3
+      enemies: [
+        { id: 'enemy_body', pos: { x: 3, y: 1 }, cores: 1 }, // in OwO (3,2) 3x3 only
+        { id: 'enemy_moved_qixing', pos: { x: 6, y: 1 }, cores: 1 }, // in moved Qixing (5,2) 3x3 only
+      ],
+      commands: [
+        // 15F: OwO moves (2,2)->(3,2) -> summons movable [Qixing] at (2,2)
+        { id: 'c_owo_move', input_f: 15, sub_f: 0, actor: 'owo', action_id: 'move', target_pos: { x: 3, y: 2 } },
+        // 30F: Move [Qixing] from (2,2) to (5,2) (must NOT trigger OwO's move-summon trait)
+        {
+          id: 'c_qixing_move',
+          input_f: 30,
+          sub_f: 0,
+          actor: 'owo',
+          summon_id: 'qixing',
+          action_id: 'move',
+          target_pos: { x: 5, y: 2 },
+        },
+        // 420F: OwO has 27+ EG (S4), casts owo_ult WITHOUT target_pos (instant cast!)
+        { id: 'c_owo_ult', input_f: 420, sub_f: 0, actor: 'owo', action_id: 'owo_ult' },
+        // 430F: Bianca & EMP attack to verify P2 aura + Ult buff coordinates
+        { id: 'c_bianca_aa', input_f: 430, sub_f: 0, actor: 'bianca', action_id: 'bianca_normal', target_unit: 'enemy_moved_qixing' },
+        { id: 'c_emp_aa', input_f: 430, sub_f: 1, actor: 'emp', action_id: 'emp_normal', target_unit: 'enemy_body' },
+      ],
+    });
+
+    const sim = buildTimeline(sc.dataset, sc.chartId);
+    expect(sim.rejectedCommands).toHaveLength(0);
+
+    // Before Qixing moves (20F): Qixing is at (2,2), movable: true, and EMP (1,2) is in P2 aura while Bianca (6,2) is not
+    const snap20 = getStateAt(sim, 20, 0);
+    expect(snap20.allySummons).toHaveLength(1);
+    expect(snap20.allySummons[0]!.pos).toEqual({ x: 2, y: 2 });
+    expect(snap20.allySummons[0]!.movable).toBe(true);
+    expect(snap20.allies.owo!.pos).toEqual({ x: 3, y: 2 });
+
+    // After Qixing moves (35F): Qixing is at (5,2), OwO stayed at (3,2), and no duplicate summon was spawned
+    const snap35 = getStateAt(sim, 35, 0);
+    expect(snap35.allySummons).toHaveLength(1);
+    expect(snap35.allySummons[0]!.pos).toEqual({ x: 5, y: 2 });
+    expect(snap35.allies.owo!.pos).toEqual({ x: 3, y: 2 });
+    const spawnEvents = sim.events.filter((e) => e.kind === 'ally_summon_spawn');
+    expect(spawnEvents).toHaveLength(1);
+
+    // Ult at 420F (+3F -> 423F) without target_pos breaks BOTH enemy_body (around OwO 3,2) AND enemy_moved_qixing (around moved Qixing 5,2)
+    const snap425 = getStateAt(sim, 425, 0);
+    expect(snap425.enemies.enemy_body!.coreState).toBe('broken');
+    expect(snap425.enemies.enemy_moved_qixing!.coreState).toBe('broken');
+
+    // Bianca at (6,2) receives Ult Crit Rate (from moved Qixing 5,2) AND P2 ATK aura (from moved Qixing 5,2)
+    const ledger = buildDamageLedger(sim);
+    const biancaHit = ledger.hits.find((h) => h.casterId === 'bianca')!;
+    expect(
+      biancaHit.breakdown.buckets
+        .find((b) => b.bucketId === 'crit_rate')!
+        .entries.find((e) => e.modifierId === 'owo_ult_crit_rate')?.status
+    ).toBe('active');
+    expect(
+      biancaHit.breakdown.buckets
+        .find((b) => b.bucketId === 'atk_pct')!
+        .entries.find((e) => e.modifierId === 'owo_p2_atk_aura')?.status
+    ).toBe('active');
+
+    // EMP at (1,2) is now outside both OwO (3,2) 3x3 and moved Qixing (5,2) 3x3 -> P2 aura inactive!
+    const empHit = ledger.hits.find((h) => h.casterId === 'emp')!;
+    const empP2 = empHit.breakdown.buckets
+      .find((b) => b.bucketId === 'atk_pct')!
+      .entries.find((e) => e.modifierId === 'owo_p2_atk_aura');
+    expect(empP2?.status ?? 'inactive_condition').not.toBe('active');
+  });
+
+  it('handles atomic swaps between Qixing and OwO (before & after 300F CT in both orders) without triggering Qixing solo move-summon or infinite loops', () => {
+    // Case 1: Qixing solo move after 300F CT must NOT trigger OwO's move_triggered_summons
+    const scSoloAfterCt = buildOwoTestScenario({
+      owoPos: { x: 2, y: 2 },
+      moveLimit: 10,
+      commands: [
+        { id: 'c1', input_f: 15, sub_f: 0, actor: 'owo', action_id: 'move', target_pos: { x: 3, y: 2 } },
+        {
+          id: 'c2',
+          input_f: 350, // > 15 + 300 CT
+          sub_f: 0,
+          actor: 'owo',
+          summon_id: 'qixing',
+          action_id: 'move',
+          target_pos: { x: 4, y: 2 },
+        },
+      ],
+    });
+    const simSolo = buildTimeline(scSoloAfterCt.dataset, scSoloAfterCt.chartId);
+    expect(simSolo.events.filter((e) => e.kind === 'ally_summon_spawn')).toHaveLength(1);
+    expect(getStateAt(simSolo, 360, 0).allySummons[0]!.pos).toEqual({ x: 4, y: 2 });
+    expect(getStateAt(simSolo, 360, 0).remainingMoves).toBe(8);
+
+    // Case 2: Swap Qixing (primary sub_f=0) <-> OwO (partner sub_f=1) at 60F (before CT) AND OwO (primary) <-> Qixing (partner) at 360F (after CT)
+    const scSwap = buildOwoTestScenario({
+      owoPos: { x: 2, y: 2 },
+      moveLimit: 10,
+      commands: [
+        // 15F: OwO (2,2)->(3,2), Qixing#1 spawns at (2,2) [usedMoves = 1]
+        { id: 'm0', input_f: 15, sub_f: 0, actor: 'owo', action_id: 'move', target_pos: { x: 3, y: 2 } },
+        // 60F (before CT): Qixing (2,2)->(3,2) swaps with OwO (3,2)->(2,2) [usedMoves = 2]
+        { id: 's1_q', input_f: 60, sub_f: 0, actor: 'owo', summon_id: 'qixing', action_id: 'move', target_pos: { x: 3, y: 2 } },
+        { id: 's1_o', input_f: 60, sub_f: 1, actor: 'owo', action_id: 'move', target_pos: { x: 2, y: 2 } },
+        // 360F (after 300F CT): OwO (2,2)->(3,2) swaps with Qixing (3,2)->(2,2) [usedMoves = 3, CT triggers Qixing#2 at (2,2) replacing #1]
+        { id: 's2_o', input_f: 360, sub_f: 0, actor: 'owo', action_id: 'move', target_pos: { x: 3, y: 2 } },
+        { id: 's2_q', input_f: 360, sub_f: 1, actor: 'owo', summon_id: 'qixing', action_id: 'move', target_pos: { x: 2, y: 2 } },
+      ],
+    });
+
+    // Neither swap frame should trigger a 1F active command conflict
+    expect(
+      detectSameFrameActiveCommandConflicts(scSwap.dataset.charts[scSwap.chartId]!, scSwap.dataset)
+    ).toEqual([]);
+
+    const simSwap = buildTimeline(scSwap.dataset, scSwap.chartId);
+    expect(simSwap.rejectedCommands).toHaveLength(0);
+
+    const snap60 = getStateAt(simSwap, 60, 0);
+    expect(snap60.allies.owo!.pos).toEqual({ x: 2, y: 2 });
+    expect(snap60.allySummons).toHaveLength(1);
+    expect(snap60.allySummons[0]!.pos).toEqual({ x: 3, y: 2 });
+    expect(snap60.usedMoves).toBe(2);
+    expect(snap60.remainingMoves).toBe(8);
+
+    const snap360 = getStateAt(simSwap, 360, 0);
+    expect(snap360.allies.owo!.pos).toEqual({ x: 3, y: 2 });
+    expect(snap360.allySummons).toHaveLength(1);
+    expect(snap360.allySummons[0]!.pos).toEqual({ x: 2, y: 2 });
+    expect(snap360.usedMoves).toBe(3);
+    expect(snap360.remainingMoves).toBe(7);
+    expect(simSwap.events.filter((e) => e.kind === 'ally_summon_spawn')).toHaveLength(2);
+    expect(simSwap.events.filter((e) => e.kind === 'ally_summon_despawn')).toHaveLength(1);
+  });
+
+  it('safely rejects unsummoned and non-movable summon moves with lint warnings and rejects invalid summon_id in safety_guard', () => {
+    // 1. Unsummoned frame (t=5 before OwO moves at t=15)
+    const scUnsummoned = buildOwoTestScenario({
+      owoPos: { x: 2, y: 2 },
+      moveLimit: 5,
+      commands: [
+        {
+          id: 'early_qixing',
+          input_f: 5,
+          sub_f: 0,
+          actor: 'owo',
+          summon_id: 'qixing',
+          action_id: 'move',
+          target_pos: { x: 4, y: 2 },
+        },
+        { id: 'owo_move', input_f: 15, sub_f: 0, actor: 'owo', action_id: 'move', target_pos: { x: 3, y: 2 } },
+      ],
+    });
+    const simUnsummoned = buildTimeline(scUnsummoned.dataset, scUnsummoned.chartId);
+    expect(simUnsummoned.rejectedCommands).toHaveLength(1);
+    expect(simUnsummoned.rejectedCommands[0]!.kind).toBe('summon_move_invalid');
+    expect(simUnsummoned.rejectedCommands[0]!.reason).toBe('summon_not_active');
+    expect(getStateAt(simUnsummoned, 5, 0).remainingMoves).toBe(5);
+    expect(getStateAt(simUnsummoned, 15, 0).remainingMoves).toBe(4);
+    const unsummonedDiags = lintTimeline(simUnsummoned, 'ja').filter(
+      (d) => d.code === 'ALLY_SUMMON_MOVE_INVALID'
+    );
+    expect(unsummonedDiags).toHaveLength(1);
+    expect(unsummonedDiags[0]!.message).toContain('七星');
+
+    // 2. Non-movable ally summon (Countess Chelsea's Sitri: movable default false) & enemy_targetable summon (Margaret's Statue of Peace)
+    const scNonMovable = buildOwoTestScenario({
+      owoPos: { x: 2, y: 2 },
+      extraAllies: [
+        { id: 'countess_chelsea', pos: { x: 1, y: 1 } },
+        { id: 'margaret', pos: { x: 1, y: 3 } },
+      ],
+      moveLimit: 5,
+      commands: [
+        {
+          id: 'move_sitri',
+          input_f: 20,
+          sub_f: 0,
+          actor: 'countess_chelsea',
+          summon_id: 'chelsea_sitri',
+          action_id: 'move',
+          target_pos: { x: 4, y: 1 },
+        },
+        {
+          id: 'move_statue',
+          input_f: 25,
+          sub_f: 0,
+          actor: 'margaret',
+          summon_id: 'statue_of_peace',
+          action_id: 'move',
+          target_pos: { x: 4, y: 3 },
+        },
+      ],
+    });
+    const simNonMovable = buildTimeline(scNonMovable.dataset, scNonMovable.chartId);
+    expect(simNonMovable.rejectedCommands).toHaveLength(2);
+    expect(simNonMovable.rejectedCommands.every((r) => r.reason === 'summon_not_movable')).toBe(true);
+    expect(getStateAt(simNonMovable, 30, 0).remainingMoves).toBe(5);
+    expect(
+      lintTimeline(simNonMovable, 'en').filter((d) => d.code === 'ALLY_SUMMON_MOVE_INVALID')
+    ).toHaveLength(2);
+
+    // 3. safety_guard rejects unknown summon_id, chief summon_id, and summon_id on non-move action
+    const dsBad = cloneBundledDataset();
+    const chartBad = structuredClone(scUnsummoned.dataset.charts[scUnsummoned.chartId]!);
+    dsBad.stages[scUnsummoned.stageId] = scUnsummoned.dataset.stages[scUnsummoned.stageId]!;
+    dsBad.rosters[scUnsummoned.rosterId] = scUnsummoned.dataset.rosters[scUnsummoned.rosterId]!;
+    chartBad.commands = [
+      makeCmd({ id: 'bad_unknown', input_f: 10, sub_f: 0, actor: 'owo', summon_id: 'nope', action_id: 'move', target_pos: { x: 3, y: 2 } }),
+      makeCmd({ id: 'bad_non_move', input_f: 20, sub_f: 0, actor: 'owo', summon_id: 'qixing', action_id: 'owo_ult' }),
+      makeCmd({ id: 'bad_chief', input_f: 30, sub_f: 0, actor: 'chief', summon_id: 'qixing', action_id: 'empower' }),
+    ];
+    dsBad.charts[scUnsummoned.chartId] = chartBad;
+    const integrityIssues = validateDatasetIntegrity(dsBad, {}, 'ja');
+    expect(integrityIssues.some((i) => i.code === 'MISSING_REFERENCE' && i.path.includes('summon_id'))).toBe(true);
+    expect(integrityIssues.filter((i) => i.code === 'INVALID_SUMMON_COMMAND')).toHaveLength(2);
   });
 });

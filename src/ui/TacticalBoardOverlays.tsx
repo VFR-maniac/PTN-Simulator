@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import type {
-  AllySnapshot,
   BattleSnapshot,
   DamageHitRecord,
   EnemySnapshot,
@@ -37,6 +36,10 @@ const PAD_TOP = BOARD_PAD_TOP;
 
 export interface BoardActiveUnitDragState {
   unitId: string;
+  /** 移動可能な味方召喚物トークン（例: ガオ【七星】）をドラッグ中の場合に指定 */
+  summonId?: string;
+  summonInstanceId?: string;
+  summonLabel?: string;
   fromPos: GridPos;
   hoveredTile: GridPos | null;
 }
@@ -892,7 +895,7 @@ export interface TacticalBoardEffectLayersProps {
   unitDragIsValid: boolean;
   unitDragMovesExhausted: boolean;
   unitDragOutOfRange: boolean;
-  unitDragSwapAlly: AllySnapshot | null;
+  unitDragSwapAlly: { name: string } | null;
   activePreviewSpec: BoardPreviewSpec | null;
   activePreviewTargeting: ActionTargetingInfo | null;
   previewAreaTiles: readonly GridPos[];

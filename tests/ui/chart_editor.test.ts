@@ -25,6 +25,7 @@ import {
   findNearestCommandIdForActor,
   INITIAL_LIVE_AUTO_HOLD_STATE,
   inspectActionTargeting,
+  moveAllySummonOnBoard,
   moveCommandFrame,
   moveUnitOnBoard,
   previewChartEdit,
@@ -42,6 +43,8 @@ import {
   updateCommand,
   updateLocalizedTextField,
 } from '../../src/ui/chart_editor.ts';
+import { buildEasyReplayFeed } from '../../src/ui/easy_replay_feed.ts';
+import { buildBattleLogExportText } from '../../src/ui/log_export.ts';
 import {
   cycleSkillPaletteMode,
   DEFAULT_SKILL_PALETTE_MODE,
@@ -1099,5 +1102,204 @@ describe('Chart editor state & Undo/Redo invariants (src/ui/chart_editor.ts)', (
     });
     expect(detectSameFrameActiveCommandConflicts(resolvedAtLimit, dataset)).toEqual([]);
     expect(resolvedAtLimit.commands.every((c) => c.input_f >= 0 && c.input_f <= 100)).toBe(true);
+  });
+
+  it('treats OwO Ult (area_anchor: caster) as instant-cast without tile selection and supports Qixing board D&D move, swaps, Undo/Redo, YAML round-trip, easy replay, and log export', () => {
+    const baseRaw = getRawFilesWithLegacyFixtures();
+    const loaded = loadDatasetFromRawFiles(baseRaw);
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    const dataset = structuredClone(loaded.data);
+
+    // 1. OwO Ult is instant-cast (requiresTile: false, targetMode: 'instant', previewArea: 'grid_3x3')
+    const owoUltTargeting = inspectActionTargeting(dataset, 'owo', 'owo_ult');
+    expect(owoUltTargeting.targetMode).toBe('instant');
+    expect(owoUltTargeting.requiresTile).toBe(false);
+    expect(owoUltTargeting.previewArea).toBe('grid_3x3');
+    // OwO ECB remains ally-targeted (requiresTile: true)
+    const owoEcbTargeting = inspectActionTargeting(dataset, 'owo', 'owo_ecb');
+    expect(owoEcbTargeting.targetMode).toBe('ally_tile');
+    expect(owoEcbTargeting.requiresTile).toBe(true);
+
+    const stage = dataset.stages[dataset.charts.yakuzo_sample!.stage_id]!;
+    const owoRoster = {
+      id: 'owo_edit_roster',
+      name: { ja: 'ガオ編集テスト編成', en: 'OwO Edit Roster' },
+      entries: [
+        {
+          convict_id: 'owo',
+          level: 90,
+          shackle: 4,
+          ecb_level: 3,
+          skills: [10, 10, 10, 10] as [number, number, number, number],
+          crimebrands: [],
+          reconstructions: [],
+        },
+        {
+          convict_id: 'bianca',
+          level: 90,
+          shackle: 0,
+          ecb_level: 0,
+          skills: [10, 10, 10, 10] as [number, number, number, number],
+          crimebrands: [],
+          reconstructions: [],
+        },
+      ],
+    };
+    const baseOwoChart = {
+      id: 'owo_edit_chart',
+      name: { ja: 'ガオ編集テスト', en: 'OwO Edit Test' },
+      stage_id: stage.id,
+      roster_id: owoRoster.id,
+      roster: owoRoster,
+      selected_buffs: [],
+      selected_modules: [],
+      initial_positions: {
+        owo: { x: 2, y: 2 },
+        bianca: { x: 4, y: 2 },
+      },
+      lint_config: { min_global_input_gap_f: 2 },
+      commands: [],
+    };
+    dataset.rosters[owoRoster.id] = owoRoster;
+    dataset.charts[baseOwoChart.id] = baseOwoChart;
+
+    // 2. castSkillOnBoard on OwO Ult omits target_pos and target_unit even if a tile was passed
+    const castUlt = castSkillOnBoard(baseOwoChart, {
+      actorId: 'owo',
+      actionId: 'owo_ult',
+      absF: 420,
+      maxFrame: stage.time_limit_f,
+      targetPos: { x: 6, y: 1 },
+      dataset,
+    });
+    expect(castUlt.command.target_pos).toBeUndefined();
+    expect(castUlt.command.target_unit).toBeUndefined();
+
+    // 3. Move OwO at 15F -> spawns Qixing at (2,2), then D&D Qixing solo at 30F, then D&D Qixing onto Bianca (swap) at 45F, then D&D OwO onto Qixing (swap) at 60F
+    const editor0 = createChartEditorState(castUlt.chart);
+    const step1 = moveUnitOnBoard(editor0.draftChart, stage, 'owo', { x: 3, y: 2 }, {
+      absF: 15,
+      dataset,
+    });
+    expect(step1.changed).toBe(true);
+    const editor1 = commitChartEdit(editor0, step1.chart);
+
+    const step2 = moveAllySummonOnBoard(
+      editor1.draftChart,
+      stage,
+      'owo',
+      'qixing',
+      { x: 2, y: 2 },
+      { x: 2, y: 3 },
+      {
+        absF: 30,
+        currentAllyPositions: { owo: { x: 3, y: 2 }, bianca: { x: 4, y: 2 } },
+        currentAllySummons: [
+          { ownerUnitId: 'owo', summonId: 'qixing', pos: { x: 2, y: 2 }, movable: true },
+        ],
+        dataset,
+      }
+    );
+    expect(step2.changed).toBe(true);
+    expect(step2.swappedWithUnitId).toBeNull();
+    expect(step2.commandIds).toHaveLength(1);
+    const qSoloCmd = step2.chart.commands.find((c) => c.id === step2.commandIds[0])!;
+    expect(qSoloCmd.actor).toBe('owo');
+    expect(qSoloCmd.summon_id).toBe('qixing');
+    expect(qSoloCmd.action_id).toBe('move');
+    expect(qSoloCmd.target_pos).toEqual({ x: 2, y: 3 });
+
+    // deriveAllyPositionsAt must ignore summon_id moves so OwO remains at (3,2)
+    expect(deriveAllyPositionsAt(step2.chart, 30, 0, dataset).owo).toEqual({ x: 3, y: 2 });
+
+    const editor2 = commitChartEdit(editor1, step2.chart);
+
+    // Drag Qixing (2,3) onto Bianca (4,2) -> atomic 2-way swap (1 Undo step)
+    const step3 = moveAllySummonOnBoard(
+      editor2.draftChart,
+      stage,
+      'owo',
+      'qixing',
+      { x: 2, y: 3 },
+      { x: 4, y: 2 },
+      {
+        absF: 45,
+        currentAllyPositions: { owo: { x: 3, y: 2 }, bianca: { x: 4, y: 2 } },
+        currentAllySummons: [
+          { ownerUnitId: 'owo', summonId: 'qixing', pos: { x: 2, y: 3 }, movable: true },
+        ],
+        dataset,
+      }
+    );
+    expect(step3.changed).toBe(true);
+    expect(step3.swappedWithUnitId).toBe('bianca');
+    expect(step3.commandIds).toHaveLength(2);
+    const editor3 = commitChartEdit(editor2, step3.chart);
+
+    // Undo restores before the swap in 1 operation; Redo restores the swap
+    const undoneSwap = undoChartEdit(editor3);
+    expect(undoneSwap.draftChart.commands.length).toBe(editor2.draftChart.commands.length);
+    const redoneSwap = redoChartEdit(undoneSwap);
+    expect(redoneSwap.draftChart.commands.length).toBe(editor3.draftChart.commands.length);
+
+    // Drag OwO (3,2) onto Qixing (4,2) at 60F -> convict-to-summon atomic swap!
+    const step4 = moveUnitOnBoard(redoneSwap.draftChart, stage, 'owo', { x: 4, y: 2 }, {
+      absF: 60,
+      currentAllyPositions: { owo: { x: 3, y: 2 }, bianca: { x: 2, y: 3 } },
+      currentAllySummons: [
+        { ownerUnitId: 'owo', summonId: 'qixing', pos: { x: 4, y: 2 }, movable: true },
+      ],
+      dataset,
+    });
+    expect(step4.changed).toBe(true);
+    expect(step4.swappedWithSummon).toEqual({ ownerUnitId: 'owo', summonId: 'qixing' });
+    expect(step4.commandIds).toHaveLength(2);
+
+    // 4. YAML round-trip + safety_guard validation + Timeline + EasyReplay + LogExport
+    const yamlText = serializeChartToYaml(step4.chart, { activeRoster: owoRoster });
+    expect(yamlText).toContain('summon_id: qixing');
+
+    const parsed = parseAndValidateYaml(yamlText, ChartFileSchema, { source: 'owo_edit_chart.yaml' });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    const expectedSorted = {
+      ...step4.chart,
+      commands: sortChartCommandsStable(step4.chart.commands),
+    };
+    expect(areChartsEqual(parsed.data.commands, expectedSorted.commands)).toBe(true);
+    expect(areChartsEqual(parsed.data.initial_positions, expectedSorted.initial_positions)).toBe(
+      true
+    );
+
+    const reloaded = loadDatasetFromRawFiles({
+      ...baseRaw,
+      '/data/charts/owo_edit_chart.yaml': yamlText,
+    });
+    expect(reloaded.ok).toBe(true);
+    if (!reloaded.ok) return;
+    expect(reloaded.data.charts.owo_edit_chart).toBeDefined();
+
+    const sim = buildTimeline(reloaded.data, 'owo_edit_chart');
+    expect(sim.rejectedCommands).toHaveLength(0);
+    expect(getStateAt(sim, 60, 0).allies.owo!.pos).toEqual({ x: 4, y: 2 });
+    expect(getStateAt(sim, 60, 0).allySummons[0]!.pos).toEqual({ x: 3, y: 2 });
+
+    const replayItems = buildEasyReplayFeed(sim, null, null, 'ja');
+    expect(replayItems.some((item) => item.kind === 'move' && item.actorLabel.includes('七星'))).toBe(
+      true
+    );
+    expect(
+      replayItems.some(
+        (item) =>
+          item.kind === 'swap' &&
+          (item.actorLabel.includes('七星') || item.swapPartnerLabel?.includes('七星'))
+      )
+    ).toBe(true);
+
+    const logText = buildBattleLogExportText({ sim, locale: 'en', mode: 'full' });
+    expect(logText).toContain('OwO [Qixing]');
+    expect(logText).toContain('summon=qixing');
   });
 });

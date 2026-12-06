@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import {
+  formatCommandActorLabel,
   isAreaSpecBoardWide,
   type DamageLedger,
   type PotestasImpactOutcome,
@@ -24,6 +25,10 @@ const CHIEF_ACCENT_COLOR = '#fbbf24';
 type CommandInputEvent = Extract<TimelineEvent, { kind: 'command_input' }>;
 type UnitMoveEvent = Extract<TimelineEvent, { kind: 'unit_move' }>;
 type EffectHitEvent = Extract<TimelineEvent, { kind: 'effect_hit' }>;
+
+function getMoveEventKey(mv: UnitMoveEvent): string {
+  return mv.summonId ? `summon:${mv.actor}:${mv.summonId}` : mv.actor;
+}
 
 function samePos(a: GridPos, b: GridPos): boolean {
   return a.x === b.x && a.y === b.y;
@@ -194,7 +199,7 @@ export function buildEasyReplayFeed(
           const candMove = unitMoveByCommandId.get(candEv.command.id);
           if (
             candMove &&
-            candMove.actor !== moveA.actor &&
+            getMoveEventKey(candMove) !== getMoveEventKey(moveA) &&
             samePos(candMove.fromPos, moveA.toPos) &&
             samePos(candMove.toPos, moveA.fromPos)
           ) {
@@ -208,7 +213,12 @@ export function buildEasyReplayFeed(
           consumedIndices.add(swapPartnerIdx);
           const partnerCmd = commandEvents[swapPartnerIdx]!.command;
           const partnerNote = resolveLocalizedText(partnerCmd.memo, locale) || undefined;
-          const partnerLabel = resolveActorName(sim.dataset, swapMoveB.actor, locale);
+          const partnerLabel = formatCommandActorLabel(
+            sim.dataset,
+            swapMoveB.actor,
+            swapMoveB.summonId,
+            locale
+          );
           const mergedNote = note ?? partnerNote;
 
           items.push({
@@ -220,7 +230,7 @@ export function buildEasyReplayFeed(
             subF: ev.sub_f,
             kind: 'swap',
             actorId: cmd.actor,
-            actorLabel: resolveActorName(sim.dataset, cmd.actor, locale),
+            actorLabel: formatCommandActorLabel(sim.dataset, cmd.actor, cmd.summon_id, locale),
             actorColor: resolveActorColor(sim, cmd.actor),
             actionId: 'swap',
             actionLabel: translate(locale, 'easyReplay.actionSwap'),
@@ -257,7 +267,7 @@ export function buildEasyReplayFeed(
         subF: ev.sub_f,
         kind: 'move',
         actorId: cmd.actor,
-        actorLabel: resolveActorName(sim.dataset, cmd.actor, locale),
+        actorLabel: formatCommandActorLabel(sim.dataset, cmd.actor, cmd.summon_id, locale),
         actorColor: resolveActorColor(sim, cmd.actor),
         actionId: cmd.action_id,
         actionLabel: resolveActionLabel(sim.dataset, cmd.actor, cmd.action_id, locale),

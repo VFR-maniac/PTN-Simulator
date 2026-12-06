@@ -2,14 +2,15 @@
 
 import {
   formatAreaSpecLabel,
+  formatCommandActorLabel,
   formatRemainingTime,
   type RejectedCommandRecord,
   type SimulationTimeline,
 } from '../engine/index.ts';
-import { DEFAULT_LOCALE, translate, type Locale } from '../i18n/index.ts';
-import type { CostResource } from '../schema/index.ts';
+import { DEFAULT_LOCALE, resolveLocalizedText, translate, type Locale } from '../i18n/index.ts';
+import { resolveConvictSummonSpec, type CostResource } from '../schema/index.ts';
 import type { ShortcutKeyEventLike } from './shortcuts.ts';
-import { resolveActionLabel, resolveActorName } from './view_helpers.ts';
+import { resolveActionLabel } from './view_helpers.ts';
 
 // リソース不足によるコマンド不発の一時警告（ログ非残存・任意キー消去）を管理する純粋コントローラ。
 // React/DOM に依存せず Vitest から直接テスト可能。
@@ -109,6 +110,7 @@ export function buildRejectedRecordSignature(rec: RejectedCommandRecord): string
     rec.abs_f,
     rec.sub_f,
     rec.actor,
+    rec.summonId ?? '',
     rec.actionId,
     rec.reason,
     rec.resource,
@@ -173,11 +175,21 @@ export function buildTransientResourceWarning(
   const primary = sorted[0]!;
   const extraCount = Math.max(0, sorted.length - 1);
   const remainingClock = formatRemainingTime(primary.abs_f, sim.timeLimitF, sim.fps);
-  const baseActorName = resolveActorName(sim.dataset, primary.actor, locale);
+  const baseActorName = formatCommandActorLabel(
+    sim.dataset,
+    primary.actor,
+    primary.summonId,
+    locale
+  );
   const actorName = primary.swapPartnerActor
     ? translate(locale, 'transientWarn.moveSwapActor', {
         actor: baseActorName,
-        partner: resolveActorName(sim.dataset, primary.swapPartnerActor, locale),
+        partner: formatCommandActorLabel(
+          sim.dataset,
+          primary.swapPartnerActor,
+          primary.swapPartnerSummonId,
+          locale
+        ),
       })
     : baseActorName;
   const actionName = resolveActionLabel(sim.dataset, primary.actor, primary.actionId, locale);
@@ -189,7 +201,38 @@ export function buildTransientResourceWarning(
   let headline: string;
   let detail: string;
 
-  if (primary.kind === 'move_count') {
+  if (primary.kind === 'summon_move_invalid') {
+    const spec = primary.summonId
+      ? resolveConvictSummonSpec(sim.dataset.convicts[primary.actor], primary.summonId)
+      : null;
+    const summonName = resolveLocalizedText(
+      spec?.label,
+      locale,
+      undefined,
+      primary.summonId ?? ''
+    );
+    headline =
+      extraCount > 0
+        ? translate(locale, 'transientWarn.summonMoveInvalidHeadlineMulti', {
+            clock: remainingClock,
+            frame: primary.abs_f,
+            actor: actorName,
+            extra: extraCount,
+          })
+        : translate(locale, 'transientWarn.summonMoveInvalidHeadlineSingle', {
+            clock: remainingClock,
+            frame: primary.abs_f,
+            actor: actorName,
+          });
+    detail =
+      primary.reason === 'summon_not_movable'
+        ? translate(locale, 'transientWarn.summonMoveNotMovableDetail', {
+            summon: summonName,
+          })
+        : translate(locale, 'transientWarn.summonMoveNotActiveDetail', {
+            summon: summonName,
+          });
+  } else if (primary.kind === 'move_count') {
     headline =
       extraCount > 0
         ? translate(locale, 'transientWarn.moveCountHeadlineMulti', {

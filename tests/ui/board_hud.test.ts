@@ -1664,4 +1664,123 @@ describe('Board ally summon tokens & focus range/aura overlays (src/ui/board_hud
     expect(byStageEdit.suppressedReason).toBe('stage_edit');
     expect(byStageEdit.spatialAuras).toHaveLength(0);
   });
+
+  it('exposes movable flag on ally summon tokens (Qixing movable=true vs Sitri movable=false) and updates focus aura overlay after Qixing moves', () => {
+    const loaded = loadBundledDataset();
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    const dataset = structuredClone(loaded.data);
+    const stageId = Object.keys(dataset.stages)[0]!;
+
+    const roster: RosterFile = {
+      id: 'hud_movable_summon_roster',
+      name: 'Movable Summon HUD Roster',
+      entries: [
+        {
+          convict_id: 'owo',
+          level: 90,
+          shackle: 1,
+          ecb_level: 0,
+          skills: [10, 10, 10, 10],
+          crimebrands: [],
+          reconstructions: [],
+        },
+        {
+          convict_id: 'countess_chelsea',
+          level: 90,
+          shackle: 0,
+          ecb_level: 0,
+          skills: [10, 10, 10, 10],
+          crimebrands: [],
+          reconstructions: [],
+        },
+      ],
+    };
+    const chart: ChartFile = {
+      id: 'hud_movable_summon_chart',
+      name: 'Movable Summon HUD Chart',
+      stage_id: stageId,
+      roster_id: roster.id,
+      selected_buffs: [],
+      selected_modules: [],
+      initial_positions: {
+        owo: { x: 2, y: 2 },
+        countess_chelsea: { x: 1, y: 1 },
+      },
+      lint_config: { min_global_input_gap_f: 2 },
+      commands: [
+        // 15F: OwO moves (2,2)->(3,2) -> spawns Qixing at (2,2) (movable: true)
+        {
+          id: 'c_owo_mv',
+          input_f: 15,
+          sub_f: 0,
+          actor: 'owo',
+          action_id: 'move',
+          purpose: 'reposition',
+          target_pos: { x: 3, y: 2 },
+          depends_on: [],
+          tier: 'core',
+        },
+        // 30F: Move Qixing (2,2)->(5,2)
+        {
+          id: 'c_qixing_mv',
+          input_f: 30,
+          sub_f: 0,
+          actor: 'owo',
+          summon_id: 'qixing',
+          action_id: 'move',
+          purpose: 'reposition',
+          target_pos: { x: 5, y: 2 },
+          depends_on: [],
+          tier: 'core',
+        },
+        // 600F: Countess Chelsea casts Ult to summon Sitri at (1,3) (movable: false)
+        {
+          id: 'c_chelsea_ult',
+          input_f: 600,
+          sub_f: 0,
+          actor: 'countess_chelsea',
+          action_id: 'chelsea_ult',
+          purpose: 'action',
+          target_pos: { x: 1, y: 3 },
+          depends_on: [],
+          tier: 'core',
+        },
+      ],
+    };
+    dataset.rosters[roster.id] = roster;
+    dataset.charts[chart.id] = chart;
+
+    const sim = buildTimeline(dataset, chart.id);
+    const snap610 = getStateAt(sim, 610, 0);
+    const tokens = resolveBoardAllySummonTokens({
+      snapshot: snap610,
+      dataset,
+      roster,
+      board: { cols: 8, rows: 5 },
+      locale: 'ja',
+    });
+
+    const qixingTok = tokens.find((t) => t.summonId === 'qixing');
+    const sitriTok = tokens.find((t) => t.summonId === 'chelsea_sitri');
+    expect(qixingTok).toBeDefined();
+    expect(qixingTok?.movable).toBe(true);
+    expect(qixingTok?.pos).toEqual({ x: 5, y: 2 });
+    expect(sitriTok).toBeDefined();
+    expect(sitriTok?.movable).toBe(false);
+
+    // Focus range overlay for moved Qixing must cover 3x3 around (5,2) including (6,2), NOT (1,2)
+    const overlay = resolveBoardFocusRangeOverlay({
+      dataset,
+      roster,
+      snapshot: snap610,
+      board: { cols: 8, rows: 5 },
+      selectedAllySummonId: qixingTok!.instanceId,
+    });
+    expect(overlay.spatialAuras.length).toBeGreaterThan(0);
+    const auraKeys = new Set(overlay.spatialAuras[0]!.tiles.map((t) => `${t.pos.x},${t.pos.y}`));
+    expect(auraKeys.has('5,2')).toBe(true);
+    expect(auraKeys.has('6,2')).toBe(true);
+    expect(auraKeys.has('1,2')).toBe(false);
+  });
 });

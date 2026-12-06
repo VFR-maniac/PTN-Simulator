@@ -505,6 +505,9 @@ function buildAllySummonTooltip(
       })
     );
   }
+  if (token.movable) {
+    summonTipLines.push(t('board.allySummonTipMovableHint'));
+  }
   summonTipLines.push(t('board.allySummonTipClickHint'));
 
   return {
@@ -671,6 +674,10 @@ export interface TacticalBoardEntitiesProps {
   onHoverCommand: (commandId: string | null) => void;
   onHoverAllySummon: (summonInstanceId: string | null) => void;
   onAllyPointerDown: (e: ReactPointerEvent<SVGGElement>, unitId: string, fromPos: GridPos) => void;
+  onAllySummonPointerDown: (
+    e: ReactPointerEvent<SVGGElement>,
+    token: BoardAllySummonToken
+  ) => void;
 }
 
 export function TacticalBoardEntities({
@@ -702,6 +709,7 @@ export function TacticalBoardEntities({
   onHoverCommand,
   onHoverAllySummon,
   onAllyPointerDown,
+  onAllySummonPointerDown,
 }: TacticalBoardEntitiesProps) {
   const { locale, t } = useLocale();
   const tooltip = useTooltip();
@@ -1220,7 +1228,8 @@ export function TacticalBoardEntities({
         });
 
         const isEditorActive = isEditMode && activeEditorActorId === ally.convictId;
-        const isBeingDragged = unitDrag?.unitId === ally.convictId;
+        const isBeingDragged =
+          unitDrag !== null && !unitDrag.summonId && unitDrag.unitId === ally.convictId;
         const isPreviewTargetAlly = previewMatchedAllyId === ally.convictId;
         const isLinkedSummonOwner =
           !focusRangeOverlay.isSuppressed &&
@@ -1896,6 +1905,9 @@ export function TacticalBoardEntities({
         const sx = base.cx + token.offsetX;
         const sy = base.cy + token.offsetY;
         const isHighlighted = token.isSelected || token.isHovered || token.isOwnerFocused;
+        const isSummonBeingDragged =
+          unitDrag !== null && unitDrag.summonInstanceId === token.instanceId;
+        const canDragSummon = isEditMode && token.movable;
 
         const summonTooltip = buildAllySummonTooltip(token, sim, t);
 
@@ -1920,12 +1932,23 @@ export function TacticalBoardEntities({
           <g
             key={token.instanceId}
             className="board-ally-summon-token"
-            style={{ cursor: 'pointer' }}
+            style={{
+              cursor: canDragSummon ? (isSummonBeingDragged ? 'grabbing' : 'grab') : 'pointer',
+              opacity: isSummonBeingDragged ? 0.55 : 1,
+            }}
             onPointerDown={(e) => {
+              if (canDragSummon) {
+                onAllySummonPointerDown(e, token);
+                return;
+              }
               e.stopPropagation();
             }}
             onClick={(e) => {
               e.stopPropagation();
+              if (performance.now() < suppressAllyClickUntilRef.current) {
+                suppressAllyClickUntilRef.current = 0;
+                return;
+              }
               onSelectAllySummon(token.instanceId);
               if (shouldUseTapCard()) {
                 onSetTappedEntity({ kind: 'ally_summon', id: token.instanceId });

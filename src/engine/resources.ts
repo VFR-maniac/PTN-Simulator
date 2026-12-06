@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import {
+  getCommandMoverKey,
   resolveActionCostResource,
+  resolveConvictSummonSpec,
   resolveEffectiveMaxCharges,
   resolveEffectiveUltCost,
   resolvePassiveEnergyRegenPerSec,
@@ -92,17 +94,22 @@ export type RejectedCommandKind =
   | 'chief_energy'
   | 'unit_resource'
   | 'move_count'
-  | 'move_restriction';
+  | 'move_restriction'
+  | 'summon_move_invalid';
 
 export type RejectedCommandReason =
   | 'insufficient_resource'
   | 'insufficient_move_count'
-  | 'move_out_of_restricted_range';
+  | 'move_out_of_restricted_range'
+  | 'summon_not_active'
+  | 'summon_not_movable';
 
 export interface RejectedCommandRecord {
   kind: RejectedCommandKind;
   commandId: string;
   actor: string;
+  /** 味方召喚物移動コマンドの対象 summon_id */
+  summonId?: string;
   actionId: string;
   abs_f: number;
   sub_f: number;
@@ -116,9 +123,10 @@ export interface RejectedCommandRecord {
   toPos?: GridPos;
   /** 移動範囲制限違反時の制限定義 */
   moveRestriction?: MoveRestrictionInfo;
-  /** 不可分 2 人スワップ同時不発時の相方コマンド ID・アクター */
+  /** 不可分 2 人スワップ同時不発時の相方コマンド ID・アクター・召喚物 ID */
   swapPartnerCommandId?: string;
   swapPartnerActor?: string;
+  swapPartnerSummonId?: string;
   /** 不可分 2 人スワップの副次側（押し出し相手）レコードかどうか */
   isSwapSecondary?: boolean;
 }
@@ -1482,6 +1490,42 @@ export function computeBattleResources(
   for (const [uid, pos] of Object.entries(chart.initial_positions)) {
     liveUnitPositions.set(uid, { x: pos.x, y: pos.y });
   }
+  interface LiveAllySummonEntry {
+    instanceId: string;
+    sourceUnitId: string;
+    summonId: string;
+    pos: GridPos;
+    movable: boolean;
+  }
+  const liveAllySummonsByKey = new Map<string, LiveAllySummonEntry[]>();
+  const getActiveAllySummon = (
+    ownerUnitId: string,
+    summonId: string
+  ): LiveAllySummonEntry | null => {
+    const list = liveAllySummonsByKey.get(`summon:${ownerUnitId}:${summonId}`);
+    if (!list || list.length === 0) return null;
+    return list[list.length - 1] ?? null;
+  };
+  const getLiveMoverPos = (cmd: Pick<ChartCommand, 'actor' | 'summon_id'>): GridPos | null => {
+    if (cmd.summon_id) {
+      const entry = getActiveAllySummon(cmd.actor, cmd.summon_id);
+      return entry ? entry.pos : null;
+    }
+    return liveUnitPositions.get(cmd.actor) ?? { x: 0, y: 0 };
+  };
+  const setLiveMoverPos = (
+    cmd: Pick<ChartCommand, 'actor' | 'summon_id'>,
+    pos: GridPos
+  ): void => {
+    if (cmd.summon_id) {
+      const entry = getActiveAllySummon(cmd.actor, cmd.summon_id);
+      if (entry) {
+        entry.pos = { x: pos.x, y: pos.y };
+      }
+      return;
+    }
+    liveUnitPositions.set(cmd.actor, { x: pos.x, y: pos.y });
+  };
   const samePos = (a: GridPos | undefined, b: GridPos | undefined): boolean =>
     Boolean(a && b && a.x === b.x && a.y === b.y);
 
@@ -1760,11 +1804,35 @@ export function computeBattleResources(
 
         if (ev.kind === 'ally_summon_spawn' || ev.kind === 'enemy_summon_spawn') {
           incrementActiveSummon(ev.sourceUnitId, ev.summonId);
+          if (ev.kind === 'ally_summon_spawn') {
+            const key = `summon:${ev.sourceUnitId}:${ev.summonId}`;
+            const list = liveAllySummonsByKey.get(key) ?? [];
+            if (!list.some((item) => item.instanceId === ev.summonInstanceId)) {
+              list.push({
+                instanceId: ev.summonInstanceId,
+                sourceUnitId: ev.sourceUnitId,
+                summonId: ev.summonId,
+                pos: { x: ev.pos.x, y: ev.pos.y },
+                movable: Boolean(ev.movable),
+              });
+              liveAllySummonsByKey.set(key, list);
+            }
+          }
           continue;
         }
 
         if (ev.kind === 'ally_summon_despawn' || ev.kind === 'enemy_summon_despawn') {
           decrementActiveSummon(ev.sourceUnitId, ev.summonId);
+          if (ev.kind === 'ally_summon_despawn') {
+            const key = `summon:${ev.sourceUnitId}:${ev.summonId}`;
+            const list = liveAllySummonsByKey.get(key);
+            if (list) {
+              const idx = list.findIndex((item) => item.instanceId === ev.summonInstanceId);
+              if (idx >= 0) {
+                list.splice(idx, 1);
+              }
+            }
+          }
           continue;
         }
 
@@ -1808,19 +1876,66 @@ export function computeBattleResources(
             if (handledSwapMoveIds?.has(cmd.id)) {
               continue;
             }
-            const fromA = liveUnitPositions.get(cmd.actor) ?? { x: 0, y: 0 };
+            const moverKeyA = getCommandMoverKey(cmd);
+
+            // (0) 味方召喚物移動コマンドの前提チェック（movable: true かつ現在戦場に存在していること）
+            if (cmd.summon_id) {
+              const activeSummonA = getActiveAllySummon(cmd.actor, cmd.summon_id);
+              const specA = resolveConvictSummonSpec(master.convicts[cmd.actor], cmd.summon_id);
+              const specMovable = activeSummonA ? activeSummonA.movable : Boolean(specA?.movable);
+              if (!specMovable) {
+                rejectedCommands.push({
+                  kind: 'summon_move_invalid',
+                  commandId: cmd.id,
+                  actor: cmd.actor,
+                  summonId: cmd.summon_id,
+                  actionId: cmd.action_id,
+                  abs_f: cmd.input_f,
+                  sub_f: cmd.sub_f,
+                  resource: 'none',
+                  required: 0,
+                  available: remainingMoves ?? 0,
+                  deficit: 0,
+                  reason: 'summon_not_movable',
+                  ...(activeSummonA ? { fromPos: { ...activeSummonA.pos } } : {}),
+                  ...(cmd.target_pos ? { toPos: { ...cmd.target_pos } } : {}),
+                });
+                continue;
+              }
+              if (!activeSummonA) {
+                rejectedCommands.push({
+                  kind: 'summon_move_invalid',
+                  commandId: cmd.id,
+                  actor: cmd.actor,
+                  summonId: cmd.summon_id,
+                  actionId: cmd.action_id,
+                  abs_f: cmd.input_f,
+                  sub_f: cmd.sub_f,
+                  resource: 'none',
+                  required: 0,
+                  available: remainingMoves ?? 0,
+                  deficit: 0,
+                  reason: 'summon_not_active',
+                  ...(cmd.target_pos ? { toPos: { ...cmd.target_pos } } : {}),
+                });
+                continue;
+              }
+            }
+
+            const fromA = getLiveMoverPos(cmd) ?? { x: 0, y: 0 };
             const toA = cmd.target_pos ?? fromA;
 
-            // 同一フレーム・|sub_f_A - sub_f_B| <= 1 かつ 2 味方座標交換となる不可分 2 人スワップ相方を検出
+            // 同一フレーム・|sub_f_A - sub_f_B| <= 1 かつ 2 者（味方本体／移動可能味方召喚物）の座標交換となる不可分スワップ相方を検出
             let swapPartner: ChartCommand | null = null;
             if (cmd.target_pos) {
               for (let j = evIdx + 1; j < frameEvents.length; j += 1) {
                 const cand = frameEvents[j];
                 if (!cand || cand.kind !== 'command_input') continue;
                 const cmdB = cand.command;
+                const moverKeyB = getCommandMoverKey(cmdB);
                 if (
                   cmdB.action_id !== 'move' ||
-                  cmdB.actor === cmd.actor ||
+                  moverKeyB === moverKeyA ||
                   !cmdB.target_pos ||
                   skippedCommandIds.has(cmdB.id) ||
                   handledSwapMoveIds?.has(cmdB.id) ||
@@ -1828,7 +1943,13 @@ export function computeBattleResources(
                 ) {
                   continue;
                 }
-                const fromB = liveUnitPositions.get(cmdB.actor);
+                if (cmdB.summon_id) {
+                  const activeSummonB = getActiveAllySummon(cmdB.actor, cmdB.summon_id);
+                  if (!activeSummonB || !activeSummonB.movable) {
+                    continue;
+                  }
+                }
+                const fromB = getLiveMoverPos(cmdB);
                 if (!fromB) continue;
                 const isStandardSwap =
                   !samePos(fromA, fromB) &&
@@ -1846,12 +1967,13 @@ export function computeBattleResources(
               }
             }
 
-            // (1) 移動回数上限チェック（残 0 時は消費せず完全不発・2人スワップ時はペア同時不発）
+            // (1) 移動回数上限チェック（残 0 時は消費せず完全不発・2者スワップ時はペア同時不発）
             if (maxMoves !== null && remainingMoves !== null && remainingMoves < 1) {
               rejectedCommands.push({
                 kind: 'move_count',
                 commandId: cmd.id,
                 actor: cmd.actor,
+                ...(cmd.summon_id ? { summonId: cmd.summon_id } : {}),
                 actionId: cmd.action_id,
                 abs_f: cmd.input_f,
                 sub_f: cmd.sub_f,
@@ -1866,18 +1988,22 @@ export function computeBattleResources(
                   ? {
                       swapPartnerCommandId: swapPartner.id,
                       swapPartnerActor: swapPartner.actor,
+                      ...(swapPartner.summon_id
+                        ? { swapPartnerSummonId: swapPartner.summon_id }
+                        : {}),
                     }
                   : {}),
               });
               if (swapPartner) {
                 if (!handledSwapMoveIds) handledSwapMoveIds = new Set<string>();
                 handledSwapMoveIds.add(swapPartner.id);
-                const fromB = liveUnitPositions.get(swapPartner.actor) ?? { x: 0, y: 0 };
+                const fromB = getLiveMoverPos(swapPartner) ?? { x: 0, y: 0 };
                 const toB = swapPartner.target_pos ?? fromB;
                 rejectedCommands.push({
                   kind: 'move_count',
                   commandId: swapPartner.id,
                   actor: swapPartner.actor,
+                  ...(swapPartner.summon_id ? { summonId: swapPartner.summon_id } : {}),
                   actionId: swapPartner.action_id,
                   abs_f: swapPartner.input_f,
                   sub_f: swapPartner.sub_f,
@@ -1890,6 +2016,7 @@ export function computeBattleResources(
                   toPos: { ...toB },
                   swapPartnerCommandId: cmd.id,
                   swapPartnerActor: cmd.actor,
+                  ...(cmd.summon_id ? { swapPartnerSummonId: cmd.summon_id } : {}),
                   isSwapSecondary: true,
                 });
               }
@@ -1902,6 +2029,7 @@ export function computeBattleResources(
                 kind: 'move_restriction',
                 commandId: cmd.id,
                 actor: cmd.actor,
+                ...(cmd.summon_id ? { summonId: cmd.summon_id } : {}),
                 actionId: cmd.action_id,
                 abs_f: cmd.input_f,
                 sub_f: cmd.sub_f,
@@ -1917,18 +2045,22 @@ export function computeBattleResources(
                   ? {
                       swapPartnerCommandId: swapPartner.id,
                       swapPartnerActor: swapPartner.actor,
+                      ...(swapPartner.summon_id
+                        ? { swapPartnerSummonId: swapPartner.summon_id }
+                        : {}),
                     }
                   : {}),
               });
               if (swapPartner) {
                 if (!handledSwapMoveIds) handledSwapMoveIds = new Set<string>();
                 handledSwapMoveIds.add(swapPartner.id);
-                const fromB = liveUnitPositions.get(swapPartner.actor) ?? { x: 0, y: 0 };
+                const fromB = getLiveMoverPos(swapPartner) ?? { x: 0, y: 0 };
                 const toB = swapPartner.target_pos ?? fromB;
                 rejectedCommands.push({
                   kind: 'move_restriction',
                   commandId: swapPartner.id,
                   actor: swapPartner.actor,
+                  ...(swapPartner.summon_id ? { summonId: swapPartner.summon_id } : {}),
                   actionId: swapPartner.action_id,
                   abs_f: swapPartner.input_f,
                   sub_f: swapPartner.sub_f,
@@ -1942,23 +2074,24 @@ export function computeBattleResources(
                   moveRestriction,
                   swapPartnerCommandId: cmd.id,
                   swapPartnerActor: cmd.actor,
+                  ...(cmd.summon_id ? { swapPartnerSummonId: cmd.summon_id } : {}),
                   isSwapSecondary: true,
                 });
               }
               continue;
             }
 
-            // (3) 移動／不可分 2 人スワップ成立：ペア全体で 1 消費し、現在座標を更新
+            // (3) 移動／不可分 2 者スワップ成立：ペア全体で 1 消費し、現在座標を更新
             usedMoves += 1;
             if (maxMoves !== null && remainingMoves !== null) {
               remainingMoves = Math.max(0, remainingMoves - 1);
             }
-            liveUnitPositions.set(cmd.actor, { x: toA.x, y: toA.y });
+            setLiveMoverPos(cmd, toA);
             if (swapPartner) {
               if (!handledSwapMoveIds) handledSwapMoveIds = new Set<string>();
               handledSwapMoveIds.add(swapPartner.id);
               const toB = swapPartner.target_pos ?? fromA;
-              liveUnitPositions.set(swapPartner.actor, { x: toB.x, y: toB.y });
+              setLiveMoverPos(swapPartner, toB);
             }
             continue;
           }

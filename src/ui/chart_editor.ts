@@ -5,6 +5,7 @@ import {
   detectSameFrameActiveCommandConflicts,
   isAreaSpecAbsolute,
   isAreaSpecBoardWide,
+  isAreaSpecSelfAnchored,
   isPlayerActiveCommand,
   type ActiveCommandDatasetLike,
   type BattleSnapshot,
@@ -47,6 +48,7 @@ export interface CommandUpdatePatch {
   input_f?: number;
   sub_f?: number;
   actor?: string;
+  summon_id?: string | null;
   action_id?: string;
   purpose?: ChartCommand['purpose'];
   target_pos?: GridPos | null;
@@ -65,6 +67,7 @@ export interface AddCommandInput {
   input_f: number;
   sub_f?: number;
   actor: string;
+  summon_id?: string;
   action_id: string;
   purpose?: ChartCommand['purpose'];
   target_pos?: GridPos;
@@ -215,6 +218,10 @@ function cleanCommand(cmd: ChartCommand): ChartCommand {
       : [],
     tier: cmd.tier ?? 'core',
   };
+
+  if (typeof cmd.summon_id === 'string' && cmd.summon_id.trim().length > 0) {
+    cleaned.summon_id = cmd.summon_id.trim();
+  }
 
   if (
     cmd.target_pos &&
@@ -461,6 +468,12 @@ export function updateCommand(
   if (patch.actor !== undefined && patch.actor.trim().length > 0) {
     merged.actor = patch.actor.trim();
   }
+  if ('summon_id' in patch) {
+    merged.summon_id =
+      patch.summon_id && patch.summon_id.trim().length > 0
+        ? patch.summon_id.trim()
+        : undefined;
+  }
   if (patch.action_id !== undefined && patch.action_id.trim().length > 0) {
     merged.action_id = patch.action_id.trim();
   }
@@ -539,6 +552,7 @@ export function addCommand(
     input_f: inputF,
     sub_f: sanitizeNonNegativeInt(partial.sub_f ?? 0, 0),
     actor: partial.actor,
+    ...(partial.summon_id ? { summon_id: partial.summon_id } : {}),
     action_id: partial.action_id,
     purpose: partial.purpose ?? 'action',
     target_pos: partial.target_pos,
@@ -805,11 +819,21 @@ export function setWaveClearFrame(
 
 // ---- 2D 盤面ダイレクト操作用の純粋編集関数群 ----
 
+export interface BoardMovableSummonLike {
+  ownerUnitId: string;
+  summonId: string;
+  instanceId?: string;
+  pos: GridPos;
+  movable: boolean;
+}
+
 export interface MoveUnitOnBoardContext {
   absF: number;
   subF?: number;
   maxFrame?: number;
   currentAllyPositions?: Readonly<Record<string, GridPos>>;
+  /** 現在戦場に存在する味方召喚物一覧（movable: true の召喚物との不可分スワップ判定用） */
+  currentAllySummons?: readonly BoardMovableSummonLike[];
   dataset?: GameDataset;
   purpose?: ChartCommand['purpose'];
 }
@@ -818,6 +842,7 @@ export interface MoveUnitOnBoardResult {
   chart: ChartFile;
   changed: boolean;
   swappedWithUnitId: string | null;
+  swappedWithSummon?: { ownerUnitId: string; summonId: string } | null;
   commandIds: string[];
 }
 
@@ -935,6 +960,29 @@ export function resolveBoardOccupantAtTile(
   return null;
 }
 
+// 指定マスを現在占有している移動可能な味方召喚物（movable: true）を決定論的に解決する純粋ヘルパ
+export function resolveMovableSummonAtTile(
+  allySummons: readonly BoardMovableSummonLike[] | undefined,
+  tile: GridPos,
+  excludeSummon?: { ownerUnitId: string; summonId: string }
+): BoardMovableSummonLike | null {
+  if (!allySummons || allySummons.length === 0) return null;
+  for (const s of allySummons) {
+    if (!s.movable) continue;
+    if (
+      excludeSummon &&
+      s.ownerUnitId === excludeSummon.ownerUnitId &&
+      s.summonId === excludeSummon.summonId
+    ) {
+      continue;
+    }
+    if (s.pos.x === tile.x && s.pos.y === tile.y) {
+      return s;
+    }
+  }
+  return null;
+}
+
 // BattleSnapshot 非提供時でもチャート単体から (absF, subF) 時点の味方座標を決定論的に導出する。
 // 同一フレームの 2 人スワップ（操作主体 sub_f -> 押し出された相手 sub_f + 1）は不可分に解決する。
 export function deriveAllyPositionsAt(
@@ -960,6 +1008,9 @@ export function deriveAllyPositionsAt(
     if (cmd.input_f > absF || (cmd.input_f === absF && cmd.sub_f > subF)) {
       break;
     }
+    if (cmd.summon_id) {
+      continue;
+    }
     const moveActionId = resolveMoveActionId(dataset, cmd.actor);
     if ((cmd.action_id === 'move' || cmd.action_id === moveActionId) && cmd.target_pos) {
       const prevPos = positions[cmd.actor];
@@ -971,6 +1022,9 @@ export function deriveAllyPositionsAt(
           const nextCmd = ordered[j]!.cmd;
           if (nextCmd.input_f !== absF || nextCmd.sub_f > subF + 1) {
             break;
+          }
+          if (nextCmd.summon_id) {
+            continue;
           }
           const nextMoveId = resolveMoveActionId(dataset, nextCmd.actor);
           if (
@@ -991,18 +1045,94 @@ export function deriveAllyPositionsAt(
   return positions;
 }
 
-function isMoveActionForActor(
+function isMoveActionForMover(
   cmd: ChartCommand,
   actorId: string,
-  moveActionId: string
+  moveActionId: string,
+  summonId?: string
 ): boolean {
   return (
     cmd.actor === actorId &&
-    (cmd.action_id === 'move' || cmd.action_id === moveActionId)
+    (cmd.summon_id ?? undefined) === (summonId ?? undefined) &&
+    (cmd.action_id === 'move' || (!summonId && cmd.action_id === moveActionId))
   );
 }
 
-// 盤面上の味方ユニットを直接移動（0F は初期配置更新＆スワップ、absF > 0 は移動コマンド追加／同F上書き＆2人同時スワップ）
+function upsertBoardMoveCommand(
+  next: ChartFile,
+  touchedCommandIds: string[],
+  params: {
+    actorId: string;
+    summonId?: string;
+    destPos: GridPos;
+    targetAbsF: number;
+    targetSubF: number;
+    cmdSubF: number;
+    movePurpose: ChartCommand['purpose'];
+    dataset?: GameDataset;
+  }
+): void {
+  const moveActionId = params.summonId
+    ? 'move'
+    : resolveMoveActionId(params.dataset, params.actorId);
+  // 同一フレームで過去にスワップ押し出し移動 (targetSubF + 1) が存在したケースも含めて
+  // 重複コマンドを残さず確実に 1 本へ統合上書きする
+  const matchingIndices: number[] = [];
+  for (let idx = 0; idx < next.commands.length; idx += 1) {
+    const c = next.commands[idx]!;
+    if (
+      c.input_f === params.targetAbsF &&
+      (c.sub_f === params.cmdSubF ||
+        c.sub_f === params.targetSubF ||
+        c.sub_f === params.targetSubF + 1) &&
+      isMoveActionForMover(c, params.actorId, moveActionId, params.summonId)
+    ) {
+      matchingIndices.push(idx);
+    }
+  }
+
+  if (matchingIndices.length > 0) {
+    const primaryIdx = matchingIndices[0]!;
+    const existing = next.commands[primaryIdx]!;
+    next.commands[primaryIdx] = cleanCommand({
+      ...existing,
+      sub_f: params.cmdSubF,
+      target_pos: { x: params.destPos.x, y: params.destPos.y },
+    });
+    touchedCommandIds.push(existing.id);
+
+    // 万一同フレーム内に同一移動主体の重複移動があれば孤立参照ごと除去
+    if (matchingIndices.length > 1) {
+      const dropIds = new Set(matchingIndices.slice(1).map((i) => next.commands[i]!.id));
+      next.commands = next.commands
+        .filter((c) => !dropIds.has(c.id))
+        .map((c) =>
+          c.depends_on.some((dep) => dropIds.has(dep))
+            ? { ...c, depends_on: c.depends_on.filter((dep) => !dropIds.has(dep)) }
+            : c
+        );
+    }
+    return;
+  }
+
+  const newId = generateUniqueCommandId(next.commands);
+  const created = cleanCommand({
+    id: newId,
+    input_f: params.targetAbsF,
+    sub_f: params.cmdSubF,
+    actor: params.actorId,
+    ...(params.summonId ? { summon_id: params.summonId } : {}),
+    action_id: moveActionId,
+    purpose: params.movePurpose,
+    target_pos: { x: params.destPos.x, y: params.destPos.y },
+    depends_on: [],
+    tier: 'core',
+  });
+  next.commands.push(created);
+  touchedCommandIds.push(created.id);
+}
+
+// 盤面上の味方ユニットを直接移動（0F は初期配置更新＆スワップ、absF > 0 は移動コマンド追加／同F上書き＆2者同時スワップ）
 export function moveUnitOnBoard(
   chart: ChartFile,
   stage: Stage,
@@ -1015,7 +1145,13 @@ export function moveUnitOnBoard(
     y: Number.isFinite(toPos.y) ? Math.round(toPos.y) : -1,
   };
   if (!canMoveUnitToTile(stage, targetPos)) {
-    return { chart, changed: false, swappedWithUnitId: null, commandIds: [] };
+    return {
+      chart,
+      changed: false,
+      swappedWithUnitId: null,
+      swappedWithSummon: null,
+      commandIds: [],
+    };
   }
 
   const rawAbsF = Number.isFinite(context.absF) ? Math.max(0, Math.round(context.absF)) : 0;
@@ -1031,7 +1167,13 @@ export function moveUnitOnBoard(
     };
     const fromPos = mergedInitPositions[unitId];
     if (!fromPos || (fromPos.x === targetPos.x && fromPos.y === targetPos.y)) {
-      return { chart, changed: false, swappedWithUnitId: null, commandIds: [] };
+      return {
+        chart,
+        changed: false,
+        swappedWithUnitId: null,
+        swappedWithSummon: null,
+        commandIds: [],
+      };
     }
 
     const next = cloneChart(chart);
@@ -1045,92 +1187,169 @@ export function moveUnitOnBoard(
       chart: next,
       changed: true,
       swappedWithUnitId,
+      swappedWithSummon: null,
       commandIds: [],
     };
   }
 
-  // 戦闘中（absF > 0）: 移動コマンドを追加／同フレーム既存移動を上書き。相手味方がいれば同時スワップを 1 ステップで生成
+  // 戦闘中（absF > 0）: 移動コマンドを追加／同フレーム既存移動を上書き。相手味方または移動可能召喚物がいれば不可分スワップを生成
   const livePositions =
     context.currentAllyPositions ??
     deriveAllyPositionsAt(chart, targetAbsF, targetSubF, context.dataset);
   const fromPos = livePositions[unitId] ?? chart.initial_positions[unitId];
   if (!fromPos || (fromPos.x === targetPos.x && fromPos.y === targetPos.y)) {
-    return { chart, changed: false, swappedWithUnitId: null, commandIds: [] };
+    return {
+      chart,
+      changed: false,
+      swappedWithUnitId: null,
+      swappedWithSummon: null,
+      commandIds: [],
+    };
   }
 
   const swappedWithUnitId = resolveBoardOccupantAtTile(livePositions, targetPos, unitId);
+  const swappedSummon = swappedWithUnitId
+    ? null
+    : resolveMovableSummonAtTile(context.currentAllySummons, targetPos);
 
   const next = cloneChart(chart);
   const touchedCommandIds: string[] = [];
   const movePurpose = context.purpose ?? 'reposition';
 
-  const upsertMoveCommand = (actorId: string, destPos: GridPos, cmdSubF: number): void => {
-    const moveActionId = resolveMoveActionId(context.dataset, actorId);
-    // 同一フレームで過去にスワップ押し出し移動 (targetSubF + 1) が存在したケースも含めて
-    // 重複コマンドを残さず確実に 1 本へ統合上書きする
-    const matchingIndices: number[] = [];
-    for (let idx = 0; idx < next.commands.length; idx += 1) {
-      const c = next.commands[idx]!;
-      if (
-        c.input_f === targetAbsF &&
-        (c.sub_f === cmdSubF || c.sub_f === targetSubF || c.sub_f === targetSubF + 1) &&
-        isMoveActionForActor(c, actorId, moveActionId)
-      ) {
-        matchingIndices.push(idx);
-      }
-    }
-
-    if (matchingIndices.length > 0) {
-      const primaryIdx = matchingIndices[0]!;
-      const existing = next.commands[primaryIdx]!;
-      next.commands[primaryIdx] = cleanCommand({
-        ...existing,
-        sub_f: cmdSubF,
-        target_pos: { x: destPos.x, y: destPos.y },
-      });
-      touchedCommandIds.push(existing.id);
-
-      // 万一同フレーム内に同一アクターの重複移動があれば孤立参照ごと除去
-      if (matchingIndices.length > 1) {
-        const dropIds = new Set(matchingIndices.slice(1).map((i) => next.commands[i]!.id));
-        next.commands = next.commands
-          .filter((c) => !dropIds.has(c.id))
-          .map((c) =>
-            c.depends_on.some((dep) => dropIds.has(dep))
-              ? { ...c, depends_on: c.depends_on.filter((dep) => !dropIds.has(dep)) }
-              : c
-          );
-      }
-      return;
-    }
-
-    const newId = generateUniqueCommandId(next.commands);
-    const created = cleanCommand({
-      id: newId,
-      input_f: targetAbsF,
-      sub_f: cmdSubF,
-      actor: actorId,
-      action_id: moveActionId,
-      purpose: movePurpose,
-      target_pos: { x: destPos.x, y: destPos.y },
-      depends_on: [],
-      tier: 'core',
-    });
-    next.commands.push(created);
-    touchedCommandIds.push(created.id);
-  };
-
   // スワップ移動時は実機挙動（「道の果て」対応）に合わせて操作主体を先 (sub_f: baseSubF)、
   // 押し出された交換相手を後 (sub_f: baseSubF + 1) の順に解決させる
-  upsertMoveCommand(unitId, targetPos, targetSubF);
+  upsertBoardMoveCommand(next, touchedCommandIds, {
+    actorId: unitId,
+    destPos: targetPos,
+    targetAbsF,
+    targetSubF,
+    cmdSubF: targetSubF,
+    movePurpose,
+    dataset: context.dataset,
+  });
   if (swappedWithUnitId) {
-    upsertMoveCommand(swappedWithUnitId, fromPos, targetSubF + 1);
+    upsertBoardMoveCommand(next, touchedCommandIds, {
+      actorId: swappedWithUnitId,
+      destPos: fromPos,
+      targetAbsF,
+      targetSubF,
+      cmdSubF: targetSubF + 1,
+      movePurpose,
+      dataset: context.dataset,
+    });
+  } else if (swappedSummon) {
+    upsertBoardMoveCommand(next, touchedCommandIds, {
+      actorId: swappedSummon.ownerUnitId,
+      summonId: swappedSummon.summonId,
+      destPos: fromPos,
+      targetAbsF,
+      targetSubF,
+      cmdSubF: targetSubF + 1,
+      movePurpose,
+      dataset: context.dataset,
+    });
   }
 
   return {
     chart: next,
     changed: true,
     swappedWithUnitId,
+    swappedWithSummon: swappedSummon
+      ? { ownerUnitId: swappedSummon.ownerUnitId, summonId: swappedSummon.summonId }
+      : null,
+    commandIds: touchedCommandIds,
+  };
+}
+
+// 盤面上の移動可能な味方召喚物（movable: true、例: ガオ【七星】）を直接 D&D 移動（味方本体／他移動可能召喚物との不可分 2 者スワップ対応）
+export function moveAllySummonOnBoard(
+  chart: ChartFile,
+  stage: Stage,
+  ownerUnitId: string,
+  summonId: string,
+  fromPos: GridPos,
+  toPos: GridPos,
+  context: MoveUnitOnBoardContext
+): MoveUnitOnBoardResult {
+  const targetPos: GridPos = {
+    x: Number.isFinite(toPos.x) ? Math.round(toPos.x) : -1,
+    y: Number.isFinite(toPos.y) ? Math.round(toPos.y) : -1,
+  };
+  if (
+    !canMoveUnitToTile(stage, targetPos) ||
+    (fromPos.x === targetPos.x && fromPos.y === targetPos.y)
+  ) {
+    return {
+      chart,
+      changed: false,
+      swappedWithUnitId: null,
+      swappedWithSummon: null,
+      commandIds: [],
+    };
+  }
+
+  const rawAbsF = Number.isFinite(context.absF) ? Math.max(0, Math.round(context.absF)) : 0;
+  const targetAbsF =
+    context.maxFrame !== undefined ? clampFrameInt(rawAbsF, context.maxFrame) : rawAbsF;
+  const targetSubF = sanitizeNonNegativeInt(context.subF ?? 0, 0);
+
+  const livePositions =
+    context.currentAllyPositions ??
+    deriveAllyPositionsAt(chart, targetAbsF, targetSubF, context.dataset);
+
+  // 移動先に味方本体（召喚主自身も含む）が存在すれば不可分 2 者スワップ、無ければ別の移動可能召喚物とスワップ
+  const swappedWithUnitId = resolveBoardOccupantAtTile(livePositions, targetPos);
+  const swappedSummon = swappedWithUnitId
+    ? null
+    : resolveMovableSummonAtTile(context.currentAllySummons, targetPos, {
+        ownerUnitId,
+        summonId,
+      });
+
+  const next = cloneChart(chart);
+  const touchedCommandIds: string[] = [];
+  const movePurpose = context.purpose ?? 'reposition';
+
+  upsertBoardMoveCommand(next, touchedCommandIds, {
+    actorId: ownerUnitId,
+    summonId,
+    destPos: targetPos,
+    targetAbsF,
+    targetSubF,
+    cmdSubF: targetSubF,
+    movePurpose,
+    dataset: context.dataset,
+  });
+  if (swappedWithUnitId) {
+    upsertBoardMoveCommand(next, touchedCommandIds, {
+      actorId: swappedWithUnitId,
+      destPos: fromPos,
+      targetAbsF,
+      targetSubF,
+      cmdSubF: targetSubF + 1,
+      movePurpose,
+      dataset: context.dataset,
+    });
+  } else if (swappedSummon) {
+    upsertBoardMoveCommand(next, touchedCommandIds, {
+      actorId: swappedSummon.ownerUnitId,
+      summonId: swappedSummon.summonId,
+      destPos: fromPos,
+      targetAbsF,
+      targetSubF,
+      cmdSubF: targetSubF + 1,
+      movePurpose,
+      dataset: context.dataset,
+    });
+  }
+
+  return {
+    chart: next,
+    changed: true,
+    swappedWithUnitId,
+    swappedWithSummon: swappedSummon
+      ? { ownerUnitId: swappedSummon.ownerUnitId, summonId: swappedSummon.summonId }
+      : null,
     commandIds: touchedCommandIds,
   };
 }
@@ -1217,7 +1436,18 @@ export function inspectActionTargeting(
     };
   }
 
+  const isCasterAnchoredInstant =
+    !action.moves_to_target &&
+    !fieldEffect &&
+    action.events.every(
+      (ev) =>
+        ev.area_anchor === 'caster' ||
+        isAreaSpecSelfAnchored(ev.area) ||
+        isAreaSpecAbsolute(ev.area)
+    );
+
   if (
+    isCasterAnchoredInstant ||
     previewArea === 'self' ||
     previewArea === 'front_3x4' ||
     previewArea === 'self_attack_range' ||
@@ -1310,7 +1540,7 @@ export function castSkillOnBoard(
       ? params.targetUnitId.trim()
       : undefined;
 
-  if (!resolvedTargetUnit && resolvedPos) {
+  if (!resolvedTargetUnit && resolvedPos && targeting?.requiresTile !== false) {
     if (targeting?.isAllyTargeted) {
       const allyPosMap: Record<string, GridPos> = {};
       if (params.allyPositions) {
@@ -1363,9 +1593,14 @@ export function castSkillOnBoard(
 
   // 味方対象スキル（例: 能力付与）で対象味方が自動解決できた場合は味方追従性を保つため target_unit を主とし、
   // 味方がいない空マスへのドロップ時は target_pos のみを付与する。
+  // マス指定不要の即時発動スキル（例: ガオ必殺『吉星高照』の area_anchor: 'caster' や self / front_3x4 / all_board）には
+  // target_pos / target_unit を付与しない。
   // 座標／範囲指定スキルには target_pos を常に付与し、生存敵がいれば target_unit も併記する。
   let finalTargetPos: GridPos | undefined = resolvedPos;
-  if (targeting?.isAllyTargeted && resolvedTargetUnit) {
+  if (targeting && !targeting.requiresTile) {
+    finalTargetPos = undefined;
+    resolvedTargetUnit = undefined;
+  } else if (targeting?.isAllyTargeted && resolvedTargetUnit) {
     finalTargetPos = undefined;
   } else if (targeting?.previewArea === 'self') {
     finalTargetPos = undefined;
@@ -1405,6 +1640,9 @@ function buildSerializableCommand(cmd: ChartCommand): Record<string, unknown> {
     out.sub_f = cleaned.sub_f;
   }
   out.actor = cleaned.actor;
+  if (cleaned.summon_id !== undefined) {
+    out.summon_id = cleaned.summon_id;
+  }
   out.action_id = cleaned.action_id;
   if (cleaned.purpose !== 'action') {
     out.purpose = cleaned.purpose;

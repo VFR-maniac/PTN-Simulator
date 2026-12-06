@@ -10,6 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
+  formatCommandActorLabel,
   formatRemainingTime,
   getCurrentWaveAt,
   isActionLockedByReforge,
@@ -55,6 +56,7 @@ import {
   canMoveUnitToTile,
   inspectActionTargeting,
   resolveBoardOccupantAtTile,
+  resolveMovableSummonAtTile,
 } from './chart_editor.ts';
 import type { StagePaintTool } from './stage_editor.ts';
 import {
@@ -130,6 +132,7 @@ export interface TacticalBoardProps {
   // GUI 編集用: 盤面クリックによる座標 (x, y) ピックアップモード
   isPickingTile?: boolean;
   pickingIsAllyMove?: boolean;
+  pickingMoveAnchorPos?: GridPos | null;
   pickingTargetLabel?: string;
   pickedPos?: GridPos | null;
   onPickTile?: (pos: GridPos) => void;
@@ -148,6 +151,12 @@ export interface TacticalBoardProps {
   onExecuteTargetingAtTile?: (pos: GridPos) => void;
   onCancelTargeting?: () => void;
   onMoveUnitOnBoard?: (unitId: string, toPos: GridPos) => void;
+  onMoveAllySummonOnBoard?: (
+    ownerUnitId: string,
+    summonId: string,
+    fromPos: GridPos,
+    toPos: GridPos
+  ) => void;
   onCastSkillOnBoard?: (actorId: string, actionId: string, targetPos?: GridPos) => void;
   onBeginLiveHold?: () => void;
   onEndLiveHold?: () => void;
@@ -208,6 +217,7 @@ export function TacticalBoard({
   onHoverCommand,
   isPickingTile = false,
   pickingIsAllyMove = false,
+  pickingMoveAnchorPos = null,
   pickingTargetLabel,
   pickedPos = null,
   onPickTile,
@@ -225,6 +235,7 @@ export function TacticalBoard({
   onExecuteTargetingAtTile,
   onCancelTargeting,
   onMoveUnitOnBoard,
+  onMoveAllySummonOnBoard,
   onCastSkillOnBoard,
   onBeginLiveHold,
   onEndLiveHold,
@@ -528,6 +539,99 @@ export function TacticalBoard({
         (dropTile.x !== fromPos.x || dropTile.y !== fromPos.y)
       ) {
         onMoveUnitOnBoard?.(unitId, dropTile);
+      }
+      onEndLiveHold?.();
+    };
+
+    const onCancel = () => {
+      cleanup();
+      if (hasDragged) {
+        suppressAllyClickUntilRef.current = performance.now() + CLICK_SUPPRESS_WINDOW_MS;
+        setUnitDrag(null);
+        onEndLiveHold?.();
+      }
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && hasDragged) {
+        ev.preventDefault();
+        onCancel();
+      }
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('keydown', onKeyDown);
+    unitDragCleanupRef.current = cleanup;
+  };
+
+  // 編集モード時の移動可能味方召喚物トークン（movable: true、例: ガオ【七星】）直接 D&D 移動
+  const handleAllySummonPointerDown = (
+    e: React.PointerEvent<SVGGElement>,
+    token: BoardAllySummonToken
+  ) => {
+    if (
+      !isEditMode ||
+      !token.movable ||
+      isPickingTile ||
+      targetingAction !== null ||
+      isStageBoardModeActive ||
+      e.button !== 0
+    ) {
+      return;
+    }
+    e.stopPropagation();
+    unitDragCleanupRef.current?.();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const fromPos: GridPos = { x: token.pos.x, y: token.pos.y };
+    let hasDragged = false;
+    let latestTile: GridPos | null = fromPos;
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKeyDown);
+      unitDragCleanupRef.current = null;
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+      if (!hasDragged) {
+        if (dist < UNIT_DRAG_THRESHOLD_PX) {
+          return;
+        }
+        hasDragged = true;
+        onBeginLiveHold?.();
+      }
+      latestTile = resolveTileAtClientPoint(ev.clientX, ev.clientY);
+      setUnitDrag({
+        unitId: token.ownerUnitId,
+        summonId: token.summonId,
+        summonInstanceId: token.instanceId,
+        summonLabel: token.name,
+        fromPos,
+        hoveredTile: latestTile,
+      });
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      cleanup();
+      if (!hasDragged) {
+        return;
+      }
+      suppressAllyClickUntilRef.current = performance.now() + CLICK_SUPPRESS_WINDOW_MS;
+      const dropTile = resolveTileAtClientPoint(ev.clientX, ev.clientY);
+      setUnitDrag(null);
+      if (
+        dropTile &&
+        canMoveUnitToTile(sim.stage, dropTile) &&
+        (dropTile.x !== fromPos.x || dropTile.y !== fromPos.y)
+      ) {
+        onMoveAllySummonOnBoard?.(token.ownerUnitId, token.summonId, fromPos, dropTile);
       }
       onEndLiveHold?.();
     };
@@ -968,17 +1072,19 @@ export function TacticalBoard({
     const fromPt = tileCenter(mv.fromPos.x, mv.fromPos.y);
     const toPt = tileCenter(mv.toPos.x, mv.toPos.y);
     const isCancelMove = mv.purpose === 'cancel';
+    const isSummonMove = Boolean(mv.summonId);
+    const moverDisplayName = formatCommandActorLabel(sim.dataset, mv.actor, mv.summonId, locale);
     actionArrows.push({
       key: `move:${mv.id}`,
       commandId: mv.commandId,
       sourceUnitId: mv.actor,
       from: fromPt,
       to: toPt,
-      color: isCancelMove ? '#c084fc' : '#94a3b8',
+      color: isCancelMove ? '#c084fc' : isSummonMove ? '#34d399' : '#94a3b8',
       priority: 0,
       dashed: true,
       tooltip: {
-        title: `${resolveActorName(sim.dataset, mv.actor, locale)} — ${
+        title: `${moverDisplayName} — ${
           isCancelMove ? t('board.arrowMoveCancel') : t('board.arrowMove')
         }`,
         badge: isCancelMove ? 'CANCEL' : 'MOVE',
@@ -990,7 +1096,7 @@ export function TacticalBoard({
             ty: mv.toPos.y,
           }),
         ],
-        accent: isCancelMove ? 'violet' : 'cyan',
+        accent: isCancelMove ? 'violet' : isSummonMove ? 'emerald' : 'cyan',
       },
     });
   }
@@ -1384,13 +1490,36 @@ export function TacticalBoard({
         { anchor, board: { cols, rows } }
       );
     }
-    const anchor = isAreaSpecSelfAnchored(activePreviewTargeting.previewArea)
-      ? (snapshot.allies[activePreviewSpec.actorId]?.pos ?? activePreviewSpec.tile)
-      : activePreviewSpec.tile;
-    return resolveAreaTiles(activePreviewTargeting.previewArea, {
+    const anchor =
+      !activePreviewTargeting.requiresTile || isAreaSpecSelfAnchored(activePreviewTargeting.previewArea)
+        ? (snapshot.allies[activePreviewSpec.actorId]?.pos ?? activePreviewSpec.tile)
+        : activePreviewSpec.tile;
+    const baseTiles = resolveAreaTiles(activePreviewTargeting.previewArea, {
       anchor,
       board: { cols, rows },
     });
+    const coCast = activePreviewTargeting.action?.summon_co_cast;
+    if (coCast && coCast.anchor_mode === 'summon_pos') {
+      const seen = new Set(baseTiles.map((pt) => `${pt.x},${pt.y}`));
+      const merged = [...baseTiles];
+      for (const s of snapshot.allySummons ?? []) {
+        if (s.sourceUnitId !== activePreviewSpec.actorId || s.summonId !== coCast.summon_id) {
+          continue;
+        }
+        for (const pt of resolveAreaTiles(activePreviewTargeting.previewArea, {
+          anchor: s.pos,
+          board: { cols, rows },
+        })) {
+          const k = `${pt.x},${pt.y}`;
+          if (!seen.has(k)) {
+            seen.add(k);
+            merged.push(pt);
+          }
+        }
+      }
+      return merged;
+    }
+    return baseTiles;
   })();
 
   const previewAreaTileKeySet = new Set(previewAreaTiles.map((pt) => `${pt.x},${pt.y}`));
@@ -1472,6 +1601,9 @@ export function TacticalBoard({
       return unitDrag.fromPos;
     }
     if (isPickingTile && pickingIsAllyMove) {
+      if (pickingMoveAnchorPos) {
+        return pickingMoveAnchorPos;
+      }
       const pickAlly =
         (activeEditorActorId ? snapshot.allies[activeEditorActorId] : undefined) ??
         (selectedAllyId ? snapshot.allies[selectedAllyId] : undefined);
@@ -1488,6 +1620,14 @@ export function TacticalBoard({
         return activeAlly.pos;
       }
     }
+    if (isEditMode && !targetingAction && effectiveSelectedSummonId) {
+      const selectedSummon = (snapshot.allySummons ?? []).find(
+        (s) => s.instanceId === effectiveSelectedSummonId && s.movable
+      );
+      if (selectedSummon) {
+        return selectedSummon.pos;
+      }
+    }
     return null;
   }, [
     sim.stage.move_restriction,
@@ -1496,11 +1636,14 @@ export function TacticalBoard({
     unitDrag,
     isPickingTile,
     pickingIsAllyMove,
+    pickingMoveAnchorPos,
     isEditMode,
     targetingAction,
     activeEditorActorId,
     selectedAllyId,
+    effectiveSelectedSummonId,
     snapshot.allies,
+    snapshot.allySummons,
   ]);
 
   const moveGuideAllowedSet = useMemo<Set<string> | null>(() => {
@@ -1681,7 +1824,7 @@ export function TacticalBoard({
     unitDragIsValid &&
     !unitDragIsSameTile &&
     stageMoveHud.isExhausted;
-  const unitDragSwapAlly = (() => {
+  const unitDragSwapAlly: { name: string } | null = (() => {
     if (!unitDrag || !unitDragHoveredTile || !unitDragIsValid) {
       return null;
     }
@@ -1689,8 +1832,43 @@ export function TacticalBoard({
     for (const a of Object.values(snapshot.allies)) {
       allyPosMap[a.convictId] = a.pos;
     }
+    const summonMovables = boardAllySummons.map((s) => ({
+      ownerUnitId: s.ownerUnitId,
+      summonId: s.summonId,
+      instanceId: s.instanceId,
+      pos: s.pos,
+      movable: s.movable,
+    }));
+    if (unitDrag.summonId) {
+      // 召喚物ドラッグ時は移動先にいる任意の味方本体（召喚主含む）または別の移動可能召喚物とスワップ
+      const occupantId = resolveBoardOccupantAtTile(allyPosMap, unitDragHoveredTile);
+      if (occupantId && snapshot.allies[occupantId]) {
+        return { name: snapshot.allies[occupantId]!.name };
+      }
+      const otherSummon = resolveMovableSummonAtTile(summonMovables, unitDragHoveredTile, {
+        ownerUnitId: unitDrag.unitId,
+        summonId: unitDrag.summonId,
+      });
+      if (otherSummon) {
+        const tok = boardAllySummons.find(
+          (b) => b.ownerUnitId === otherSummon.ownerUnitId && b.summonId === otherSummon.summonId
+        );
+        return { name: tok?.name ?? otherSummon.summonId };
+      }
+      return null;
+    }
     const occupantId = resolveBoardOccupantAtTile(allyPosMap, unitDragHoveredTile, unitDrag.unitId);
-    return occupantId ? (snapshot.allies[occupantId] ?? null) : null;
+    if (occupantId && snapshot.allies[occupantId]) {
+      return { name: snapshot.allies[occupantId]!.name };
+    }
+    const swapSummon = resolveMovableSummonAtTile(summonMovables, unitDragHoveredTile);
+    if (swapSummon) {
+      const tok = boardAllySummons.find(
+        (b) => b.ownerUnitId === swapSummon.ownerUnitId && b.summonId === swapSummon.summonId
+      );
+      return { name: tok?.name ?? swapSummon.summonId };
+    }
+    return null;
   })();
 
   const resolvedTappedCard = resolveBoardTappedCardData({
@@ -2078,6 +2256,7 @@ export function TacticalBoard({
             onHoverCommand={onHoverCommand}
             onHoverAllySummon={setHoveredAllySummonId}
             onAllyPointerDown={handleAllyPointerDown}
+            onAllySummonPointerDown={handleAllySummonPointerDown}
           />
 
           <TacticalBoardEffectLayers

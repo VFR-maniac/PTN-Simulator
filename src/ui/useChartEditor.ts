@@ -20,6 +20,7 @@ import {
   finalizeChartDragEdit,
   findNearestCommandIdForActor,
   INITIAL_LIVE_AUTO_HOLD_STATE,
+  moveAllySummonOnBoard,
   moveCommandFrame,
   moveUnitOnBoard,
   previewChartEdit,
@@ -557,14 +558,76 @@ export function useChartEditor({
             Object.values(boardSnapshot.allies).map((a) => [a.convictId, { ...a.pos }])
           )
         : undefined;
+      const currentAllySummons = boardSnapshot
+        ? (boardSnapshot.allySummons ?? []).map((s) => ({
+            ownerUnitId: s.sourceUnitId,
+            summonId: s.summonId,
+            instanceId: s.instanceId,
+            pos: { ...s.pos },
+            movable: Boolean(s.movable),
+          }))
+        : undefined;
 
       const result = moveUnitOnBoard(cur.draftChart, sim.stage, unitId, toPos, {
         absF,
         subF,
         maxFrame,
         currentAllyPositions,
+        currentAllySummons,
         dataset: sim.dataset,
       });
+
+      if (!result.changed) {
+        return false;
+      }
+
+      setIsEditMode(true);
+      setEditorState(commitChartEdit(cur, result.chart));
+      if (result.commandIds.length > 0) {
+        setSelectedCommandId(result.commandIds[0]!);
+      }
+      return true;
+    },
+    [runtimeRef]
+  );
+
+  const handleMoveAllySummonOnBoard = useCallback(
+    (ownerUnitId: string, summonId: string, fromPos: GridPos, toPos: GridPos): boolean => {
+      const cur = activeEditorStateRef.current;
+      const { sim, boardSnapshot, maxFrame, absF, subF } = runtimeRef.current;
+      if (!cur || !sim) return false;
+
+      const currentAllyPositions: Record<string, GridPos> | undefined = boardSnapshot
+        ? Object.fromEntries(
+            Object.values(boardSnapshot.allies).map((a) => [a.convictId, { ...a.pos }])
+          )
+        : undefined;
+      const currentAllySummons = boardSnapshot
+        ? (boardSnapshot.allySummons ?? []).map((s) => ({
+            ownerUnitId: s.sourceUnitId,
+            summonId: s.summonId,
+            instanceId: s.instanceId,
+            pos: { ...s.pos },
+            movable: Boolean(s.movable),
+          }))
+        : undefined;
+
+      const result = moveAllySummonOnBoard(
+        cur.draftChart,
+        sim.stage,
+        ownerUnitId,
+        summonId,
+        fromPos,
+        toPos,
+        {
+          absF,
+          subF,
+          maxFrame,
+          currentAllyPositions,
+          currentAllySummons,
+          dataset: sim.dataset,
+        }
+      );
 
       if (!result.changed) {
         return false;
@@ -1090,6 +1153,7 @@ export function useChartEditor({
     handleResolveSameFrameConflict,
     handleResolveAllSameFrameConflicts,
     handleMoveUnitOnBoard,
+    handleMoveAllySummonOnBoard,
     handleCastSkillOnBoard,
     handleDragStartEdit,
     handleDragPreviewCommand,

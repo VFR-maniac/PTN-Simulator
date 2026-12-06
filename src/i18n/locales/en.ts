@@ -2250,4 +2250,36 @@ export const enMessages: Record<MessageKey, string> = {
   'board.legendSpatialAura': 'Spatial Aura',
   'board.legendAuraOverlap': 'Overlap',
   'mobile.entityCardKindAllySummon': 'Ally Summon',
+  'actor.summonEntity': '{owner} [{summon}]',
+  'safety.summonMoveChiefUnsupported':
+    'Command {cmdId}: summon_id "{summonId}" cannot be specified for Chief.',
+  'safety.summonIdOnlyOnMove':
+    'Command {cmdId}: summon_id "{summonId}" is only supported on move commands (action_id: move), got "{actionId}".',
+  'safety.undefinedCommandSummon':
+    'Command {cmdId}: convict "{actor}" does not define summon "{summonId}".',
+  'engine.lint.summonMoveNotActive':
+    "{owner}'s summon [{summon}] is not on the battlefield at this frame; move to ({toX},{toY}) fizzled (0 moves spent).",
+  'engine.lint.summonMoveNotMovable':
+    "{owner}'s summon [{summon}] is not movable (movable: false); move to ({toX},{toY}) fizzled (0 moves spent).",
+  'transientWarn.summonMoveInvalidHeadlineSingle':
+    'Rem {clock} ({frame}F): {actor} move fizzled',
+  'transientWarn.summonMoveInvalidHeadlineMulti':
+    'Rem {clock} ({frame}F): {actor} move fizzled (+{extra} more)',
+  'transientWarn.summonMoveNotActiveDetail':
+    'Summon [{summon}] is not active at this frame (0 moves spent, position unchanged)',
+  'transientWarn.summonMoveNotMovableDetail':
+    'Summon [{summon}] is not movable (movable: false; 0 moves spent, position unchanged)',
+  'timeline.summonMovePinLabel': '[{summon}] {action}',
+  'timeline.pinRejectedSummonNotActive':
+    'Rem {clock} ({frame}F): Move fizzled — summon [{summon}] not on battlefield',
+  'timeline.pinRejectedSummonNotMovable':
+    'Rem {clock} ({frame}F): Move fizzled — summon [{summon}] is not movable',
+  'logExport.timeline.rejectedSummonNotActive': 'move fizzled (summon not active on battlefield)',
+  'logExport.timeline.rejectedSummonNotMovable': 'move fizzled (summon not movable)',
+  'board.allySummonTipMovableHint':
+    'Movable (drag to move/swap in Edit Mode; costs 1 move & obeys stage move restriction)',
+  'editor.targetInstantSelf': 'Instant Cast (No Tile Required)',
+  'editor.moveTargetEntityLabel': 'Move Entity (Unit / Summon)',
+  'editor.moveTargetSelfOption': '{actor} (Unit)',
+  'editor.moveTargetSummonOption': '[{summon}] (Summon: {id})',
 };

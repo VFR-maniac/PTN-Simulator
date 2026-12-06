@@ -82,6 +82,8 @@ export const ChartCommandSchema = z.object({
   input_f: z.number().int().min(0),
   sub_f: z.number().int().min(0).default(0),
   actor: z.string().min(1), // convict_id または 'chief'
+  // 任意：移動可能な味方召喚物（例: ガオ【七星】）を対象とする移動コマンドの summon_id
+  summon_id: z.string().min(1).optional(),
   action_id: z.string().min(1), // 'move' / コンビクトaction_id / 局長権能id
   purpose: z.enum(['action', 'reposition', 'cancel']).default('action'),
   target_pos: GridPosSchema.optional(),
@@ -133,6 +135,17 @@ export type ChartLintConfig = z.infer<typeof ChartLintConfigSchema>;
 export type ChartFile = z.infer<typeof ChartFileSchema>;
 
 export const SELF_ROSTER_OWNER_ID = 'self';
+
+/**
+ * 移動主体（味方コンビクト本体または味方召喚物）を一意識別するキーを返す純粋ヘルパ。
+ * 本体（例: 'owo'）と召喚物（例: 'summon:owo:qixing'）を厳密分離し、
+ * 本体⇔召喚物間の不可分 2 者スワップや座標追跡・1F 能動重複検知を一貫処理する。
+ */
+export function getCommandMoverKey(
+  command: Pick<ChartCommand, 'actor' | 'summon_id'>
+): string {
+  return command.summon_id ? `summon:${command.actor}:${command.summon_id}` : command.actor;
+}
 
 // 編成エントリの在庫プール識別子を解決する単一純粋ヘルパ（未指定・空白・'self' は自前プール扱い）
 export function resolveRosterUnitOwnerId(

@@ -597,6 +597,8 @@ export const EffectAtomSchema = z.discriminatedUnion('type', [
     summon_id: z.string().min(1),
     label: LocalizedTextSchema,
     faction: z.enum(['ally', 'enemy_targetable']),
+    /** 盤面上でプレイヤーによる移動操作が可能な味方召喚物か（既定 false・enemy_targetable は常に移動不可） */
+    movable: z.boolean().optional(),
     damage_routing: DamageRoutingSchema.default('normal_enemy'),
     duration_f: z.number().int().default(9999),
     duration_frames: z.number().int().min(1).optional(),

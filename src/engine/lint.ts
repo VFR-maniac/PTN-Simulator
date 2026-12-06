@@ -12,7 +12,9 @@ import {
   canAllyOccupyTile,
   canEnemyOccupyTile,
   getBoardTileType,
+  getCommandMoverKey,
   isStageTileInBounds,
+  resolveConvictSummonSpec,
   resolveRosterUnitOwnerId,
   type ActionSpec,
   type BoardTileType,
@@ -22,7 +24,12 @@ import {
   type GridPos,
   type ModifierSpec,
 } from '../schema/index.ts';
-import { formatAreaSpecLabel, isAreaSpecBoardWide, tilesOverlap } from './area.ts';
+import {
+  formatAreaSpecLabel,
+  isAreaSpecBoardWide,
+  isMoveTargetAllowedByRestriction,
+  tilesOverlap,
+} from './area.ts';
 import { evaluateCondition, extractReferencedTargetMarks } from './expr.ts';
 import { buildBattleExprContext, buildUnitExprContext } from './breakdown.ts';
 import {
@@ -71,7 +78,8 @@ export type LintCode =
   | 'REFORGE_ACTION_LOCKED'
   | 'SAME_FRAME_ACTIVE_COMMAND_CONFLICT'
   | 'INSUFFICIENT_MOVE_COUNT'
-  | 'MOVE_OUT_OF_RESTRICTED_RANGE';
+  | 'MOVE_OUT_OF_RESTRICTED_RANGE'
+  | 'ALLY_SUMMON_MOVE_INVALID';
 
 export interface LintDiagnostic {
   abs_f: number;
@@ -107,7 +115,9 @@ const SEVERITY_RANK: Record<LintSeverity, number> = {
   info: 2,
 };
 
-export type ActiveCommandDatasetLike = Partial<Pick<GameDataset, 'convicts' | 'chiefPotestas'>>;
+export type ActiveCommandDatasetLike = Partial<
+  Pick<GameDataset, 'convicts' | 'chiefPotestas' | 'stages'>
+>;
 
 export interface SameFrameConflictCommandRef {
   /** 元の chart.commands 配列におけるインデックス */
@@ -186,7 +196,7 @@ export function isPlayerActiveCommand(
 // 実機で 1 回の D&D 操作として成立する「2人スワップ（連続 sub_f で 2 味方の座標を完全交換）」は
 // 単一の能動操作スロットとして扱い、誤検知および自動解消時のスワップ崩壊を防止する。
 export function detectSameFrameActiveCommandConflicts(
-  chart: Pick<ChartFile, 'initial_positions' | 'commands'>,
+  chart: Pick<ChartFile, 'initial_positions' | 'commands'> & { stage_id?: string },
   dataset?: ActiveCommandDatasetLike | null
 ): SameFrameActiveCommandConflict[] {
   if (chart.commands.length < 2) {
@@ -210,16 +220,21 @@ export function detectSameFrameActiveCommandConflicts(
   }
 
   const sortedFrames = Array.from(byFrame.keys()).sort((a, b) => a - b);
+  const stage = chart.stage_id ? dataset?.stages?.[chart.stage_id] : undefined;
+  const hasMoveRestriction = Boolean(stage?.move_restriction);
   const unitPositions = new Map<string, GridPos>();
   for (const [unitId, pos] of Object.entries(chart.initial_positions)) {
     unitPositions.set(unitId, { x: pos.x, y: pos.y });
   }
+  const lastMoveSummonTriggerF = new Map<string, number>();
 
   const conflicts: SameFrameActiveCommandConflict[] = [];
 
   for (const frame of sortedFrames) {
     const frameItems = byFrame.get(frame)!;
     const activeItems = frameItems.filter((item) => isPlayerActiveCommand(item.command, dataset));
+    const swapPartnerByCmdId = new Map<string, ChartCommand>();
+    const swapSecondaryCmdIds = new Set<string>();
 
     if (activeItems.length >= 2) {
       // 同一フレーム内の独立能動操作スロットを割り当てる（元の配列出現順を保持）
@@ -237,9 +252,10 @@ export function detectSameFrameActiveCommandConflicts(
         nextSlotIndex += 1;
         slotByLocalIdx[i] = currentSlot;
 
-        // 2人スワップ（座標完全交換または同F再スワップ戻し）の不可分相方を探索
+        // 2者スワップ（味方本体／移動可能味方召喚物の座標完全交換または同F再スワップ戻し）の不可分相方を探索
         if (isMoveLikeCommand(cmdA, dataset) && cmdA.target_pos) {
-          const fromA = unitPositions.get(cmdA.actor);
+          const moverKeyA = getCommandMoverKey(cmdA);
+          const fromA = unitPositions.get(moverKeyA);
           if (fromA) {
             for (let j = i + 1; j < activeItems.length; j += 1) {
               if (slotByLocalIdx[j] !== -1) {
@@ -247,15 +263,16 @@ export function detectSameFrameActiveCommandConflicts(
               }
               const itemB = activeItems[j]!;
               const cmdB = itemB.command;
+              const moverKeyB = getCommandMoverKey(cmdB);
               if (
-                cmdB.actor === cmdA.actor ||
+                moverKeyB === moverKeyA ||
                 !isMoveLikeCommand(cmdB, dataset) ||
                 !cmdB.target_pos ||
                 Math.abs(cmdA.sub_f - cmdB.sub_f) > 1
               ) {
                 continue;
               }
-              const fromB = unitPositions.get(cmdB.actor);
+              const fromB = unitPositions.get(moverKeyB);
               if (!fromB) {
                 continue;
               }
@@ -272,6 +289,8 @@ export function detectSameFrameActiveCommandConflicts(
                 slotByLocalIdx[j] = currentSlot;
                 partnerIdByLocalIdx[i] = cmdB.id;
                 partnerIdByLocalIdx[j] = cmdA.id;
+                swapPartnerByCmdId.set(cmdA.id, cmdB);
+                swapSecondaryCmdIds.add(cmdB.id);
                 break;
               }
             }
@@ -293,27 +312,128 @@ export function detectSameFrameActiveCommandConflicts(
       }
     }
 
-    // このフレームの移動・移動伴う必殺を sub_f 昇順で座標追跡へ反映
+    // このフレームの移動・移動伴う必殺・味方召喚物出現を sub_f 昇順で座標追跡へ反映
+    // stage.move_restriction 違反により不発となる移動（および不可分スワップペア）は座標を更新せず、
+    // 後続フレームのスワップ認識がズレるのを防止する。
     const orderedForMove = [...frameItems].sort((a, b) =>
       a.command.sub_f !== b.command.sub_f
         ? a.command.sub_f - b.command.sub_f
         : a.commandIndex - b.commandIndex
     );
+    const rejectedMoveIdsInFrame = new Set<string>();
     for (const { command } of orderedForMove) {
-      if (command.actor === 'chief' || !command.target_pos) {
+      if (command.actor === 'chief' || rejectedMoveIdsInFrame.has(command.id)) {
+        continue;
+      }
+      if (command.summon_id) {
+        if (command.action_id === 'move' && command.target_pos) {
+          const moverKey = getCommandMoverKey(command);
+          const prevPos = unitPositions.get(moverKey);
+          if (!prevPos) {
+            continue;
+          }
+          if (
+            hasMoveRestriction &&
+            stage &&
+            !swapSecondaryCmdIds.has(command.id) &&
+            !isMoveTargetAllowedByRestriction(stage, prevPos, command.target_pos)
+          ) {
+            rejectedMoveIdsInFrame.add(command.id);
+            const partner = swapPartnerByCmdId.get(command.id);
+            if (partner) rejectedMoveIdsInFrame.add(partner.id);
+            continue;
+          }
+          unitPositions.set(moverKey, {
+            x: command.target_pos.x,
+            y: command.target_pos.y,
+          });
+        }
         continue;
       }
       const action = resolveCommandActionSpec(command, dataset);
-      if (command.action_id === 'move' || action?.category === 'move' || action?.moves_to_target) {
-        unitPositions.set(command.actor, {
-          x: command.target_pos.x,
-          y: command.target_pos.y,
-        });
+      const isSkillMove = Boolean(action?.moves_to_target);
+      if (
+        command.target_pos &&
+        (command.action_id === 'move' || action?.category === 'move' || isSkillMove)
+      ) {
+        const prevPos = unitPositions.get(command.actor);
+        if (
+          !isSkillMove &&
+          hasMoveRestriction &&
+          stage &&
+          prevPos &&
+          !swapSecondaryCmdIds.has(command.id) &&
+          !isMoveTargetAllowedByRestriction(stage, prevPos, command.target_pos)
+        ) {
+          rejectedMoveIdsInFrame.add(command.id);
+          const partner = swapPartnerByCmdId.get(command.id);
+          if (partner) rejectedMoveIdsInFrame.add(partner.id);
+          continue;
+        }
+        const nextPos: GridPos = { x: command.target_pos.x, y: command.target_pos.y };
+        unitPositions.set(command.actor, nextPos);
+
+        // 移動トリガー味方召喚物（例: ガオ【七星】）の座標も軽量追跡して召喚物スワップを 1 スロット認識する
+        if (prevPos && !sameTilePos(prevPos, nextPos) && dataset?.convicts) {
+          for (const [ownerId, conv] of Object.entries(dataset.convicts)) {
+            if (!unitPositions.has(ownerId)) continue;
+            for (const ms of conv.move_triggered_summons ?? []) {
+              if (ms.faction !== 'ally') continue;
+              if (isSkillMove && !ms.trigger_on_skill_move) continue;
+              if (ms.mover_scope === 'self' && ownerId !== command.actor) continue;
+              const trigKey = `${ownerId}:${ms.id}`;
+              const lastF = lastMoveSummonTriggerF.get(trigKey);
+              if (lastF !== undefined && frame - lastF < ms.cooldown_frames) continue;
+              lastMoveSummonTriggerF.set(trigKey, frame);
+              const spawnPos = ms.place_at === 'to_pos' ? nextPos : prevPos;
+              unitPositions.set(`summon:${ownerId}:${ms.summon_id}`, {
+                x: spawnPos.x,
+                y: spawnPos.y,
+              });
+            }
+          }
+        }
+      } else if (action) {
+        for (const step of action.events) {
+          for (const eff of step.effects) {
+            if (eff.type === 'summon' && eff.faction === 'ally' && eff.movable) {
+              const spawnPos = command.target_pos ?? unitPositions.get(command.actor);
+              if (spawnPos) {
+                unitPositions.set(`summon:${command.actor}:${eff.summon_id}`, {
+                  x: spawnPos.x,
+                  y: spawnPos.y,
+                });
+              }
+            }
+          }
+        }
       }
     }
   }
 
   return conflicts;
+}
+
+// コマンドの実行主体名（通常アクターまたは「召喚主【召喚物】」形式）をロケール解決する純粋ヘルパ
+export function formatCommandActorLabel(
+  dataset: ActiveCommandDatasetLike | null | undefined,
+  actorId: string,
+  summonId: string | undefined,
+  locale: Locale = DEFAULT_LOCALE
+): string {
+  const actorName =
+    actorId === 'chief'
+      ? translate(locale, 'actor.chief')
+      : resolveLocalizedText(dataset?.convicts?.[actorId]?.name, locale, undefined, actorId);
+  if (!summonId) {
+    return actorName;
+  }
+  const spec = resolveConvictSummonSpec(dataset?.convicts?.[actorId], summonId);
+  const summonName = resolveLocalizedText(spec?.label, locale, undefined, summonId);
+  return translate(locale, 'actor.summonEntity', {
+    owner: actorName,
+    summon: summonName,
+  });
 }
 
 // 衝突フレーム内の重複コマンド概要文字列を整形する純粋ヘルパ（リントおよび警告バー共通）
@@ -322,10 +442,8 @@ export function formatSameFrameConflictCommandsSummary(
   dataset: ActiveCommandDatasetLike | null | undefined,
   locale: Locale = DEFAULT_LOCALE
 ): string {
-  const resolveActor = (actorId: string): string =>
-    actorId === 'chief'
-      ? translate(locale, 'actor.chief')
-      : resolveLocalizedText(dataset?.convicts?.[actorId]?.name, locale, undefined, actorId);
+  const resolveActor = (actorId: string, summonId?: string): string =>
+    formatCommandActorLabel(dataset, actorId, summonId, locale);
 
   const resolveAction = (actorId: string, actionId: string): string => {
     if (actorId === 'chief') {
@@ -355,13 +473,15 @@ export function formatSameFrameConflictCommandsSummary(
     if (slotRefs.length === 2 && slotRefs[0] && slotRefs[1]) {
       parts.push(
         translate(locale, 'sameFrameConflict.swapSummary', {
-          actorA: resolveActor(slotRefs[0].command.actor),
-          actorB: resolveActor(slotRefs[1].command.actor),
+          actorA: resolveActor(slotRefs[0].command.actor, slotRefs[0].command.summon_id),
+          actorB: resolveActor(slotRefs[1].command.actor, slotRefs[1].command.summon_id),
         })
       );
     } else {
       const cmd = ref.command;
-      parts.push(`${resolveActor(cmd.actor)}: ${resolveAction(cmd.actor, cmd.action_id)}`);
+      parts.push(
+        `${resolveActor(cmd.actor, cmd.summon_id)}: ${resolveAction(cmd.actor, cmd.action_id)}`
+      );
     }
   }
 
@@ -708,12 +828,7 @@ export function lintTimeline(
       !canAllyOccupyTile(sim.stage, ev.toPos.x, ev.toPos.y)
     ) {
       const tileType = getBoardTileType(sim.stage, ev.toPos.x, ev.toPos.y);
-      const actorName = resolveLocalizedText(
-        sim.dataset.convicts[ev.actor]?.name,
-        locale,
-        undefined,
-        ev.actor
-      );
+      const actorName = formatCommandActorLabel(sim.dataset, ev.actor, ev.summonId, locale);
       diagnostics.push({
         abs_f: ev.abs_f,
         sub_f: ev.sub_f,
@@ -748,11 +863,11 @@ export function lintTimeline(
       !canAllyOccupyTile(sim.stage, dest.x, dest.y)
     ) {
       const tileType = getBoardTileType(sim.stage, dest.x, dest.y);
-      const actorName = resolveLocalizedText(
-        sim.dataset.convicts[ev.command.actor]?.name,
-        locale,
-        undefined,
-        ev.command.actor
+      const actorName = formatCommandActorLabel(
+        sim.dataset,
+        ev.command.actor,
+        ev.command.summon_id,
+        locale
       );
       diagnostics.push({
         abs_f: ev.abs_f,
@@ -1480,18 +1595,56 @@ export function lintTimeline(
     }
   }
 
-  // 3.5. 移動回数枯渇・移動範囲制限外による不発リント（2人スワップは先頭側 1 件に集約）
+  // 3.5. 移動回数枯渇・移動範囲制限外・召喚物移動不可/未召喚による不発リント（2者スワップは先頭側 1 件に集約）
   for (const rej of resourceAnalysis.rejectedCommands) {
     if (rej.isSwapSecondary) continue;
-    if (rej.kind !== 'move_count' && rej.kind !== 'move_restriction') continue;
-    const actorLabel = resolveActorLabel(rej.actor);
-    const partnerLabel = rej.swapPartnerActor ? resolveActorLabel(rej.swapPartnerActor) : '';
+    if (
+      rej.kind !== 'move_count' &&
+      rej.kind !== 'move_restriction' &&
+      rej.kind !== 'summon_move_invalid'
+    ) {
+      continue;
+    }
+    const actorLabel = formatCommandActorLabel(sim.dataset, rej.actor, rej.summonId, locale);
+    const partnerLabel = rej.swapPartnerActor
+      ? formatCommandActorLabel(sim.dataset, rej.swapPartnerActor, rej.swapPartnerSummonId, locale)
+      : '';
     const fromX = rej.fromPos?.x ?? 0;
     const fromY = rej.fromPos?.y ?? 0;
     const toX = rej.toPos?.x ?? 0;
     const toY = rej.toPos?.y ?? 0;
 
-    if (rej.kind === 'move_count') {
+    if (rej.kind === 'summon_move_invalid') {
+      const spec = rej.summonId
+        ? resolveConvictSummonSpec(sim.dataset.convicts[rej.actor], rej.summonId)
+        : null;
+      const summonName = resolveLocalizedText(spec?.label, locale, undefined, rej.summonId ?? '');
+      const ownerName = resolveActorLabel(rej.actor);
+      diagnostics.push({
+        abs_f: rej.abs_f,
+        sub_f: rej.sub_f,
+        severity: 'warning',
+        code: 'ALLY_SUMMON_MOVE_INVALID',
+        commandId: rej.commandId,
+        actor: rej.actor,
+        actionId: rej.actionId,
+        targetId: rej.summonId,
+        message:
+          rej.reason === 'summon_not_movable'
+            ? translate(locale, 'engine.lint.summonMoveNotMovable', {
+                owner: ownerName,
+                summon: summonName,
+                toX,
+                toY,
+              })
+            : translate(locale, 'engine.lint.summonMoveNotActive', {
+                owner: ownerName,
+                summon: summonName,
+                toX,
+                toY,
+              }),
+      });
+    } else if (rej.kind === 'move_count') {
       diagnostics.push({
         abs_f: rej.abs_f,
         sub_f: rej.sub_f,

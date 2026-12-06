@@ -2247,6 +2247,38 @@ export const jaMessages = {
   'board.legendSpatialAura': '空間オーラ',
   'board.legendAuraOverlap': '重複',
   'mobile.entityCardKindAllySummon': '味方召喚',
+  'actor.summonEntity': '{owner}【{summon}】',
+  'safety.summonMoveChiefUnsupported':
+    'コマンド {cmdId}: 局長（chief）に対して summon_id "{summonId}" を指定することはできません。',
+  'safety.summonIdOnlyOnMove':
+    'コマンド {cmdId}: summon_id "{summonId}" は移動コマンド（action_id: move）でのみ指定できます（現在: {actionId}）。',
+  'safety.undefinedCommandSummon':
+    'コマンド {cmdId}: コンビクト "{actor}" に召喚物 "{summonId}" の定義が存在しません。',
+  'engine.lint.summonMoveNotActive':
+    '{owner}の召喚物【{summon}】はこのフレーム時点で戦場に存在しないため、({toX},{toY}) への移動は不発となりました（移動回数非消費）。',
+  'engine.lint.summonMoveNotMovable':
+    '{owner}の召喚物【{summon}】は移動不可（movable: false）のため、({toX},{toY}) への移動は不発となりました（移動回数非消費）。',
+  'transientWarn.summonMoveInvalidHeadlineSingle':
+    '残 {clock} ({frame}F): {actor} の移動が不発',
+  'transientWarn.summonMoveInvalidHeadlineMulti':
+    '残 {clock} ({frame}F): {actor} の移動が不発（他 {extra} 件）',
+  'transientWarn.summonMoveNotActiveDetail':
+    '対象フレームに召喚物【{summon}】が戦場に存在しません（移動回数非消費・座標維持）',
+  'transientWarn.summonMoveNotMovableDetail':
+    '召喚物【{summon}】は移動不可（movable: false）です（移動回数非消費・座標維持）',
+  'timeline.summonMovePinLabel': '【{summon}】{action}',
+  'timeline.pinRejectedSummonNotActive':
+    '残 {clock} ({frame}F): 召喚物【{summon}】が戦場に未存在のため移動不発',
+  'timeline.pinRejectedSummonNotMovable':
+    '残 {clock} ({frame}F): 召喚物【{summon}】は移動不可のため移動不発',
+  'logExport.timeline.rejectedSummonNotActive': '対象召喚物が戦場に未存在のため移動不発',
+  'logExport.timeline.rejectedSummonNotMovable': '対象召喚物が移動不可のため移動不発',
+  'board.allySummonTipMovableHint':
+    '移動可能（編集モード時はドラッグ移動・味方スワップ可／移動回数 1 消費・移動制限適用）',
+  'editor.targetInstantSelf': '即時発動（マス指定不要）',
+  'editor.moveTargetEntityLabel': '移動主体（本体 / 召喚物）',
+  'editor.moveTargetSelfOption': '{actor}（本体）',
+  'editor.moveTargetSummonOption': '【{summon}】（召喚物: {id}）',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

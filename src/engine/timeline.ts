@@ -270,6 +270,10 @@ export type TimelineEvent =
       kind: 'unit_move';
       commandId: string;
       actor: string;
+      /** 移動可能な味方召喚物（例: ガオ【七星】）の移動時は summon_id・インスタンス ID・ラベルを保持 */
+      summonId?: string;
+      summonInstanceId?: string;
+      summonLabel?: LocalizedText;
       fromPos: GridPos;
       toPos: GridPos;
       purpose: ChartCommand['purpose'];
@@ -451,6 +455,7 @@ export type TimelineEvent =
       pos: GridPos;
       durationF: number;
       expiresAtF: number | null;
+      movable?: boolean;
     })
   | (EventOrderKey & {
       id: string;
@@ -1025,9 +1030,15 @@ function buildTimelineSinglePass(
     pos: GridPos;
     durationF: number;
     maxActive: number;
+    movable: boolean;
     commandId?: string;
     actionId?: string;
     triggerSpecId?: string;
+  };
+  type InternalAllySummonMoveItem = EventOrderKey & {
+    kind: '__ally_summon_move';
+    command: ChartCommand;
+    summonId: string;
   };
   type InternalAllySummonExpireItem = EventOrderKey & {
     kind: '__ally_summon_expire';
@@ -1071,6 +1082,7 @@ function buildTimelineSinglePass(
     | InternalStateMarkerMassClearItem
     | InternalEnemySummonExpireItem
     | InternalAllySummonSpawnItem
+    | InternalAllySummonMoveItem
     | InternalAllySummonExpireItem
     | InternalSummonCoCastItem
     | InternalPeriodicMarkConsumeItem
@@ -1329,6 +1341,7 @@ function buildTimelineSinglePass(
     const cancelMove = sortedCommands.find(
       (cmd) =>
         cmd.actor === uid &&
+        !cmd.summon_id &&
         cmd.action_id === 'move' &&
         cmd.input_f <= guard.cancel_until_f &&
         !blockedCommandIds.has(cmd.id)
@@ -1904,8 +1917,21 @@ function buildTimelineSinglePass(
   for (let cmdIdx = 0; cmdIdx < sortedCommands.length; cmdIdx += 1) {
     const cmd = sortedCommands[cmdIdx]!;
     if (cmd.action_id === 'move') {
-      // 移動回数枯渇または移動範囲制限外により不発と判定された移動コマンドは座標変更・イベント化を行わない
+      // 移動回数枯渇・移動範囲制限外・未召喚/移動不可により不発と判定された移動コマンドは座標変更・イベント化を行わない
       if (blockedCommandIds.has(cmd.id)) {
+        continue;
+      }
+      // 味方召喚物の移動は動的に出現・消滅する召喚物座標を参照するため、イベントループ上で時系列解決する
+      if (cmd.summon_id) {
+        pendingQueue.push({
+          kind: '__ally_summon_move',
+          command: cmd,
+          summonId: cmd.summon_id,
+          abs_f: cmd.input_f,
+          sub_f: cmd.sub_f,
+          priority: 10,
+          seqOrder: allocSeq(),
+        });
         continue;
       }
       const fromPos = allyPosMap.get(cmd.actor) ?? { x: 0, y: 0 };
@@ -2051,7 +2077,7 @@ function buildTimelineSinglePass(
         if (later.actor !== cmd.actor) continue;
         if (blockedCommandIds.has(later.id)) continue;
         const laterIsMove =
-          later.action_id === 'move' ||
+          (later.action_id === 'move' && !later.summon_id) ||
           Boolean(getActionForCommand(dataset, later)?.moves_to_target);
         if (laterIsMove) {
           cancellingMove = later;
@@ -2735,6 +2761,7 @@ function buildTimelineSinglePass(
     pos: GridPos;
     spawnedAtF: number;
     expiresAtF: number | null;
+    movable: boolean;
   }
   interface RegisteredMoveTriggeredSummon {
     key: string;
@@ -2790,6 +2817,7 @@ function buildTimelineSinglePass(
     pos: GridPos;
     durationF: number;
     maxActive: number;
+    movable?: boolean;
     absF: number;
     subF: number;
     priority: number;
@@ -2797,6 +2825,7 @@ function buildTimelineSinglePass(
     actionId?: string;
     triggerSpecId?: string;
   }): void => {
+    const isMovable = Boolean(params.movable);
     const existingSame = Array.from(activeAllySummons.values()).filter(
       (s) => s.sourceUnitId === params.sourceUnitId && s.summonId === params.summonId
     );
@@ -2821,6 +2850,7 @@ function buildTimelineSinglePass(
       pos: { x: params.pos.x, y: params.pos.y },
       spawnedAtF: params.absF,
       expiresAtF,
+      movable: isMovable,
     });
     finalEvents.push({
       id: allocId('ally_sum_spawn'),
@@ -2835,6 +2865,7 @@ function buildTimelineSinglePass(
       pos: { x: params.pos.x, y: params.pos.y },
       durationF: params.durationF,
       expiresAtF,
+      movable: isMovable,
       abs_f: params.absF,
       sub_f: params.subF,
       priority: params.priority,
@@ -4746,12 +4777,64 @@ function buildTimelineSinglePass(
         pos: ev.pos,
         durationF: ev.durationF,
         maxActive: ev.maxActive,
+        movable: ev.movable,
         absF: ev.abs_f,
         subF: ev.sub_f,
         priority: ev.priority,
         commandId: ev.commandId,
         actionId: ev.actionId,
         triggerSpecId: ev.triggerSpecId,
+      });
+      continue;
+    }
+
+    if (ev.kind === '__ally_summon_move') {
+      const cmd = ev.command;
+      const matching = Array.from(activeAllySummons.values()).filter(
+        (s) =>
+          s.sourceUnitId === cmd.actor &&
+          s.summonId === ev.summonId &&
+          (s.expiresAtF === null || ev.abs_f < s.expiresAtF)
+      );
+      const targetSummon = matching[matching.length - 1];
+      if (!targetSummon || !targetSummon.movable) {
+        // 未召喚・消滅済みまたは移動不可（movable !== true）召喚物への移動命令は安全に不発扱いとする
+        continue;
+      }
+      const fromPos: GridPos = { x: targetSummon.pos.x, y: targetSummon.pos.y };
+      const toPos: GridPos = cmd.target_pos
+        ? { x: cmd.target_pos.x, y: cmd.target_pos.y }
+        : { ...fromPos };
+      targetSummon.pos = { x: toPos.x, y: toPos.y };
+      finalEvents.push({
+        id: allocId('cmd'),
+        kind: 'command_input',
+        command: cmd,
+        actionCategory: 'move',
+        inputLockF: 0,
+        cancelGuardF: 0,
+        cancelMode: 'full_offhand',
+        abs_f: ev.abs_f,
+        sub_f: ev.sub_f,
+        priority: 10,
+        seqOrder: allocSeq(),
+      });
+      finalEvents.push({
+        id: allocId('move'),
+        kind: 'unit_move',
+        commandId: cmd.id,
+        actor: cmd.actor,
+        summonId: targetSummon.summonId,
+        summonInstanceId: targetSummon.instanceId,
+        summonLabel: targetSummon.label,
+        fromPos,
+        toPos,
+        purpose: cmd.purpose,
+        isSkillMove: false,
+        abs_f: ev.abs_f,
+        sub_f: ev.sub_f,
+        priority: 10,
+        seqOrder: allocSeq(),
       });
       continue;
     }
@@ -5063,6 +5146,10 @@ function buildTimelineSinglePass(
     }
 
     if (ev.kind === 'unit_move') {
+      if (ev.summonId) {
+        finalEvents.push(ev);
+        continue;
+      }
       liveAllyPosMap.set(ev.actor, { x: ev.toPos.x, y: ev.toPos.y });
       finalEvents.push(ev);
       // 移動トリガー自動召喚（不発移動はすでに blockedCommandIds で除外済み・実移動のみ発火）
@@ -5084,7 +5171,20 @@ function buildTimelineSinglePass(
               : { x: ev.fromPos.x, y: ev.fromPos.y };
           const delayF = reg.spec.delay_frames ?? 0;
           const spawnF = ev.abs_f + delayF;
-          const spawnSubF = delayF === 0 ? ev.sub_f : 0;
+          // 召喚主本体（sub_f）が自身の移動可能召喚物（sub_f + 1）と不可分スワップした同フレームで CT 満了再召喚が
+          // 発生する場合、召喚物の押し出し移動（sub_f + 1, pri=10）を先に解決してから再召喚（pri=12）することで
+          // スワップ判定と移動回数 1 消費の整合を壊さない。
+          const hasPartnerOwnSummonSwap =
+            delayF === 0 &&
+            pendingQueue.some(
+              (item) =>
+                item.kind === '__ally_summon_move' &&
+                item.abs_f === ev.abs_f &&
+                item.sub_f === ev.sub_f + 1 &&
+                item.command.actor === reg.ownerUnitId &&
+                item.summonId === reg.spec.summon_id
+            );
+          const spawnSubF = delayF === 0 ? (hasPartnerOwnSummonSwap ? ev.sub_f + 1 : ev.sub_f) : 0;
           const durationF = reg.spec.duration_frames ?? PERMANENT_DURATION_F;
           insertSorted({
             kind: '__ally_summon_spawn',
@@ -5094,6 +5194,7 @@ function buildTimelineSinglePass(
             pos: spawnPos,
             durationF,
             maxActive: reg.spec.max_active,
+            movable: reg.spec.faction === 'ally' && Boolean(reg.spec.movable),
             commandId: ev.commandId,
             actionId: 'move',
             triggerSpecId: reg.spec.id,
@@ -5730,6 +5831,7 @@ function buildTimelineSinglePass(
           pos: { x: ev.targetPos.x, y: ev.targetPos.y },
           durationF: eff.duration_frames ?? eff.duration_f ?? PERMANENT_DURATION_F,
           maxActive: eff.max_active ?? eff.max_instances ?? 1,
+          movable: Boolean(eff.movable),
           absF: ev.abs_f,
           subF: ev.sub_f,
           priority: ev.priority,

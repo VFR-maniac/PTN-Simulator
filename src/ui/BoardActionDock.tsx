@@ -169,7 +169,10 @@ export function BoardActionDock({
                   isTargetingThis ? ' is-targeting' : ''
                 }`}
                 aria-pressed={isTargetingThis}
-                onPointerDown={(e) =>
+                onPointerDown={(e) => {
+                  if (!targeting.requiresTile) {
+                    return;
+                  }
                   onStartSkillDrag(
                     e,
                     activeEditorActorId,
@@ -177,8 +180,8 @@ export function BoardActionDock({
                     fullLabel,
                     activeActorName,
                     activeActorColor
-                  )
-                }
+                  );
+                }}
                 onClick={() => onActionButtonClick(activeEditorActorId, action.id)}
                 {...tooltip.bind({
                   title: `${activeActorName} — ${fullLabel}`,

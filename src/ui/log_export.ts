@@ -11,6 +11,7 @@ import {
   compareEventOrder,
   DEFAULT_CRIT_EVAL_MODE,
   formatAreaSpecLabel,
+  formatCommandActorLabel,
   formatRemainingTime,
   PERMANENT_DURATION_F,
   resolveUnitReforge,
@@ -809,9 +810,20 @@ export function buildBattleLogExportText(options: BattleLogExportOptions): strin
 
     if (entry.kind === 'rejected_command' && entry.rejected) {
       const r = entry.rejected;
-      const actorName = resolveActorName(sim.dataset, r.actor, locale);
+      const actorName = formatCommandActorLabel(sim.dataset, r.actor, r.summonId, locale);
       const actionLabel = resolveActionLabel(sim.dataset, r.actor, r.actionId, locale);
-      if (r.kind === 'move_count') {
+      if (r.kind === 'summon_move_invalid') {
+        const reasonKey =
+          r.reason === 'summon_not_movable'
+            ? 'logExport.timeline.rejectedSummonNotMovable'
+            : 'logExport.timeline.rejectedSummonNotActive';
+        lines.push(
+          `${ts(r.abs_f, r.sub_f)} [REJECT] ${actorName} | ${actionLabel} | ${translate(
+            locale,
+            reasonKey
+          )} (summon=${r.summonId ?? ''}, cmd=${r.commandId})`
+        );
+      } else if (r.kind === 'move_count') {
         lines.push(
           `${ts(r.abs_f, r.sub_f)} [REJECT] ${actorName} | ${actionLabel} | ${translate(
             locale,
@@ -959,9 +971,12 @@ export function buildBattleLogExportText(options: BattleLogExportOptions): strin
 
       case 'command_input': {
         const cmd = ev.command;
-        const actorName = resolveActorName(sim.dataset, cmd.actor, locale);
+        const actorName = formatCommandActorLabel(sim.dataset, cmd.actor, cmd.summon_id, locale);
         const actionLabel = resolveActionLabel(sim.dataset, cmd.actor, cmd.action_id, locale);
         const details: string[] = [`cmd=${cmd.id}`];
+        if (cmd.summon_id) {
+          details.push(`summon=${cmd.summon_id}`);
+        }
         if (cmd.action_id === 'move') {
           details.push(
             cmd.purpose === 'cancel'
@@ -990,13 +1005,14 @@ export function buildBattleLogExportText(options: BattleLogExportOptions): strin
       }
 
       case 'unit_move': {
-        const actorName = resolveActorName(sim.dataset, ev.actor, locale);
+        const actorName = formatCommandActorLabel(sim.dataset, ev.actor, ev.summonId, locale);
         const purposeLabel =
           ev.purpose === 'cancel'
             ? translate(locale, 'logExport.timeline.movePurposeCancel')
             : translate(locale, 'logExport.timeline.movePurposeReposition');
+        const summonMeta = ev.summonId ? `, summon=${ev.summonId}` : '';
         lines.push(
-          `${ts(ev.abs_f, ev.sub_f)} [MOVE] ${actorName} | ${purposeLabel} | (${ev.fromPos.x},${ev.fromPos.y})->(${ev.toPos.x},${ev.toPos.y}) (cmd=${ev.commandId})`
+          `${ts(ev.abs_f, ev.sub_f)} [MOVE] ${actorName} | ${purposeLabel} | (${ev.fromPos.x},${ev.fromPos.y})->(${ev.toPos.x},${ev.toPos.y}) (cmd=${ev.commandId}${summonMeta})`
         );
         break;
       }

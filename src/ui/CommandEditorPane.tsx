@@ -2,12 +2,19 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
+  formatCommandActorLabel,
   resolveWaveDisplayName,
   type SimulationTimeline,
 } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
-import type { ChartCommand, ChartFile } from '../schema/index.ts';
 import {
+  listConvictMovableAllySummons,
+  resolveConvictSummonSpec,
+  type ChartCommand,
+  type ChartFile,
+} from '../schema/index.ts';
+import {
+  inspectActionTargeting,
   updateLocalizedTextField,
   type CommandUpdatePatch,
 } from './chart_editor.ts';
@@ -169,6 +176,30 @@ export function CommandEditorPane({
     [sim.dataset, sim.roster, selectedCommand, locale]
   );
 
+  const selectedCommandTargeting = useMemo(
+    () =>
+      selectedCommand
+        ? inspectActionTargeting(sim.dataset, selectedCommand.actor, selectedCommand.action_id)
+        : null,
+    [sim.dataset, selectedCommand]
+  );
+
+  const selectedActorMovableSummons = useMemo(() => {
+    if (!selectedCommand || selectedCommand.actor === 'chief') return [];
+    const convict = sim.dataset.convicts[selectedCommand.actor];
+    const movables = listConvictMovableAllySummons(convict);
+    if (
+      selectedCommand.summon_id &&
+      !movables.some((m) => m.summonId === selectedCommand.summon_id)
+    ) {
+      const existing = resolveConvictSummonSpec(convict, selectedCommand.summon_id);
+      if (existing) {
+        return [...movables, existing];
+      }
+    }
+    return movables;
+  }, [sim.dataset.convicts, selectedCommand]);
+
   const clampX = (val: number): number => Math.max(0, Math.min(cols - 1, Math.round(val)));
   const clampY = (val: number): number => Math.max(0, Math.min(rows - 1, Math.round(val)));
 
@@ -239,7 +270,13 @@ export function CommandEditorPane({
           {selectedCommand && (
             <div className="header-group">
               <span className="badge badge-info">
-                {resolveActorName(sim.dataset, selectedCommand.actor, locale)}「
+                {formatCommandActorLabel(
+                  sim.dataset,
+                  selectedCommand.actor,
+                  selectedCommand.summon_id,
+                  locale
+                )}
+                「
                 {resolveActionLabel(
                   sim.dataset,
                   selectedCommand.actor,
@@ -307,7 +344,7 @@ export function CommandEditorPane({
                 {sortedCommands.map((cmd) => (
                   <option key={cmd.id} value={cmd.id}>
                     {cmd.input_f}F{cmd.sub_f > 0 ? `.${cmd.sub_f}` : ''} ·{' '}
-                    {resolveActorName(sim.dataset, cmd.actor, locale)}「
+                    {formatCommandActorLabel(sim.dataset, cmd.actor, cmd.summon_id, locale)}「
                     {resolveActionLabel(sim.dataset, cmd.actor, cmd.action_id, locale)}」 ({cmd.id})
                   </option>
                 ))}
@@ -476,7 +513,7 @@ export function CommandEditorPane({
               </div>
             )}
 
-            {/* 対象確認＆盤面マス変更ボタン */}
+            {/* 対象確認＆盤面マス変更ボタン（即時発動・マス指定不要スキルはマス指定ボタンを抑止） */}
             <div className="editor-field">
               <div className="editor-label-row">
                 <span className="editor-label">{t('editor.targetSummaryLabel')}</span>
@@ -488,35 +525,42 @@ export function CommandEditorPane({
                         selectedCommand.target_unit,
                         locale
                       )
-                    : t('editor.targetNone')}
+                    : selectedCommandTargeting && !selectedCommandTargeting.requiresTile
+                      ? t('editor.targetInstantSelf')
+                      : t('editor.targetNone')}
                 </span>
               </div>
-              <div className="editor-pos-row">
-                <button
-                  type="button"
-                  className={`btn btn-sm${isPickingTile ? ' btn-warn' : ' btn-primary'}`}
-                  aria-pressed={isPickingTile}
-                  onClick={onTogglePickTile}
-                  {...tooltip.bind({
-                    title: t('editor.pickBoardTipTitle'),
-                    lines: [t('editor.pickBoardTipLine')],
-                    accent: isPickingTile ? 'amber' : 'cyan',
-                  })}
-                >
-                  {isPickingTile ? t('editor.pickBoardActiveBtn') : t('editor.pickBoardBtn')}
-                </button>
-                {selectedCommand.target_pos && (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() =>
-                      onUpdateCommand(selectedCommand.id, { target_pos: null })
-                    }
-                  >
-                    {t('editor.clearPosBtn')}
-                  </button>
-                )}
-              </div>
+              {(selectedCommandTargeting?.requiresTile !== false ||
+                selectedCommand.target_pos !== undefined) && (
+                <div className="editor-pos-row">
+                  {selectedCommandTargeting?.requiresTile !== false && (
+                    <button
+                      type="button"
+                      className={`btn btn-sm${isPickingTile ? ' btn-warn' : ' btn-primary'}`}
+                      aria-pressed={isPickingTile}
+                      onClick={onTogglePickTile}
+                      {...tooltip.bind({
+                        title: t('editor.pickBoardTipTitle'),
+                        lines: [t('editor.pickBoardTipLine')],
+                        accent: isPickingTile ? 'amber' : 'cyan',
+                      })}
+                    >
+                      {isPickingTile ? t('editor.pickBoardActiveBtn') : t('editor.pickBoardBtn')}
+                    </button>
+                  )}
+                  {selectedCommand.target_pos && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() =>
+                        onUpdateCommand(selectedCommand.id, { target_pos: null })
+                      }
+                    >
+                      {t('editor.clearPosBtn')}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* メモ */}
@@ -619,6 +663,7 @@ export function CommandEditorPane({
                       onUpdateCommand(selectedCommand.id, {
                         actor: nextActor,
                         action_id: nextActionId,
+                        summon_id: null,
                       });
                     }}
                   >
@@ -635,9 +680,21 @@ export function CommandEditorPane({
                   <select
                     className="ui-select editor-select"
                     value={selectedCommand.action_id}
-                    onChange={(e) =>
-                      onUpdateCommand(selectedCommand.id, { action_id: e.target.value })
-                    }
+                    onChange={(e) => {
+                      const nextActionId = e.target.value;
+                      const nextTargeting = inspectActionTargeting(
+                        sim.dataset,
+                        selectedCommand.actor,
+                        nextActionId
+                      );
+                      onUpdateCommand(selectedCommand.id, {
+                        action_id: nextActionId,
+                        ...(nextActionId !== 'move' ? { summon_id: null } : {}),
+                        ...(!nextTargeting.requiresTile
+                          ? { target_pos: null, target_unit: null }
+                          : {}),
+                      });
+                    }}
                   >
                     {selectedActionOptions.map((opt) => (
                       <option key={opt.id} value={opt.id}>
@@ -647,6 +704,37 @@ export function CommandEditorPane({
                   </select>
                 </label>
               </div>
+
+              {/* 移動対象（本体 vs 移動可能な味方召喚物） */}
+              {selectedCommand.action_id === 'move' &&
+                selectedActorMovableSummons.length > 0 && (
+                  <label className="editor-field">
+                    <span className="editor-label">{t('editor.moveTargetEntityLabel')}</span>
+                    <select
+                      className="ui-select editor-select"
+                      value={selectedCommand.summon_id ?? ''}
+                      onChange={(e) =>
+                        onUpdateCommand(selectedCommand.id, {
+                          summon_id: e.target.value || null,
+                        })
+                      }
+                    >
+                      <option value="">
+                        {t('editor.moveTargetSelfOption', {
+                          actor: resolveActorName(sim.dataset, selectedCommand.actor, locale),
+                        })}
+                      </option>
+                      {selectedActorMovableSummons.map((s) => (
+                        <option key={s.summonId} value={s.summonId}>
+                          {t('editor.moveTargetSummonOption', {
+                            summon: resolveText(s.label, s.summonId),
+                            id: s.summonId,
+                          })}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
 
               {/* target_unit & manual X/Y */}
               <label className="editor-field">

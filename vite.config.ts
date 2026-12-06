@@ -15,7 +15,7 @@ const SRC_DATA_RE = /(?:^|\/)src\/data\//;
 const DATA_ASSET_RE =
   /(?:^|\/)data\/(?:[^?#]*\.ya?ml(?:[?#]|$)|(?:rules|master|stages|rosters|charts)(?:\/|$))|^\/?data(?:\/|$)/;
 const SRC_UI_PURE_LOGIC_RE =
-  /(?:^|\/)src\/ui\/(view_helpers|board_hud|easy_replay_feed|playback|shortcuts|transient_warning|chart_editor|roster_editor|stage_editor|ownership_store|verification_ui|viewport_layout|yaml_upload|types|version)\.ts(?:[?#]|$)/;
+  /(?:^|\/)src\/ui\/(view_helpers|board_hud|easy_replay_feed|log_export|playback|shortcuts|transient_warning|chart_editor|roster_editor|stage_editor|ownership_store|verification_ui|viewport_layout|yaml_upload|types|version)\.ts(?:[?#]|$)/;
 
 // サードパーティ依存およびアプリ内部モジュールを単方向依存グラフに沿って責務別チャンクへ分離する。
 // - vendor-react / vendor-zod / vendor-yaml / vendor: 外部依存

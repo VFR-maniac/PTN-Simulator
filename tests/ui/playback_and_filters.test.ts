@@ -25,6 +25,10 @@ import {
   stepForward,
   stepPlaybackSpeed,
 } from '../../src/ui/playback.ts';
+import {
+  buildBattleLogExportFilename,
+  buildBattleLogExportText,
+} from '../../src/ui/log_export.ts';
 import { APP_VERSION } from '../../src/ui/version.ts';
 import {
   assignBuffBandSubRows,
@@ -991,7 +995,27 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
     }
   });
 
-  it('syncs APP_VERSION automatically from package.json', () => {
-    expect(APP_VERSION).toBe('0.39.1');
+  it('syncs APP_VERSION automatically from package.json and exports full vs filtered battle logs cleanly', () => {
+    expect(APP_VERSION).toBe('0.40.0');
+
+    const dataset = loadClonedSampleDataset();
+    const sim = buildTimeline(dataset, 'yakuzo_requiem6_sample', 'ja');
+    const fullLog = buildBattleLogExportText({
+      sim,
+      locale: 'ja',
+      mode: 'full',
+    });
+    const filteredLog = buildBattleLogExportText({
+      sim,
+      locale: 'ja',
+      mode: 'filtered',
+      showAllMoves: false,
+      resolutionMode: 1,
+    });
+    expect(fullLog).toContain(`v${APP_VERSION}`);
+    expect(fullLog.length).toBeGreaterThan(filteredLog.length);
+    expect(buildBattleLogExportFilename(sim.chartId, new Date(2026, 0, 2, 3, 4, 5))).toBe(
+      'ptn_log_yakuzo_requiem6_sample_20260102-030405.txt'
+    );
   });
 });

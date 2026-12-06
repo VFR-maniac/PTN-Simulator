@@ -58,6 +58,8 @@ describe('Vite server/preview ports, relative base, and manualChunks (vite.confi
     expect(resolveManualChunk('src\\ui\\board_hud.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('/repo/src/ui/easy_replay_feed.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('src\\ui\\easy_replay_feed.ts')).toBe('app-ui-logic');
+    expect(resolveManualChunk('/repo/src/ui/log_export.ts')).toBe('app-ui-logic');
+    expect(resolveManualChunk('src\\ui\\log_export.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('/repo/src/ui/chart_editor.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('/repo/src/ui/roster_editor.ts')).toBe('app-ui-logic');
     expect(resolveManualChunk('/repo/src/ui/stage_editor.ts')).toBe('app-ui-logic');

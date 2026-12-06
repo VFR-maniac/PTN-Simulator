@@ -29,6 +29,7 @@ import {
   findActiveEasyReplayIndex,
 } from './easy_replay_feed.ts';
 import { FormulaInspector } from './FormulaInspector.tsx';
+import { sanitizeExportFilenameSegment } from './log_export.ts';
 import { formatShortTime } from './playback.ts';
 import type { OwnershipState } from './ownership_store.ts';
 import type { RosterUnitParamsPatch } from './roster_editor.ts';
@@ -99,6 +100,9 @@ export interface InspectorPaneProps {
   showAllMoves: boolean;
   filteredLogRows: readonly LogRow[];
   easyReplayFeed: readonly EasyReplayActionItem[];
+  onCopyBattleLog?: () => void;
+  battleLogCopied?: boolean;
+  onDownloadBattleLog?: () => void;
   isPlaying: boolean;
   pinnedEasyReplayId: string | null;
   onHoverEasyReplayItem: (item: EasyReplayActionItem | null) => void;
@@ -263,6 +267,9 @@ export function InspectorPane({
   showAllMoves,
   filteredLogRows,
   easyReplayFeed,
+  onCopyBattleLog,
+  battleLogCopied = false,
+  onDownloadBattleLog,
   isPlaying,
   pinnedEasyReplayId,
   onHoverEasyReplayItem,
@@ -710,6 +717,39 @@ export function InspectorPane({
                       </span>
                       <span>{t('easyReplay.autoFollowBtn')}</span>
                     </button>
+                    {onCopyBattleLog && (
+                      <button
+                        type="button"
+                        className={`log-export-btn${battleLogCopied ? ' is-copied' : ''}`}
+                        onClick={onCopyBattleLog}
+                        {...tooltip.bind({
+                          title: t('logExport.copyTipTitle'),
+                          lines: [t('logExport.copyTipLine1'), t('logExport.copyTipLine2')],
+                          accent: 'cyan',
+                        })}
+                      >
+                        {battleLogCopied ? t('logExport.copiedBtn') : t('logExport.copyBtn')}
+                      </button>
+                    )}
+                    {onDownloadBattleLog && (
+                      <button
+                        type="button"
+                        className="log-export-btn"
+                        onClick={onDownloadBattleLog}
+                        {...tooltip.bind({
+                          title: t('logExport.saveTipTitle'),
+                          lines: [
+                            t('logExport.saveTipLine1'),
+                            t('logExport.saveTipLine2', {
+                              file: `ptn_log_${sanitizeExportFilenameSegment(sim.chartId)}_YYYYMMDD-HHMMSS.txt`,
+                            }),
+                          ],
+                          accent: 'emerald',
+                        })}
+                      >
+                        {t('logExport.saveBtn')}
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1017,16 +1057,55 @@ export function InspectorPane({
               </div>
             ) : (
               <div>
-                <div
-                  className="header-row pane-subtitle"
-                  style={{ marginBottom: '0.45rem' }}
-                >
-                  <span>
-                    {showAllMoves
-                      ? t('inspector.logMoveFilterAll')
-                      : t('inspector.logMoveFilterCancel')}
-                  </span>
-                  <span>{t('inspector.logClickSeekHint')}</span>
+                <div className="log-detail-toolbar pane-subtitle">
+                  <div className="log-detail-toolbar-meta">
+                    <span>
+                      {showAllMoves
+                        ? t('inspector.logMoveFilterAll')
+                        : t('inspector.logMoveFilterCancel')}
+                    </span>
+                    <span className="log-detail-toolbar-sep" aria-hidden="true">
+                      ·
+                    </span>
+                    <span>{t('inspector.logClickSeekHint')}</span>
+                  </div>
+                  {(onCopyBattleLog || onDownloadBattleLog) && (
+                    <div className="log-detail-toolbar-actions">
+                      {onCopyBattleLog && (
+                        <button
+                          type="button"
+                          className={`log-export-btn${battleLogCopied ? ' is-copied' : ''}`}
+                          onClick={onCopyBattleLog}
+                          {...tooltip.bind({
+                            title: t('logExport.copyTipTitle'),
+                            lines: [t('logExport.copyTipLine1'), t('logExport.copyTipLine2')],
+                            accent: 'cyan',
+                          })}
+                        >
+                          {battleLogCopied ? t('logExport.copiedBtn') : t('logExport.copyBtn')}
+                        </button>
+                      )}
+                      {onDownloadBattleLog && (
+                        <button
+                          type="button"
+                          className="log-export-btn"
+                          onClick={onDownloadBattleLog}
+                          {...tooltip.bind({
+                            title: t('logExport.saveTipTitle'),
+                            lines: [
+                              t('logExport.saveTipLine1'),
+                              t('logExport.saveTipLine2', {
+                                file: `ptn_log_${sanitizeExportFilenameSegment(sim.chartId)}_YYYYMMDD-HHMMSS.txt`,
+                              }),
+                            ],
+                            accent: 'emerald',
+                          })}
+                        >
+                          {t('logExport.saveBtn')}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="log-list">

@@ -20,6 +20,10 @@ import type { SafetyValidationIssue } from './safety/safety_guard.ts';
 import type { CritEvalMode, GameDataset, GridPos } from './schema/index.ts';
 import { ErrorPanel } from './ui/ErrorPanel.tsx';
 import { buildEasyReplayFeed } from './ui/easy_replay_feed.ts';
+import {
+  buildBattleLogExportFilename,
+  buildBattleLogExportText,
+} from './ui/log_export.ts';
 import { HeaderBar } from './ui/HeaderBar.tsx';
 import { InspectorPane } from './ui/InspectorPane.tsx';
 import { MobileMenuSheet } from './ui/MobileMenuSheet.tsx';
@@ -71,6 +75,7 @@ import {
 } from './ui/viewport_layout.ts';
 import {
   chooseInitialVerificationTab,
+  copyTextWithFallback,
   type VerificationModalOpenOptions,
   type VerificationModalTab,
 } from './ui/verification_ui.ts';
@@ -196,6 +201,18 @@ export function App() {
 
   const dismissTransientWarning = useCallback(() => {
     setTransientWarning(null);
+  }, []);
+
+  // 構造化戦闘ログのクリップボードコピーフィードバック状態（アンマウント時にタイマー解放）
+  const [battleLogCopied, setBattleLogCopied] = useState<boolean>(false);
+  const battleLogCopyTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (battleLogCopyTimerRef.current !== null) {
+        window.clearTimeout(battleLogCopyTimerRef.current);
+        battleLogCopyTimerRef.current = null;
+      }
+    };
   }, []);
 
   // UI表示倍率 (100% / 115% / 130%) をルートCSS変数 --ui-scale へ即時反映し安全に永続化する
@@ -626,6 +643,77 @@ export function App() {
     () => (sim ? buildEasyReplayFeed(sim, damageLedger, causalIndex, locale) : []),
     [sim, damageLedger, causalIndex, locale]
   );
+
+  const handleCopyBattleLog = useCallback(() => {
+    if (!sim) return;
+    const text = buildBattleLogExportText({
+      sim,
+      ledger: damageLedger,
+      resourceAnalysis,
+      locale,
+      critMode,
+      timeDisplayMode,
+      maxFrame,
+      mode: 'full',
+    });
+    const lineCount = text.split('\n').length;
+    void copyTextWithFallback(text).then((ok) => {
+      if (ok) {
+        setBattleLogCopied(true);
+        if (battleLogCopyTimerRef.current !== null) {
+          window.clearTimeout(battleLogCopyTimerRef.current);
+        }
+        battleLogCopyTimerRef.current = window.setTimeout(() => {
+          setBattleLogCopied(false);
+          battleLogCopyTimerRef.current = null;
+        }, 2000);
+        const notice = buildTransientInfoNotice(
+          `notice|battle_log_copy_ok|${Date.now()}`,
+          t('logExport.copySuccessHeadline'),
+          t('logExport.copySuccessDetail', { lines: lineCount }),
+          locale
+        );
+        lastShownWarningSigRef.current = notice.signature;
+        setTransientWarning(notice);
+      } else {
+        const notice = buildTransientInfoNotice(
+          `notice|battle_log_copy_fail|${Date.now()}`,
+          t('logExport.copyFailHeadline'),
+          t('logExport.copyFailDetail'),
+          locale
+        );
+        lastShownWarningSigRef.current = notice.signature;
+        setTransientWarning(notice);
+      }
+    });
+  }, [sim, damageLedger, resourceAnalysis, locale, critMode, timeDisplayMode, maxFrame, t]);
+
+  const handleDownloadBattleLog = useCallback(() => {
+    if (!sim) return;
+    const text = buildBattleLogExportText({
+      sim,
+      ledger: damageLedger,
+      resourceAnalysis,
+      locale,
+      critMode,
+      timeDisplayMode,
+      maxFrame,
+      mode: 'full',
+    });
+    const filename = buildBattleLogExportFilename(sim.chartId);
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    try {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }, [sim, damageLedger, resourceAnalysis, locale, critMode, timeDisplayMode, maxFrame]);
   const pinnedEasyReplayItem = useMemo(
     () =>
       pinnedEasyReplayId
@@ -1643,6 +1731,9 @@ export function App() {
             showAllMoves={showAllMoves}
             filteredLogRows={filteredLogRows}
             easyReplayFeed={easyReplayFeed}
+            onCopyBattleLog={handleCopyBattleLog}
+            battleLogCopied={battleLogCopied}
+            onDownloadBattleLog={handleDownloadBattleLog}
             isPlaying={isPlaying}
             pinnedEasyReplayId={pinnedEasyReplayItem?.id ?? null}
             onHoverEasyReplayItem={setHoveredEasyReplayItem}
@@ -2028,6 +2119,9 @@ export function App() {
             onCopyYaml={editor.handleCopyYaml}
             yamlCopied={editor.yamlCopied}
             onDownloadYaml={editor.handleDownloadYaml}
+            onCopyBattleLog={handleCopyBattleLog}
+            battleLogCopied={battleLogCopied}
+            onDownloadBattleLog={handleDownloadBattleLog}
             isEditMode={editor.isEditMode}
             onToggleEditMode={editor.handleToggleEditMode}
             isDirty={editor.activeEditorState.isDirty}

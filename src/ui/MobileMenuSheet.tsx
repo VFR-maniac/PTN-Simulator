@@ -31,6 +31,9 @@ export interface MobileMenuSheetProps {
   onCopyYaml: () => void;
   yamlCopied: boolean;
   onDownloadYaml: () => void;
+  onCopyBattleLog?: () => void;
+  battleLogCopied?: boolean;
+  onDownloadBattleLog?: () => void;
   // 再生・編集
   isEditMode: boolean;
   onToggleEditMode: () => void;
@@ -74,6 +77,9 @@ export function MobileMenuSheet({
   onCopyYaml,
   yamlCopied,
   onDownloadYaml,
+  onCopyBattleLog,
+  battleLogCopied = false,
+  onDownloadBattleLog,
   isEditMode,
   onToggleEditMode,
   isDirty,
@@ -288,6 +294,29 @@ export function MobileMenuSheet({
                 {t('header.saveYamlBtn')}
               </button>
             </div>
+
+            {(onCopyBattleLog || onDownloadBattleLog) && (
+              <div className="mobile-menu-grid">
+                {onCopyBattleLog && (
+                  <button
+                    type="button"
+                    className={`btn btn-sm mobile-tap-btn${battleLogCopied ? ' is-copied' : ''}`}
+                    onClick={onCopyBattleLog}
+                  >
+                    {battleLogCopied ? t('logExport.copiedBtn') : t('logExport.copyBtn')}
+                  </button>
+                )}
+                {onDownloadBattleLog && (
+                  <button
+                    type="button"
+                    className="btn btn-sm mobile-tap-btn"
+                    onClick={onDownloadBattleLog}
+                  >
+                    {t('logExport.saveBtn')}
+                  </button>
+                )}
+              </div>
+            )}
 
             {hasLocalOverrides && (
               <button

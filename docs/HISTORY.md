@@ -4,6 +4,18 @@
 
 ---
 
+## v0.48.2 — かんたんリプレイ行の固定幅 3 カラム構造化（詳細ログ準拠の縦スキャン視認性改善）
+
+- **固定幅 3 カラムグリッドへの刷新（`src/ui/InspectorPane.tsx`, `src/ui/styles.css`）**：
+  - 従来のフル幅 2 段レイアウト（`.easy-replay-main` / `.easy-replay-core` による行動・対象・メモの左端回り込み）を廃止し、詳細ログ（`.log-row`）準拠の **固定幅 3 カラムグリッド（`grid-template-columns: 8.6rem 7.4rem minmax(0, 1fr)`・`align-items: start`・`column-gap: 0.68rem`）** へ刷新。
+  - 第 1 カラム（`.easy-replay-time-col`）へ `formatShortTime` 準拠の等幅 `tabular-nums` 時刻（`0.98rem`）＋下段の控えめな `#連番`・`NF` サブ行（`0.9rem`）を縦一直線に揃え、第 2 カラム（`.easy-replay-actor-col`）へ控えめな特化カラードット＋高コントラストなキャラ名／`局長`（`1.04rem`）を固定幅で独立配置。
+  - 種別バッジ・スキル固有名称（移動／入替時は座標経路を 1 行目へ並列）・対象チップ・与ダメ倍率／破核／ディレイ／権能判定バッジ（`.easy-replay-meta`）・折り返し全文メモ（`.easy-replay-note`）のすべてを第 3 カラム（`.easy-replay-body`）内側だけで完結させ、左 2 列の真下を常にクリーンな余白として縦スキャン視認性を改善。
+  - モバイル（`360px` 縦・横）では固定幅時刻列（`7.8rem`）＋アクター名列の 2 カラムヘッダ直下へ左インデント・区切り線付きの本文列（`grid-column: 1 / -1`）を配置し、PC 3 ペイン＆固定高 Row 3 の 0px レイアウト不変・`--ui-scale` 100/115/130% 比例連動・モバイル横オーバーフローゼロ・ネイティブ `title` 不使用（共通 `useTooltip` のみ）・既存操作 100% 非破壊を維持。
+- **回帰テスト補強 ＆ バージョン・仕様書同期（`tests/ui/{easy_replay_feed,mobile_layout,playback_and_filters}.test.ts`, `docs/specs/engine_and_ui.md`, `package.json`, `package-lock.json`）**：
+  - `tests/ui/easy_replay_feed.test.ts` および `tests/ui/mobile_layout.test.ts` へ固定幅 3 カラムグリッド・左 2 列回り込み防止（`.easy-replay-meta` / `.easy-replay-note` の `.easy-replay-body` 内包）・旧レイアウトクラス排除・モバイル 360px 折り返し＆幅封じ込めの CSS/TSX 回帰ロックを追加し、型チェック 0 エラー・本番ビルド警告ゼロ・全 46 テストファイル / 342 テスト合格（`--maxWorkers=2` および単独実行確認）を確認して `v0.48.2` へ更新。
+
+---
+
 ## v0.48.1 — かんたんリプレイモードのログ（フィード）文字サイズ・コントラスト・2段カード視認性改善
 
 - **詳細ログ以上のタイポグラフィ＆高コントラスト化（`src/ui/styles.css`, `src/ui/InspectorPane.tsx`, `src/ui/easy_replay_feed.ts`）**：

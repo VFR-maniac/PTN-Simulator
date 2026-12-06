@@ -16,6 +16,9 @@ import {
   resolveRosterUnitOwnerId,
   type ActionSpec,
   type BoardTileType,
+  type ChartCommand,
+  type ChartFile,
+  type GameDataset,
   type GridPos,
   type ModifierSpec,
 } from '../schema/index.ts';
@@ -65,7 +68,8 @@ export type LintCode =
   | 'REFORGE_CONFIG_INVALID'
   | 'REFORGE_EX_TENDENCY_MISMATCH'
   | 'REFORGE_COST_EXCEEDED'
-  | 'REFORGE_ACTION_LOCKED';
+  | 'REFORGE_ACTION_LOCKED'
+  | 'SAME_FRAME_ACTIVE_COMMAND_CONFLICT';
 
 export interface LintDiagnostic {
   abs_f: number;
@@ -100,6 +104,267 @@ const SEVERITY_RANK: Record<LintSeverity, number> = {
   warning: 1,
   info: 2,
 };
+
+export type ActiveCommandDatasetLike = Partial<Pick<GameDataset, 'convicts' | 'chiefPotestas'>>;
+
+export interface SameFrameConflictCommandRef {
+  /** 元の chart.commands 配列におけるインデックス */
+  commandIndex: number;
+  command: ChartCommand;
+  /** 同一フレーム内の独立能動操作スロット番号（0始まり・2人スワップは同一スロット） */
+  slotIndex: number;
+  /** 不可分な 2 人スワップの相方コマンド ID（単独操作時は undefined） */
+  swapPartnerCommandId?: string;
+}
+
+export interface SameFrameActiveCommandConflict {
+  frame: number;
+  /** 同一フレーム内の独立した能動操作数（2人スワップは1操作として計上） */
+  operationCount: number;
+  /** 衝突に関与する能動コマンド一覧（元の配列出現順） */
+  commands: SameFrameConflictCommandRef[];
+}
+
+function sameTilePos(a: GridPos | undefined, b: GridPos | undefined): boolean {
+  return Boolean(a && b && a.x === b.x && a.y === b.y);
+}
+
+function resolveCommandActionSpec(
+  command: Pick<ChartCommand, 'actor' | 'action_id'>,
+  dataset?: ActiveCommandDatasetLike | null
+): ActionSpec | undefined {
+  if (command.actor === 'chief' || command.action_id === 'move') {
+    return undefined;
+  }
+  return dataset?.convicts?.[command.actor]?.actions.find((a) => a.id === command.action_id);
+}
+
+function isMoveLikeCommand(
+  command: Pick<ChartCommand, 'actor' | 'action_id'>,
+  dataset?: ActiveCommandDatasetLike | null
+): boolean {
+  if (command.actor === 'chief') {
+    return false;
+  }
+  if (command.action_id === 'move') {
+    return true;
+  }
+  return resolveCommandActionSpec(command, dataset)?.category === 'move';
+}
+
+// プレイヤーが実機上で手動操作する「能動コマンド」（1フレーム1操作上限の対象）かを判定する単一純粋ヘルパ。
+// - 対象（true）: 移動（move / category: 'move'）、局長権能（actor === 'chief'）、必殺（ult）・専属（ecb）・切替（switch）等
+// - 除外（false）: 通常攻撃（category: 'normal' / 'normal_attack'）およびパッシブ・開幕自動行動（'passive' / 'opening'）
+export function isPlayerActiveCommand(
+  command: Pick<ChartCommand, 'actor' | 'action_id'>,
+  dataset?: ActiveCommandDatasetLike | null
+): boolean {
+  if (command.actor === 'chief') {
+    return true;
+  }
+  if (command.action_id === 'move') {
+    return true;
+  }
+  const action = resolveCommandActionSpec(command, dataset);
+  if (action) {
+    return (
+      action.category !== 'normal' &&
+      action.category !== 'passive' &&
+      action.category !== 'opening'
+    );
+  }
+  if (command.action_id === 'normal_attack') {
+    return false;
+  }
+  return true;
+}
+
+// チャート内で同一 input_f にプレイヤーの能動コマンドが 2 操作以上重複しているフレームを
+// input_f 昇順で構造化返却する純粋関数。
+// 実機で 1 回の D&D 操作として成立する「2人スワップ（連続 sub_f で 2 味方の座標を完全交換）」は
+// 単一の能動操作スロットとして扱い、誤検知および自動解消時のスワップ崩壊を防止する。
+export function detectSameFrameActiveCommandConflicts(
+  chart: Pick<ChartFile, 'initial_positions' | 'commands'>,
+  dataset?: ActiveCommandDatasetLike | null
+): SameFrameActiveCommandConflict[] {
+  if (chart.commands.length < 2) {
+    return [];
+  }
+
+  interface IndexedCommand {
+    commandIndex: number;
+    command: ChartCommand;
+  }
+
+  const byFrame = new Map<number, IndexedCommand[]>();
+  for (let i = 0; i < chart.commands.length; i += 1) {
+    const cmd = chart.commands[i]!;
+    const bucket = byFrame.get(cmd.input_f);
+    if (bucket) {
+      bucket.push({ commandIndex: i, command: cmd });
+    } else {
+      byFrame.set(cmd.input_f, [{ commandIndex: i, command: cmd }]);
+    }
+  }
+
+  const sortedFrames = Array.from(byFrame.keys()).sort((a, b) => a - b);
+  const unitPositions = new Map<string, GridPos>();
+  for (const [unitId, pos] of Object.entries(chart.initial_positions)) {
+    unitPositions.set(unitId, { x: pos.x, y: pos.y });
+  }
+
+  const conflicts: SameFrameActiveCommandConflict[] = [];
+
+  for (const frame of sortedFrames) {
+    const frameItems = byFrame.get(frame)!;
+    const activeItems = frameItems.filter((item) => isPlayerActiveCommand(item.command, dataset));
+
+    if (activeItems.length >= 2) {
+      // 同一フレーム内の独立能動操作スロットを割り当てる（元の配列出現順を保持）
+      const slotByLocalIdx = new Array<number>(activeItems.length).fill(-1);
+      const partnerIdByLocalIdx = new Array<string | undefined>(activeItems.length).fill(undefined);
+      let nextSlotIndex = 0;
+
+      for (let i = 0; i < activeItems.length; i += 1) {
+        if (slotByLocalIdx[i] !== -1) {
+          continue;
+        }
+        const itemA = activeItems[i]!;
+        const cmdA = itemA.command;
+        const currentSlot = nextSlotIndex;
+        nextSlotIndex += 1;
+        slotByLocalIdx[i] = currentSlot;
+
+        // 2人スワップ（座標完全交換または同F再スワップ戻し）の不可分相方を探索
+        if (isMoveLikeCommand(cmdA, dataset) && cmdA.target_pos) {
+          const fromA = unitPositions.get(cmdA.actor);
+          if (fromA) {
+            for (let j = i + 1; j < activeItems.length; j += 1) {
+              if (slotByLocalIdx[j] !== -1) {
+                continue;
+              }
+              const itemB = activeItems[j]!;
+              const cmdB = itemB.command;
+              if (
+                cmdB.actor === cmdA.actor ||
+                !isMoveLikeCommand(cmdB, dataset) ||
+                !cmdB.target_pos ||
+                Math.abs(cmdA.sub_f - cmdB.sub_f) > 1
+              ) {
+                continue;
+              }
+              const fromB = unitPositions.get(cmdB.actor);
+              if (!fromB) {
+                continue;
+              }
+              const isStandardSwap =
+                !sameTilePos(fromA, fromB) &&
+                sameTilePos(cmdA.target_pos, fromB) &&
+                sameTilePos(cmdB.target_pos, fromA);
+              const isReturnSwap =
+                !sameTilePos(fromA, fromB) &&
+                cmdB.sub_f === cmdA.sub_f + 1 &&
+                sameTilePos(cmdA.target_pos, fromA) &&
+                sameTilePos(cmdB.target_pos, fromB);
+              if (isStandardSwap || isReturnSwap) {
+                slotByLocalIdx[j] = currentSlot;
+                partnerIdByLocalIdx[i] = cmdB.id;
+                partnerIdByLocalIdx[j] = cmdA.id;
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      if (nextSlotIndex >= 2) {
+        conflicts.push({
+          frame,
+          operationCount: nextSlotIndex,
+          commands: activeItems.map((item, localIdx) => ({
+            commandIndex: item.commandIndex,
+            command: item.command,
+            slotIndex: slotByLocalIdx[localIdx]!,
+            swapPartnerCommandId: partnerIdByLocalIdx[localIdx],
+          })),
+        });
+      }
+    }
+
+    // このフレームの移動・移動伴う必殺を sub_f 昇順で座標追跡へ反映
+    const orderedForMove = [...frameItems].sort((a, b) =>
+      a.command.sub_f !== b.command.sub_f
+        ? a.command.sub_f - b.command.sub_f
+        : a.commandIndex - b.commandIndex
+    );
+    for (const { command } of orderedForMove) {
+      if (command.actor === 'chief' || !command.target_pos) {
+        continue;
+      }
+      const action = resolveCommandActionSpec(command, dataset);
+      if (command.action_id === 'move' || action?.category === 'move' || action?.moves_to_target) {
+        unitPositions.set(command.actor, {
+          x: command.target_pos.x,
+          y: command.target_pos.y,
+        });
+      }
+    }
+  }
+
+  return conflicts;
+}
+
+// 衝突フレーム内の重複コマンド概要文字列を整形する純粋ヘルパ（リントおよび警告バー共通）
+export function formatSameFrameConflictCommandsSummary(
+  conflict: SameFrameActiveCommandConflict,
+  dataset: ActiveCommandDatasetLike | null | undefined,
+  locale: Locale = DEFAULT_LOCALE
+): string {
+  const resolveActor = (actorId: string): string =>
+    actorId === 'chief'
+      ? translate(locale, 'actor.chief')
+      : resolveLocalizedText(dataset?.convicts?.[actorId]?.name, locale, undefined, actorId);
+
+  const resolveAction = (actorId: string, actionId: string): string => {
+    if (actorId === 'chief') {
+      return resolveLocalizedText(
+        dataset?.chiefPotestas?.[actionId]?.name,
+        locale,
+        undefined,
+        actionId
+      );
+    }
+    if (actionId === 'move') {
+      return translate(locale, 'actor.move');
+    }
+    const act = dataset?.convicts?.[actorId]?.actions.find((a) => a.id === actionId);
+    return resolveLocalizedText(act?.name, locale, undefined, actionId);
+  };
+
+  const parts: string[] = [];
+  const consumedSlots = new Set<number>();
+
+  for (const ref of conflict.commands) {
+    if (consumedSlots.has(ref.slotIndex)) {
+      continue;
+    }
+    consumedSlots.add(ref.slotIndex);
+    const slotRefs = conflict.commands.filter((r) => r.slotIndex === ref.slotIndex);
+    if (slotRefs.length === 2 && slotRefs[0] && slotRefs[1]) {
+      parts.push(
+        translate(locale, 'sameFrameConflict.swapSummary', {
+          actorA: resolveActor(slotRefs[0].command.actor),
+          actorB: resolveActor(slotRefs[1].command.actor),
+        })
+      );
+    } else {
+      const cmd = ref.command;
+      parts.push(`${resolveActor(cmd.actor)}: ${resolveAction(cmd.actor, cmd.action_id)}`);
+    }
+  }
+
+  return parts.join(' / ');
+}
 
 function collectSynergyModifiers(
   sim: SimulationTimeline,
@@ -1420,6 +1685,32 @@ export function lintTimeline(
         }),
       });
     }
+  }
+
+  // 7. 同一フレーム（input_f）の能動コマンド重複診断（実機 15fps の 1F 1操作排他制限）
+  const sameFrameConflicts = detectSameFrameActiveCommandConflicts(sim.chart, sim.dataset);
+  for (const conflict of sameFrameConflicts) {
+    const primaryDuplicate =
+      conflict.commands.find((ref) => ref.slotIndex >= 1)?.command ??
+      conflict.commands[1]?.command ??
+      conflict.commands[0]?.command;
+    if (!primaryDuplicate) {
+      continue;
+    }
+    diagnostics.push({
+      abs_f: conflict.frame,
+      sub_f: 0,
+      severity: 'error',
+      code: 'SAME_FRAME_ACTIVE_COMMAND_CONFLICT',
+      commandId: primaryDuplicate.id,
+      actor: primaryDuplicate.actor,
+      actionId: primaryDuplicate.action_id,
+      message: translate(locale, 'engine.lint.sameFrameActiveCommandConflict', {
+        frame: conflict.frame,
+        count: conflict.operationCount,
+        commands: formatSameFrameConflictCommandsSummary(conflict, sim.dataset, locale),
+      }),
+    });
   }
 
   diagnostics.sort((a, b) => {

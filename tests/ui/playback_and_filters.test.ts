@@ -14,15 +14,18 @@ import { buildTransientInfoNotice } from '../../src/ui/transient_warning.ts';
 import {
   buildSubFrameIndex,
   cycleTimeDisplayMode,
+  evaluatePlayStartWithConflictGuard,
   extractEventTimePoints,
   formatClockDisplay,
   formatShortTime,
   jumpFrames,
   resetToStart,
+  selectPrimarySameFrameConflict,
   snapToAdjacentDamageFrame,
   snapToAdjacentEvent,
   stepBackward,
   stepForward,
+  stepPlaybackFrameWithConflictGuard,
   stepPlaybackSpeed,
 } from '../../src/ui/playback.ts';
 import {
@@ -186,6 +189,103 @@ describe('Playback stepping, clamping, and event snapping (src/ui/playback.ts)',
       abs_f: 50,
       sub_f: 0,
     });
+  });
+
+  it('guards playback against same-frame active command conflicts while allowing playback before/after and conflict-frame start blocking', () => {
+    const emptySubIdx = new Map<number, number[]>();
+    const conflicts = [30, 80];
+
+    // 1. 衝突フレームより手前の区間は通常再生できる (10F -> +5F -> 15F)
+    const beforeRes = stepPlaybackFrameWithConflictGuard(
+      { abs_f: 10, sub_f: 0 },
+      5,
+      200,
+      emptySubIdx,
+      conflicts
+    );
+    expect(beforeRes).toEqual({
+      nextPoint: { abs_f: 15, sub_f: 0 },
+      playing: true,
+      stopReason: 'none',
+      stoppedAtConflictFrame: null,
+    });
+
+    // 2. 進行区間 (28F -> +5F -> 33F) が衝突フレーム 30F を跨ぐ場合は 30F で強制停止
+    const crossRes = stepPlaybackFrameWithConflictGuard(
+      { abs_f: 28, sub_f: 0 },
+      5,
+      200,
+      emptySubIdx,
+      conflicts
+    );
+    expect(crossRes).toEqual({
+      nextPoint: { abs_f: 30, sub_f: 0 },
+      playing: false,
+      stopReason: 'same_frame_conflict_reached',
+      stoppedAtConflictFrame: 30,
+    });
+
+    // 3. ちょうど衝突フレームに到達する場合 (29F -> +1F -> 30F) も 30F で強制停止
+    const exactRes = stepPlaybackFrameWithConflictGuard(
+      { abs_f: 29, sub_f: 0 },
+      1,
+      200,
+      emptySubIdx,
+      conflicts
+    );
+    expect(exactRes).toEqual({
+      nextPoint: { abs_f: 30, sub_f: 0 },
+      playing: false,
+      stopReason: 'same_frame_conflict_reached',
+      stoppedAtConflictFrame: 30,
+    });
+
+    // 4. 衝突フレーム上 (30F) での再生開始試行およびステップ試行は進行させず停止
+    const startBlocked = evaluatePlayStartWithConflictGuard({ abs_f: 30, sub_f: 0 }, 200, conflicts);
+    expect(startBlocked).toEqual({
+      nextPoint: { abs_f: 30, sub_f: 0 },
+      playing: false,
+      stopReason: 'same_frame_conflict_at_start',
+      stoppedAtConflictFrame: 30,
+    });
+
+    const stepOnConflict = stepPlaybackFrameWithConflictGuard(
+      { abs_f: 30, sub_f: 0 },
+      2,
+      200,
+      emptySubIdx,
+      conflicts
+    );
+    expect(stepOnConflict).toEqual({
+      nextPoint: { abs_f: 30, sub_f: 0 },
+      playing: false,
+      stopReason: 'same_frame_conflict_at_start',
+      stoppedAtConflictFrame: 30,
+    });
+
+    // 5. 衝突フレーム以外の位置からの再生開始は許可（終端からは 0F へ巻き戻して開始）
+    expect(evaluatePlayStartWithConflictGuard({ abs_f: 10, sub_f: 0 }, 200, conflicts)).toEqual({
+      nextPoint: { abs_f: 10, sub_f: 0 },
+      playing: true,
+      stopReason: 'none',
+      stoppedAtConflictFrame: null,
+    });
+    expect(evaluatePlayStartWithConflictGuard({ abs_f: 200, sub_f: 0 }, 200, [0, 30])).toEqual({
+      nextPoint: { abs_f: 0, sub_f: 0 },
+      playing: false,
+      stopReason: 'same_frame_conflict_at_start',
+      stoppedAtConflictFrame: 0,
+    });
+
+    // 6. 警告バー優先衝突フレーム選定（強制停止F > 現在F > 先頭F）
+    const fakeConflicts = [
+      { frame: 30, operationCount: 2, commands: [] },
+      { frame: 80, operationCount: 2, commands: [] },
+    ];
+    expect(selectPrimarySameFrameConflict(fakeConflicts, 10, 80)?.frame).toBe(80);
+    expect(selectPrimarySameFrameConflict(fakeConflicts, 80, null)?.frame).toBe(80);
+    expect(selectPrimarySameFrameConflict(fakeConflicts, 10, null)?.frame).toBe(30);
+    expect(selectPrimarySameFrameConflict([], 10, null)).toBeNull();
   });
 });
 
@@ -996,7 +1096,7 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
   });
 
   it('syncs APP_VERSION automatically from package.json and exports full vs filtered battle logs cleanly', () => {
-    expect(APP_VERSION).toBe('0.42.0');
+    expect(APP_VERSION).toBe('0.43.0');
 
     const dataset = loadClonedSampleDataset();
     const sim = buildTimeline(dataset, 'yakuzo_requiem6_sample', 'ja');

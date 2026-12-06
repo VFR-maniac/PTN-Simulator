@@ -2107,6 +2107,27 @@ export const jaMessages = {
   'logExport.timeline.waveStart': 'Wave開始',
   'logExport.timeline.egGain': 'EG増加',
   'logExport.timeline.periodicDot': '周期DoT',
+  'engine.lint.sameFrameActiveCommandConflict':
+    '同一フレーム ({frame}F) に能動コマンドが {count} 件重複しています（{commands}）。実機では 1 フレームにつき 1 操作のみ可能なため、+1F 後ろへずらしてください。',
+  'sameFrameConflict.aria': '1フレーム能動コマンド重複警告',
+  'sameFrameConflict.stoppedBadge': '重複フレームで再生を停止しました',
+  'sameFrameConflict.headlineSingle':
+    '残 {clock} ({frame}F) に能動コマンドが {opCount} 件重複（1F 1操作上限）',
+  'sameFrameConflict.headlineMulti':
+    '1F 能動コマンド重複 {totalFrames} 箇所 — 残 {clock} ({frame}F) に {opCount} 件重複',
+  'sameFrameConflict.commandsLabel': '重複コマンド: {commands}',
+  'sameFrameConflict.jumpBtn': '該当フレームへ移動',
+  'sameFrameConflict.jumpTipTitle': '衝突フレームへジャンプ',
+  'sameFrameConflict.jumpTipBody': '残 {clock} ({frame}F) へ再生位置を移動して重複箇所を確認します。',
+  'sameFrameConflict.shiftBtn': '+1F 後ろへずらす',
+  'sameFrameConflict.shiftTipTitle': '重複コマンドを後ろへ自動調整',
+  'sameFrameConflict.shiftTipBody':
+    '先頭 1 件を残し、2 件目以降を次の空きフレームへ順次ずらします（Undo 1回で復元可）。',
+  'sameFrameConflict.resolveAllBtn': 'すべて自動解消 ({count}箇所)',
+  'sameFrameConflict.resolveAllTipTitle': '全衝突フレームを一括解消',
+  'sameFrameConflict.resolveAllTipBody':
+    '全 {count} 箇所の同フレーム重複を空きフレームへ順次押し出して解消します（Undo 1回で復元可）。',
+  'sameFrameConflict.swapSummary': '{actorA}⇄{actorB} スワップ',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

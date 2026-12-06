@@ -7,6 +7,7 @@ import {
   analyzeChartVerifications,
   buildDamageLedger,
   buildTimeline,
+  detectSameFrameActiveCommandConflicts,
   evaluateDamageBreakdown,
   getResourceSnapshotAt,
   getStateAt,
@@ -44,6 +45,7 @@ import {
 import {
   buildSubFrameIndex,
   cycleTimeDisplayMode,
+  evaluatePlayStartWithConflictGuard,
   extractEventTimePoints,
   getTimelineMaxFrame,
   jumpFrames,
@@ -52,8 +54,10 @@ import {
   snapToAdjacentEvent,
   stepBackward,
   stepForward,
+  stepPlaybackFrameWithConflictGuard,
   stepPlaybackSpeed,
 } from './ui/playback.ts';
+import { SameFrameConflictBanner } from './ui/SameFrameConflictBanner.tsx';
 import { getShortcutHelpItems, resolveShortcutAction } from './ui/shortcuts.ts';
 import { TacticalBoard } from './ui/TacticalBoard.tsx';
 import { TimelinePane } from './ui/TimelinePane.tsx';
@@ -171,6 +175,13 @@ export function App() {
   // 再生・時刻・表示モード状態
   const [timePoint, setTimePoint] = useState<TimePoint>({ abs_f: 0, sub_f: 0 });
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const isPlayingRef = useRef<boolean>(false);
+  isPlayingRef.current = isPlaying;
+  // 同フレーム能動コマンド重複による再生強制停止の強調表示状態
+  const [conflictStopNotice, setConflictStopNotice] = useState<{
+    frame: number;
+    seq: number;
+  } | null>(null);
   const [playbackSpeed, setPlaybackSpeed] = useState<PlaybackSpeed>(1.0);
   const [timeDisplayMode, setTimeDisplayMode] = useState<TimeDisplayMode>('remaining');
   const [showAllMoves, setShowAllMoves] = useState<boolean>(false);
@@ -503,6 +514,32 @@ export function App() {
   }, [workingDataset, effectiveChartId, locale]);
 
   const diagnostics = useMemo(() => (sim ? lintTimeline(sim, locale) : []), [sim, locale]);
+  const sameFrameConflicts = useMemo(
+    () => (sim ? detectSameFrameActiveCommandConflicts(sim.chart, sim.dataset) : []),
+    [sim]
+  );
+  const conflictFrames = useMemo(
+    () => sameFrameConflicts.map((c) => c.frame),
+    [sameFrameConflicts]
+  );
+  const conflictFramesRef = useRef<readonly number[]>(conflictFrames);
+  conflictFramesRef.current = conflictFrames;
+
+  const triggerConflictStopNotice = useCallback((frame: number) => {
+    setConflictStopNotice((prev) => ({
+      frame,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+  }, []);
+
+  // チャート切替時や該当フレームの重複解消時に強制停止強調をクリーンに解除する
+  useEffect(() => {
+    setConflictStopNotice((prev) => {
+      if (!prev) return null;
+      return sameFrameConflicts.some((c) => c.frame === prev.frame) ? prev : null;
+    });
+  }, [sameFrameConflicts, effectiveChartId]);
+
   const resourceAnalysis = useMemo(
     () => (sim ? analyzeBattleResources(sim) : null),
     [sim]
@@ -1047,20 +1084,33 @@ export function App() {
     setTimePoint(resetToStart());
   }, [editor.clearAutoHoldMemory]);
 
+  const timePointRef = useRef<TimePoint>(timePoint);
+  timePointRef.current = timePoint;
+
   const handleTogglePlay = useCallback(() => {
     editor.clearAutoHoldMemory();
     setPinnedEasyReplayId(null);
-    setIsPlaying((prev) => {
-      if (!prev && timePoint.abs_f >= maxFrame) {
-        setTimePoint({ abs_f: 0, sub_f: 0 });
-      }
-      return !prev;
-    });
-  }, [timePoint.abs_f, maxFrame, editor.clearAutoHoldMemory]);
+    if (isPlayingRef.current) {
+      setIsPlaying(false);
+      return;
+    }
+    const guard = evaluatePlayStartWithConflictGuard(
+      timePointRef.current,
+      maxFrame,
+      conflictFramesRef.current
+    );
+    timePointRef.current = guard.nextPoint;
+    setTimePoint(guard.nextPoint);
+    if (!guard.playing && guard.stoppedAtConflictFrame !== null) {
+      setIsPlaying(false);
+      triggerConflictStopNotice(guard.stoppedAtConflictFrame);
+      return;
+    }
+    setConflictStopNotice(null);
+    setIsPlaying(true);
+  }, [maxFrame, editor.clearAutoHoldMemory, triggerConflictStopNotice]);
 
   // 15fps requestAnimationFrame 再生ループ（アンマウント・停止時に100%解放）
-  const timePointRef = useRef<TimePoint>(timePoint);
-  timePointRef.current = timePoint;
 
   useEffect(() => {
     if (!isPlaying || !sim) {
@@ -1081,22 +1131,22 @@ export function App() {
           const steps = Math.floor(accMs / stepIntervalMs);
           accMs -= steps * stepIntervalMs;
 
-          let next = timePointRef.current;
-          let reachedEnd = false;
-          for (let i = 0; i < steps; i += 1) {
-            const candidate = stepForward(next, maxFrame, subFrameIndex);
-            if (candidate.abs_f === next.abs_f && candidate.sub_f === next.sub_f) {
-              reachedEnd = true;
-              break;
-            }
-            next = candidate;
-          }
+          const guard = stepPlaybackFrameWithConflictGuard(
+            timePointRef.current,
+            steps,
+            maxFrame,
+            subFrameIndex,
+            conflictFramesRef.current
+          );
 
-          timePointRef.current = next;
-          setTimePoint(next);
+          timePointRef.current = guard.nextPoint;
+          setTimePoint(guard.nextPoint);
 
-          if (reachedEnd) {
+          if (!guard.playing) {
             setIsPlaying(false);
+            if (guard.stoppedAtConflictFrame !== null) {
+              triggerConflictStopNotice(guard.stoppedAtConflictFrame);
+            }
             return;
           }
         }
@@ -1109,7 +1159,7 @@ export function App() {
     return () => {
       window.cancelAnimationFrame(rafId);
     };
-  }, [isPlaying, sim, playbackSpeed, maxFrame, subFrameIndex]);
+  }, [isPlaying, sim, playbackSpeed, maxFrame, subFrameIndex, triggerConflictStopNotice]);
 
   // Fキー押しっぱなし局長権能ターゲティング制御（1回発動で即解除・再押下まで再待機しない安全設計）
   const fKeyHeldRef = useRef<boolean>(false);
@@ -2158,11 +2208,31 @@ export function App() {
           />
         )}
 
-        {/* 一時的なリソース不足不発警告オーバーレイ（0px レイアウトシフト・ログ非残存・任意キー消去） */}
-        <TransientWarningBanner
-          warning={transientWarning}
-          onDismiss={dismissTransientWarning}
-        />
+        {/* 0px レイアウトシフトなフローティング警告オーバーレイ領域（同フレーム重複常駐バー＋一時消失バナーの非重複共存） */}
+        {(sameFrameConflicts.length > 0 || transientWarning !== null) && (
+          <div className="floating-warning-stack">
+            <SameFrameConflictBanner
+              conflicts={sameFrameConflicts}
+              dataset={sim.dataset}
+              currentFrame={timePoint.abs_f}
+              timeLimitF={sim.timeLimitF}
+              fps={sim.fps}
+              stoppedConflictFrame={conflictStopNotice?.frame ?? null}
+              stopFlashSeq={conflictStopNotice?.seq ?? 0}
+              onJumpToFrame={(frame) => {
+                setConflictStopNotice(null);
+                handleSeek(frame, 0);
+              }}
+              onResolveFrame={editor.handleResolveSameFrameConflict}
+              onResolveAll={editor.handleResolveAllSameFrameConflicts}
+            />
+            <TransientWarningBanner
+              warning={transientWarning}
+              onDismiss={dismissTransientWarning}
+              stacked
+            />
+          </div>
+        )}
 
         {/* データ検証状況 ＆ 情報募集中モーダル */}
         {chartVerification && (

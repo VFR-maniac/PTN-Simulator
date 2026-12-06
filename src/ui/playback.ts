@@ -6,6 +6,7 @@ import {
   formatElapsedTime,
   formatFrameLabel,
   formatRemainingTime,
+  type SameFrameActiveCommandConflict,
   type SimulationTimeline,
   type TimePoint,
 } from '../engine/index.ts';
@@ -95,6 +96,158 @@ export function stepForward(
   }
   const lastSub = subs && subs.length > 0 ? (subs[subs.length - 1] ?? 0) : 0;
   return { abs_f: safeMax, sub_f: Math.min(current.sub_f, lastSub) };
+}
+
+export type PlaybackGuardStopReason =
+  | 'none'
+  | 'reached_end'
+  | 'same_frame_conflict_reached'
+  | 'same_frame_conflict_at_start';
+
+export interface PlaybackStepGuardResult {
+  nextPoint: TimePoint;
+  playing: boolean;
+  stopReason: PlaybackGuardStopReason;
+  stoppedAtConflictFrame: number | null;
+}
+
+// 再生開始（Play / Space）時の衝突フレームガード判定を行う純粋関数。
+// 終端到達時は 0F から再開する既存仕様を維持しつつ、開始フレーム自体が重複フレームに該当する場合は
+// 進行させずにその場で強制停止（playing = false）を返す。
+export function evaluatePlayStartWithConflictGuard(
+  current: TimePoint,
+  maxFrame: number,
+  conflictFrames: readonly number[]
+): PlaybackStepGuardResult {
+  const safeMax = Math.max(0, Math.floor(maxFrame));
+  const startPoint: TimePoint =
+    current.abs_f >= safeMax
+      ? { abs_f: 0, sub_f: 0 }
+      : { abs_f: clampFrame(current.abs_f, safeMax), sub_f: Math.max(0, Math.floor(current.sub_f)) };
+
+  if (conflictFrames.includes(startPoint.abs_f)) {
+    return {
+      nextPoint: startPoint,
+      playing: false,
+      stopReason: 'same_frame_conflict_at_start',
+      stoppedAtConflictFrame: startPoint.abs_f,
+    };
+  }
+
+  return {
+    nextPoint: startPoint,
+    playing: true,
+    stopReason: 'none',
+    stoppedAtConflictFrame: null,
+  };
+}
+
+// 再生ループ（playing 中）のフレーム進行＋同フレーム能動コマンド重複による強制停止ガード純粋関数。
+// - 現在フレーム自体が衝突フレーム上の場合は進行させず即停止する。
+// - currentFrame < conflictF <= nextFrame を満たす最小の衝突フレーム conflictF がある場合は、
+//   再生位置を conflictF（sub_f = 0）で止め、playing = false および停止理由を返す。
+// - 手動コマ送り・シーク・イベントジャンプは本関数を通さず従来通り自由に移動できる。
+export function stepPlaybackFrameWithConflictGuard(
+  current: TimePoint,
+  steps: number,
+  maxFrame: number,
+  subFrameIndex: ReadonlyMap<number, readonly number[]>,
+  conflictFrames: readonly number[]
+): PlaybackStepGuardResult {
+  const safeSteps = Math.max(0, Math.floor(steps));
+  const safeMax = Math.max(0, Math.floor(maxFrame));
+  const normalizedCurrent: TimePoint = {
+    abs_f: clampFrame(current.abs_f, safeMax),
+    sub_f: Math.max(0, Math.floor(current.sub_f)),
+  };
+
+  if (conflictFrames.includes(normalizedCurrent.abs_f)) {
+    return {
+      nextPoint: normalizedCurrent,
+      playing: false,
+      stopReason: 'same_frame_conflict_at_start',
+      stoppedAtConflictFrame: normalizedCurrent.abs_f,
+    };
+  }
+
+  if (safeSteps === 0) {
+    return {
+      nextPoint: normalizedCurrent,
+      playing: true,
+      stopReason: 'none',
+      stoppedAtConflictFrame: null,
+    };
+  }
+
+  let next = normalizedCurrent;
+  let reachedEnd = false;
+  for (let i = 0; i < safeSteps; i += 1) {
+    const candidate = stepForward(next, safeMax, subFrameIndex);
+    if (candidate.abs_f === next.abs_f && candidate.sub_f === next.sub_f) {
+      reachedEnd = true;
+      break;
+    }
+    next = candidate;
+  }
+
+  let earliestCrossedConflict: number | null = null;
+  for (const cf of conflictFrames) {
+    if (cf > normalizedCurrent.abs_f && cf <= next.abs_f) {
+      if (earliestCrossedConflict === null || cf < earliestCrossedConflict) {
+        earliestCrossedConflict = cf;
+      }
+    }
+  }
+
+  if (earliestCrossedConflict !== null) {
+    return {
+      nextPoint: { abs_f: earliestCrossedConflict, sub_f: 0 },
+      playing: false,
+      stopReason: 'same_frame_conflict_reached',
+      stoppedAtConflictFrame: earliestCrossedConflict,
+    };
+  }
+
+  if (reachedEnd) {
+    return {
+      nextPoint: next,
+      playing: false,
+      stopReason: 'reached_end',
+      stoppedAtConflictFrame: null,
+    };
+  }
+
+  return {
+    nextPoint: next,
+    playing: true,
+    stopReason: 'none',
+    stoppedAtConflictFrame: null,
+  };
+}
+
+// 警告バーに表示する優先衝突フレームを選定する純粋ヘルパ：
+// 1. 直近の強制停止フレーム（未解消のまま残っている場合）
+// 2. 現在の再生位置が一致している衝突フレーム
+// 3. 先頭（最小フレーム）の衝突フレーム
+export function selectPrimarySameFrameConflict(
+  conflicts: readonly SameFrameActiveCommandConflict[],
+  currentFrame: number,
+  stoppedConflictFrame: number | null
+): SameFrameActiveCommandConflict | null {
+  if (conflicts.length === 0) {
+    return null;
+  }
+  if (stoppedConflictFrame !== null) {
+    const stoppedMatch = conflicts.find((c) => c.frame === stoppedConflictFrame);
+    if (stoppedMatch) {
+      return stoppedMatch;
+    }
+  }
+  const currentMatch = conflicts.find((c) => c.frame === currentFrame);
+  if (currentMatch) {
+    return currentMatch;
+  }
+  return conflicts[0] ?? null;
 }
 
 // 1ステップ戻る（現在フレームに手前の sub_f があれば戻り、無ければ前フレームの最大 sub_f へ）

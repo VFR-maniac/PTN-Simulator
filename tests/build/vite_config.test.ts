@@ -80,6 +80,7 @@ describe('Vite server/preview ports, relative base, and manualChunks (vite.confi
     expect(resolveManualChunk('/repo/src/App.tsx')).toBeUndefined();
     expect(resolveManualChunk('/repo/src/ui/TacticalBoard.tsx')).toBeUndefined();
     expect(resolveManualChunk('/repo/src/ui/TimelinePane.tsx')).toBeUndefined();
+    expect(resolveManualChunk('/repo/src/ui/SameFrameConflictBanner.tsx')).toBeUndefined();
     expect(resolveManualChunk('/repo/src/ui/TransientWarningBanner.tsx')).toBeUndefined();
     expect(resolveManualChunk('/repo/src/ui/VerificationModal.tsx')).toBeUndefined();
     expect(resolveManualChunk('/repo/src/ui/StageEditorPane.tsx')).toBeUndefined();

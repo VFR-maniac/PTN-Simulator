@@ -2,8 +2,11 @@
 
 import yaml from 'js-yaml';
 import {
+  detectSameFrameActiveCommandConflicts,
   isAreaSpecAbsolute,
   isAreaSpecBoardWide,
+  isPlayerActiveCommand,
+  type ActiveCommandDatasetLike,
   type BattleSnapshot,
 } from '../engine/index.ts';
 import type { Locale } from '../i18n/index.ts';
@@ -600,6 +603,146 @@ export function deleteCommand(chart: ChartFile, commandId: string): ChartFile {
       };
     });
   return next;
+}
+
+export interface ResolveSameFrameConflictOptions {
+  /** ステージ制限時間上限（指定時は可能な限り上限内の空きフレームへ収める） */
+  maxFrame?: number;
+}
+
+function findNearestFreeActiveFrame(
+  startFrame: number,
+  occupiedFrames: ReadonlySet<number>,
+  maxFrame?: number
+): number | null {
+  const safeMax =
+    maxFrame !== undefined && Number.isFinite(maxFrame)
+      ? Math.max(0, Math.floor(maxFrame))
+      : null;
+
+  // 1. 第一優先: startFrame + 1 以降の最も近い空き能動フレーム（上限指定時は maxFrame 以内）
+  const forwardLimit = safeMax !== null ? safeMax : Number.MAX_SAFE_INTEGER;
+  for (let f = startFrame + 1; f <= forwardLimit; f += 1) {
+    if (!occupiedFrames.has(f)) {
+      return f;
+    }
+  }
+
+  // 2. フォールバック: startFrame + 1..maxFrame が全て埋まっている極端なケースのみ、
+  //    ステージ上限違反を避けるため直前の空きフレーム（startFrame - 1 方向）を探索する
+  if (safeMax !== null) {
+    for (let f = Math.min(startFrame - 1, safeMax); f >= 0; f -= 1) {
+      if (!occupiedFrames.has(f)) {
+        return f;
+      }
+    }
+  }
+
+  return null;
+}
+
+// 指定した衝突フレーム上の能動コマンド群について、先頭 1 操作（2人スワップは不可分ペア）を残し、
+// 2 件目以降を「input_f + 1 以降で他の能動コマンドが存在しない最も近い空きフレーム」へ順次ずらす純粋関数。
+// ずらし後は既存の input_f 昇順安定ソート規約を維持して返却する。
+export function resolveSameFrameConflict(
+  chart: ChartFile,
+  targetFrame: number,
+  dataset?: ActiveCommandDatasetLike | null,
+  options?: ResolveSameFrameConflictOptions
+): ChartFile {
+  const conflicts = detectSameFrameActiveCommandConflicts(chart, dataset);
+  const targetConflict = conflicts.find((c) => c.frame === targetFrame);
+  if (!targetConflict) {
+    return chart;
+  }
+
+  const occupiedActiveFrames = new Set<number>();
+  for (const cmd of chart.commands) {
+    if (isPlayerActiveCommand(cmd, dataset)) {
+      occupiedActiveFrames.add(cmd.input_f);
+    }
+  }
+
+  const next = cloneChart(chart);
+  let changed = false;
+
+  // slotIndex === 0 はそのまま対象フレームへ残し、slotIndex >= 1 の操作を順次空きフレームへ移動
+  const maxSlot = targetConflict.operationCount - 1;
+  for (let slot = 1; slot <= maxSlot; slot += 1) {
+    const slotRefs = targetConflict.commands.filter((ref) => ref.slotIndex === slot);
+    if (slotRefs.length === 0) {
+      continue;
+    }
+    const freeFrame = findNearestFreeActiveFrame(
+      targetFrame,
+      occupiedActiveFrames,
+      options?.maxFrame
+    );
+    if (freeFrame === null || freeFrame === targetFrame) {
+      continue;
+    }
+    occupiedActiveFrames.add(freeFrame);
+    for (const ref of slotRefs) {
+      const idx = next.commands.findIndex((c) => c.id === ref.command.id);
+      if (idx >= 0) {
+        next.commands[idx] = cleanCommand({
+          ...next.commands[idx]!,
+          input_f: freeFrame,
+        });
+        changed = true;
+      }
+    }
+  }
+
+  if (!changed) {
+    return chart;
+  }
+
+  next.commands = sortChartCommandsStable(next.commands);
+  return next;
+}
+
+// チャート内のすべての同フレーム能動コマンド重複を順次空きフレームへ押し出して一括解消する純粋関数。
+export function resolveAllSameFrameConflicts(
+  chart: ChartFile,
+  dataset?: ActiveCommandDatasetLike | null,
+  options?: ResolveSameFrameConflictOptions
+): ChartFile {
+  const initialConflicts = detectSameFrameActiveCommandConflicts(chart, dataset);
+  if (initialConflicts.length === 0) {
+    return chart;
+  }
+
+  let current = chart;
+  let anyChanged = false;
+  const unresolvableFrames = new Set<number>();
+  const safetyMaxIterations = Math.max(16, chart.commands.length * 2 + 8);
+
+  for (let iter = 0; iter < safetyMaxIterations; iter += 1) {
+    const remaining = detectSameFrameActiveCommandConflicts(current, dataset).filter(
+      (c) => !unresolvableFrames.has(c.frame)
+    );
+    const head = remaining[0];
+    if (!head) {
+      break;
+    }
+    const next = resolveSameFrameConflict(current, head.frame, dataset, options);
+    if (next === current) {
+      unresolvableFrames.add(head.frame);
+      continue;
+    }
+    current = next;
+    anyChanged = true;
+  }
+
+  if (!anyChanged) {
+    return chart;
+  }
+
+  return {
+    ...current,
+    commands: sortChartCommandsStable(current.commands),
+  };
 }
 
 export function setEnemyDefeatFrame(

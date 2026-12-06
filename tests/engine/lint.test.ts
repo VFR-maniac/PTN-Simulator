@@ -4,8 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { loadBundledDataset } from '../../src/data/loader.ts';
 import {
   buildTimeline,
+  detectSameFrameActiveCommandConflicts,
   evaluateDamageBreakdown,
   getStateAt,
+  isPlayerActiveCommand,
   lintTimeline,
 } from '../../src/engine/index.ts';
 import { loadClonedSampleDataset } from './fixtures.ts';
@@ -448,5 +450,187 @@ describe('Tactical timeline linter (lint.ts)', () => {
       (d) => d.code === 'OPENING_SUMMON_CANCELLED'
     );
     expect(diags11).toHaveLength(0);
+  });
+
+  it('detects same-frame active command conflicts (move+ult, ult+potestas, cross-unit ults), excludes AA, honors atomic 2-unit swaps, and verifies public charts', () => {
+    const ds = loadClonedSampleDataset();
+
+    // 1. 能動コマンド判定ヘルパの厳密検証（AA は除外、移動・必殺・専属・切替・局長権能は能動）
+    expect(isPlayerActiveCommand({ actor: 'requiem', action_id: 'req_normal' }, ds)).toBe(false);
+    expect(isPlayerActiveCommand({ actor: 'requiem', action_id: 'normal_attack' }, ds)).toBe(false);
+    expect(isPlayerActiveCommand({ actor: 'requiem', action_id: 'move' }, ds)).toBe(true);
+    expect(isPlayerActiveCommand({ actor: 'requiem', action_id: 'req_ult4' }, ds)).toBe(true);
+    expect(isPlayerActiveCommand({ actor: 'requiem', action_id: 'req_switch' }, ds)).toBe(true);
+    expect(isPlayerActiveCommand({ actor: 'falulu', action_id: 'fal_ecb' }, ds)).toBe(true);
+    expect(isPlayerActiveCommand({ actor: 'chief', action_id: 'empower' }, ds)).toBe(true);
+
+    // 2. 異なるフレーム (10F vs 11F) および AA + 能動の同フレームは衝突しない
+    ds.charts.yakuzo_sample!.commands = [
+      {
+        id: 'aa_10',
+        input_f: 10,
+        sub_f: 0,
+        actor: 'requiem',
+        action_id: 'req_normal',
+        purpose: 'action',
+        target_unit: 'boss_yakuzo',
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'ult_10',
+        input_f: 10,
+        sub_f: 0,
+        actor: 'requiem',
+        action_id: 'req_ult4',
+        purpose: 'action',
+        target_pos: { x: 5, y: 2 },
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'ult_11',
+        input_f: 11,
+        sub_f: 0,
+        actor: 'falulu',
+        action_id: 'fal_ult',
+        purpose: 'action',
+        target_pos: { x: 5, y: 1 },
+        depends_on: [],
+        tier: 'core',
+      },
+    ];
+    expect(detectSameFrameActiveCommandConflicts(ds.charts.yakuzo_sample!, ds)).toEqual([]);
+
+    // 3. 同一フレーム重複 3 パターン（移動+必殺 @20F、必殺+局長権能 @30F、別キャラ同F必殺 @40F）＋不可分スワップ @50F
+    ds.charts.yakuzo_sample!.commands = [
+      // 20F: 移動 + 必殺
+      {
+        id: 'c_move_20',
+        input_f: 20,
+        sub_f: 0,
+        actor: 'requiem',
+        action_id: 'move',
+        purpose: 'reposition',
+        target_pos: { x: 2, y: 2 },
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'c_ult_20',
+        input_f: 20,
+        sub_f: 0,
+        actor: 'falulu',
+        action_id: 'fal_ult',
+        purpose: 'action',
+        target_pos: { x: 5, y: 1 },
+        depends_on: [],
+        tier: 'core',
+      },
+      // 30F: 必殺 + 局長権能
+      {
+        id: 'c_ult_30',
+        input_f: 30,
+        sub_f: 0,
+        actor: 'requiem',
+        action_id: 'req_ult4',
+        purpose: 'action',
+        target_pos: { x: 5, y: 2 },
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'c_pot_30',
+        input_f: 30,
+        sub_f: 0,
+        actor: 'chief',
+        action_id: 'empower',
+        purpose: 'action',
+        target_unit: 'requiem',
+        target_pos: { x: 2, y: 2 },
+        depends_on: [],
+        tier: 'core',
+      },
+      // 40F: 別キャラ同F必殺
+      {
+        id: 'c_ult_40a',
+        input_f: 40,
+        sub_f: 0,
+        actor: 'requiem',
+        action_id: 'req_ult4',
+        purpose: 'action',
+        target_pos: { x: 5, y: 2 },
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'c_ult_40b',
+        input_f: 40,
+        sub_f: 0,
+        actor: 'falulu',
+        action_id: 'fal_ult',
+        purpose: 'action',
+        target_pos: { x: 5, y: 1 },
+        depends_on: [],
+        tier: 'core',
+      },
+      // 50F: requiem(2,2) ⇄ falulu(4,1) の不可分 2 人スワップ（実機1操作のため衝突扱いしない）
+      {
+        id: 'c_swap_50a',
+        input_f: 50,
+        sub_f: 0,
+        actor: 'requiem',
+        action_id: 'move',
+        purpose: 'reposition',
+        target_pos: { x: 4, y: 1 },
+        depends_on: [],
+        tier: 'core',
+      },
+      {
+        id: 'c_swap_50b',
+        input_f: 50,
+        sub_f: 1,
+        actor: 'falulu',
+        action_id: 'move',
+        purpose: 'reposition',
+        target_pos: { x: 2, y: 2 },
+        depends_on: [],
+        tier: 'core',
+      },
+    ];
+
+    const conflicts = detectSameFrameActiveCommandConflicts(ds.charts.yakuzo_sample!, ds);
+    expect(conflicts.map((c) => c.frame)).toEqual([20, 30, 40]);
+    expect(conflicts[0]?.operationCount).toBe(2);
+    expect(conflicts[0]?.commands.map((c) => c.command.id)).toEqual(['c_move_20', 'c_ult_20']);
+    expect(conflicts[0]?.commands.map((c) => c.commandIndex)).toEqual([0, 1]);
+
+    // lintTimeline 統合（JA / EN 両対応の error 診断）
+    const sim = buildTimeline(ds, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
+    const lintJa = lintTimeline(sim, 'ja').filter(
+      (d) => d.code === 'SAME_FRAME_ACTIVE_COMMAND_CONFLICT'
+    );
+    expect(lintJa.map((d) => d.abs_f)).toEqual([20, 30, 40]);
+    expect(lintJa.every((d) => d.severity === 'error')).toBe(true);
+    expect(lintJa[0]?.message).toContain('20F');
+
+    const lintEn = lintTimeline(sim, 'en').filter(
+      (d) => d.code === 'SAME_FRAME_ACTIVE_COMMAND_CONFLICT'
+    );
+    expect(lintEn.map((d) => d.abs_f)).toEqual([20, 30, 40]);
+    expect(lintEn[0]?.message).toContain('20F');
+
+    // 4. 全公開チャート（yakuzo_requiem6_sample / starter6_sample / waves_sample）の健全性検証
+    const loaded = loadBundledDataset();
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) throw new Error('Expected valid bundled dataset');
+    for (const chartId of ['yakuzo_requiem6_sample', 'starter6_sample', 'waves_sample']) {
+      const chart = loaded.data.charts[chartId]!;
+      expect(detectSameFrameActiveCommandConflicts(chart, loaded.data)).toEqual([]);
+      const pubSim = buildTimeline(loaded.data, chartId, 'ja');
+      expect(
+        lintTimeline(pubSim, 'ja').filter((d) => d.code === 'SAME_FRAME_ACTIVE_COMMAND_CONFLICT')
+      ).toEqual([]);
+    }
   });
 });

@@ -3,7 +3,11 @@
 import { describe, expect, it } from 'vitest';
 import { loadDatasetFromRawFiles } from '../../src/data/loader.ts';
 import { getRawFilesWithLegacyFixtures } from '../fixtures/legacy_dataset.ts';
-import { buildTimeline, getStateAt } from '../../src/engine/index.ts';
+import {
+  buildTimeline,
+  detectSameFrameActiveCommandConflicts,
+  getStateAt,
+} from '../../src/engine/index.ts';
 import { parseAndValidateYaml, validateDatasetIntegrity } from '../../src/safety/safety_guard.ts';
 import { ChartFileSchema } from '../../src/schema/index.ts';
 import {
@@ -26,7 +30,9 @@ import {
   previewChartEdit,
   redoChartEdit,
   resetChartEdits,
+  resolveAllSameFrameConflicts,
   resolveBoardOccupantAtTile,
+  resolveSameFrameConflict,
   serializeChartToYaml,
   setEnemyDefeatFrame,
   setWaveClearFrame,
@@ -926,5 +932,172 @@ describe('Chart editor state & Undo/Redo invariants (src/ui/chart_editor.ts)', (
     expect(canPickTileForCommand(stageWithTiles, dataset, potestasCmd, { x: 6, y: 2 })).toBe(true);
     // ただし盤面範囲外はスキルであっても拒否
     expect(canPickTileForCommand(stageWithTiles, dataset, skillCmd, { x: 8, y: 0 })).toBe(false);
+  });
+
+  it('resolves single and all same-frame active command conflicts by cascading into free active frames and preserving Undo/sort invariants', () => {
+    const loaded = loadDatasetFromRawFiles(getRawFilesWithLegacyFixtures());
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) throw new Error('Expected valid dataset');
+
+    const dataset = loaded.data;
+    const baseChart = dataset.charts.yakuzo_sample!;
+    const chartWithConflicts = {
+      ...baseChart,
+      commands: [
+        // 20F に 3 件重複（かつ 21F は既に別コマンドで埋まっており、22F には AA のみ存在する状態）
+        {
+          id: 'c20_a',
+          input_f: 20,
+          sub_f: 0,
+          actor: 'requiem',
+          action_id: 'req_ult4',
+          purpose: 'action' as const,
+          target_pos: { x: 5, y: 2 },
+          depends_on: [],
+          tier: 'core' as const,
+        },
+        {
+          id: 'c20_b',
+          input_f: 20,
+          sub_f: 0,
+          actor: 'falulu',
+          action_id: 'fal_ult',
+          purpose: 'action' as const,
+          target_pos: { x: 5, y: 1 },
+          depends_on: [],
+          tier: 'core' as const,
+        },
+        {
+          id: 'c20_c',
+          input_f: 20,
+          sub_f: 0,
+          actor: 'chief',
+          action_id: 'empower',
+          purpose: 'action' as const,
+          target_unit: 'requiem',
+          target_pos: { x: 3, y: 2 },
+          depends_on: [],
+          tier: 'core' as const,
+        },
+        // 21F は既に使用中（連鎖回避で飛ばされること）
+        {
+          id: 'c21_existing',
+          input_f: 21,
+          sub_f: 0,
+          actor: 'falulu',
+          action_id: 'fal_ecb',
+          purpose: 'action' as const,
+          target_pos: { x: 5, y: 1 },
+          depends_on: [],
+          tier: 'core' as const,
+        },
+        // 22F は AA（非能動）のみ存在するため能動フレームとしては空き扱い
+        {
+          id: 'c22_aa',
+          input_f: 22,
+          sub_f: 0,
+          actor: 'requiem',
+          action_id: 'req_normal',
+          purpose: 'action' as const,
+          target_unit: 'boss_yakuzo',
+          depends_on: [],
+          tier: 'core' as const,
+        },
+        // 50F にも 2 件重複（一括解消の検証用）
+        {
+          id: 'c50_a',
+          input_f: 50,
+          sub_f: 0,
+          actor: 'requiem',
+          action_id: 'req_switch',
+          purpose: 'cancel' as const,
+          depends_on: [],
+          tier: 'core' as const,
+        },
+        {
+          id: 'c50_b',
+          input_f: 50,
+          sub_f: 0,
+          actor: 'chief',
+          action_id: 'empower',
+          purpose: 'action' as const,
+          target_unit: 'falulu',
+          target_pos: { x: 4, y: 1 },
+          depends_on: [],
+          tier: 'core' as const,
+        },
+      ],
+    };
+
+    // 1. 単一フレーム (20F) 解消: c20_a は 20F に残り、c20_b -> 22F (21F 回避)、c20_c -> 23F へずれる
+    const resolved20 = resolveSameFrameConflict(chartWithConflicts, 20, dataset, {
+      maxFrame: 2250,
+    });
+    const byId20 = new Map(resolved20.commands.map((c) => [c.id, c.input_f]));
+    expect(byId20.get('c20_a')).toBe(20);
+    expect(byId20.get('c21_existing')).toBe(21);
+    expect(byId20.get('c20_b')).toBe(22);
+    expect(byId20.get('c20_c')).toBe(23);
+    // 50F の衝突はまだ残っている
+    expect(detectSameFrameActiveCommandConflicts(resolved20, dataset).map((c) => c.frame)).toEqual([
+      50,
+    ]);
+    // input_f 昇順ソートが維持されていること
+    for (let i = 1; i < resolved20.commands.length; i += 1) {
+      expect(resolved20.commands[i]!.input_f).toBeGreaterThanOrEqual(
+        resolved20.commands[i - 1]!.input_f
+      );
+    }
+
+    // 2. 一括解消 + Undo 1 操作で完全復元
+    const editorState = createChartEditorState(chartWithConflicts);
+    const resolvedAll = resolveAllSameFrameConflicts(chartWithConflicts, dataset, {
+      maxFrame: 2250,
+    });
+    expect(detectSameFrameActiveCommandConflicts(resolvedAll, dataset)).toEqual([]);
+    const byIdAll = new Map(resolvedAll.commands.map((c) => [c.id, c.input_f]));
+    expect(byIdAll.get('c50_a')).toBe(50);
+    expect(byIdAll.get('c50_b')).toBe(51);
+
+    const committed = commitChartEdit(editorState, resolvedAll);
+    expect(committed.past).toHaveLength(1);
+    const undone = undoChartEdit(committed);
+    expect(detectSameFrameActiveCommandConflicts(undone.draftChart, dataset).map((c) => c.frame)).toEqual([
+      20, 50,
+    ]);
+
+    // 3. ステージ制限時間上限 (maxFrame) を超過しない安全フォールバック
+    const atLimitChart = {
+      ...baseChart,
+      commands: [
+        {
+          id: 'limit_a',
+          input_f: 100,
+          sub_f: 0,
+          actor: 'requiem',
+          action_id: 'req_ult4',
+          purpose: 'action' as const,
+          target_pos: { x: 5, y: 2 },
+          depends_on: [],
+          tier: 'core' as const,
+        },
+        {
+          id: 'limit_b',
+          input_f: 100,
+          sub_f: 0,
+          actor: 'falulu',
+          action_id: 'fal_ult',
+          purpose: 'action' as const,
+          target_pos: { x: 5, y: 1 },
+          depends_on: [],
+          tier: 'core' as const,
+        },
+      ],
+    };
+    const resolvedAtLimit = resolveSameFrameConflict(atLimitChart, 100, dataset, {
+      maxFrame: 100,
+    });
+    expect(detectSameFrameActiveCommandConflicts(resolvedAtLimit, dataset)).toEqual([]);
+    expect(resolvedAtLimit.commands.every((c) => c.input_f >= 0 && c.input_f <= 100)).toBe(true);
   });
 });

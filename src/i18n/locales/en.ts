@@ -2110,4 +2110,25 @@ export const enMessages: Record<MessageKey, string> = {
   'logExport.timeline.waveStart': 'wave start',
   'logExport.timeline.egGain': 'EG gain',
   'logExport.timeline.periodicDot': 'Periodic DoT',
+  'engine.lint.sameFrameActiveCommandConflict':
+    '{count} active player commands overlap on the same frame ({frame}F): {commands}. Only 1 active command per frame is possible in-game; shift extra commands +1F.',
+  'sameFrameConflict.aria': 'Same-frame active command conflict warning',
+  'sameFrameConflict.stoppedBadge': 'Playback stopped at conflicting frame',
+  'sameFrameConflict.headlineSingle':
+    'Rem {clock} ({frame}F): {opCount} active commands overlap (1/frame limit)',
+  'sameFrameConflict.headlineMulti':
+    '{totalFrames} same-frame conflicts — Rem {clock} ({frame}F): {opCount} overlapping',
+  'sameFrameConflict.commandsLabel': 'Overlapping: {commands}',
+  'sameFrameConflict.jumpBtn': 'Jump to Frame',
+  'sameFrameConflict.jumpTipTitle': 'Jump to Conflicting Frame',
+  'sameFrameConflict.jumpTipBody': 'Move playhead to Rem {clock} ({frame}F) to inspect the overlap.',
+  'sameFrameConflict.shiftBtn': 'Shift +1F',
+  'sameFrameConflict.shiftTipTitle': 'Auto-Shift Overlapping Commands',
+  'sameFrameConflict.shiftTipBody':
+    'Keeps the first command and shifts subsequent ones to the next free active frame (single Undo step).',
+  'sameFrameConflict.resolveAllBtn': 'Auto-Resolve All ({count})',
+  'sameFrameConflict.resolveAllTipTitle': 'Resolve All Same-Frame Conflicts',
+  'sameFrameConflict.resolveAllTipBody':
+    'Shifts all {count} conflicting frames into available frames in one Undo step.',
+  'sameFrameConflict.swapSummary': '{actorA}⇄{actorB} Swap',
 };

@@ -25,6 +25,8 @@ import {
   previewChartEdit,
   redoChartEdit,
   resetChartEdits,
+  resolveAllSameFrameConflicts,
+  resolveSameFrameConflict,
   serializeChartToYaml,
   setEnemyDefeatFrame,
   setWaveClearFrame,
@@ -509,6 +511,39 @@ export function useChartEditor({
     },
     [runtimeRef]
   );
+
+  // 同フレーム能動コマンド重複を 1 操作の Undo 単位で解消するハンドラ
+  const handleResolveSameFrameConflict = useCallback(
+    (targetFrame: number) => {
+      const cur = activeEditorStateRef.current;
+      if (!cur) return;
+      const nextChart = resolveSameFrameConflict(
+        cur.draftChart,
+        targetFrame,
+        datasetRef.current,
+        { maxFrame: runtimeRef.current.maxFrame }
+      );
+      if (nextChart === cur.draftChart) {
+        return;
+      }
+      setIsEditMode(true);
+      setEditorState(commitChartEdit(cur, nextChart));
+    },
+    [runtimeRef]
+  );
+
+  const handleResolveAllSameFrameConflicts = useCallback(() => {
+    const cur = activeEditorStateRef.current;
+    if (!cur) return;
+    const nextChart = resolveAllSameFrameConflicts(cur.draftChart, datasetRef.current, {
+      maxFrame: runtimeRef.current.maxFrame,
+    });
+    if (nextChart === cur.draftChart) {
+      return;
+    }
+    setIsEditMode(true);
+    setEditorState(commitChartEdit(cur, nextChart));
+  }, [runtimeRef]);
 
   // ---- 盤面ダイレクト操作（ユニット直接移動・スキル＆局長権能発動） ----
   const handleMoveUnitOnBoard = useCallback(
@@ -1052,6 +1087,8 @@ export function useChartEditor({
     handleDeleteCommand,
     handleSetEnemyDefeat,
     handleSetWaveClear,
+    handleResolveSameFrameConflict,
+    handleResolveAllSameFrameConflicts,
     handleMoveUnitOnBoard,
     handleCastSkillOnBoard,
     handleDragStartEdit,

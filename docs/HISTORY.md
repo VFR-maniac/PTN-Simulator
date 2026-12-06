@@ -4,6 +4,21 @@
 
 ---
 
+## v0.44.0 — ステージ移動回数・回復フック ＆ 汎用レンジ移動範囲制限
+
+- **ステージ・スキル・バフ・刻印の移動回数＆移動制限スキーマ拡張（`src/schema/{stage,common,master}.ts`, `src/safety/safety_guard.ts`, `data/stages/black_abyss_{yakuzo,waves_sample}.yaml`）**：
+  - `StageSchema` へオプショナル `move_limit`（未指定時無制限・100% 後方互換）・`initial_moves`（`<= move_limit` 検証＆安全クランプ）・`move_restriction: ConcreteAreaSpec`・`move_restriction_anchor: 'unit' | 'board'`（既定 `'unit'`）・ステージ移動回数回復イベント `move_recovery_events`（`at_frame` / `periodic` / `on_wave_start` / `on_core_break` / `on_enemy_defeat`）を追加し、`safety_guard.ts` へ重複 ID・未定義 Wave／ステージバフ参照チェックを統合。
+  - 将来のキャラ・バフ・刻印向け汎用移動回数回復フックとして `EffectAtom` の `move_count`、`ModifierSpec` の `move_count_gain` / `move_count_gain_interval_f` / `allow_move_overflow`、`Crimebrand` の `opening_move_count_gain` および `CrimebrandTriggerSpec` の `move_count_gain` / `allow_move_overflow` を整備。公開暗域 2 ステージへ実機準拠の `move_limit: 35` を設定し、公開 3 チャート全件の移動不発 0・警告 0 を検証。
+- **純粋エンジン移動回数トラッキング・回復・範囲制限・完全不発＆リント統合（`src/engine/{area,timeline,resources,state,lint}.ts`）**：
+  - `src/engine/area.ts` へ `resolveStageMoveAllowedTiles` / `isMoveTargetAllowedByRestriction` を追加し、`resources.ts` / `timeline.ts` / `state.ts` で通常移動 `1` 消費・不可分 2 人スワップ（同一 `input_f`, `|sub_f_A - sub_f_B| <= 1`）ペア全体 `1` 消費・スキル自己移動 `moves_to_target` `0` 消費、時系列 `(abs_f, sub_f, priority)` 回復適用（既定 `move_limit` クランプ・`allow_move_overflow: true` 超過許容）、および残 0 枯渇／範囲制限外時の完全不発（残回数非消費・座標不変・2 人スワップ範囲外時のペア同時不発・開幕召喚キャンセル抑止・`skipResourceFizzle: true` 後方互換）を固定点収束へ統合。
+  - `lintTimeline` へ `INSUFFICIENT_MOVE_COUNT` および `MOVE_OUT_OF_RESTRICTED_RANGE`（全 28 種リント）を追加し、`ResourceFrameSnapshot`（O(1)）および `BattleSnapshot` から `remainingMoves` / `maxMoves` / `usedMoves` / `moveRestriction` を参照可能に拡張。ホットパス（`getStateAt` / `computeBattleResources`）は遅延 Set 確保により `crimebrand_finder` `< 500ms` 予算を保全。
+- **盤面 HUD・移動制限視覚ガイド・ステージエディタ・警告／ログ／i18n ＆ テスト（`src/ui/{board_hud,TacticalBoard.tsx,ResourceHudStrip.tsx,stage_editor,StageEditorPane.tsx,transient_warning,view_helpers,log_export,styles.css}`, `src/i18n/locales/{ja,en}.ts`, `tests/{engine/move_limits,ui/board_hud,ui/stage_editor,ui/playback_and_filters}.test.ts`, `package.json`, `package-lock.json`）**：
+  - PC 固定高盤面ヘッダ・モバイル盤面左上オーバーレイ・`ResourceHudStrip` 1 行要約帯へ残移動回数バッジ（残 0 時赤強調）と移動制限バッジ（すべて共通 `useTooltip`・ネイティブ `title` ゼロ・PC 0px 不変＆モバイル 360px 折り返し安全）を実装し、編集モードでユニット選択／D&D 中に許可マスを盤面上で視覚ガイド。
+  - `[ステージ]` エディタへ `move_limit` 数値入力＋ワンクリックプリセット（`無制限` / `暗域 35` / `暗影 50`）および `move_restriction` プリセット選択（カスタム `AreaSpec` 非破壊保持）・基準切替（`キャラ中心` / `盤面固定`）と Stage YAML 完全ラウンドトリップを追加し、`TransientWarningBanner`・タイムライン不発ピン・`log_export.ts` の `[META]` / `[TIMELINE LOG]`・日英 i18n を同期。
+  - 新設 `tests/engine/move_limits.test.ts` を含む全 45 テストファイル / 319 テスト合格・型エラーゼロ・本番ビルド警告ゼロを確認して `v0.44.0` へ更新。
+
+---
+
 ## v0.43.0 — 1フレーム能動コマンド排他制限・即時警告バー＆再生強制停止ガード
 
 - **純粋エンジン同フレーム能動コマンド衝突検知 ＆ リント統合（`src/engine/lint.ts`）**：

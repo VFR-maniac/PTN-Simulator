@@ -8,8 +8,9 @@ import {
   resolveChartRoster,
   resolveEffectiveStackMax,
   resolveEffectiveStateMarkerMaxBearers,
+  type ActionEventStep,
   type ActionSpec,
-  type AreaShackleOverride,
+  type AreaSpec,
   type ChartCommand,
   type ChartFile,
   type CrimebrandTriggerActorFilter,
@@ -20,7 +21,6 @@ import {
   type EffectAtom,
   type EnemyInstance,
   type EventBusTopic,
-  type FieldAreaShackleOverride,
   type GameDataset,
   type GridPos,
   type GroundDropSpawnSpec,
@@ -42,6 +42,18 @@ import {
   type StateMarkerSpec,
   type Timing,
 } from '../schema/index.ts';
+import {
+  dedupeAndSortTiles,
+  getAreaTiles,
+  isAreaSpecBoardWide,
+  isAreaSpecSelfAnchored,
+  resolveAreaTiles,
+  resolveEffectiveArea,
+  resolveEffectiveAreaSpec,
+  tilesOverlap,
+  type AttackRangeResolutionInput,
+} from './area.ts';
+export { getAreaTiles, resolveEffectiveArea };
 import {
   isActionLockedByReforge,
   resolvePatchedActionArea,
@@ -269,7 +281,8 @@ export type TimelineEvent =
       castAbsF: number;
       castSubF: number;
       seq: number;
-      area: string;
+      area: AreaSpec;
+      targetSelector?: ActionEventStep['target_selector'];
       casterPos: GridPos;
       targetPos: GridPos;
       targetUnit?: string;
@@ -389,7 +402,7 @@ export type TimelineEvent =
       durationF: number;
       expiresAtF: number | null;
       auraFieldInstanceId?: string;
-      auraArea?: string;
+      auraArea?: AreaSpec;
       auraTiles?: GridPos[];
       auraModifiers?: ModifierSpec[];
       inheritedStats?: EnemyInstance['stats'];
@@ -677,96 +690,6 @@ export function toGridPos(pos: ContinuousPos): GridPos {
   return { x: Math.round(pos.x), y: Math.round(pos.y) };
 }
 
-export function resolveEffectiveArea(
-  baseArea: string,
-  overrides: ReadonlyArray<AreaShackleOverride | FieldAreaShackleOverride> | undefined,
-  shackle = 0
-): string {
-  if (!overrides || overrides.length === 0) return baseArea;
-  let resolved = baseArea;
-  let bestShackle = 0;
-  for (const ov of overrides) {
-    if (shackle >= ov.min_shackle && ov.min_shackle >= bestShackle) {
-      bestShackle = ov.min_shackle;
-      resolved = ov.area;
-    }
-  }
-  return resolved;
-}
-
-export function getAreaTiles(area: string, center: GridPos, cols: number, rows: number): GridPos[] {
-  const tiles: GridPos[] = [];
-  const pushIfValid = (x: number, y: number): void => {
-    if (x >= 0 && x < cols && y >= 0 && y < rows) {
-      tiles.push({ x, y });
-    }
-  };
-
-  switch (area) {
-    case 'tile':
-    case 'target_unit':
-    case 'self':
-      pushIfValid(center.x, center.y);
-      break;
-    case 'cross':
-    case 'diamond_5':
-      pushIfValid(center.x, center.y);
-      pushIfValid(center.x - 1, center.y);
-      pushIfValid(center.x + 1, center.y);
-      pushIfValid(center.x, center.y - 1);
-      pushIfValid(center.x, center.y + 1);
-      break;
-    case 'diamond':
-      // マンハッタン距離 <= 2 の 13 マス菱形範囲（3×3 ＋ 上下左右 1 マス）
-      for (let dx = -2; dx <= 2; dx += 1) {
-        for (let dy = -2; dy <= 2; dy += 1) {
-          if (Math.abs(dx) + Math.abs(dy) <= 2) {
-            pushIfValid(center.x + dx, center.y + dy);
-          }
-        }
-      }
-      break;
-    case 'grid_3x3':
-      for (let dx = -1; dx <= 1; dx += 1) {
-        for (let dy = -1; dy <= 1; dy += 1) {
-          pushIfValid(center.x + dx, center.y + dy);
-        }
-      }
-      break;
-    case 'front_3x4':
-      // レチクル標準前方 3×4 射程（自身列 x..x+3、上下 1 行 y-1..y+1 の計 12 マス）
-      for (let dx = 0; dx <= 3; dx += 1) {
-        for (let dy = -1; dy <= 1; dy += 1) {
-          pushIfValid(center.x + dx, center.y + dy);
-        }
-      }
-      break;
-    case 'row_col':
-      for (let x = 0; x < cols; x += 1) {
-        pushIfValid(x, center.y);
-      }
-      for (let y = 0; y < rows; y += 1) {
-        if (y !== center.y) {
-          pushIfValid(center.x, y);
-        }
-      }
-      break;
-    case 'global':
-    case 'all_enemy_tiles':
-      for (let x = 0; x < cols; x += 1) {
-        for (let y = 0; y < rows; y += 1) {
-          tiles.push({ x, y });
-        }
-      }
-      break;
-    default:
-      pushIfValid(center.x, center.y);
-      break;
-  }
-
-  return tiles;
-}
-
 // rules.yaml の tag_implications を推移閉包展開し、暗黙タグと既定防御種別を解決する
 export function expandDamageTags(
   rawTags: readonly string[],
@@ -800,20 +723,9 @@ export function expandDamageTags(
   };
 }
 
-function tilesOverlap(a: readonly GridPos[], b: readonly GridPos[]): boolean {
-  for (const ta of a) {
-    for (const tb of b) {
-      if (ta.x === tb.x && ta.y === tb.y) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
 function resolveTargetEnemyIds(
   waveResolution: StageWaveResolution,
-  area: string,
+  area: AreaSpec,
   affectedTiles: readonly GridPos[],
   targetUnit: string | undefined,
   evalF: number
@@ -828,7 +740,7 @@ function resolveTargetEnemyIds(
     return [targetUnit];
   }
 
-  if (area === 'global') {
+  if (isAreaSpecBoardWide(area)) {
     return waveResolution.enemies
       .filter(
         (re) =>
@@ -840,7 +752,7 @@ function resolveTargetEnemyIds(
   }
 
   const matched = new Set<string>();
-  if (targetUnit && resolvedById[targetUnit] && area === 'tile') {
+  if (targetUnit && resolvedById[targetUnit] && (area === 'tile' || area === 'single')) {
     matched.add(targetUnit);
   }
 
@@ -859,6 +771,37 @@ function resolveTargetEnemyIds(
   }
 
   return Array.from(matched);
+}
+
+function applyTargetSelectorToEnemyIds(
+  targetEnemyIds: string[],
+  targetSelector: ActionEventStep['target_selector'],
+  waveResolution: StageWaveResolution,
+  targetUnit: string | undefined
+): string[] {
+  if (targetSelector !== 'highest_max_hp_in_area' || targetEnemyIds.length <= 1) {
+    return targetEnemyIds;
+  }
+  const classRank: Record<EnemyInstance['classification'], number> = {
+    boss: 3,
+    elite: 2,
+    normal: 1,
+    summon: 0,
+  };
+  const sortedTargets = [...targetEnemyIds].sort((a, b) => {
+    const ea = waveResolution.enemyById[a]?.enemy;
+    const eb = waveResolution.enemyById[b]?.enemy;
+    const hpA = ea?.stats.hp ?? -1;
+    const hpB = eb?.stats.hp ?? -1;
+    if (hpA !== hpB) return hpB - hpA;
+    const rankA = ea ? classRank[ea.classification] : -1;
+    const rankB = eb ? classRank[eb.classification] : -1;
+    if (rankA !== rankB) return rankB - rankA;
+    if (targetUnit === a) return -1;
+    if (targetUnit === b) return 1;
+    return a.localeCompare(b);
+  });
+  return sortedTargets[0] ? [sortedTargets[0]] : [];
 }
 
 function getActionForCommand(
@@ -2141,11 +2084,26 @@ function buildTimelineSinglePass(
             locked.push(...getFootprintTiles(gPos, re.enemy.size, re.enemy.footprint));
           }
         }
-        affectedTiles = locked.length > 0 ? locked : getAreaTiles('tile', targetPos, stage.grid.cols, stage.grid.rows);
+        affectedTiles =
+          locked.length > 0
+            ? dedupeAndSortTiles(locked, stage.grid)
+            : resolveAreaTiles('tile', { anchor: targetPos, board: stage.grid });
       } else {
-        // front_3x4 はレチクル通常射程であり常に術者自身の座標を起点とする
-        const areaCenter = effectiveStepArea === 'front_3x4' ? casterPos : targetPos;
-        affectedTiles = getAreaTiles(effectiveStepArea, areaCenter, stage.grid.cols, stage.grid.rows);
+        // front_3x4・self_attack_range・self は常に術者自身の座標を起点とする
+        const areaCenter = isAreaSpecSelfAnchored(effectiveStepArea) ? casterPos : targetPos;
+        const actorConvict = cmd.actor === 'chief' ? undefined : dataset.convicts[cmd.actor];
+        affectedTiles = resolveAreaTiles(effectiveStepArea, {
+          anchor: areaCenter,
+          board: stage.grid,
+          ...(effectiveStepArea === 'self_attack_range'
+            ? {
+                selfAttackRange: {
+                  convict: actorConvict,
+                  resolvedReforge: actorReforge,
+                },
+              }
+            : {}),
+        });
       }
 
       let targetEnemyIds = resolveTargetEnemyIds(
@@ -2156,28 +2114,12 @@ function buildTimelineSinglePass(
         hitF
       );
       // highest_max_hp_in_area: 範囲内（指定マス等）の最大 HP 最高敵 1 体のみを決定論的に選択
-      if (step.target_selector === 'highest_max_hp_in_area' && targetEnemyIds.length > 1) {
-        const classRank: Record<EnemyInstance['classification'], number> = {
-          boss: 3,
-          elite: 2,
-          normal: 1,
-          summon: 0,
-        };
-        const sortedTargets = [...targetEnemyIds].sort((a, b) => {
-          const ea = waveResolution.enemyById[a]?.enemy;
-          const eb = waveResolution.enemyById[b]?.enemy;
-          const hpA = ea?.stats.hp ?? -1;
-          const hpB = eb?.stats.hp ?? -1;
-          if (hpA !== hpB) return hpB - hpA;
-          const rankA = ea ? classRank[ea.classification] : -1;
-          const rankB = eb ? classRank[eb.classification] : -1;
-          if (rankA !== rankB) return rankB - rankA;
-          if (cmd.target_unit === a) return -1;
-          if (cmd.target_unit === b) return 1;
-          return a.localeCompare(b);
-        });
-        targetEnemyIds = sortedTargets[0] ? [sortedTargets[0]] : [];
-      }
+      targetEnemyIds = applyTargetSelectorToEnemyIds(
+        targetEnemyIds,
+        step.target_selector,
+        waveResolution,
+        cmd.target_unit
+      );
 
       // ステップ内効果を pri 昇順（同 pri は定義順）に展開
       const sortedEffects = step.effects
@@ -2239,6 +2181,7 @@ function buildTimelineSinglePass(
           castSubF: cmd.sub_f,
           seq: step.seq,
           area: effectiveStepArea,
+          ...(step.target_selector !== undefined ? { targetSelector: step.target_selector } : {}),
           casterPos: { ...casterPos },
           targetPos: { ...targetPos },
           targetUnit: cmd.target_unit,
@@ -2446,7 +2389,7 @@ function buildTimelineSinglePass(
     despawnOnStackZero?: { buff_id: string; unit_scope: 'caster' | 'designated_ally' | 'any' };
     onDespawnDrop?: GroundDropSpawnSpec;
     auraFieldInstanceId?: string;
-    auraArea?: string;
+    auraArea?: AreaSpec;
     auraTiles?: GridPos[];
     auraModifiers?: ModifierSpec[];
   }
@@ -2470,6 +2413,15 @@ function buildTimelineSinglePass(
     maxStacks: number;
     expiresAtF: number | null;
   }
+  interface LiveAllyRangePatchEntry {
+    key: string;
+    targetUnitId: string;
+    sourceUnitId: string;
+    modifierId: string;
+    modifier: ModifierSpec;
+    expiresAtF: number | null;
+    appliedSeq: number;
+  }
   interface PeriodicMarkConsumerRuntime {
     key: string;
     ownerUnitId: string;
@@ -2490,6 +2442,9 @@ function buildTimelineSinglePass(
   const activeGroundDrops = new Map<string, ActiveGroundDropRuntime>();
   let groundDropSeqCounter = 0;
   const liveAllyBuffStacks = new Map<string, LiveAllyBuffStackEntry>();
+  // 攻撃範囲変更バフ（attack_range_patch）保有バフのみを疎に追跡するマップ（非対象編成では null 維持でゼロコスト）
+  let liveAllyRangePatchBuffs: Map<string, LiveAllyRangePatchEntry> | null = null;
+  let liveRangePatchSeqCounter = 0;
   const periodicMarkConsumers = new Map<string, PeriodicMarkConsumerRuntime>();
   const markConsumeReactionsByTag = new Map<string, RegisteredMarkConsumeReaction[]>();
   const markApplyReactionsByTag = new Map<string, RegisteredMarkConsumeReaction[]>();
@@ -2596,6 +2551,79 @@ function buildTimelineSinglePass(
       maxStacks,
       expiresAtF: nextExp,
     });
+    if (mod.attack_range_patch !== undefined) {
+      if (!liveAllyRangePatchBuffs) {
+        liveAllyRangePatchBuffs = new Map<string, LiveAllyRangePatchEntry>();
+      }
+      liveRangePatchSeqCounter += 1;
+      liveAllyRangePatchBuffs.set(key, {
+        key,
+        targetUnitId,
+        sourceUnitId,
+        modifierId: mod.id,
+        modifier: mod,
+        expiresAtF: nextExp,
+        appliedSeq: liveRangePatchSeqCounter,
+      });
+    }
+  };
+
+  const deleteLiveAllyRangePatch = (key: string): void => {
+    if (liveAllyRangePatchBuffs && liveAllyRangePatchBuffs.size > 0) {
+      liveAllyRangePatchBuffs.delete(key);
+    }
+  };
+
+  // パッシブに attack_range_patch を持つユニットのみ事前収集（非対象編成では null 維持でゼロアロケーション）
+  let activeRangePatchPassivesByUnit: Map<string, ModifierSpec[]> | null = null;
+  for (const rEntry of roster.entries) {
+    const conv = dataset.convicts[rEntry.convict_id];
+    if (!conv || conv.passives.length === 0) continue;
+    let list: ModifierSpec[] | undefined;
+    for (const p of conv.passives) {
+      if (p.attack_range_patch !== undefined && checkRequires(p.requires, rEntry).satisfied) {
+        if (!list) list = [];
+        list.push(p);
+      }
+    }
+    if (list) {
+      if (!activeRangePatchPassivesByUnit) {
+        activeRangePatchPassivesByUnit = new Map<string, ModifierSpec[]>();
+      }
+      activeRangePatchPassivesByUnit.set(rEntry.convict_id, list);
+    }
+  }
+
+  const buildSelfAttackRangeInput = (unitId: string, absF: number): AttackRangeResolutionInput => {
+    const conv = dataset.convicts[unitId];
+    const reforge = resolvedReforgeByUnit.get(unitId);
+    const passiveMods = activeRangePatchPassivesByUnit?.get(unitId);
+    if (!liveAllyRangePatchBuffs || liveAllyRangePatchBuffs.size === 0) {
+      return {
+        convict: conv,
+        resolvedReforge: reforge,
+        activePassiveModifiers: passiveMods,
+      };
+    }
+    let activeBuffEntries: LiveAllyRangePatchEntry[] | undefined;
+    for (const entry of liveAllyRangePatchBuffs.values()) {
+      if (
+        entry.targetUnitId === unitId &&
+        (entry.expiresAtF === null || entry.expiresAtF > absF)
+      ) {
+        if (!activeBuffEntries) activeBuffEntries = [];
+        activeBuffEntries.push(entry);
+      }
+    }
+    if (activeBuffEntries && activeBuffEntries.length > 1) {
+      activeBuffEntries.sort((a, b) => a.appliedSeq - b.appliedSeq);
+    }
+    return {
+      convict: conv,
+      resolvedReforge: reforge,
+      activePassiveModifiers: passiveMods,
+      activeBuffs: activeBuffEntries,
+    };
   };
 
   const getLiveAllyBuffStackEntry = (
@@ -3038,7 +3066,13 @@ function buildTimelineSinglePass(
       shackle,
       ownerReforge
     );
-    const affectedTiles = getAreaTiles(effectiveArea, originPos, stage.grid.cols, stage.grid.rows);
+    const affectedTiles = resolveAreaTiles(effectiveArea, {
+      anchor: originPos,
+      board: stage.grid,
+      ...(effectiveArea === 'self_attack_range'
+        ? { selfAttackRange: buildSelfAttackRangeInput(ownerUnitId, absF) }
+        : {}),
+    });
     const targetEnemyIds = resolveEnemiesInTilesAt(affectedTiles, absF, true);
 
     // scale_of_action_id + scale_ratio_by_ecb_level による元アクション倍率の係数継承
@@ -3326,9 +3360,9 @@ function buildTimelineSinglePass(
             seqOrder: allocSeq(),
           });
           if (reachedZero) {
-            liveAllyBuffStacks.delete(
-              `${stackHolderId}:${stackEntry.sourceUnitId}:${stackEntry.modifierId}`
-            );
+            const depletedKey = `${stackHolderId}:${stackEntry.sourceUnitId}:${stackEntry.modifierId}`;
+            liveAllyBuffStacks.delete(depletedKey);
+            deleteLiveAllyRangePatch(depletedKey);
             insertSorted({
               id: allocId('stack_zero_exp'),
               kind: 'buff_expire',
@@ -4230,7 +4264,13 @@ function buildTimelineSinglePass(
           pcRt.rosterEntry.shackle ?? 0,
           resolvedReforgeByUnit.get(pcRt.ownerUnitId)
         );
-        const areaTiles = getAreaTiles(effectiveArea, ownerPos, stage.grid.cols, stage.grid.rows);
+        const areaTiles = resolveAreaTiles(effectiveArea, {
+          anchor: ownerPos,
+          board: stage.grid,
+          ...(effectiveArea === 'self_attack_range'
+            ? { selfAttackRange: buildSelfAttackRangeInput(pcRt.ownerUnitId, ev.abs_f) }
+            : {}),
+        });
         allowedEnemyIdSet = new Set(resolveEnemiesInTilesAt(areaTiles, ev.abs_f, true));
       }
 
@@ -4528,7 +4568,9 @@ function buildTimelineSinglePass(
       if (ev.force || buffExpiry.get(key) === ev.abs_f) {
         buffExpiry.delete(key);
         if (!ev.isEnemyDebuff) {
-          liveAllyBuffStacks.delete(`${ev.targetUnitId}:${ev.sourceUnitId}:${ev.modifierId}`);
+          const stackKey = `${ev.targetUnitId}:${ev.sourceUnitId}:${ev.modifierId}`;
+          liveAllyBuffStacks.delete(stackKey);
+          deleteLiveAllyRangePatch(stackKey);
         }
         finalEvents.push(ev);
       }
@@ -4546,6 +4588,29 @@ function buildTimelineSinglePass(
     }
 
     if (ev.kind === 'effect_hit') {
+      // 'self_attack_range' は着弾フレーム時点の術者位置・再構築・アクティブバフを合成して動的解決する
+      if (ev.area === 'self_attack_range' && ev.actor !== 'chief') {
+        const liveCasterPos = liveAllyPosMap.get(ev.actor) ?? ev.casterPos;
+        ev.affectedTiles = resolveAreaTiles('self_attack_range', {
+          anchor: liveCasterPos,
+          board: stage.grid,
+          selfAttackRange: buildSelfAttackRangeInput(ev.actor, ev.abs_f),
+        });
+        const resolvedIds = resolveTargetEnemyIds(
+          waveResolution,
+          ev.area,
+          ev.affectedTiles,
+          ev.targetUnit,
+          ev.abs_f
+        );
+        ev.targetEnemyIds = applyTargetSelectorToEnemyIds(
+          resolvedIds,
+          ev.targetSelector,
+          waveResolution,
+          ev.targetUnit
+        );
+      }
+
       // 局長権能（能力付与等）の着弾時座標ロック判定：着弾フレーム時点で lockedPos にいる味方を確定する
       if (ev.lockedPos) {
         let occupantId: string | null = null;
@@ -4947,17 +5012,23 @@ function buildTimelineSinglePass(
         const shackle = casterRosterEntry?.shackle ?? 0;
 
         let auraFieldInstanceId: string | undefined;
-        let auraArea: string | undefined;
+        let auraArea: AreaSpec | undefined;
         let auraTiles: GridPos[] | undefined;
         let auraModifiers: ModifierSpec[] | undefined;
         if (eff.aura_modifiers && eff.aura_modifiers.length > 0) {
           auraFieldInstanceId = `summon_aura:${summonInstanceId}`;
-          auraArea = resolveEffectiveArea(
+          auraArea = resolveEffectiveAreaSpec(
             eff.aura_area ?? 'grid_3x3',
             eff.aura_area_shackle_overrides,
             shackle
           );
-          auraTiles = getAreaTiles(auraArea, ev.targetPos, stage.grid.cols, stage.grid.rows);
+          auraTiles = resolveAreaTiles(auraArea, {
+            anchor: ev.targetPos,
+            board: stage.grid,
+            ...(auraArea === 'self_attack_range' && ev.actor !== 'chief'
+              ? { selfAttackRange: buildSelfAttackRangeInput(ev.actor, ev.abs_f) }
+              : {}),
+          });
           auraModifiers = eff.aura_modifiers.filter(
             (m) => checkRequires(m.requires, casterRosterEntry).satisfied
           );

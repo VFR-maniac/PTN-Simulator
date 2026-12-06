@@ -8,6 +8,7 @@ combat_tags: [dps, weakspot, physical, crit, aoe, reforge]
 ult_resource: energy
 max_energy: 24
 max_charges: 1
+attack_range: front_3x4
 profile:
   height_cm: null
   gender: female
@@ -62,13 +63,13 @@ periodic_mark_consumers:
     interval_frames: 22.5
     required_self_buff_id: bianca_ult_focus_state
     trigger_action_ids: [bianca_ult]
-    area: front_3x4
+    area: self_attack_range
     area_patch_action_id: bianca_focus
     fallback_any_marked_enemy: false
     on_consume_follow_up:
       action_id: bianca_focus
       origin: caster
-      area: front_3x4
+      area: self_attack_range
       damage:
         mult: 3.00
         skill_slot: ult
@@ -286,7 +287,7 @@ actions:
     events:
       - seq: 1
         timing: { mode: fixed, offset_f: 3 }
-        area: front_3x4
+        area: self_attack_range
         confidence: assumed
         effects:
           - type: dmg
@@ -685,10 +686,10 @@ pending_verifications:
       affects_timing: true
 
   - id: bianca_base_range_grid
-    field_path: actions[bianca_focus].events[0].area
+    field_path: attack_range & actions[bianca_focus].events[0].area
     status: estimated
     category: other
-    current_value: "front_3x4 (Reticle forward 3x4 range: x..x+3, y-1..y+1 before Reforge global expansion)"
+    current_value: "attack_range: front_3x4 (Reticle forward 3x4: x..x+3, y-1..y+1; Focus/P1 reference self_attack_range before Reforge global expansion)"
     summary:
       ja: "通常『露光』および再構築『世論の場・選択』未選択時の【フォーカス】・P1 基本射程はレチクル標準の前方 3×4 マス（自身列 x..x+3・上下 1 行 y-1..y+1）として実装していますが、端マス境界の実機厳密一致は推定扱いです。"
       en: "Base attack range of Normal 'Exposure', un-expanded [Focus], and P1 (without Reforge 'Court of Public Opinion') is modeled as the standard Reticle forward 3x4 grid (x..x+3, y-1..y+1); exact edge-tile behavior is tracked as estimated."

@@ -6,6 +6,7 @@ tendency: reticle
 combat_tags: [core_break, skill_dmg, physical, crit]
 ult_resource: energy
 max_energy: 28
+attack_range: front_3x4
 cost_shackle_modifiers:
   - { min_shackle: 4, delta: -3 }
 profile:
@@ -163,3 +164,17 @@ pending_verifications:
     scope:
       skill_ids: [emp_normal]
       affects_timing: true
+  - id: emp_base_range_grid
+    field_path: attack_range
+    status: estimated
+    category: other
+    current_value: "front_3x4 (Reticle forward 3x4 range: x..x+3, y-1..y+1)"
+    summary:
+      ja: "EMP の通常攻撃射程はレチクル標準の前方 3×4 マス（自身列 x..x+3・上下 1 行 y-1..y+1）として定義していますが、端マス境界の実機厳密一致は推定扱いです。"
+      en: "EMP's base attack range is modeled as the standard Reticle forward 3x4 grid (x..x+3, y-1..y+1); exact live edge-tile behavior is tracked as estimated."
+    how_to_verify:
+      ja: "実機盤面で EMP の通常攻撃射程マスと敵ヒット可否を確認してください。"
+      en: "Verify EMP's exact basic attack range grid tiles on the live battlefield."
+    scope:
+      skill_ids: [emp_normal]
+      affects_damage: false

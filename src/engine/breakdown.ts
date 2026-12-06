@@ -37,6 +37,16 @@ import {
   SkillSlot,
 } from '../schema/index.ts';
 import {
+  DEFAULT_BOARD_HEIGHT,
+  DEFAULT_BOARD_WIDTH,
+  formatAreaSpecLabel,
+  isFootprintInArea,
+  isFootprintInPresetArea,
+  isPosInPresetArea,
+  resolveUnitEffectiveAttackRange,
+  type ResolvedUnitAttackRange,
+} from './area.ts';
+import {
   evaluateCondition,
   evaluateFormula,
   extractReferencedTargetMarks,
@@ -1978,6 +1988,29 @@ export function evaluateDamageBreakdown(
   const bearerRichCtxCache = new Map<string, Record<string, unknown> | null>();
   const enemyInBearer3x3Cache = new Map<string, boolean>();
   const enemyInBearerDiamondCache = new Map<string, boolean>();
+  const stageBoard = dataset.stages[state.stageId]?.grid;
+  const stageWidth = stageBoard?.cols ?? DEFAULT_BOARD_WIDTH;
+  const stageHeight = stageBoard?.rows ?? DEFAULT_BOARD_HEIGHT;
+  let unitAttackRangeCache: Map<string, ResolvedUnitAttackRange> | null = null;
+  const getUnitAttackRange = (uid: string): ResolvedUnitAttackRange => {
+    if (unitAttackRangeCache) {
+      const cached = unitAttackRangeCache.get(uid);
+      if (cached) return cached;
+    } else {
+      unitAttackRangeCache = new Map<string, ResolvedUnitAttackRange>();
+    }
+    const conv = dataset.convicts[uid];
+    const rEntry = rosterById.get(uid);
+    const uSnap = state.allies[uid];
+    const resolved = resolveUnitEffectiveAttackRange({
+      convict: conv,
+      resolvedReforge: resolveUnitReforge(conv, rEntry, dataset.reforgeExAnchors),
+      activePassiveModifiers: uSnap?.activePassives,
+      activeBuffs: uSnap?.activeBuffs,
+    });
+    unitAttackRangeCache.set(uid, resolved);
+    return resolved;
+  };
 
   const getBearerExprCtx = (uid: string, rich: boolean): Record<string, unknown> | null => {
     if (uid === casterId) {
@@ -2043,11 +2076,17 @@ export function evaluateDamageBreakdown(
     const sourceConvict = dataset.convicts[cand.sourceUnitId];
     const bearerSnap = state.allies[cand.sourceUnitId];
 
-    const casterInBearer3x3 = Boolean(
-      bearerSnap &&
-        casterSnap &&
-        Math.max(Math.abs(casterSnap.pos.x - bearerSnap.pos.x), Math.abs(casterSnap.pos.y - bearerSnap.pos.y)) <= 1
-    );
+    let cachedCasterInBearer3x3: boolean | undefined;
+    const getCasterInBearer3x3 = (): boolean => {
+      if (cachedCasterInBearer3x3 === undefined) {
+        cachedCasterInBearer3x3 = Boolean(
+          bearerSnap &&
+            casterSnap &&
+            isPosInPresetArea(casterSnap.pos, 'grid_3x3', bearerSnap.pos, stageWidth, stageHeight)
+        );
+      }
+      return cachedCasterInBearer3x3;
+    };
 
     let cachedCandExprEnv: Record<string, unknown> | null = null;
     const getCandExprEnv = (): Record<string, unknown> => {
@@ -2065,6 +2104,9 @@ export function evaluateDamageBreakdown(
           casterSnap.pos.x === bearerSnap.pos.x + 1 &&
           casterSnap.pos.y === bearerSnap.pos.y
       );
+      const casterInBearer3x3 = exprText.includes('caster_in_bearer_3x3')
+        ? getCasterInBearer3x3()
+        : false;
       let enemyInBearer3x3 = false;
       if (exprText.includes('enemy_in_bearer_3x3')) {
         const cached3x3 = enemyInBearer3x3Cache.get(cand.sourceUnitId);
@@ -2074,8 +2116,12 @@ export function evaluateDamageBreakdown(
           enemyInBearer3x3 = Boolean(
             bearerSnap &&
               enemySnap &&
-              enemySnap.footprint.some(
-                (t) => Math.max(Math.abs(t.x - bearerSnap.pos.x), Math.abs(t.y - bearerSnap.pos.y)) <= 1
+              isFootprintInPresetArea(
+                enemySnap.footprint,
+                'grid_3x3',
+                bearerSnap.pos,
+                stageWidth,
+                stageHeight
               )
           );
           enemyInBearer3x3Cache.set(cand.sourceUnitId, enemyInBearer3x3);
@@ -2091,13 +2137,42 @@ export function evaluateDamageBreakdown(
           enemyInBearerDiamond = Boolean(
             bearerSnap &&
               enemySnap &&
-              enemySnap.footprint.some(
-                (t) => Math.abs(t.x - bearerSnap.pos.x) + Math.abs(t.y - bearerSnap.pos.y) <= 2
+              isFootprintInPresetArea(
+                enemySnap.footprint,
+                'diamond',
+                bearerSnap.pos,
+                stageWidth,
+                stageHeight
               )
           );
           enemyInBearerDiamondCache.set(cand.sourceUnitId, enemyInBearerDiamond);
         }
       }
+      const hasAttackRangeExpr = exprText.includes('_attack_range');
+      const enemyInSelfAttackRange =
+        hasAttackRangeExpr && exprText.includes('enemy_in_self_attack_range')
+          ? Boolean(
+              casterSnap &&
+                enemySnap &&
+                isFootprintInArea(enemySnap.footprint, 'self_attack_range', {
+                  anchor: casterSnap.pos,
+                  board: stageBoard,
+                  selfAttackRange: getUnitAttackRange(casterId),
+                })
+            )
+          : false;
+      const enemyInBearerAttackRange =
+        hasAttackRangeExpr && exprText.includes('enemy_in_bearer_attack_range')
+          ? Boolean(
+              bearerSnap &&
+                enemySnap &&
+                isFootprintInArea(enemySnap.footprint, 'self_attack_range', {
+                  anchor: bearerSnap.pos,
+                  board: stageBoard,
+                  selfAttackRange: getUnitAttackRange(cand.sourceUnitId),
+                })
+            )
+          : false;
       const bearerUniqueProfession = Boolean(
         sourceConvict?.tendency && (professionCounts.get(sourceConvict.tendency) ?? 0) === 1
       );
@@ -2111,6 +2186,8 @@ export function evaluateDamageBreakdown(
         caster_in_bearer_3x3: casterInBearer3x3,
         enemy_in_bearer_3x3: enemyInBearer3x3,
         enemy_in_bearer_diamond: enemyInBearerDiamond,
+        enemy_in_self_attack_range: enemyInSelfAttackRange,
+        enemy_in_bearer_attack_range: enemyInBearerAttackRange,
         bearer_unique_profession: bearerUniqueProfession,
       };
       return cachedCandExprEnv;
@@ -2329,7 +2406,7 @@ export function evaluateDamageBreakdown(
       : [];
 
     // other_allies_3x3 等の近接範囲要件チェック（実座標で範囲外なら reposition 仮定で救済）
-    if (cand.requiresBearer3x3 && !casterInBearer3x3) {
+    if (cand.requiresBearer3x3 && !getCasterInBearer3x3()) {
       if (
         options.assumedConditions?.reposition &&
         cand.sourceUnitId === options.assumedConditions.targetUnitId
@@ -2486,6 +2563,29 @@ export function evaluateDamageBreakdown(
       declarativeFailReason = translate(locale, 'engine.bd.condFailed', {
         cond: declarativeCondExpr,
       });
+    } else if (cand.modifier.target_in_area !== undefined) {
+      const areaSpec = cand.modifier.target_in_area;
+      const anchorPos = bearerSnap?.pos ?? casterSnap?.pos;
+      const inArea = Boolean(
+        enemySnap &&
+          isFootprintInArea(enemySnap.footprint, areaSpec, {
+            anchor: anchorPos,
+            board: stageBoard,
+            ...(areaSpec === 'self_attack_range'
+              ? {
+                  selfAttackRange: getUnitAttackRange(
+                    bearerSnap ? cand.sourceUnitId : casterId
+                  ),
+                }
+              : {}),
+          })
+      );
+      if (!inArea) {
+        declarativeCondExpr = `target_in_area(${formatAreaSpecLabel(areaSpec)})`;
+        declarativeFailReason = translate(locale, 'engine.bd.condFailed', {
+          cond: declarativeCondExpr,
+        });
+      }
     }
     if (declarativeFailReason !== undefined) {
       bucketList.push({
@@ -2549,7 +2649,9 @@ export function evaluateDamageBreakdown(
           const tryFront = Boolean(
             ac.frontTile && condRefsFront && !baseCandEnv.is_in_front_of_bearer
           );
-          const tryCaster3x3 = Boolean(ac.reposition && condRefsCaster3x3 && !casterInBearer3x3);
+          const tryCaster3x3 = Boolean(
+            ac.reposition && condRefsCaster3x3 && !getCasterInBearer3x3()
+          );
           const tryEnemy3x3 = Boolean(
             ac.reposition && condRefsEnemy3x3 && !baseCandEnv.enemy_in_bearer_3x3
           );

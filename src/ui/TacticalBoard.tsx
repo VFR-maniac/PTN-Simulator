@@ -12,9 +12,11 @@ import {
 } from 'react';
 import {
   formatRemainingTime,
-  getAreaTiles,
   getCurrentWaveAt,
   isActionLockedByReforge,
+  isAreaSpecSelfAnchored,
+  resolveAreaTiles,
+  resolveSnapshotUnitAttackRangeTiles,
   resolveWaveDisplayName,
   type BattleSnapshot,
   type DamageSummaryAtTime,
@@ -1410,9 +1412,29 @@ export function TacticalBoard({
       }
       return tiles.length > 0
         ? tiles
-        : getAreaTiles('all_enemy_tiles', activePreviewSpec.tile, cols, rows);
+        : resolveAreaTiles('all_enemy_tiles', {
+            anchor: activePreviewSpec.tile,
+            board: { cols, rows },
+          });
     }
-    return getAreaTiles(activePreviewTargeting.previewArea, activePreviewSpec.tile, cols, rows);
+    if (activePreviewTargeting.previewArea === 'self_attack_range') {
+      const actorSnap = snapshot.allies[activePreviewSpec.actorId];
+      const anchor = actorSnap?.pos ?? activePreviewSpec.tile;
+      return resolveSnapshotUnitAttackRangeTiles(
+        sim.dataset,
+        sim.roster,
+        snapshot,
+        activePreviewSpec.actorId,
+        { anchor, board: { cols, rows } }
+      );
+    }
+    const anchor = isAreaSpecSelfAnchored(activePreviewTargeting.previewArea)
+      ? (snapshot.allies[activePreviewSpec.actorId]?.pos ?? activePreviewSpec.tile)
+      : activePreviewSpec.tile;
+    return resolveAreaTiles(activePreviewTargeting.previewArea, {
+      anchor,
+      board: { cols, rows },
+    });
   })();
 
   const previewAreaTileKeySet = new Set(previewAreaTiles.map((pt) => `${pt.x},${pt.y}`));

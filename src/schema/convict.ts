@@ -5,6 +5,8 @@ import {
   ActionCategorySchema,
   ActionSpecSchema,
   AreaShackleOverrideSchema,
+  AttackRangePatchSchema,
+  ConcreteAreaSpecSchema,
   CostResourceSchema,
   DefenseKindSchema,
   EffectAreaSchema,
@@ -448,6 +450,7 @@ export const ReforgeAnchorSpecSchema = z.object({
   exclusive_group: z.string().min(1).optional(),
   modifiers: z.array(ModifierSpecSchema).default([]),
   action_patches: z.array(ReforgeActionPatchSchema).default([]),
+  attack_range_patches: z.array(AttackRangePatchSchema).optional(),
   unlock_action_ids: z.array(z.string().min(1)).default([]),
   on_mark_reactions: z.array(MarkConsumeReactionSpecSchema).optional(),
 });
@@ -463,6 +466,7 @@ export const ReforgeExAnchorSpecSchema = z.object({
   allowed_tendencies: z.array(TendencySchema).optional(),
   modifiers: z.array(ModifierSpecSchema).default([]),
   action_patches: z.array(ReforgeActionPatchSchema).default([]),
+  attack_range_patches: z.array(AttackRangePatchSchema).optional(),
   unlock_action_ids: z.array(z.string().min(1)).default([]),
   on_mark_reactions: z.array(MarkConsumeReactionSpecSchema).optional(),
   pending_verifications: PendingVerificationListSchema.optional(),
@@ -586,6 +590,8 @@ export const ConvictSchema = z.object({
   overlimit_gain_per_sec: z.number().min(0).optional(),
   ignores_attack_speed: z.boolean().optional(),
   no_normal_attack: z.boolean().optional(),
+  // コンビクト基本攻撃範囲（汎用 AreaSpec。未指定時は後方互換を維持）
+  attack_range: ConcreteAreaSpecSchema.optional(),
   // コンビクト基礎クリティカル率（0..1、未指定時は 0）
   base_crit_rate: z.number().min(0).optional(),
   profile: ConvictProfileSchema,

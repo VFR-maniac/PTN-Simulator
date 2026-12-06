@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 export * from './time.ts';
+export * from './area.ts';
 export * from './expr.ts';
 export * from './reforge.ts';
 export * from './waves.ts';

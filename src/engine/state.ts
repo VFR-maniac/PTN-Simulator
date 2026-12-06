@@ -11,15 +11,24 @@ import {
   resolveEffectiveStackMax,
   resolveEnemyFootprintDims,
   type ActionSpec,
+  type AreaFacing,
+  type AreaSpec,
   type CrimebrandTriggerEvent,
   type DamageRouting,
   type EnemyInstance,
   type FootprintDims,
+  type GameDataset,
   type GridPos,
   type GridSize,
   type ModifierSourceType,
   type ModifierSpec,
+  type RosterFile,
 } from '../schema/index.ts';
+import {
+  resolveAreaTiles,
+  resolveUnitEffectiveAttackRange,
+  type ResolvedUnitAttackRange,
+} from './area.ts';
 import { resolveUnitReforge } from './reforge.ts';
 import { compareTimePoint } from './time.ts';
 import {
@@ -173,7 +182,7 @@ export interface ActiveFieldInstance {
   label: string;
   sourceUnitId: string;
   centerPos: GridPos;
-  area: string;
+  area: AreaSpec;
   tiles: GridPos[];
   appliedAtF: number;
   expiresAtF: number | null;
@@ -1633,4 +1642,52 @@ export function getStateAt(
     stateMarkerPromotedBearers,
     overlimitBuff,
   };
+}
+
+/**
+ * 任意フレームの BattleSnapshot から、対象ユニットの現在有効な攻撃範囲（基本 attack_range ＋
+ * 有効パッシブ ＋ 再構築パッチ ＋ 現在アクティブなバフパッチ）を算出する純粋ヘルパ。
+ */
+export function resolveSnapshotUnitAttackRange(
+  dataset: GameDataset,
+  roster: RosterFile,
+  snapshot: BattleSnapshot,
+  unitId: string
+): ResolvedUnitAttackRange {
+  const convict = dataset.convicts[unitId];
+  const rosterEntry = roster.entries.find((e) => e.convict_id === unitId);
+  const resolvedReforge = resolveUnitReforge(convict, rosterEntry, dataset.reforgeExAnchors);
+  const allySnap = snapshot.allies[unitId];
+  return resolveUnitEffectiveAttackRange({
+    convict,
+    resolvedReforge,
+    activePassiveModifiers: allySnap?.activePassives,
+    activeBuffs: allySnap?.activeBuffs,
+  });
+}
+
+/**
+ * 任意フレームの BattleSnapshot から、対象ユニットの現在有効な攻撃範囲を盤面座標集合へ解決する純粋ヘルパ。
+ */
+export function resolveSnapshotUnitAttackRangeTiles(
+  dataset: GameDataset,
+  roster: RosterFile,
+  snapshot: BattleSnapshot,
+  unitId: string,
+  options?: {
+    anchor?: GridPos;
+    board?: { width: number; height: number } | { cols: number; rows: number };
+    facing?: AreaFacing;
+  }
+): GridPos[] {
+  const allySnap = snapshot.allies[unitId];
+  const anchor = options?.anchor ?? allySnap?.pos;
+  const board = options?.board ?? dataset.stages[snapshot.stageId]?.grid;
+  const selfAttackRange = resolveSnapshotUnitAttackRange(dataset, roster, snapshot, unitId);
+  return resolveAreaTiles('self_attack_range', {
+    anchor,
+    board,
+    facing: options?.facing,
+    selfAttackRange,
+  });
 }

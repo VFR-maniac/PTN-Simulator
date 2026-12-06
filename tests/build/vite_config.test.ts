@@ -41,6 +41,8 @@ describe('Vite server/preview ports, relative base, and manualChunks (vite.confi
     // Pure schema / safety / engine -> app-core
     expect(resolveManualChunk('/repo/src/schema/common.ts')).toBe('app-core');
     expect(resolveManualChunk('/repo/src/safety/safety_guard.ts')).toBe('app-core');
+    expect(resolveManualChunk('/repo/src/engine/area.ts')).toBe('app-core');
+    expect(resolveManualChunk('src\\engine\\area.ts')).toBe('app-core');
     expect(resolveManualChunk('/repo/src/engine/timeline.ts')).toBe('app-core');
     expect(resolveManualChunk('src/engine/')).toBe('app-core');
     expect(resolveManualChunk('src\\engine\\breakdown.ts')).toBe('app-core');

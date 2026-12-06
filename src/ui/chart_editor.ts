@@ -1,7 +1,11 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import yaml from 'js-yaml';
-import type { BattleSnapshot } from '../engine/index.ts';
+import {
+  isAreaSpecAbsolute,
+  isAreaSpecBoardWide,
+  type BattleSnapshot,
+} from '../engine/index.ts';
 import type { Locale } from '../i18n/index.ts';
 import {
   canAllyOccupyTile,
@@ -10,6 +14,7 @@ import {
   isStageTileInBounds,
   resolveRosterUnitOwnerId,
   type ActionSpec,
+  type AreaSpec,
   type ChartCommand,
   type ChartFile,
   type Convict,
@@ -680,18 +685,7 @@ export interface ActionTargetingInfo {
   targetMode: ActionTargetMode;
   requiresTile: boolean;
   isAllyTargeted: boolean;
-  previewArea:
-    | 'self'
-    | 'target_unit'
-    | 'tile'
-    | 'cross'
-    | 'diamond_5'
-    | 'diamond'
-    | 'grid_3x3'
-    | 'front_3x4'
-    | 'row_col'
-    | 'all_enemy_tiles'
-    | 'global';
+  previewArea: AreaSpec;
   defaultPurpose: ChartCommand['purpose'];
 }
 
@@ -1082,9 +1076,9 @@ export function inspectActionTargeting(
 
   if (
     previewArea === 'self' ||
-    previewArea === 'global' ||
-    previewArea === 'all_enemy_tiles' ||
-    previewArea === 'front_3x4'
+    previewArea === 'front_3x4' ||
+    previewArea === 'self_attack_range' ||
+    isAreaSpecAbsolute(previewArea)
   ) {
     return {
       action,
@@ -1101,7 +1095,8 @@ export function inspectActionTargeting(
     previewArea === 'diamond_5' ||
     previewArea === 'diamond' ||
     previewArea === 'grid_3x3' ||
-    previewArea === 'row_col'
+    previewArea === 'row_col' ||
+    (typeof previewArea === 'object' && 'offsets' in previewArea)
   ) {
     return {
       action,
@@ -1118,7 +1113,7 @@ export function inspectActionTargeting(
     targetMode: 'enemy_tile',
     requiresTile: true,
     isAllyTargeted: false,
-    previewArea: previewArea === 'target_unit' ? 'target_unit' : 'tile',
+    previewArea: previewArea === 'target_unit' ? 'target_unit' : previewArea,
     defaultPurpose,
   };
 }
@@ -1196,7 +1191,10 @@ export function castSkillOnBoard(
           break;
         }
       }
-    } else if (targeting?.previewArea !== 'self' && targeting?.previewArea !== 'global') {
+    } else if (
+      targeting?.previewArea !== 'self' &&
+      !isAreaSpecBoardWide(targeting?.previewArea)
+    ) {
       const hasHostileEffect =
         targeting?.action?.events.some((step) =>
           step.effects.some(

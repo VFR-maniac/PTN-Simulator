@@ -11,6 +11,8 @@ import {
   DEFAULT_REFORGE_STAT_REQUIRED_NODES,
   getDefaultReforgeStatNodeId,
   type AreaShackleOverride,
+  type AreaSpec,
+  type AttackRangePatch,
   type Convict,
   type EffectArea,
   type MarkConsumeReactionSpec,
@@ -27,6 +29,7 @@ import {
   type RosterReforgeStage,
   type Tendency,
 } from '../schema/index.ts';
+import { resolveEffectiveAreaSpec } from './area.ts';
 import { roundTo } from './time.ts';
 
 export const DEFAULT_MAX_REFORGE_EX_ANCHORS = 1;
@@ -120,6 +123,7 @@ export interface ResolvedUnitReforge {
   modifiers: ModifierSpec[];
   actionPatches: ReforgeActionPatch[];
   actionPatchesByActionId: ReadonlyMap<string, ReforgeActionPatch[]>;
+  attackRangePatches?: AttackRangePatch[];
   onMarkReactions: MarkConsumeReactionSpec[];
   unlockedActionIds: ReadonlySet<string>;
   allUnlockableActionIds: ReadonlySet<string>;
@@ -162,6 +166,7 @@ export const EMPTY_RESOLVED_REFORGE: Readonly<ResolvedUnitReforge> = {
   modifiers: [],
   actionPatches: [],
   actionPatchesByActionId: EMPTY_PATCH_MAP,
+  attackRangePatches: [],
   onMarkReactions: [],
   unlockedActionIds: EMPTY_SET,
   allUnlockableActionIds: EMPTY_SET,
@@ -658,13 +663,18 @@ export function resolveUnitReforge(
   const modifiers: ModifierSpec[] = [];
   const actionPatches: ReforgeActionPatch[] = [];
   const actionPatchesByActionId = new Map<string, ReforgeActionPatch[]>();
+  const attackRangePatches: AttackRangePatch[] = [];
   const onMarkReactions: MarkConsumeReactionSpec[] = [];
   const unlockedActionIds = new Set<string>();
 
   const applyAnchorEffects = (
     item: Pick<
       ReforgeAnchorSpec,
-      'modifiers' | 'action_patches' | 'on_mark_reactions' | 'unlock_action_ids'
+      | 'modifiers'
+      | 'action_patches'
+      | 'attack_range_patches'
+      | 'on_mark_reactions'
+      | 'unlock_action_ids'
     >
   ) => {
     for (const mod of item.modifiers) {
@@ -675,6 +685,9 @@ export function resolveUnitReforge(
       const list = actionPatchesByActionId.get(patch.target_action_id) ?? [];
       list.push(patch);
       actionPatchesByActionId.set(patch.target_action_id, list);
+    }
+    for (const rangePatch of item.attack_range_patches ?? []) {
+      attackRangePatches.push(rangePatch);
     }
     for (const rx of item.on_mark_reactions ?? []) {
       onMarkReactions.push(rx);
@@ -723,6 +736,7 @@ export function resolveUnitReforge(
     modifiers,
     actionPatches,
     actionPatchesByActionId,
+    attackRangePatches,
     onMarkReactions,
     unlockedActionIds,
     allUnlockableActionIds,
@@ -797,19 +811,12 @@ export function resolveReforgeActionAreaOverride(
  */
 export function resolvePatchedActionArea(
   actionId: string,
-  baseArea: EffectArea,
+  baseArea: AreaSpec,
   shackleOverrides: readonly AreaShackleOverride[] | undefined,
   shackle: number,
   resolvedReforge: ResolvedUnitReforge | undefined
-): EffectArea {
-  let effective = baseArea;
-  if (shackleOverrides && shackleOverrides.length > 0) {
-    for (const ov of shackleOverrides) {
-      if (shackle >= ov.min_shackle) {
-        effective = ov.area;
-      }
-    }
-  }
+): AreaSpec {
+  const effective = resolveEffectiveAreaSpec(baseArea, shackleOverrides, shackle);
   const patched = resolveReforgeActionAreaOverride(actionId, resolvedReforge);
   return patched ?? effective;
 }

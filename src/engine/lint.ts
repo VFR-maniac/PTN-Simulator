@@ -19,6 +19,7 @@ import {
   type GridPos,
   type ModifierSpec,
 } from '../schema/index.ts';
+import { isAreaSpecBoardWide, tilesOverlap } from './area.ts';
 import { evaluateCondition, extractReferencedTargetMarks } from './expr.ts';
 import { buildBattleExprContext, buildUnitExprContext } from './breakdown.ts';
 import {
@@ -224,17 +225,6 @@ function buildLintExprEnv(
     team,
     battle: buildBattleExprContext(snapshot),
   };
-}
-
-function tilesOverlap(a: readonly GridPos[], b: readonly GridPos[]): boolean {
-  for (const ta of a) {
-    for (const tb of b) {
-      if (ta.x === tb.x && ta.y === tb.y) {
-        return true;
-      }
-    }
-  }
-  return false;
 }
 
 function formatResourceAmount(value: number): string {
@@ -916,7 +906,7 @@ export function lintTimeline(
         }
       }
       // 範囲攻撃が生存敵へ1体も当たらず、すでに撃破退場した敵の跡地タイルに着弾した場合も警告する
-      if (ev.targetEnemyIds.length === 0 && ev.area !== 'self' && ev.area !== 'global') {
+      if (ev.targetEnemyIds.length === 0 && ev.area !== 'self' && !isAreaSpecBoardWide(ev.area)) {
         for (const re of sim.waveResolution.enemies) {
           if (!re.reachable || re.defeatedF === null || ev.abs_f < re.defeatedF) {
             continue;

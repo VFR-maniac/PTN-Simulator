@@ -10,6 +10,7 @@ import {
   buildDamageLedger,
   compareEventOrder,
   DEFAULT_CRIT_EVAL_MODE,
+  formatAreaSpecLabel,
   formatRemainingTime,
   PERMANENT_DURATION_F,
   resolveUnitReforge,
@@ -1083,7 +1084,7 @@ export function buildBattleLogExportText(options: BattleLogExportOptions): strin
             `${ts(ev.abs_f, ev.sub_f)} [FIELD] ${actorName} | ${actionLabel} (${translate(
               locale,
               'logExport.timeline.fieldDeploy'
-            )}: ${fieldLabel}) | area=${eff.area}, dur=${durStr}, tiles=${ev.affectedTiles.length}`
+            )}: ${fieldLabel}) | area=${formatAreaSpecLabel(eff.area)}, dur=${durStr}, tiles=${ev.affectedTiles.length}`
           );
           break;
         }

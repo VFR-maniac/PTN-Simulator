@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import type {
-  DamageLedger,
-  PotestasImpactOutcome,
-  SimulationTimeline,
-  TimelineEvent,
+import {
+  isAreaSpecBoardWide,
+  type DamageLedger,
+  type PotestasImpactOutcome,
+  type SimulationTimeline,
+  type TimelineEvent,
 } from '../engine/index.ts';
 import { DEFAULT_LOCALE, resolveLocalizedText, translate, type Locale } from '../i18n/index.ts';
 import type { ActionSpec, ChartCommand, GridPos } from '../schema/index.ts';
@@ -290,7 +291,7 @@ export function buildEasyReplayFeed(
     // 指定マス解決
     let targetPos: GridPos | null = null;
     if (baseKind === 'potestas') {
-      if (firstHit?.area === 'global' && !cmd.target_pos && !cmd.target_unit && !lockedHit) {
+      if (isAreaSpecBoardWide(firstHit?.area) && !cmd.target_pos && !cmd.target_unit && !lockedHit) {
         targetPos = null;
       } else {
         const pos = lockedHit?.lockedPos ?? cmd.target_pos ?? firstHit?.targetPos;
@@ -299,7 +300,7 @@ export function buildEasyReplayFeed(
     } else if (cmd.target_pos) {
       targetPos = { x: cmd.target_pos.x, y: cmd.target_pos.y };
     } else if (firstHit) {
-      if (firstHit.area === 'global' && !cmd.target_unit) {
+      if (isAreaSpecBoardWide(firstHit.area) && !cmd.target_unit) {
         targetPos = null;
       } else if (firstHit.area === 'self') {
         targetPos = { x: firstHit.casterPos.x, y: firstHit.casterPos.y };
@@ -348,7 +349,7 @@ export function buildEasyReplayFeed(
           potEnemyIds.length > 1 ? `${firstEnemyName} +${potEnemyIds.length - 1}` : firstEnemyName;
       } else if (cmd.target_unit) {
         targetLabel = resolveEnemyOrActorName(sim, cmd.target_unit, locale);
-      } else if (firstHit?.area === 'global') {
+      } else if (isAreaSpecBoardWide(firstHit?.area)) {
         targetLabel = translate(locale, 'easyReplay.targetGlobal');
       }
     } else {
@@ -370,7 +371,7 @@ export function buildEasyReplayFeed(
             : firstEnemyName;
       } else if (cmd.target_unit) {
         targetLabel = resolveEnemyOrActorName(sim, cmd.target_unit, locale);
-      } else if (firstHit?.area === 'global') {
+      } else if (isAreaSpecBoardWide(firstHit?.area)) {
         targetLabel = translate(locale, 'easyReplay.targetGlobal');
       } else if (firstHit?.area === 'self') {
         targetLabel = translate(locale, 'easyReplay.targetSelf');

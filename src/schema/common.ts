@@ -183,9 +183,15 @@ export const ModifierScopeSchema = z.enum([
   'tile',
 ]);
 
-export const EffectAreaSchema = z.enum([
+// 汎用盤面エリア（レンジ）表現スキーマ（100% 後方互換プリセット ＋ self_attack_range ＋ 相対 offsets ＋ 盤面絶対 rect / cells）
+export const GridOffsetTupleSchema = z.tuple([z.number().int(), z.number().int()]);
+
+export const AreaFacingSchema = z.enum(['right', 'left']);
+
+export const AreaPresetSchema = z.enum([
   'self',
   'target_unit',
+  'single',
   'tile',
   'cross',
   'diamond_5',
@@ -195,26 +201,110 @@ export const EffectAreaSchema = z.enum([
   'row_col',
   'all_enemy_tiles',
   'global',
+  'all_board',
 ]);
 
-export const FieldAreaSchema = z.enum([
-  'tile',
-  'cross',
-  'diamond_5',
-  'diamond',
-  'grid_3x3',
-  'row_col',
-  'global',
+export const AreaAliasSchema = z.literal('self_attack_range');
+
+export const AreaOffsetsSpecSchema = z
+  .object({
+    offsets: z.array(GridOffsetTupleSchema),
+  })
+  .strict();
+
+export const AreaRectBoundsSchema = z
+  .object({
+    x_min: z.number().int(),
+    x_max: z.number().int(),
+    y_min: z.number().int(),
+    y_max: z.number().int(),
+  })
+  .superRefine((rect, ctx) => {
+    if (rect.x_min > rect.x_max) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['x_max'],
+        message: `rect.x_min (${rect.x_min}) must be <= rect.x_max (${rect.x_max})`,
+      });
+    }
+    if (rect.y_min > rect.y_max) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['y_max'],
+        message: `rect.y_min (${rect.y_min}) must be <= rect.y_max (${rect.y_max})`,
+      });
+    }
+  });
+
+export const AreaRectSpecSchema = z
+  .object({
+    rect: AreaRectBoundsSchema,
+  })
+  .strict();
+
+export const AreaCellsSpecSchema = z
+  .object({
+    cells: z.array(GridOffsetTupleSchema),
+  })
+  .strict();
+
+// 'self_attack_range' を含まない具象エリア型（コンビクト基本 attack_range 等の自己参照防止用）
+export const ConcreteAreaSpecSchema = z.union([
+  AreaPresetSchema,
+  AreaOffsetsSpecSchema,
+  AreaRectSpecSchema,
+  AreaCellsSpecSchema,
 ]);
+
+export const AreaSpecSchema = z.union([
+  AreaPresetSchema,
+  AreaAliasSchema,
+  AreaOffsetsSpecSchema,
+  AreaRectSpecSchema,
+  AreaCellsSpecSchema,
+]);
+
+// 既存コードとの 100% 後方互換エイリアス（全アクション・フィールド・召喚オーラで汎用 AreaSpec を受理）
+export const EffectAreaSchema = AreaSpecSchema;
+export const FieldAreaSchema = AreaSpecSchema;
+
+// 再構築・バフによる動的攻撃範囲変更パッチ（replace / add_offsets / remove_offsets）
+export const AttackRangePatchSchema = z
+  .object({
+    replace: AreaSpecSchema.optional(),
+    add_offsets: z.array(GridOffsetTupleSchema).optional(),
+    remove_offsets: z.array(GridOffsetTupleSchema).optional(),
+  })
+  .superRefine((patch, ctx) => {
+    if (
+      patch.replace === undefined &&
+      patch.add_offsets === undefined &&
+      patch.remove_offsets === undefined
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [],
+        message:
+          'attack_range_patch must specify at least one of replace, add_offsets, or remove_offsets',
+      });
+    }
+    if (patch.replace === 'self_attack_range') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['replace'],
+        message: "attack_range_patch.replace cannot reference 'self_attack_range'",
+      });
+    }
+  });
 
 export const AreaShackleOverrideSchema = z.object({
   min_shackle: z.number().int().min(1).max(5),
-  area: EffectAreaSchema,
+  area: AreaSpecSchema,
 });
 
 export const FieldAreaShackleOverrideSchema = z.object({
   min_shackle: z.number().int().min(1).max(5),
-  area: FieldAreaSchema,
+  area: AreaSpecSchema,
 });
 
 // 着弾タイミング 3 方式（固定F / X軸マス進行 / 距離依存飛翔体）
@@ -314,6 +404,8 @@ export const ModifierSpecSchema = z.object({
   condition: z.string().optional(),
   // 攻撃対象が指定マーク（例: 'weakspot'）を保持しているときのみ有効となる宣言的条件
   target_has_mark: z.string().min(1).optional(),
+  // 攻撃対象が保持者基準の指定エリア（'self_attack_range' 含む）内に存在するときのみ有効となる宣言的空間条件
+  target_in_area: AreaSpecSchema.optional(),
   // 特定アクション ID 群のダメージ計算時のみ有効となる宣言的フィルタ
   action_ids: z.array(z.string().min(1)).optional(),
   // 攻撃対象が指定デバフ ID を保持しているときのみ有効となる宣言的条件
@@ -358,6 +450,8 @@ export const ModifierSpecSchema = z.object({
   pause_passive_energy_regen: z.boolean().optional(),
   // このバフ継続中、対象ユニットの通常攻撃コマンドを指定アクション ID へ自動変身置換する
   replace_normal_attack_action_id: z.string().min(1).optional(),
+  // このバフ／パッシブ有効中、対象ユニットの現在有効な攻撃範囲を動的に変更するパッチ
+  attack_range_patch: AttackRangePatchSchema.optional(),
   // 指定枷以上で持続時間を戦闘終了まで永続化する
   permanent_min_shackle: z.number().int().min(1).max(5).optional(),
   // ステータス変換型バフ用（例: 発動時スナップショットまたは動的ATK変換）
@@ -721,7 +815,19 @@ export type PendingVerificationScope = z.infer<typeof PendingVerificationScopeSc
 export type PendingVerification = z.infer<typeof PendingVerificationSchema>;
 export type CostResource = z.infer<typeof CostResourceSchema>;
 export type ModifierSourceType = z.infer<typeof ModifierSourceTypeSchema>;
-export type EffectArea = z.infer<typeof EffectAreaSchema>;
+export type GridOffsetTuple = z.infer<typeof GridOffsetTupleSchema>;
+export type AreaFacing = z.infer<typeof AreaFacingSchema>;
+export type AreaPreset = z.infer<typeof AreaPresetSchema>;
+export type AreaAlias = z.infer<typeof AreaAliasSchema>;
+export type AreaOffsetsSpec = z.infer<typeof AreaOffsetsSpecSchema>;
+export type AreaRectBounds = z.infer<typeof AreaRectBoundsSchema>;
+export type AreaRectSpec = z.infer<typeof AreaRectSpecSchema>;
+export type AreaCellsSpec = z.infer<typeof AreaCellsSpecSchema>;
+export type ConcreteAreaSpec = z.infer<typeof ConcreteAreaSpecSchema>;
+export type AreaSpec = z.infer<typeof AreaSpecSchema>;
+export type EffectArea = AreaSpec;
+export type FieldArea = AreaSpec;
+export type AttackRangePatch = z.infer<typeof AttackRangePatchSchema>;
 export type Timing = z.infer<typeof TimingSchema>;
 export type Requires = z.infer<typeof RequiresSchema>;
 export type ShackleDeltaModifier = z.infer<typeof ShackleDeltaModifierSchema>;

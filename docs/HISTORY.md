@@ -4,6 +4,19 @@
 
 ---
 
+## v0.50.1 — 周期マーク消去タイマーの実機 15fps 整合（整数固定周期 38F/23F ＆ ビアンカ P1 初回 +1F 発火）＋ 検証記録追記
+
+- **データ駆動スキーマ ＆ 周期タイマー整数固定ステップ整合（`src/schema/convict.ts`, `src/engine/timeline.ts`）**：
+  - `PeriodicMarkConsumerSpecSchema` へ 100% 後方互換のオプショナルフィールド `initial_delay_f?: number`（`>= 0` の整数、省略時は 1 周期後＝`Math.max(1, Math.ceil(interval_frames))` 既定）を追加。
+  - `timeline.ts` の `schedulePeriodicMarkConsumerTick` を従来の小数累積丸め（`Math.round(k * interval_frames)` による `38/37/38...` 揺らぎ）から、実機 15fps 規則準拠の **整数切り上げ固定ステップ（`stepF = Math.max(1, Math.ceil(interval_frames))`）** かつ **`firstF = originF + (initial_delay_f ?? stepF)` → `firstF + (tickIndex - 1) * stepF`** の決定論的等差数列へ修正（条件バフ／召喚物有効期間 `[originF, expiresAtF)` の境界非超過を保持）。
+- **マルガリータ・ビアンカ実測反映 ＆ ゴールデンテスト物理ロック（`data/master/convicts/{margaret,bianca}.yaml`, `tests/engine/{margaret_and_enemy_summon,reforge_and_bianca,auto_attack}.test.ts`, `tests/ui/playback_and_filters.test.ts`, `package.json`, `package-lock.json`）**：
+  - マルガリータ【護衛】周期【破綻】消去を `interval_frames: 38`（`ceil(2.5 × 15)`）へ更新し、実測確定済みの `margaret_auto_weakspot_discretization` を `pending_verifications` から解除。ビアンカ P1『#タグを追記する』周期【破綻】消去を `interval_frames: 23`（`ceil(1.5 × 15)`）・`initial_delay_f: 1` へ更新。両マスタの `pending_verifications` へ未切り分けの破綻多段連鎖ディレイ（`+2F` / `+3F` 帰属）を明記。
+  - マルガリータ `15F 必殺 → 20F 初回護衛行動 → 58F → 96F → 134F → 172F`（0F 誤差）およびビアンカ `30F 必殺 → 31F 初回 P1 消去 → 54F → 77F ... 192F`（0F 誤差・`210F` バフ終了境界非超過）・`initial_delay_f` 省略＆小数 `interval_frames` 切り上げ互換テストを追加し、`APP_VERSION === '0.50.1'` を同期。
+- **検証記録・仕様書同期（`docs/AUTO_ATTACK_VERIFICATION.md`, `SPEC.md`, `docs/specs/{data_schema,engine_and_ui}.md`）**：
+  - `docs/AUTO_ATTACK_VERIFICATION.md` へ周期タイマー整数固定周期則・マルガリータ／ビアンカ 15fps 実測記録・破綻多段連鎖 4 連写記録（`+0F → +2F → +3F`）および効果別ディレイ帰属の検証 TODO チェック項目を追記し、仕様書群を横串同期。型チェック 0 エラー・本番ビルド警告ゼロ・全 47 テストファイル / 360 テスト合格を確認して `v0.50.1` へ更新。
+
+---
+
 ## v0.50.0 — 通常攻撃モーションサイクル ＆ 15fps 自動 AA・移動キャンセル（AC）純粋エンジン基盤 ＋ 人間向け検証記録・TODO ドキュメント新設
 
 - **100% 後方互換のデータ駆動スキーマ ＆ 安全弁拡張（`src/schema/{roster_chart,convict,common}.ts`, `src/safety/safety_guard.ts`, `src/ui/chart_editor.ts`）**：

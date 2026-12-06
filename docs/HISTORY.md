@@ -4,6 +4,21 @@
 
 ---
 
+## v0.40.0 — 構造化戦闘ログのクリップボードコピー ＆ テキストファイルエクスポート機能
+
+- **純粋構造化戦闘ログフォーマッタ新設（`src/ui/log_export.ts` 新設, `vite.config.ts`）**：
+  - React/DOM 非依存の純粋モジュール `src/ui/log_export.ts`（`vite.config.ts` にて `app-ui-logic` チャンクへ振り分け）を新設し、`buildBattleLogExportText` による 4 セクション構成（`[META]` / `[ROSTER]` / `[ENEMIES & SUMMONS]` / `[TIMELINE LOG]`）の決定論的ログ文字列生成と、`buildBattleLogExportFilename` / `sanitizeExportFilenameSegment` による安全なタイムスタンプ付き `.txt` ファイル名生成を実装。
+  - `[META]` にアプリバージョン・チャート／ステージ／編成／局長権能・言語・クリ評価モード・時間表記・総フレーム・台帳集計対象および除外召喚物別の最終累積倍率／総 Hit 数を出力。
+  - `[ROSTER]` に全編成コンビクトの配置・Lv・枷・専属 Lv・スキル 4 枠・装備刻印に加え、再構築有効ユニットの段階・コスト使用/上限・選択アンカー名一覧（例：`世論の場・選択` 対 `独占インタビュー・選択`）・選択 EX 名・未解放深化／ジャンプ一覧を 1 行で明記。
+  - `[ENEMIES & SUMMONS]` にステージ敵および敵扱い召喚物（`statue_of_peace#1` 等）の最大 HP・出現 F・撃破／消滅 F（生存中は `alive`、破壊／時間切れ／置換はその時刻と理由）・被ヒット数・累積倍率・集計対象／除外／転送フラグを一覧出力。
+  - `[TIMELINE LOG]` に既定 `mode: 'full'`（UI フィルタで非表示の通常移動・リソース収支・不発・キャンセルも含む全イベント完全版、`mode: 'filtered'` 切替対応）で全イベントを `残 mm:ss.mm (xxxF)`（EN: `Rem mm:ss.mm (xxxF)`）・種別タグ・発生源・アクション／効果名・対象別倍率／数値 HP 変化／マーク付与・消去／EG 増減／召喚生成・破壊とともに欠落なく出力。
+- **PC / モバイル両対応のエクスポート UI・i18n・単体テスト・バージョン更新（`src/App.tsx`, `src/ui/InspectorPane.tsx`, `src/ui/MobileMenuSheet.tsx`, `src/ui/styles.css`, `src/i18n/locales/{ja,en}.ts`, `tests/ui/log_export.test.ts` 新設, `tests/build/vite_config.test.ts`, `tests/ui/playback_and_filters.test.ts`, `package.json`, `package-lock.json`）**：
+  - `[ログ]` タブの既存ツールバー（解像度 1 かんたんリプレイおよび解像度 2/3 詳細ログの双方）へ、コンパクトな `ログコピー`（`Copy Log`）および `ログ保存`（`Save Log`）ボタンを共通 `useTooltip` 付き（ネイティブ `title` ゼロ・PC 0px 編集レイアウト不変・`--ui-scale` 100/115/130% およびモバイル幅 `360px` 横溢れゼロ）で追加し、`MobileMenuSheet` の YAML セクションへも同アクションを併設。
+  - クリップボードコピーは `copyTextWithFallback` による権限エラー時安全フォールバック＋`コピー済 ✓` ボタンフィードバック（アンマウント時タイマー解放）および `TransientWarningBanner` 完了／失敗通知を実装、テキスト保存は `Blob('text/plain;charset=utf-8')` 生成後に `URL.revokeObjectURL` で即時解放。
+  - 日英 1:1 i18n キー同期、ビアンカ再構築アンカー・`statue_of_peace#1` 出現／被ダメ／消滅・日英整合・`full` 対 `filtered`・ファイル名サニタイズ・`app-ui-logic` チャンク振り分けをテストロックし、全 42 テストファイル / 290 テスト合格・型エラーゼロ・本番ビルド警告ゼロを確認して `v0.40.0` へ更新。
+
+---
+
 ## v0.39.1 — タイムライン DMG サマリ全期間カバー＆ズーム連動クラスタリング、再構築「深化・ジャンプ」段階インライン配置＆既定ロック刷新
 
 - **タイムライン「ダメージ発生（DMG）」サマリレーンの全期間カバー ＆ ズーム連動クラスタリング（`src/ui/types.ts`, `src/ui/view_helpers.ts`, `src/ui/TimelinePane.tsx`, `src/ui/styles.css`, `src/i18n/locales/{ja,en}.ts`, `tests/ui/playback_and_filters.test.ts`）**：

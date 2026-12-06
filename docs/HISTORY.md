@@ -4,6 +4,20 @@
 
 ---
 
+## v0.48.0 — ガオ必殺即時発動化（マス指定撤去）＆ 移動可能な味方召喚物汎用基盤・【七星】盤面 D&D 移動対応
+
+- **ガオ必殺『吉星高照』の即時発動化（マス指定撤去：`src/ui/{chart_editor,BoardActionDock,TacticalBoardHudOverlays,TacticalBoard,CommandEditorPane}.ts(x)`）**：
+  - `inspectActionTargeting` が `area_anchor: 'caster'` を含む全自己起点スキルを `targetMode: 'instant', requiresTile: false` として判定するように修正し、`castSkillOnBoard` でも即時発動スキルへ不要な `target_pos` / `target_unit` を付与しない設計へ統一。ガオ必殺『吉星高照』が実機どおりマス指定なしでガオ本体周囲 3×3（および【七星】存在時は七星周囲 3×3）へ即座に発動できるようになり、ポップアップ／ドックの誤ドラッグ抑止および `[編集]` タブの「即時発動（マス指定不要）」表示へも同期。
+- **移動可能な味方召喚物の汎用スキーマ・安全弁・純粋エンジン基盤（`data/master/convicts/owo.yaml`, `src/schema/{common,convict,roster_chart}.ts`, `src/safety/safety_guard.ts`, `src/engine/{timeline,state,resources,lint,crimebrand_finder}.ts`）**：
+  - `MoveTriggeredSummonSpecSchema` および `SummonEffectSchema` へ `movable?: boolean`（既定 `false`、`enemy_targetable` は常に `false`）を追加し、ガオ【七星】へ `movable: true` を設定。`ChartCommandSchema` へオプショナル `summon_id` と単一主体識別ヘルパ `getCommandMoverKey`、`resolveConvictSummonSpec` / `listConvictMovableAllySummons` を追加し、`safety_guard.ts` で未定義召喚物 ID・局長指定・非移動アクション指定を厳格検証。
+  - `timeline.ts` / `state.ts` / `resources.ts` / `lint.ts` で味方召喚物移動を時系列解決し、移動回数 1 消費・`stage.move_restriction`（`anchor: 'unit'` 時は当該召喚物座標起点）・不可分 2 者スワップ（味方本体⇔召喚物［ガオ本体⇔【七星】の CT 消化前後・両順序含む］および移動可能召喚物同士、ペア 1 消費・範囲外時ペア同時不発）・1F 能動コマンド排他制限（`stage.move_restriction` 不発移動の座標追従含む）・移動トリガー召喚／詠唱キャンセル／開幕召喚ガード／`lastMovedAllyId` との非干渉保証・未召喚／`movable: false` 召喚物移動の不発保護と `ALLY_SUMMON_MOVE_INVALID` リント（全 29 種）を統合。移動後の召喚物座標が `BattleSnapshot.allySummons`・`summon_co_cast` アンカー・P2 `spatial_aura` 範囲へ即時追従。
+- **盤面 D&D・コマンド編集・タイムライン・構造化ログ・i18n・単体テスト（`src/ui/{board_hud,chart_editor,useChartEditor,TacticalBoard,TacticalBoardEntities,TacticalBoardOverlays,CommandEditorPane,transient_warning,easy_replay_feed,log_export,view_helpers}.ts(x)`, `src/App.tsx`, `src/i18n/locales/{ja,en}.ts`, `tests/{engine,ui}/*.test.ts`, `package.json`, `package-lock.json`）**：
+  - 編集モードで `movable: true` の味方召喚物トークン（【七星】）を直接 D&D 移動・味方本体との双方向スワップ・移動制限ガイド表示・不発プレビュー・1 操作 Undo/Redo に対応（同マス共存時もトークン独立操作、`movable: false` 召喚物はドラッグ不可維持）。
+  - `[編集]` タブの移動主体（本体／召喚物）切替、タイムラインピン・一時警告バナー・かんたんリプレイ・構造化ログ出力・Chart YAML ラウンドトリップ、および日英 1:1 i18n を完全同期。
+  - `owo_and_reforge_aura.test.ts` / `move_limits.test.ts` / `chart_editor.test.ts` / `board_hud.test.ts` へ 6 テストケースを追加し、全 46 テストファイル / 340 テスト合格（`--maxWorkers=2`・単独実行確認）・型エラーゼロ・ビルド警告ゼロを確認して `v0.48.0` へ更新。
+
+---
+
 ## v0.47.0 — 同フレーム同時発生ダメージのヒット切替 UI ＆ 因果グラフ／計算式連動
 
 - **同フレーム全ダメージヒットの純粋解決＆単一状態管理（`src/ui/view_helpers.ts`, `src/ui/types.ts`, `src/engine/causal_graph.ts`, `src/App.tsx`）**：

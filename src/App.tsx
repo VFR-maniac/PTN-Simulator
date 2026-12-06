@@ -130,7 +130,7 @@ function pickInitialChartId(dataset: GameDataset): string {
 }
 
 export function App() {
-  const { locale, t } = useLocale();
+  const { locale, t, resolveText } = useLocale();
 
   const initialBundled = useMemo(() => {
     const raw = getBundledRawFiles();
@@ -1500,7 +1500,7 @@ export function App() {
         }}
       >
         {/* 上部ヘッダ ＋ ローカルYAML検証エラーバナー（発生時のみ） */}
-        <div>
+        <div className="app-header-wrap">
           <HeaderBar
             charts={charts}
             selectedChartId={effectiveChartId}
@@ -1846,6 +1846,10 @@ export function App() {
                   <>
                     {viewportMode === 'mobile_portrait' && (
                       <div className="mobile-board-collapse-strip">
+                        <span className="mobile-board-stage-label">
+                          {resolveText(sim.stage.name, sim.stage.id)} ({sim.stage.grid.cols}×
+                          {sim.stage.grid.rows})
+                        </span>
                         <button
                           type="button"
                           className="btn btn-sm mobile-board-collapse-btn"

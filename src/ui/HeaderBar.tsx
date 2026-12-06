@@ -170,12 +170,18 @@ export function HeaderBar({
         ? 'is-estimated'
         : 'is-verified';
 
+    const selectedChartObj = charts.find((chart) => chart.id === selectedChartId);
+    const selectedChartLabel = selectedChartObj
+      ? resolveText(selectedChartObj.name, selectedChartObj.id)
+      : selectedChartId;
+
     return (
       <header className="header-bar is-mobile-header">
         <div className="mobile-header-row">
           <select
             className="ui-select mobile-chart-select"
             aria-label={t('header.chartSelectAria')}
+            title={selectedChartLabel}
             value={selectedChartId}
             onChange={(e) => onSelectChart(e.target.value)}
           >

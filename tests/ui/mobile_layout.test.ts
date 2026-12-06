@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { describe, expect, it } from 'vitest';
+import inspectorPaneSource from '../../src/ui/InspectorPane.tsx?raw';
+import tacticalBoardSource from '../../src/ui/TacticalBoard.tsx?raw';
 import {
   computeChiefPotestasHudLayout,
   computeOverlimitArcGeometry,
@@ -36,12 +38,15 @@ describe('Viewport 3-mode layout resolver & mobile helpers (src/ui/viewport_layo
     expect(resolveViewportLayoutMode(1280, 720)).toBe('desktop');
 
     // Mobile landscape (!desktop && width > height)
+    expect(resolveViewportLayoutMode(800, 360)).toBe('mobile_landscape');
     expect(resolveViewportLayoutMode(844, 390)).toBe('mobile_landscape');
     expect(resolveViewportLayoutMode(915, 412)).toBe('mobile_landscape');
     expect(resolveViewportLayoutMode(1023, 540)).toBe('mobile_landscape');
     expect(resolveViewportLayoutMode(1024, 539)).toBe('mobile_landscape');
 
     // Mobile portrait (!desktop && width <= height)
+    expect(resolveViewportLayoutMode(320, 568)).toBe('mobile_portrait');
+    expect(resolveViewportLayoutMode(360, 800)).toBe('mobile_portrait');
     expect(resolveViewportLayoutMode(390, 844)).toBe('mobile_portrait');
     expect(resolveViewportLayoutMode(412, 915)).toBe('mobile_portrait');
     expect(resolveViewportLayoutMode(540, 540)).toBe('mobile_portrait');
@@ -146,6 +151,20 @@ describe('Viewport 3-mode layout resolver & mobile helpers (src/ui/viewport_layo
     expect(portraitBoardHud.left + portraitBoardHud.width).toBeLessThanOrEqual(390);
     expect(portraitBoardHud.top + portraitBoardHud.height).toBeLessThanOrEqual(230);
 
+    // 360x800 縦画面・800x360 横画面・320px 狭小画面での 4 辺内包クランプ検証
+    for (const [w, h] of [
+      [360, 220],
+      [320, 180],
+      [472, 190],
+      [360, 120],
+    ] as const) {
+      const hud = computeForWrap(w, h);
+      expect(hud.left).toBeGreaterThanOrEqual(0);
+      expect(hud.top).toBeGreaterThanOrEqual(0);
+      expect(hud.left + hud.width).toBeLessThanOrEqual(w);
+      expect(hud.top + hud.height).toBeLessThanOrEqual(h);
+    }
+
     const arc = computeOverlimitArcGeometry(1.0);
     const badge = getOverlimitBuffBadgeGeometry();
     expect(
@@ -156,5 +175,57 @@ describe('Viewport 3-mode layout resolver & mobile helpers (src/ui/viewport_layo
         badge.occupiedEndAngleDeg
       )
     ).toBe(false);
+  });
+
+  it('locks mobile CSS overflow containment, portrait board-first ordering, and real DOM class alignment', async () => {
+    const fsModuleId = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ fsModuleId)) as {
+      readFileSync: (path: URL, encoding: 'utf8') => string;
+    };
+    const stylesCss = fs.readFileSync(new URL('../../src/ui/styles.css', import.meta.url), 'utf8');
+
+    // 1. 実際の TSX コンポーネントのルートクラス名がモバイル CSS セレクタと 1:1 一致すること（死んだセレクタ再発防止）
+    expect(inspectorPaneSource).toContain('className="pane pane-inspector"');
+    expect(inspectorPaneSource).toContain('className="tab-bar"');
+    expect(tacticalBoardSource).toContain('className="pane pane-board"');
+
+    // 2. .app-shell.is-mobile-viewport の厳格幅封じ込め（minmax(0, 1fr) / min-width: 0 / overflow-x: clip）
+    const mobileRootMatch = stylesCss.match(/\.app-shell\.is-mobile-viewport\s*\{[^}]*\}/);
+    expect(mobileRootMatch).not.toBeNull();
+    const mobileRootRule = mobileRootMatch![0];
+    expect(mobileRootRule).toContain('grid-template-columns: minmax(0, 1fr)');
+    expect(mobileRootRule).toContain('min-width: 0');
+    expect(mobileRootRule).toContain('overflow-x: clip');
+    expect(mobileRootRule).toContain('max-width: 100%');
+
+    // 3. モバイル 1 行ヘッダのチャート選択セレクトが 360px 幅で省略縮小すること
+    const mobileSelectMatch = stylesCss.match(/\.mobile-chart-select\s*\{[^}]*\}/);
+    expect(mobileSelectMatch).not.toBeNull();
+    const mobileSelectRule = mobileSelectMatch![0];
+    expect(mobileSelectRule).toContain('flex: 1 1 0');
+    expect(mobileSelectRule).toContain('width: 0');
+    expect(mobileSelectRule).toContain('min-width: 0');
+    expect(mobileSelectRule).toContain('text-overflow: ellipsis');
+
+    // 4. 縦画面（mobile_portrait）で盤面カラムが上 (order: 1)・インスペクタが下 (order: 2) に固定されること
+    const portraitBoardOrderMatch = stylesCss.match(
+      /\.app-shell\.viewport-mobile_portrait\s+\.middle-panes\s*>\s*\.mobile-board-column\s*\{[^}]*\}/
+    );
+    const portraitInspectorOrderMatch = stylesCss.match(
+      /\.app-shell\.viewport-mobile_portrait\s+\.middle-panes\s*>\s*\.pane-inspector\s*\{[^}]*\}/
+    );
+    expect(portraitBoardOrderMatch).not.toBeNull();
+    expect(portraitInspectorOrderMatch).not.toBeNull();
+    expect(portraitBoardOrderMatch![0]).toContain('order: 1');
+    expect(portraitInspectorOrderMatch![0]).toContain('order: 2');
+
+    // 5. 盤面 SVG 縮小・小型権能オーバーリミット SVG 縮小・6 ボタン均等再生バー・タブ＆ログ折り返し保護
+    expect(stylesCss).toContain('.app-shell.viewport-mobile_portrait .pane-board .board-svg');
+    expect(stylesCss).toContain('.board-potestas-orb-wrap.is-mobile-compact .board-potestas-overlimit-svg');
+    expect(stylesCss).toContain('.app-shell.is-mobile-viewport .tab-bar');
+    expect(stylesCss).toContain('.app-shell.is-mobile-viewport .log-row');
+    expect(stylesCss).not.toContain('.inspector-pane');
+    expect(stylesCss).not.toContain('.board-pane');
+    expect(stylesCss).not.toContain('.inspector-tabs');
   });
 });

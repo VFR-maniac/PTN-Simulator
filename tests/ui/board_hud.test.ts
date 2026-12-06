@@ -983,10 +983,13 @@ describe('Chief Potestas HUD dual-mode model (standard vs overlimit)', () => {
       };
     };
 
-    // スマホ横画面の右ペイン盤面サイズ相当 (490 x 260) およびスマホ縦画面上段盤面サイズ相当 (380 x 235)
+    // スマホ横画面の右ペイン盤面サイズ相当 (490 x 260 / 472 x 190) およびスマホ縦画面上段盤面サイズ相当 (380 x 235 / 360 x 220 / 320 x 180)
     for (const [w, h] of [
       [490, 260],
+      [472, 190],
       [380, 235],
+      [360, 220],
+      [320, 180],
     ] as const) {
       const m = makeMetrics(w, h);
       const mobileHud = computeChiefPotestasHudLayout({
@@ -1012,6 +1015,29 @@ describe('Chief Potestas HUD dual-mode model (standard vs overlimit)', () => {
       expect(mobileHud.top + mobileHud.height).toBeLessThanOrEqual(m.wrapH);
       expect(mobileHud.left + mobileHud.width / 2).toBeGreaterThan(m.wrapW * 0.55);
       expect(mobileHud.top + mobileHud.height / 2).toBeGreaterThan(m.wrapH * 0.45);
+    }
+
+    // 極小高さのモバイル横画面（例: 800×360 で詳細カード展開時の 472×110 や 320×90 + uiScale 1.3）でも 4 辺内包クランプを維持
+    for (const [w, h, uiScale] of [
+      [360, 200, 1.3],
+      [472, 110, 1.0],
+      [320, 90, 1.3],
+    ] as const) {
+      const m = makeMetrics(w, h);
+      const tightHud = computeChiefPotestasHudLayout({
+        ...m,
+        cols: 8,
+        rows: 5,
+        cellSize: BOARD_CELL_SIZE,
+        padX: BOARD_PAD_X,
+        padTop: BOARD_PAD_TOP,
+        uiScale,
+        hudScale: 0.56,
+      });
+      expect(tightHud.left).toBeGreaterThanOrEqual(0);
+      expect(tightHud.top).toBeGreaterThanOrEqual(0);
+      expect(tightHud.left + tightHud.width).toBeLessThanOrEqual(m.wrapW);
+      expect(tightHud.top + tightHud.height).toBeLessThanOrEqual(m.wrapH);
     }
 
     // SVG viewBox 上の左上部分弧（8時→12時）と右下赤丸スタックバッジは非交差を維持

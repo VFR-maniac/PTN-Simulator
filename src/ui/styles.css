@@ -7935,41 +7935,70 @@ input {
  * モバイル縦横 2 モード レスポンシブ基盤（desktop モードへ 1px も干渉しない完全分離スコープ）
  * ============================================================================ */
 
+/* ルート＆直下全コンテナの厳格幅封じ込め（320px〜430px 縦画面・800×360 横画面で横溢れ 0px を構造保証） */
 .app-shell.is-mobile-viewport {
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
-  width: 100vw;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   height: 100dvh;
   max-height: 100dvh;
   overflow: hidden;
+  overflow-x: clip;
+  box-sizing: border-box;
 }
 
-/* 極薄 1 行モバイルヘッダ (38〜42px) */
+.app-shell.is-mobile-viewport > *,
+.app-shell.is-mobile-viewport .app-header-wrap,
+.app-shell.is-mobile-viewport .middle-panes,
+.app-shell.is-mobile-viewport .pane,
+.app-shell.is-mobile-viewport .pane-inspector,
+.app-shell.is-mobile-viewport .pane-board,
+.app-shell.is-mobile-viewport .mobile-board-column,
+.app-shell.is-mobile-viewport .mobile-playback-bar {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+/* 極薄 1 行モバイルヘッダ (38〜42px): 360px 幅でもチャート名省略＋時計＋信頼度バッジ＋☰を常時視認可能 */
 .header-bar.is-mobile-header {
-  padding: 0.2rem 0.45rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.2rem 0.35rem;
   min-height: 38px;
   max-height: 44px;
   justify-content: center;
   gap: 0;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 .mobile-header-row {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.26rem;
   width: 100%;
+  max-width: 100%;
   min-width: 0;
   flex-wrap: nowrap;
 }
 
 .mobile-chart-select {
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  width: 0;
   min-width: 0;
-  max-width: none;
-  min-height: 34px;
-  height: 34px;
-  padding: 0.15rem 0.4rem;
-  font-size: 0.86rem;
+  max-width: 100%;
+  min-height: 32px;
+  height: 32px;
+  padding: 0.12rem 0.32rem;
+  font-size: 0.82rem;
+  overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   touch-action: manipulation;
 }
 
@@ -7978,14 +8007,14 @@ input {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 34px;
-  padding: 0.12rem 0.48rem;
+  min-height: 32px;
+  padding: 0.1rem 0.36rem;
   border-radius: 6px;
   border: 1px solid rgba(56, 189, 248, 0.45);
   background: rgba(14, 19, 29, 0.92);
   color: #bae6fd;
   font-family: var(--font-mono);
-  font-size: 0.85rem;
+  font-size: 0.78rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -8003,10 +8032,10 @@ input {
 .mobile-board-toggle-pill,
 .mobile-menu-trigger-btn {
   flex: 0 0 auto;
-  min-width: 34px;
-  min-height: 34px;
-  padding: 0.15rem 0.45rem;
-  font-size: 0.85rem;
+  min-width: 30px;
+  min-height: 32px;
+  padding: 0.1rem 0.34rem;
+  font-size: 0.8rem;
   font-weight: 700;
   touch-action: manipulation;
 }
@@ -8027,20 +8056,28 @@ input {
 }
 
 .mobile-menu-trigger-btn {
-  font-size: 1.05rem;
-  padding: 0.1rem 0.55rem;
+  min-width: 34px;
+  font-size: 1rem;
+  padding: 0.1rem 0.42rem;
 }
 
-/* モバイル横画面（mobile_landscape）：左インスペクタ約41% / 右8×5盤面＋親指再生バー約59% */
-.app-shell.viewport-mobile_landscape .middle-panes {
+/* モバイル横画面（mobile_landscape）：左インスペクタ約41% / 右8×5盤面＋親指再生バー約59%
+ * デスクトップ左右入替クラス (.layout-inspector-left / .layout-board-left) より高い詳細度で安全に上書き */
+.app-shell.viewport-mobile_landscape .middle-panes,
+.app-shell.viewport-mobile_landscape .middle-panes.layout-inspector-left,
+.app-shell.viewport-mobile_landscape .middle-panes.layout-board-left {
   display: grid;
   grid-template-columns: minmax(0, 41%) minmax(0, 59%);
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
   overflow: hidden;
+  overflow-x: clip;
 }
 
-.app-shell.viewport-mobile_landscape .inspector-pane {
+.app-shell.viewport-mobile_landscape .middle-panes > .pane-inspector {
   order: 1;
   min-width: 0;
   min-height: 0;
@@ -8048,78 +8085,151 @@ input {
   border-left: none;
 }
 
-.app-shell.viewport-mobile_landscape .mobile-board-column {
+.app-shell.viewport-mobile_landscape .middle-panes > .mobile-board-column {
   order: 2;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  border-right: none;
   background: var(--bg-root);
 }
 
-.app-shell.viewport-mobile_landscape .mobile-board-column .board-pane {
-  flex: 1 1 auto;
+.app-shell.viewport-mobile_landscape .mobile-board-column .pane-board {
+  flex: 1 1 0;
   min-height: 0;
+  min-width: 0;
   border: none;
-}
-
-/* モバイル縦画面（mobile_portrait）：上 8×5 盤面＋親指再生バー / 下 スクロール式インスペクタ */
-.app-shell.viewport-mobile_portrait .middle-panes {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
   overflow: hidden;
 }
 
-.app-shell.viewport-mobile_portrait .mobile-board-column {
+.app-shell.viewport-mobile_landscape .pane-board .board-canvas-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.app-shell.viewport-mobile_landscape .pane-board .board-svg {
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  max-height: 100%;
+  display: block;
+}
+
+/* モバイル縦画面（mobile_portrait）：上 8×5 盤面＋タップ詳細＋親指再生バー / 下 スクロール式インスペクタ
+ * 実際の DOM クラス .pane-inspector / .mobile-board-column へ高詳細度で order を強制し、常に盤面を先頭へ配置 */
+.app-shell.viewport-mobile_portrait .middle-panes,
+.app-shell.viewport-mobile_portrait .middle-panes.layout-inspector-left,
+.app-shell.viewport-mobile_portrait .middle-panes.layout-board-left {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-x: clip;
+}
+
+.app-shell.viewport-mobile_portrait .middle-panes > .mobile-board-column {
   order: 1;
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
+  overflow: hidden;
+  border-right: none;
   border-bottom: 1px solid var(--border-strong);
   background: var(--bg-root);
 }
 
-.app-shell.viewport-mobile_portrait .mobile-board-column:not(.is-board-collapsed) .board-pane {
-  height: clamp(190px, 34dvh, 320px);
-  min-height: 170px;
+.app-shell.viewport-mobile_portrait .mobile-board-column:not(.is-board-collapsed) .pane-board {
+  flex: 0 0 auto;
+  height: auto;
+  min-width: 0;
   border: none;
+  overflow: hidden;
 }
 
-.app-shell.viewport-mobile_portrait .inspector-pane {
+.app-shell.viewport-mobile_portrait .pane-board .board-canvas-wrap {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  max-height: clamp(190px, 38dvh, 320px);
+}
+
+.app-shell.viewport-mobile_portrait .pane-board .board-svg {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: clamp(186px, 37dvh, 316px);
+  display: block;
+}
+
+.app-shell.viewport-mobile_portrait .middle-panes > .pane-inspector {
   order: 2;
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
   min-height: 0;
   border: none;
 }
 
-/* モバイル盤面ヘッダ・フッタの省スペース圧縮（実戦スペース最大化） */
-.app-shell.is-mobile-viewport .board-pane .board-header {
+/* モバイル盤面ヘッダ・フッタの省スペース省略（実戦スペース最大化・折りたたみ操作は上部ストリップ＆ヘッダへ集約） */
+.app-shell.is-mobile-viewport .pane-board .pane-header {
   display: none;
 }
 
-.app-shell.is-mobile-viewport .board-pane .board-footer {
+.app-shell.is-mobile-viewport .pane-board .board-footer {
   display: none;
 }
 
-.app-shell.is-mobile-viewport .board-pane .board-canvas-wrap {
+.app-shell.is-mobile-viewport .pane-board .board-canvas-wrap {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   padding: 2px;
+  overflow: hidden;
 }
 
 .mobile-board-collapse-strip {
   display: flex;
-  justify-content: flex-end;
-  padding: 0.15rem 0.45rem 0;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.16rem 0.4rem;
   background: var(--bg-panel);
+  border-bottom: 1px solid rgba(55, 72, 105, 0.45);
+}
+
+.mobile-board-stage-label {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mobile-board-collapse-btn {
-  min-height: 28px;
-  padding: 0.1rem 0.55rem;
-  font-size: 0.78rem;
+  flex: 0 0 auto;
+  min-height: 26px;
+  padding: 0.08rem 0.48rem;
+  font-size: 0.76rem;
   touch-action: manipulation;
 }
 
@@ -8127,35 +8237,49 @@ input {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.3rem 0.6rem;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.28rem 0.45rem;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .mobile-board-collapsed-label {
-  font-size: 0.85rem;
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 0.82rem;
   font-weight: 700;
   color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* 親指再生コントロール＆シークバー（横溢れゼロ・ボタン >= 36px・touch-action: manipulation） */
+/* 親指再生コントロール＆シークバー（360px 幅でも全 6 ボタン横溢れゼロ・ボタン >= 36px・touch-action: manipulation） */
 .mobile-playback-bar {
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  padding: 0.28rem 0.45rem 0.35rem;
+  gap: 0.22rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.22rem 0.35rem 0.3rem;
   background: var(--bg-panel);
   border-top: 1px solid var(--border-subtle);
+  box-sizing: border-box;
 }
 
 .mobile-seek-track {
   position: relative;
   display: flex;
   align-items: center;
-  height: 24px;
+  height: 22px;
   width: 100%;
+  min-width: 0;
   cursor: pointer;
   touch-action: none;
   user-select: none;
@@ -8195,9 +8319,17 @@ input {
 
 .mobile-playback-buttons {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 0.24rem;
+  grid-template-columns:
+    minmax(0, 1.05fr)
+    minmax(0, 0.85fr)
+    minmax(0, 1.2fr)
+    minmax(0, 0.85fr)
+    minmax(0, 1.05fr)
+    minmax(0, 1fr);
+  gap: 4px;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .mobile-pb-btn {
@@ -8206,8 +8338,9 @@ input {
   justify-content: center;
   min-height: 36px;
   min-width: 0;
-  padding: 0.15rem 0.2rem;
-  font-size: 0.78rem;
+  width: 100%;
+  padding: 0.12rem 0.14rem;
+  font-size: 0.74rem;
   font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
@@ -8219,7 +8352,7 @@ input {
   background: rgba(14, 116, 144, 0.5);
   border-color: rgba(56, 189, 248, 0.75);
   color: #e0f2fe;
-  font-size: 0.95rem;
+  font-size: 0.94rem;
 }
 
 .mobile-pb-play.is-playing {
@@ -8234,16 +8367,23 @@ input {
   color: #bae6fd;
 }
 
-/* モバイル小型局長権能 HUD（盤面右下維持・コア直径約 54〜56px・非交差幾何維持） */
+/* モバイル小型局長権能 HUD（盤面右下維持・外周オーバーリミット SVG も同倍率縮小し右端溢れ・非交差を完全保証） */
 .board-potestas-orb-wrap.is-mobile-compact .board-potestas-hud {
-  gap: calc(3px * var(--ui-scale));
-  padding-top: calc(5px * var(--ui-scale));
+  gap: calc(3px * var(--ui-scale) * var(--potestas-hud-scale, 0.56));
+  padding-top: calc(11px * var(--ui-scale) * var(--potestas-hud-scale, 0.56));
 }
 
 .board-potestas-orb-wrap.is-mobile-compact .board-potestas-orb {
-  width: calc(96px * var(--ui-scale) * var(--potestas-hud-scale, 0.56));
-  height: calc(96px * var(--ui-scale) * var(--potestas-hud-scale, 0.56));
+  width: calc(86px * var(--ui-scale) * var(--potestas-hud-scale, 0.56));
+  height: calc(86px * var(--ui-scale) * var(--potestas-hud-scale, 0.56));
   border-width: 2px;
+  padding: 0 0.18rem;
+}
+
+.board-potestas-orb-wrap.is-mobile-compact .board-potestas-overlimit-svg {
+  inset: calc(-13px * var(--ui-scale) * var(--potestas-hud-scale, 0.56));
+  width: calc(112px * var(--ui-scale) * var(--potestas-hud-scale, 0.56));
+  height: calc(112px * var(--ui-scale) * var(--potestas-hud-scale, 0.56));
 }
 
 .board-potestas-orb-wrap.is-mobile-compact .board-potestas-orb-symbol {
@@ -8251,22 +8391,23 @@ input {
 }
 
 .board-potestas-orb-wrap.is-mobile-compact .board-potestas-orb-label {
-  font-size: calc(0.95rem * var(--potestas-hud-scale, 0.56));
+  font-size: calc(0.92rem * var(--potestas-hud-scale, 0.56));
 }
 
 .board-potestas-orb-wrap.is-mobile-compact .board-potestas-eg-bar {
-  min-width: calc(46px * var(--ui-scale));
-  padding: 1px 5px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 4px;
 }
 
 .board-potestas-orb-wrap.is-mobile-compact .board-potestas-dots {
   gap: 1.5px;
-  font-size: 0.62rem;
+  font-size: 0.6rem;
 }
 
 .board-potestas-orb-wrap.is-mobile-compact .board-potestas-diamond-count {
   gap: 2px;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
 }
 
 .board-potestas-orb-wrap.is-mobile-compact .board-potestas-orb-fkey {
@@ -8689,42 +8830,196 @@ input {
   line-height: 1.4;
 }
 
-/* モバイル 1 列幅でのインスペクタ・編成・ファインダー・計算式の横スクロール崩壊ゼロ保護 */
-.app-shell.is-mobile-viewport .inspector-tabs {
+/* モバイル 1 列幅（320px〜430px）でのインスペクタ・ログ・警告・計算式・編成・ファインダー・編集・ステージの横溢れゼロ保護 */
+.app-shell.is-mobile-viewport .tab-bar {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
   flex-wrap: nowrap;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
 }
 
-.app-shell.is-mobile-viewport .inspector-tab {
+.app-shell.is-mobile-viewport .tab-btn {
   flex: 0 0 auto;
   min-height: 36px;
-  padding: 0.3rem 0.62rem;
-  font-size: 0.84rem;
+  padding: 0.28rem 0.52rem;
+  font-size: 0.82rem;
   white-space: nowrap;
   touch-action: manipulation;
 }
 
-.app-shell.is-mobile-viewport .inspector-body {
-  overflow-x: hidden;
-  padding: 0.45rem;
+.app-shell.is-mobile-viewport .resource-hud {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.22rem 0.45rem;
 }
 
+.app-shell.is-mobile-viewport .resource-hud-collapsed-hint {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.app-shell.is-mobile-viewport .inspector-body {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: clip;
+  overflow-y: auto;
+  padding: 0.42rem;
+  box-sizing: border-box;
+}
+
+/* モバイル「かんたんリプレイ」＆詳細ログ：360px 幅で右端クリップしない縦 2 段／折り返しカード整形 */
+.app-shell.is-mobile-viewport .easy-replay-toolbar {
+  top: -0.42rem;
+  height: auto;
+  min-height: 32px;
+  padding: 0.24rem 0.42rem;
+  flex-wrap: wrap;
+  gap: 0.28rem 0.4rem;
+  overflow: visible;
+}
+
+.app-shell.is-mobile-viewport .easy-replay-toolbar-actions {
+  flex-wrap: wrap;
+}
+
+.app-shell.is-mobile-viewport .easy-replay-row {
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.34rem 0.46rem;
+}
+
+.app-shell.is-mobile-viewport .easy-replay-main {
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 0.2rem;
+  column-gap: 0.32rem;
+}
+
+.app-shell.is-mobile-viewport .easy-replay-core {
+  flex: 1 1 11rem;
+  flex-wrap: wrap;
+  overflow: visible;
+  min-width: 0;
+}
+
+.app-shell.is-mobile-viewport .easy-replay-actor,
+.app-shell.is-mobile-viewport .easy-replay-action-name,
+.app-shell.is-mobile-viewport .easy-replay-note {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.app-shell.is-mobile-viewport .easy-replay-right {
+  margin-left: 0;
+  width: 100%;
+  max-width: 100%;
+  flex-wrap: wrap;
+  gap: 0.24rem;
+}
+
+.app-shell.is-mobile-viewport .easy-replay-target {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.app-shell.is-mobile-viewport .log-row {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.24rem 0.45rem;
+  padding: 0.42rem 0.5rem;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.app-shell.is-mobile-viewport .log-actor {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.app-shell.is-mobile-viewport .log-detail {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.app-shell.is-mobile-viewport .log-target,
+.app-shell.is-mobile-viewport .log-memo {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 警告・計算式・累積・因果ミニ図の 360px 収容 */
+.app-shell.is-mobile-viewport .lint-card,
+.app-shell.is-mobile-viewport .formula-controls,
+.app-shell.is-mobile-viewport .formula-summary,
+.app-shell.is-mobile-viewport .cum-panel,
+.app-shell.is-mobile-viewport .stat-context-card,
+.app-shell.is-mobile-viewport .bucket-card,
+.app-shell.is-mobile-viewport .entry-row,
+.app-shell.is-mobile-viewport .causal-mini-card,
+.app-shell.is-mobile-viewport .wave-summary-card {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.app-shell.is-mobile-viewport .hit-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.26rem 0.42rem;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.app-shell.is-mobile-viewport .stat-context-row {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.18rem;
+}
+
+.app-shell.is-mobile-viewport .formula-finder-btn {
+  white-space: normal;
+  max-width: 100%;
+}
+
+/* 編成・最適刻印ファインダー・編集・ステージ各ペインの 360px 収容 */
 .app-shell.is-mobile-viewport .roster-grid-2col,
-.app-shell.is-mobile-viewport .finder-controls-grid,
-.app-shell.is-mobile-viewport .formula-meta-grid,
+.app-shell.is-mobile-viewport .roster-white-bonus-grid,
+.app-shell.is-mobile-viewport .roster-cb-slots,
+.app-shell.is-mobile-viewport .editor-add-grid,
+.app-shell.is-mobile-viewport .editor-row-split,
+.app-shell.is-mobile-viewport .editor-row-2col,
+.app-shell.is-mobile-viewport .stage-form-grid,
 .app-shell.is-mobile-viewport .stage-meta-grid {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.app-shell.is-mobile-viewport .roster-seg-group {
+.app-shell.is-mobile-viewport .roster-seg-group,
+.app-shell.is-mobile-viewport .finder-affinity-group,
+.app-shell.is-mobile-viewport .editor-stepper {
   flex-wrap: wrap;
 }
 
 .app-shell.is-mobile-viewport .roster-seg-btn {
   min-height: 34px;
   touch-action: manipulation;
+}
+
+.app-shell.is-mobile-viewport .roster-subview-btn {
+  white-space: normal;
+  text-align: center;
+  padding: 0.32rem 0.34rem;
+  font-size: 0.82rem;
 }
 
 .app-shell.is-mobile-viewport .roster-reforge-anchor-btn {
@@ -8744,11 +9039,45 @@ input {
   gap: 0.35rem;
 }
 
-.app-shell.is-mobile-viewport .finder-result-card,
+.app-shell.is-mobile-viewport .finder-rank-card,
 .app-shell.is-mobile-viewport .roster-unit-card,
-.app-shell.is-mobile-viewport .formula-bucket-card {
+.app-shell.is-mobile-viewport .mobile-entity-card {
   max-width: 100%;
+  min-width: 0;
   overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.app-shell.is-mobile-viewport .finder-rank-main {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.42rem;
+}
+
+.app-shell.is-mobile-viewport .editor-potestas-select,
+.app-shell.is-mobile-viewport .stage-switcher-field,
+.app-shell.is-mobile-viewport .stage-frame-readout,
+.app-shell.is-mobile-viewport .stage-expose-clock,
+.app-shell.is-mobile-viewport .verification-search-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.app-shell.viewport-mobile_landscape .mobile-entity-card {
+  max-height: 96px;
+}
+
+.app-shell.is-mobile-viewport .mobile-menu-full-btn {
+  white-space: normal;
+  text-align: center;
+}
+
+.app-shell.is-mobile-viewport .stage-new-blank-btn {
+  white-space: normal;
+}
+
+.app-shell.is-mobile-viewport .mobile-stepper-val {
+  min-width: 2.4rem;
 }
 
 

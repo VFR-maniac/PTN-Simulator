@@ -537,7 +537,9 @@ export function doCircularAngleRangesOverlap(
  * 盤面ラッパー（`.board-canvas-wrap`）内における局長権能 HUD の盤面寄り配置座標を純粋算出する。
  * - 横長・ワイド／4K 画面：8×5 グリッド右外縁のすぐ右脇へ寄り添わせ、右端孤立と右下タイル被りを同時に解消する。
  * - 縦長画面：8×5 グリッド下端のすぐ下・右端揃えへ配置し、右下タイルとの重なりを避けつつ盤面へ寄り添わせる。
- * - 狭小画面：盤面領域内で見切れない安全な右下クランプ配置を行う。
+ * - 狭小モバイル画面（320px〜360px 縦画面・height <= 420px 横画面含む）：
+ *   コンテナ幅／高さを超えないスケール補正と 4 辺内包クランプ（0 <= left, left + width <= wrapW,
+ *   0 <= top, top + height <= wrapH）を常時保証し、右端・下端の見切れを構造的に防止する。
  */
 export function computeChiefPotestasHudLayout(
   input: ChiefPotestasHudLayoutInput
@@ -547,9 +549,23 @@ export function computeChiefPotestasHudLayout(
     input.hudScale !== undefined && Number.isFinite(input.hudScale) && input.hudScale > 0
       ? input.hudScale
       : 1;
-  const effScale = uiScale * hudScale;
-  const width = Math.round(CHIEF_POTESTAS_HUD_BOX_WIDTH_PX * effScale);
-  const height = Math.round(CHIEF_POTESTAS_HUD_BOX_HEIGHT_PX * effScale);
+  const wrapW = Number.isFinite(input.wrapW) && input.wrapW > 0 ? input.wrapW : 0;
+  const wrapH = Number.isFinite(input.wrapH) && input.wrapH > 0 ? input.wrapH : 0;
+
+  let effScale = uiScale * hudScale;
+  let effectiveHudScale = hudScale;
+  let width = Math.round(CHIEF_POTESTAS_HUD_BOX_WIDTH_PX * effScale);
+  let height = Math.round(CHIEF_POTESTAS_HUD_BOX_HEIGHT_PX * effScale);
+
+  // 極小コンテナ（狭小モバイル横画面など）でも HUD 全体が必ず領域内へ収まるよう比率縮小
+  if (wrapW > 0 && wrapH > 0 && (width > wrapW || height > wrapH)) {
+    const fitRatio = Math.min(1, wrapW / Math.max(1, width), wrapH / Math.max(1, height));
+    effScale *= fitRatio;
+    effectiveHudScale *= fitRatio;
+    width = Math.min(Math.floor(wrapW), Math.round(CHIEF_POTESTAS_HUD_BOX_WIDTH_PX * effScale));
+    height = Math.min(Math.floor(wrapH), Math.round(CHIEF_POTESTAS_HUD_BOX_HEIGHT_PX * effScale));
+  }
+
   const coreDiameterPx = Math.round(100 * effScale);
   const edgeMarginX = Math.round(10 * effScale);
   const edgeMarginY = Math.round(8 * effScale);
@@ -559,11 +575,13 @@ export function computeChiefPotestasHudLayout(
   const gridRight = input.offsetX + (input.padX + input.cols * input.cellSize) * input.scale;
   const gridBottom = input.offsetY + (input.padTop + input.rows * input.cellSize) * input.scale;
 
-  const maxLeft = Math.max(edgeMarginX, input.wrapW - width - edgeMarginX);
-  const maxTop = Math.max(edgeMarginY, input.wrapH - height - edgeMarginY);
+  const safeEdgeX = Math.max(0, Math.min(edgeMarginX, Math.floor((wrapW - width) / 2)));
+  const safeEdgeY = Math.max(0, Math.min(edgeMarginY, Math.floor((wrapH - height) / 2)));
+  const maxLeft = Math.max(0, wrapW - width - safeEdgeX);
+  const maxTop = Math.max(0, wrapH - height - safeEdgeY);
 
-  const roomOnRight = input.wrapW - edgeMarginX - (gridRight + rightGap);
-  const roomBelow = input.wrapH - edgeMarginY - (gridBottom + bottomGap);
+  const roomOnRight = wrapW - safeEdgeX - (gridRight + rightGap);
+  const roomBelow = wrapH - safeEdgeY - (gridBottom + bottomGap);
 
   let placement: ChiefPotestasHudPlacement;
   let rawLeft: number;
@@ -583,8 +601,10 @@ export function computeChiefPotestasHudLayout(
     rawTop = Math.min(gridBottom - height + Math.round(14 * effScale), maxTop);
   }
 
-  const left = Math.max(edgeMarginX, Math.min(maxLeft, Math.round(rawLeft)));
-  const top = Math.max(edgeMarginY, Math.min(maxTop, Math.round(rawTop)));
+  const hardMaxLeft = Math.max(0, wrapW - width);
+  const hardMaxTop = Math.max(0, wrapH - height);
+  const left = Math.max(0, Math.min(hardMaxLeft, Math.max(safeEdgeX, Math.min(maxLeft, Math.round(rawLeft)))));
+  const top = Math.max(0, Math.min(hardMaxTop, Math.max(safeEdgeY, Math.min(maxTop, Math.round(rawTop)))));
   const avoidPad = Math.round(6 * effScale);
 
   return {
@@ -593,7 +613,7 @@ export function computeChiefPotestasHudLayout(
     width,
     height,
     coreDiameterPx,
-    hudScale,
+    hudScale: effectiveHudScale,
     placement,
     avoidRect: {
       x: left - avoidPad,

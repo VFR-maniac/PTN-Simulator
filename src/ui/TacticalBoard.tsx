@@ -384,7 +384,7 @@ export function TacticalBoard({
     return () => {
       window.removeEventListener('resize', measureBoardMetrics);
     };
-  }, [measureBoardMetrics, isEditMode, skillPaletteMode, uiScale]);
+  }, [measureBoardMetrics, isEditMode, skillPaletteMode, uiScale, viewportMode]);
 
   // クライアント座標 (clientX, clientY) を SVG viewBox 逆変換で盤面タイル (x, y) へ正確マッピングする
   const resolveTileAtClientPoint = useCallback(

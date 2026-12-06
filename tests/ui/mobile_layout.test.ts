@@ -239,6 +239,8 @@ describe('Viewport 3-mode layout resolver & mobile helpers (src/ui/viewport_layo
     expect(stylesCss).toContain('.mobile-dock-overlimit-svg');
     expect(stylesCss).toContain('.app-shell.is-mobile-viewport .tab-bar');
     expect(stylesCss).toContain('.app-shell.is-mobile-viewport .log-row');
+    expect(stylesCss).toContain('.app-shell.is-mobile-viewport .log-time-col');
+    expect(stylesCss).toContain('.app-shell.is-mobile-viewport .log-time-sub');
     expect(stylesCss).toContain('.app-shell.is-mobile-viewport .easy-replay-row');
     expect(stylesCss).toContain('.app-shell.is-mobile-viewport .easy-replay-body');
     expect(stylesCss).not.toContain('.inspector-pane');

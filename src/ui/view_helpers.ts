@@ -515,6 +515,20 @@ export function formatCompactCausalTime(
   }
 }
 
+// [ログ] タブ時刻列のサブ行に表示するフレーム表記を返す純粋ヘルパ。
+// - remaining / elapsed 表記時は既存規約 (formatFrameLabel: 132F / 時停 132F.1) を返す。
+// - frame 表記時は上段自体がフレーム数表示となるため二重表示抑止として null を返す。
+export function formatLogFrameSubLabel(
+  absF: number,
+  subF: number,
+  mode: TimeDisplayMode
+): string | null {
+  if (mode === 'frame') {
+    return null;
+  }
+  return formatFrameLabel(absF, subF);
+}
+
 // タイムライン短ラベル用に括弧・『』・コロン・接頭辞付き詳細名を簡潔化する
 // （例: "必殺4 挽歌-憤怒の炎" -> "必殺4", "必殺『幸福降臨式』" -> "必殺", "Ult 4: Elegy - Wrath Flame" -> "Ult 4"）
 export function makeCompactActionName(actionLabel: string): string {

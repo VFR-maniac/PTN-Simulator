@@ -45,6 +45,7 @@ import {
   deriveConditionalCrimebrandBuffSpans,
   filterLogRows,
   filterTimelineBandsForResolution,
+  formatLogFrameSubLabel,
   layoutTimelinePins,
   resolveBreakdownMaxPriority,
 } from '../../src/ui/view_helpers.ts';
@@ -1096,7 +1097,7 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
   });
 
   it('syncs APP_VERSION automatically from package.json and exports full vs filtered battle logs cleanly', () => {
-    expect(APP_VERSION).toBe('0.48.3');
+    expect(APP_VERSION).toBe('0.48.4');
 
     const dataset = loadClonedSampleDataset();
     const sim = buildTimeline(dataset, 'yakuzo_requiem6_sample', 'ja');
@@ -1117,5 +1118,57 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
     expect(buildBattleLogExportFilename(sim.chartId, new Date(2026, 0, 2, 3, 4, 5))).toBe(
       'ptn_log_yakuzo_requiem6_sample_20260102-030405.txt'
     );
+  });
+
+  it('formats [Log] tab time-column frame sub-labels for remaining/elapsed, suppresses duplicates in frame mode, and locks desktop 3-column layout invariants', async () => {
+    // 1. remaining / elapsed 時は整数フレーム（時停時は既存規約の NF.sub）を返す
+    expect(formatLogFrameSubLabel(0, 0, 'remaining')).toBe('0F');
+    expect(formatLogFrameSubLabel(132, 0, 'remaining')).toBe('132F');
+    expect(formatLogFrameSubLabel(132, 0, 'elapsed')).toBe('132F');
+    expect(formatLogFrameSubLabel(132, 1, 'remaining')).toBe('132F.1');
+    expect(formatLogFrameSubLabel(132, 2, 'elapsed')).toBe('132F.2');
+
+    // 2. frame 表記モード時は上段の formatShortTime 自体がフレーム数になるため下段サブ行を自動抑止する
+    expect(formatShortTime(132, 0, 2700, 15, 'frame', 'ja')).toBe('132F');
+    expect(formatShortTime(132, 1, 2700, 15, 'frame', 'ja')).toBe('132F.1');
+    expect(formatLogFrameSubLabel(132, 0, 'frame')).toBeNull();
+    expect(formatLogFrameSubLabel(132, 1, 'frame')).toBeNull();
+
+    // 3. InspectorPane.tsx がバフ帯・15fps詳細ログと簡単リプレイ双方で formatLogFrameSubLabel を経由していること
+    const fsModuleId = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ fsModuleId)) as {
+      readFileSync: (path: URL, encoding: 'utf8') => string;
+    };
+    const inspectorTsx = fs.readFileSync(
+      new URL('../../src/ui/InspectorPane.tsx', import.meta.url),
+      'utf8'
+    );
+    const stylesCss = fs.readFileSync(
+      new URL('../../src/ui/styles.css', import.meta.url),
+      'utf8'
+    );
+
+    expect(inspectorTsx).toMatch(
+      /formatLogFrameSubLabel\(\s*row\.abs_f,\s*row\.sub_f,\s*timeDisplayMode\s*\)/
+    );
+    expect(inspectorTsx).toMatch(
+      /formatLogFrameSubLabel\(\s*item\.absF,\s*item\.subF,\s*timeDisplayMode\s*\)/
+    );
+    expect(inspectorTsx).toContain('className="log-time-col"');
+    expect(inspectorTsx).toContain('className="log-time-sub"');
+
+    // 4. PC 固定 3 カラム（8.6rem 6.8rem minmax(0, 1fr)）・上揃え・tabular-nums 縦一直線の物理ロック
+    const logRowRule = stylesCss.match(/^\.log-row\s*\{[^}]*\}/m);
+    const logTimeColRule = stylesCss.match(/^\.log-time-col\s*\{[^}]*\}/m);
+    const logTimeSubRule = stylesCss.match(/^\.log-time-sub\s*\{[^}]*\}/m);
+    expect(logRowRule).not.toBeNull();
+    expect(logTimeColRule).not.toBeNull();
+    expect(logTimeSubRule).not.toBeNull();
+    expect(logRowRule![0]).toContain('grid-template-columns: 8.6rem 6.8rem minmax(0, 1fr)');
+    expect(logRowRule![0]).toContain('align-items: start');
+    expect(logTimeColRule![0]).toContain('flex-direction: column');
+    expect(logTimeColRule![0]).toContain('align-items: flex-start');
+    expect(logTimeColRule![0]).toContain('font-variant-numeric: tabular-nums');
+    expect(logTimeSubRule![0]).toContain('font-variant-numeric: tabular-nums');
   });
 });

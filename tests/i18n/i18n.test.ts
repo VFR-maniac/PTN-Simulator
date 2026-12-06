@@ -88,6 +88,25 @@ describe('i18n core resolution, dictionary parity, and persistence (src/i18n/)',
     expect(translate('en', 'header.swapPanesBtn')).toBe('⇄ Swap Panes');
     expect(translate('ja', 'easyReplay.stepCount', { count: 8 })).toBe('手順 8件');
     expect(translate('en', 'easyReplay.stepCount', { count: 8 })).toBe('8 steps');
+
+    // 解像度モード表示名に先頭連番（"1: " / "1. " 等）が付かないこと、かつショートカット案内自体は維持されること
+    const resKeys: MessageKey[] = ['header.res1Label', 'header.res2Label', 'header.res3Label'];
+    for (const key of resKeys) {
+      expect(jaMessages[key]).not.toMatch(/^\d+[:.\s]/);
+      expect(enMessages[key]).not.toMatch(/^\d+[:.\s]/);
+    }
+    expect(jaMessages['header.res1Label']).toBe('かんたんリプレイ');
+    expect(jaMessages['header.res2Label']).toBe('バフ帯');
+    expect(jaMessages['header.res3Label']).toBe('15fps詳細');
+    expect(enMessages['header.res1Label']).toBe('Easy Replay');
+    expect(enMessages['header.res2Label']).toBe('Buffs');
+    expect(enMessages['header.res3Label']).toBe('15fps');
+    expect(jaMessages['header.res1TipLine2']).toContain('1');
+    expect(jaMessages['header.res2TipLine2']).toContain('2');
+    expect(jaMessages['header.res3TipLine2']).toContain('3');
+    expect(enMessages['header.res1TipLine2']).toContain('1');
+    expect(enMessages['header.res2TipLine2']).toContain('2');
+    expect(enMessages['header.res3TipLine2']).toContain('3');
   });
 
   it('normalizes, cycles, persists, and safely falls back on missing or throwing storage', () => {

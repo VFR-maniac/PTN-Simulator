@@ -72,6 +72,7 @@ import {
   countLintBySeverity,
   formatCompactCausalTime,
   formatEstimatedDamage,
+  formatLogFrameSubLabel,
   formatWaveAdvanceReason,
   formatWaveCumulativeLossLabel,
   formatWaveLossLabel,
@@ -798,7 +799,6 @@ export function InspectorPane({
                         const remStr = formatRemainingTime(item.absF, sim.timeLimitF, sim.fps);
                         const elapStr = formatElapsedTime(item.absF, sim.fps);
                         const subSuffix = item.subF > 0 ? `.${item.subF}` : '';
-                        const frameStr = `${item.absF}F${subSuffix}`;
                         const primaryTime = formatShortTime(
                           item.absF,
                           item.subF,
@@ -808,7 +808,7 @@ export function InspectorPane({
                           locale
                         );
                         const secondaryTime =
-                          timeDisplayMode === 'frame' ? remStr : frameStr;
+                          formatLogFrameSubLabel(item.absF, item.subF, timeDisplayMode) ?? remStr;
 
                         const kindLabel = kindLabels[item.kind];
                         const displayActionName = formatEasyReplayActionName(
@@ -1214,6 +1214,12 @@ export function InspectorPane({
                         }
                       : null;
 
+                    const frameSubLabel = formatLogFrameSubLabel(
+                      row.abs_f,
+                      row.sub_f,
+                      timeDisplayMode
+                    );
+
                     return (
                       <div
                         key={row.id}
@@ -1259,16 +1265,21 @@ export function InspectorPane({
                           onHoverCommand(null);
                         }}
                       >
-                        <span className="log-time">
-                          {formatShortTime(
-                            row.abs_f,
-                            row.sub_f,
-                            sim.timeLimitF,
-                            sim.fps,
-                            timeDisplayMode,
-                            locale
+                        <div className="log-time-col">
+                          <span className="log-time">
+                            {formatShortTime(
+                              row.abs_f,
+                              row.sub_f,
+                              sim.timeLimitF,
+                              sim.fps,
+                              timeDisplayMode,
+                              locale
+                            )}
+                          </span>
+                          {frameSubLabel && (
+                            <span className="log-time-sub">{frameSubLabel}</span>
                           )}
-                        </span>
+                        </div>
                         <span
                           className="log-actor"
                           {...tooltip.bind(

@@ -818,10 +818,32 @@ input {
   box-shadow: 0 0 0 1px rgba(253, 224, 71, 0.58), inset 3px 0 0 #fde047;
 }
 
+/* 第 1 カラム：時刻＋整数フレーム数サブ行を固定幅 8.6rem 内で左揃え・上揃え縦配置（0px レイアウトシフト保証） */
+.log-time-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.1rem;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
 .log-time {
   font-family: var(--font-mono);
   font-size: 0.94rem;
+  line-height: 1.35;
   color: var(--accent-cyan);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.log-time-sub {
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #9cb2d4;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -9787,6 +9809,19 @@ input {
   padding: 0.42rem 0.5rem;
   max-width: 100%;
   min-width: 0;
+}
+
+.app-shell.is-mobile-viewport .log-time-col {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.app-shell.is-mobile-viewport .log-time {
+  font-size: 0.88rem;
+}
+
+.app-shell.is-mobile-viewport .log-time-sub {
+  font-size: 0.8rem;
 }
 
 .app-shell.is-mobile-viewport .log-actor {

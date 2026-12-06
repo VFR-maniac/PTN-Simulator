@@ -56,10 +56,11 @@ export interface MobileMenuSheetProps {
   onChangeCritMode: (mode: CritEvalMode) => void;
   uiScale: UiScale;
   onCycleUiScale: () => void;
+  isLandscapeFullscreen: boolean;
+  onToggleLandscapeFullscreen: () => void;
   // 検証・ヘルプ
   chartVerification?: ChartVerificationAnalysis | null;
   onOpenVerificationModal?: (options?: VerificationModalOpenOptions) => void;
-  onOpenShortcutHelp: () => void;
 }
 
 export function MobileMenuSheet({
@@ -96,9 +97,10 @@ export function MobileMenuSheet({
   onChangeCritMode,
   uiScale,
   onCycleUiScale,
+  isLandscapeFullscreen,
+  onToggleLandscapeFullscreen,
   chartVerification = null,
   onOpenVerificationModal,
-  onOpenShortcutHelp,
 }: MobileMenuSheetProps) {
   const { locale, toggleLocale, t } = useLocale();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -213,7 +215,7 @@ export function MobileMenuSheet({
                 className="btn btn-sm mobile-tap-btn"
                 onClick={() => fileInputRef.current?.click()}
               >
-                📂 {t('header.uploadBtn')}
+                {t('mobile.fileLoadYamlBtn')}
               </button>
               <input
                 ref={fileInputRef}
@@ -357,6 +359,20 @@ export function MobileMenuSheet({
                 Aa {scalePercent}
               </button>
             </div>
+
+            <button
+              type="button"
+              className={`btn btn-sm mobile-tap-btn mobile-menu-full-btn${isLandscapeFullscreen ? ' is-active' : ''}`}
+              aria-pressed={isLandscapeFullscreen}
+              onClick={() => {
+                onClose();
+                onToggleLandscapeFullscreen();
+              }}
+            >
+              {isLandscapeFullscreen
+                ? t('mobile.landscapeExitBtn')
+                : t('mobile.landscapeEnterBtn')}
+            </button>
           </section>
 
           {/* 3. 再生 ＆ 編集モード */}
@@ -459,35 +475,25 @@ export function MobileMenuSheet({
             </div>
           </section>
 
-          {/* 4. 検証・ヘルプ */}
-          <section className="mobile-menu-section">
-            <h3 className="mobile-menu-section-title">{t('mobile.menuSectionTools')}</h3>
-            <div className="mobile-menu-grid">
-              {chartVerification && onOpenVerificationModal && (
-                <button
-                  type="button"
-                  className="btn btn-sm mobile-tap-btn"
-                  onClick={() => {
-                    onClose();
-                    onOpenVerificationModal();
-                  }}
-                >
-                  {formatHeaderVerificationBadgeText(chartVerification.activeTotalCount, locale)}
-                </button>
-              )}
+          {/* 4. 検証・ヘルプ（スマホ無意味なキーボード操作キーボタンは除外し、最下部へ非公式免責を配置） */}
+          {chartVerification && onOpenVerificationModal && (
+            <section className="mobile-menu-section">
+              <h3 className="mobile-menu-section-title">{t('mobile.menuSectionTools')}</h3>
               <button
                 type="button"
-                className="btn btn-sm mobile-tap-btn"
+                className="btn btn-sm mobile-tap-btn mobile-menu-full-btn"
                 onClick={() => {
                   onClose();
-                  onOpenShortcutHelp();
+                  onOpenVerificationModal();
                 }}
               >
-                ⌨ {t('header.shortcutBtn')}
+                {formatHeaderVerificationBadgeText(chartVerification.activeTotalCount, locale)}
               </button>
-            </div>
-          </section>
+            </section>
+          )}
         </div>
+
+        <footer className="mobile-menu-footer">{t('mobile.menuDisclaimerNote')}</footer>
       </div>
     </div>
   );

@@ -8,7 +8,9 @@ import {
   evaluateDamageBreakdown,
   getStateAt,
 } from '../../src/engine/index.ts';
+import { translate } from '../../src/i18n/index.ts';
 import { moveUnitOnBoard } from '../../src/ui/chart_editor.ts';
+import { buildTransientInfoNotice } from '../../src/ui/transient_warning.ts';
 import {
   buildSubFrameIndex,
   cycleTimeDisplayMode,
@@ -758,7 +760,37 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
     expect(sawConsolidatedBand).toBe(true);
   });
 
+  it('provides concise mobile playback & menu labels and builds transient info notices cleanly in ja/en', () => {
+    expect(translate('ja', 'mobile.detailTimelineBtn')).toBe('TL');
+    expect(translate('en', 'mobile.detailTimelineBtn')).toBe('TL');
+    expect(translate('ja', 'mobile.clipboardYamlBtn')).toBe('📋 クリップボード読込');
+    expect(translate('en', 'mobile.clipboardYamlBtn')).toBe('📋 Paste YAML');
+    expect(translate('ja', 'mobile.fileLoadYamlBtn')).toBe('📂 ファイル読込');
+    expect(translate('en', 'mobile.fileLoadYamlBtn')).toBe('📂 Load File');
+    expect(translate('ja', 'mobile.fileLoadYamlBtn')).not.toContain('D&D');
+    expect(translate('en', 'mobile.fileLoadYamlBtn')).not.toContain('D&D');
+
+    const jaNotice = buildTransientInfoNotice(
+      'notice|landscape_unsupported',
+      translate('ja', 'mobile.landscapeUnsupportedHeadline'),
+      translate('ja', 'mobile.landscapeUnsupportedDetail'),
+      'ja'
+    );
+    expect(jaNotice.trigger).toBe('notice');
+    expect(jaNotice.headline).toContain('自動回転ロック解除に非対応');
+    expect(jaNotice.detail).toContain('画面回転ロックを解除');
+
+    const enNotice = buildTransientInfoNotice(
+      'notice|landscape_unsupported',
+      translate('en', 'mobile.landscapeUnsupportedHeadline'),
+      translate('en', 'mobile.landscapeUnsupportedDetail'),
+      'en'
+    );
+    expect(enNotice.trigger).toBe('notice');
+    expect(enNotice.headline).toContain('rotation lock');
+  });
+
   it('syncs APP_VERSION automatically from package.json', () => {
-    expect(APP_VERSION).toBe('0.38.1');
+    expect(APP_VERSION).toBe('0.38.2');
   });
 });

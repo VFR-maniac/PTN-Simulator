@@ -15,6 +15,7 @@ import type { ChartFile, RosterFile } from '../../src/schema/index.ts';
 import {
   classifySideGaugeResource,
   computeChiefPotestasHudLayout,
+  computeMobileDockChiefHudGeometry,
   computeOverlimitArcGeometry,
   computeStandardEnergyBarModel,
   computeStandardEnergyHudLayout,
@@ -27,6 +28,7 @@ import {
   OVERLIMIT_ARC_START_ANGLE_DEG,
   OVERLIMIT_HUD_CENTER,
   resolveAllyBoardHudModel,
+  resolveChiefPotestasDockTarget,
   resolveChiefPotestasHudModel,
   resolveResourceStripSummary,
 } from '../../src/ui/board_hud.ts';
@@ -1051,5 +1053,29 @@ describe('Chief Potestas HUD dual-mode model (standard vs overlimit)', () => {
         badge.occupiedEndAngleDeg
       )
     ).toBe(false);
+  });
+
+  it('computes mobile playback-bar dock geometry for Chief Potestas HUD without board overlap or arc/badge collision', () => {
+    expect(resolveChiefPotestasDockTarget(false)).toBe('board_overlay');
+    expect(resolveChiefPotestasDockTarget(true)).toBe('playback_bar');
+
+    const dockGeo = computeMobileDockChiefHudGeometry();
+    expect(dockGeo.overlapsBoardTiles).toBe(false);
+    expect(dockGeo.orbDiameterPx).toBe(50);
+    expect(dockGeo.svgSizePx).toBe(64);
+    expect(dockGeo.slotWidthPx).toBe(68);
+    expect(dockGeo.fitsInSlotWidth).toBe(true);
+    expect(dockGeo.fitsInSlotHeight).toBe(true);
+    expect(dockGeo.arcAndBadgeOverlap).toBe(false);
+    expect(dockGeo.arcOuterRadiusPx * 2).toBeLessThanOrEqual(dockGeo.svgSizePx);
+    expect(dockGeo.badgeCenterPx.x + dockGeo.badgeOuterRadiusPx).toBeLessThanOrEqual(
+      dockGeo.svgSizePx
+    );
+    expect(dockGeo.badgeCenterPx.y + dockGeo.badgeOuterRadiusPx).toBeLessThanOrEqual(
+      dockGeo.svgSizePx
+    );
+    expect(dockGeo.egBarTopRelativeToOrbBottomPx).toBeGreaterThan(
+      dockGeo.badgeBottomRelativeToOrbBottomPx
+    );
   });
 });

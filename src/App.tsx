@@ -51,17 +51,22 @@ import { TimelinePane } from './ui/TimelinePane.tsx';
 import { TooltipProvider } from './ui/TooltipLayer.tsx';
 import { TransientWarningBanner } from './ui/TransientWarningBanner.tsx';
 import {
+  buildTransientInfoNotice,
   buildTransientResourceWarning,
   detectNewlyRejectedCommands,
   detectReachedRejectedCommands,
   isDismissableWarningKey,
   shouldShowTransientWarning,
-  type TransientResourceWarning,
+  type TransientBannerMessage,
 } from './ui/transient_warning.ts';
 import { VerificationModal } from './ui/VerificationModal.tsx';
 import {
+  enterLandscapeFullscreen,
+  exitLandscapeFullscreen,
+  isFullscreenActive,
   isMobileViewportMode,
   resolveViewportLayoutMode,
+  safeUnlockScreenOrientation,
   type ViewportLayoutMode,
 } from './ui/viewport_layout.ts';
 import {
@@ -175,9 +180,9 @@ export function App() {
   const [includeSlotStats, setIncludeSlotStats] = useState<boolean>(true);
   const [critMode, setCritMode] = useState<CritEvalMode>('expected');
   const [ownershipState, setOwnershipState] = useState<OwnershipState>(() => loadOwnershipState());
-  // 一時的なリソース不足不発警告（戦闘ログ・履歴へは一切書き込まず、任意キー／クリックで即時消去）
-  const [transientWarning, setTransientWarning] = useState<TransientResourceWarning | null>(null);
-  const transientWarningRef = useRef<TransientResourceWarning | null>(null);
+  // 一時的なリソース不足不発警告・ブラウザ機能案内（戦闘ログ・履歴へは一切書き込まず、任意キー／クリックで即時消去）
+  const [transientWarning, setTransientWarning] = useState<TransientBannerMessage | null>(null);
+  const transientWarningRef = useRef<TransientBannerMessage | null>(null);
   transientWarningRef.current = transientWarning;
   const prevRejectedTrackingRef = useRef<{
     chartId: string;
@@ -271,6 +276,9 @@ export function App() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
   const [isMobileTimelineOpen, setIsMobileTimelineOpen] = useState<boolean>(false);
   const [isMobileBoardCollapsed, setIsMobileBoardCollapsed] = useState<boolean>(false);
+  const [isLandscapeFullscreen, setIsLandscapeFullscreen] = useState<boolean>(() =>
+    isFullscreenActive()
+  );
   const isMobileViewport = isMobileViewportMode(viewportMode);
 
   useEffect(() => {
@@ -286,13 +294,46 @@ export function App() {
         setIsMobileBoardCollapsed(false);
       }
     };
+    const handleFullscreenChange = () => {
+      const active = isFullscreenActive();
+      setIsLandscapeFullscreen(active);
+      if (!active) {
+        safeUnlockScreenOrientation();
+      }
+      handleResize();
+    };
     window.addEventListener('resize', handleResize);
     window.addEventListener('orientationchange', handleResize);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
     return () => {
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('orientationchange', handleResize);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
     };
   }, []);
+
+  const handleToggleLandscapeFullscreen = useCallback(async () => {
+    if (isLandscapeFullscreen || isFullscreenActive()) {
+      await exitLandscapeFullscreen();
+      setIsLandscapeFullscreen(false);
+      return;
+    }
+    const res = await enterLandscapeFullscreen();
+    const active = isFullscreenActive() || res.orientationLocked;
+    setIsLandscapeFullscreen(active);
+    if (!res.ok || res.unsupported) {
+      const notice = buildTransientInfoNotice(
+        `notice|landscape_unsupported|${Date.now()}`,
+        t('mobile.landscapeUnsupportedHeadline'),
+        t('mobile.landscapeUnsupportedDetail'),
+        locale
+      );
+      lastShownWarningSigRef.current = notice.signature;
+      setTransientWarning(notice);
+    }
+  }, [isLandscapeFullscreen, locale, t]);
   const [verificationModal, setVerificationModal] = useState<{
     open: boolean;
     initialTab: VerificationModalTab;
@@ -469,7 +510,11 @@ export function App() {
         lastShownWarningSigRef.current = candidate.signature;
         setTransientWarning(candidate);
       }
-    } else if (currentRejected.length === 0 && transientWarningRef.current) {
+    } else if (
+      currentRejected.length === 0 &&
+      transientWarningRef.current &&
+      transientWarningRef.current.trigger !== 'notice'
+    ) {
       lastShownWarningSigRef.current = null;
       setTransientWarning(null);
     }
@@ -1559,8 +1604,8 @@ export function App() {
             onOpenVerificationModal={handleOpenVerificationModal}
             viewportMode={viewportMode}
             onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
-            isBoardCollapsed={isMobileBoardCollapsed}
-            onToggleBoardCollapsed={() => setIsMobileBoardCollapsed((prev) => !prev)}
+            isLandscapeFullscreen={isLandscapeFullscreen}
+            onToggleLandscapeFullscreen={() => void handleToggleLandscapeFullscreen()}
           />
           {uploadErrors.length > 0 && (
             <ErrorPanel
@@ -1875,6 +1920,15 @@ export function App() {
                   onSnapNextEvent={handleSnapNextEvent}
                   isTimelineOpen={isMobileTimelineOpen}
                   onToggleTimeline={() => setIsMobileTimelineOpen((prev) => !prev)}
+                  sim={sim}
+                  snapshot={boardSnapshot}
+                  resourceSnapshot={resourceSnapshot}
+                  activePotestasId={editor.activePotestasId}
+                  isEditMode={editor.isEditMode}
+                  targetingAction={editor.targetingAction}
+                  onCastSkillOnBoard={editor.handleCastSkillOnBoard}
+                  onToggleClickTargeting={editor.toggleClickTargeting}
+                  onExpandBoardForTargeting={() => setIsMobileBoardCollapsed(false)}
                 />
               </div>
             );
@@ -1997,9 +2051,10 @@ export function App() {
             onChangeCritMode={setCritMode}
             uiScale={uiScale}
             onCycleUiScale={handleCycleUiScale}
+            isLandscapeFullscreen={isLandscapeFullscreen}
+            onToggleLandscapeFullscreen={() => void handleToggleLandscapeFullscreen()}
             chartVerification={chartVerification}
             onOpenVerificationModal={handleOpenVerificationModal}
-            onOpenShortcutHelp={() => setShowShortcutHelp(true)}
           />
         )}
 

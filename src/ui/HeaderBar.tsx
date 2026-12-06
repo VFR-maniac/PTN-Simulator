@@ -88,8 +88,8 @@ export interface HeaderBarProps {
   // モバイル 1 行ヘッダ対応
   viewportMode?: ViewportLayoutMode;
   onOpenMobileMenu?: () => void;
-  isBoardCollapsed?: boolean;
-  onToggleBoardCollapsed?: () => void;
+  isLandscapeFullscreen?: boolean;
+  onToggleLandscapeFullscreen?: () => void;
 }
 
 export function HeaderBar({
@@ -150,8 +150,8 @@ export function HeaderBar({
   onOpenVerificationModal,
   viewportMode = 'desktop',
   onOpenMobileMenu,
-  isBoardCollapsed = false,
-  onToggleBoardCollapsed,
+  isLandscapeFullscreen = false,
+  onToggleLandscapeFullscreen,
 }: HeaderBarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const tooltip = useTooltip();
@@ -161,7 +161,6 @@ export function HeaderBar({
 
   // モバイル縦・横画面時は極薄 1 行ヘッダ（38〜42px）へ圧縮し、詳細設定は ☰ メニュードロワーへ集約
   if (viewportMode !== 'desktop') {
-    const isPortrait = viewportMode === 'mobile_portrait';
     const hasActivePending = (chartVerification?.activeTotalCount ?? 0) > 0;
     const hasActiveAssumed = (chartVerification?.activeAssumedCount ?? 0) > 0;
     const verifStateClass = hasActiveAssumed
@@ -211,14 +210,26 @@ export function HeaderBar({
             </button>
           )}
 
-          {isPortrait && onToggleBoardCollapsed && (
+          {onToggleLandscapeFullscreen && (
             <button
               type="button"
-              className={`btn btn-sm mobile-board-toggle-pill${isBoardCollapsed ? ' is-collapsed' : ''}`}
-              aria-pressed={isBoardCollapsed}
-              onClick={onToggleBoardCollapsed}
+              className={`btn btn-sm mobile-landscape-toggle-btn${isLandscapeFullscreen ? ' is-active' : ''}`}
+              aria-label={
+                isLandscapeFullscreen
+                  ? t('mobile.landscapeExitAria')
+                  : t('mobile.landscapeEnterAria')
+              }
+              aria-pressed={isLandscapeFullscreen}
+              onClick={onToggleLandscapeFullscreen}
+              {...tooltip.bind({
+                title: isLandscapeFullscreen
+                  ? t('mobile.landscapeExitBtn')
+                  : t('mobile.landscapeEnterBtn'),
+                lines: [t('mobile.landscapeTipLine')],
+                accent: 'cyan',
+              })}
             >
-              {isBoardCollapsed ? '▼' : '▲'}
+              {isLandscapeFullscreen ? '↺' : '↻'}
             </button>
           )}
 

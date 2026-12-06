@@ -1,14 +1,14 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { useLocale } from '../i18n/LocaleContext.tsx';
-import type { TransientResourceWarning } from './transient_warning.ts';
+import type { TransientBannerMessage } from './transient_warning.ts';
 
 export interface TransientWarningBannerProps {
-  warning: TransientResourceWarning | null;
+  warning: TransientBannerMessage | null;
   onDismiss: () => void;
 }
 
-// 画面レイアウトを 1px も動かさず（position: fixed オーバーレイ）に不発警告を一時表示するバナー。
+// 画面レイアウトを 1px も動かさず（position: fixed オーバーレイ）に一時警告・ブラウザ案内を表示するバナー。
 // 戦闘ログ・履歴へは一切書き込まず、任意キー押下またはクリック／閉じるボタンで即座に消去される。
 export function TransientWarningBanner({ warning, onDismiss }: TransientWarningBannerProps) {
   const { t } = useLocale();

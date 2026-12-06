@@ -42,6 +42,111 @@ export const CHIEF_POTESTAS_ORB_DIAMETER_PX = 86;
 export const CHIEF_POTESTAS_HUD_BOX_WIDTH_PX = 112;
 export const CHIEF_POTESTAS_HUD_BOX_HEIGHT_PX = 136;
 
+/** モバイル再生バー右端 2 段ぶち抜きスロット用・局長権能 HUD 基準サイズ（盤面タイル非重複） */
+export const MOBILE_DOCK_CHIEF_SLOT_WIDTH_PX = 68;
+export const MOBILE_DOCK_CHIEF_SLOT_HEIGHT_PX = 76;
+export const MOBILE_DOCK_CHIEF_ORB_DIAMETER_PX = 50;
+export const MOBILE_DOCK_CHIEF_SVG_SIZE_PX = 64;
+export const MOBILE_DOCK_CHIEF_SVG_INSET_PX = -7;
+export const MOBILE_DOCK_CHIEF_EG_BAR_HEIGHT_PX = 15;
+export const MOBILE_DOCK_CHIEF_GAP_PX = 3;
+
+export type ChiefPotestasDockTarget = 'board_overlay' | 'playback_bar';
+
+export interface MobileDockChiefHudGeometry {
+  slotWidthPx: number;
+  slotHeightPx: number;
+  orbDiameterPx: number;
+  svgSizePx: number;
+  svgInsetPx: number;
+  svgScale: number;
+  arcOuterRadiusPx: number;
+  badgeCenterPx: { x: number; y: number };
+  badgeOuterRadiusPx: number;
+  badgeBottomRelativeToOrbBottomPx: number;
+  egBarTopRelativeToOrbBottomPx: number;
+  totalContentHeightPx: number;
+  arcAndBadgeOverlap: boolean;
+  fitsInSlotWidth: boolean;
+  fitsInSlotHeight: boolean;
+  overlapsBoardTiles: false;
+}
+
+/**
+ * ビューポート種別に応じて局長権能 HUD の配置先を決定論的に返す。
+ * - desktop: 盤面オーバーレイ（既存 86px・0px レイアウト不変）
+ * - mobile（縦・横共通）: 再生バー右端 2 段ぶち抜きスロット（8×5 盤面タイル被り 0px 保証）
+ */
+export function resolveChiefPotestasDockTarget(isMobileViewport: boolean): ChiefPotestasDockTarget {
+  return isMobileViewport ? 'playback_bar' : 'board_overlay';
+}
+
+/**
+ * モバイル再生バー右端スロット（2 段ぶち抜き）へ収める局長権能 HUD の幾何学チェック値を純粋算出する。
+ * オーブ直径 50px・外周限界突破 SVG 64px（viewBox 112×112 の比例縮小）・直下 EG バーが
+ * スロット幅（68px）・高さ（76px）内へ見切れゼロで収まり、部分弧と右下バッジおよび EG バーが非交差であることを保証する。
+ */
+export function computeMobileDockChiefHudGeometry(): MobileDockChiefHudGeometry {
+  const slotWidthPx = MOBILE_DOCK_CHIEF_SLOT_WIDTH_PX;
+  const slotHeightPx = MOBILE_DOCK_CHIEF_SLOT_HEIGHT_PX;
+  const orbDiameterPx = MOBILE_DOCK_CHIEF_ORB_DIAMETER_PX;
+  const svgSizePx = MOBILE_DOCK_CHIEF_SVG_SIZE_PX;
+  const svgInsetPx = MOBILE_DOCK_CHIEF_SVG_INSET_PX;
+  const svgScale = svgSizePx / OVERLIMIT_HUD_VIEWBOX_SIZE;
+
+  const arc = computeOverlimitArcGeometry(1);
+  const badge = getOverlimitBuffBadgeGeometry();
+  const arcAndBadgeOverlap = doCircularAngleRangesOverlap(
+    arc.startAngleDeg,
+    arc.endAngleDeg,
+    badge.occupiedStartAngleDeg,
+    badge.occupiedEndAngleDeg
+  );
+
+  // 最大発光ストローク幅（10.2 / 2 = 5.1）を含めた部分弧の最外半径（px）
+  const arcOuterRadiusPx = (OVERLIMIT_ARC_RADIUS + 5.1) * svgScale;
+  const badgeCenterPx = {
+    x: badge.cx * svgScale,
+    y: badge.cy * svgScale,
+  };
+  const badgeOuterRadiusPx = badge.outerRadius * svgScale;
+  const orbRadiusPx = orbDiameterPx / 2;
+  const svgCenterPx = svgSizePx / 2;
+  const badgeBottomRelativeToOrbBottomPx =
+    badgeCenterPx.y - svgCenterPx + badgeOuterRadiusPx - orbRadiusPx;
+  const egBarTopRelativeToOrbBottomPx = MOBILE_DOCK_CHIEF_GAP_PX;
+  const topOverhangPx = Math.max(0, -svgInsetPx);
+  const totalContentHeightPx =
+    topOverhangPx + orbDiameterPx + MOBILE_DOCK_CHIEF_GAP_PX + MOBILE_DOCK_CHIEF_EG_BAR_HEIGHT_PX;
+
+  const fitsInSlotWidth =
+    svgSizePx <= slotWidthPx &&
+    arcOuterRadiusPx * 2 <= svgSizePx &&
+    badgeCenterPx.x + badgeOuterRadiusPx <= svgSizePx;
+  const fitsInSlotHeight =
+    totalContentHeightPx <= slotHeightPx &&
+    badgeCenterPx.y + badgeOuterRadiusPx <= svgSizePx;
+
+  return {
+    slotWidthPx,
+    slotHeightPx,
+    orbDiameterPx,
+    svgSizePx,
+    svgInsetPx,
+    svgScale,
+    arcOuterRadiusPx,
+    badgeCenterPx,
+    badgeOuterRadiusPx,
+    badgeBottomRelativeToOrbBottomPx,
+    egBarTopRelativeToOrbBottomPx,
+    totalContentHeightPx,
+    arcAndBadgeOverlap,
+    fitsInSlotWidth,
+    fitsInSlotHeight,
+    overlapsBoardTiles: false,
+  };
+}
+
 export interface OverlimitArcGeometryConfig {
   cx?: number;
   cy?: number;

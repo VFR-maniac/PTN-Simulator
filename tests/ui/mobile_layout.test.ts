@@ -1,13 +1,18 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { describe, expect, it } from 'vitest';
+import headerBarSource from '../../src/ui/HeaderBar.tsx?raw';
 import inspectorPaneSource from '../../src/ui/InspectorPane.tsx?raw';
+import mobileMenuSheetSource from '../../src/ui/MobileMenuSheet.tsx?raw';
+import mobilePlaybackBarSource from '../../src/ui/MobilePlaybackBar.tsx?raw';
 import tacticalBoardSource from '../../src/ui/TacticalBoard.tsx?raw';
 import {
   computeChiefPotestasHudLayout,
+  computeMobileDockChiefHudGeometry,
   computeOverlimitArcGeometry,
   doCircularAngleRangesOverlap,
   getOverlimitBuffBadgeGeometry,
+  resolveChiefPotestasDockTarget,
 } from '../../src/ui/board_hud.ts';
 import {
   BOARD_CELL_SIZE,
@@ -20,13 +25,20 @@ import {
   clampSkillLevel,
   DESKTOP_MIN_HEIGHT,
   DESKTOP_MIN_WIDTH,
+  enterLandscapeFullscreen,
+  exitLandscapeFullscreen,
   getViewportLayoutSpec,
+  isFullscreenActive,
   isMobileViewportMode,
   MOBILE_CHIEF_HUD_SCALE,
+  MOBILE_SEEK_THUMB_RADIUS_PX,
+  MOBILE_SEEK_TRACK_INLINE_PADDING_PX,
   MOBILE_VIRTUAL_DEF_PRESETS,
   MOBILE_VIRTUAL_DEF_STEP,
   resolveViewportLayoutMode,
+  safeUnlockScreenOrientation,
   stepVirtualDefenseValue,
+  type FullscreenOrientationEnv,
 } from '../../src/ui/viewport_layout.ts';
 
 describe('Viewport 3-mode layout resolver & mobile helpers (src/ui/viewport_layout.ts)', () => {
@@ -69,6 +81,7 @@ describe('Viewport 3-mode layout resolver & mobile helpers (src/ui/viewport_layo
     expect(desktopSpec.boardCollapsible).toBe(false);
     expect(desktopSpec.preferImeLessControls).toBe(false);
     expect(desktopSpec.chiefHudScale).toBe(1.0);
+    expect(desktopSpec.chiefHudDockTarget).toBe('board_overlay');
 
     const landscapeSpec = getViewportLayoutSpec('mobile_landscape');
     expect(isMobileViewportMode('mobile_landscape')).toBe(true);
@@ -81,6 +94,7 @@ describe('Viewport 3-mode layout resolver & mobile helpers (src/ui/viewport_layo
     expect(landscapeSpec.boardCollapsible).toBe(false);
     expect(landscapeSpec.preferImeLessControls).toBe(true);
     expect(landscapeSpec.chiefHudScale).toBe(MOBILE_CHIEF_HUD_SCALE);
+    expect(landscapeSpec.chiefHudDockTarget).toBe('playback_bar');
 
     const portraitSpec = getViewportLayoutSpec('mobile_portrait');
     expect(isMobileViewportMode('mobile_portrait')).toBe(true);
@@ -93,6 +107,7 @@ describe('Viewport 3-mode layout resolver & mobile helpers (src/ui/viewport_layo
     expect(portraitSpec.boardCollapsible).toBe(true);
     expect(portraitSpec.preferImeLessControls).toBe(true);
     expect(portraitSpec.chiefHudScale).toBe(MOBILE_CHIEF_HUD_SCALE);
+    expect(portraitSpec.chiefHudDockTarget).toBe('playback_bar');
   });
 
   it('clamps IME-less stepper helpers cleanly for virtual DEF/MDF, unit level, and skill levels', () => {
@@ -219,13 +234,193 @@ describe('Viewport 3-mode layout resolver & mobile helpers (src/ui/viewport_layo
     expect(portraitBoardOrderMatch![0]).toContain('order: 1');
     expect(portraitInspectorOrderMatch![0]).toContain('order: 2');
 
-    // 5. 盤面 SVG 縮小・小型権能オーバーリミット SVG 縮小・6 ボタン均等再生バー・タブ＆ログ折り返し保護
+    // 5. 盤面 SVG 縮小・再生バー右端 2 カラム局長権能ドック・シークバー左右余白・メニュー文字溢れ防止・重複トグル排除
     expect(stylesCss).toContain('.app-shell.viewport-mobile_portrait .pane-board .board-svg');
-    expect(stylesCss).toContain('.board-potestas-orb-wrap.is-mobile-compact .board-potestas-overlimit-svg');
+    expect(stylesCss).toContain('.mobile-dock-overlimit-svg');
     expect(stylesCss).toContain('.app-shell.is-mobile-viewport .tab-bar');
     expect(stylesCss).toContain('.app-shell.is-mobile-viewport .log-row');
     expect(stylesCss).not.toContain('.inspector-pane');
     expect(stylesCss).not.toContain('.board-pane');
     expect(stylesCss).not.toContain('.inspector-tabs');
+
+    // 6. MobilePlaybackBar の 2 カラム構成（minmax(0, 1fr) auto, gap: 8px）とシークバー左右余白（>= サム半径 9px）
+    const playbackBarMatch = stylesCss.match(/^\.mobile-playback-bar\s*\{[^}]*\}/m);
+    expect(playbackBarMatch).not.toBeNull();
+    expect(playbackBarMatch![0]).toContain('display: grid');
+    expect(playbackBarMatch![0]).toContain('grid-template-columns: minmax(0, 1fr) auto');
+    expect(playbackBarMatch![0]).toContain('align-items: center');
+    expect(playbackBarMatch![0]).toContain('gap: 8px');
+
+    const seekTrackMatch = stylesCss.match(/^\.mobile-seek-track\s*\{[^}]*\}/m);
+    expect(seekTrackMatch).not.toBeNull();
+    expect(seekTrackMatch![0]).toContain(`padding-inline: ${MOBILE_SEEK_TRACK_INLINE_PADDING_PX}px`);
+    expect(seekTrackMatch![0]).toContain('box-sizing: border-box');
+    expect(MOBILE_SEEK_TRACK_INLINE_PADDING_PX).toBeGreaterThanOrEqual(MOBILE_SEEK_THUMB_RADIUS_PX);
+
+    // 7. モバイルでは盤面オーバーレイ局長権能を非表示化し、MobilePlaybackBar 右端スロットへ配置すること
+    expect(tacticalBoardSource).toContain("resolveChiefPotestasDockTarget(isMobileViewport) === 'board_overlay'");
+    expect(mobilePlaybackBarSource).toContain('mobile-playback-chief-slot');
+    expect(mobilePlaybackBarSource).toContain('resolveChiefPotestasHudModel');
+
+    // 8. ヘッダ重複 ▲ トグル削除 ＆ 横画面切替ボタン（useTooltip 付き・ネイティブ title 禁止・>= 34px）
+    expect(headerBarSource).not.toContain('mobile-board-toggle-pill');
+    expect(headerBarSource).not.toContain('onToggleBoardCollapsed');
+    expect(headerBarSource).toContain('mobile-landscape-toggle-btn');
+    const landscapeBtnMatch = stylesCss.match(/\.mobile-landscape-toggle-btn\s*\{[^}]*\}/);
+    expect(landscapeBtnMatch).not.toBeNull();
+    expect(landscapeBtnMatch![0]).toContain('min-width: 34px');
+    expect(landscapeBtnMatch![0]).toContain('min-height: 34px');
+
+    // 9. MobileMenuSheet から ⌨ 操作キー・(D&D可) を除外し、全ボタン溢れ防止＆免責フッターを保証
+    expect(mobileMenuSheetSource).not.toContain('onOpenShortcutHelp');
+    expect(mobileMenuSheetSource).not.toContain("t('header.shortcutBtn')");
+    expect(mobileMenuSheetSource).not.toContain("t('header.uploadBtn')");
+    expect(mobileMenuSheetSource).toContain("t('mobile.fileLoadYamlBtn')");
+    expect(mobileMenuSheetSource).toContain('mobile-menu-footer');
+    expect(mobileMenuSheetSource).toContain('onToggleLandscapeFullscreen');
+
+    const menuBtnRuleMatch = stylesCss.match(
+      /\.mobile-menu-drawer\s+\.mobile-tap-btn,\s*\.mobile-menu-drawer\s+\.mobile-chip-btn\s*\{[^}]*\}/
+    );
+    expect(menuBtnRuleMatch).not.toBeNull();
+    expect(menuBtnRuleMatch![0]).toContain('min-width: 0');
+    expect(menuBtnRuleMatch![0]).toContain('overflow: hidden');
+    expect(menuBtnRuleMatch![0]).toContain('text-overflow: ellipsis');
+    expect(menuBtnRuleMatch![0]).toContain('white-space: nowrap');
+  });
+
+  it('docks Chief Potestas HUD into MobilePlaybackBar on mobile with 0px board overlap and non-overlapping arc/badge geometry', () => {
+    expect(resolveChiefPotestasDockTarget(false)).toBe('board_overlay');
+    expect(resolveChiefPotestasDockTarget(true)).toBe('playback_bar');
+
+    const geo = computeMobileDockChiefHudGeometry();
+    expect(geo.overlapsBoardTiles).toBe(false);
+    expect(geo.slotWidthPx).toBeGreaterThanOrEqual(64);
+    expect(geo.slotWidthPx).toBeLessThanOrEqual(72);
+    expect(geo.orbDiameterPx).toBeGreaterThanOrEqual(48);
+    expect(geo.orbDiameterPx).toBeLessThanOrEqual(54);
+    expect(geo.arcAndBadgeOverlap).toBe(false);
+    expect(geo.fitsInSlotWidth).toBe(true);
+    expect(geo.fitsInSlotHeight).toBe(true);
+    expect(geo.egBarTopRelativeToOrbBottomPx).toBeGreaterThan(geo.badgeBottomRelativeToOrbBottomPx);
+  });
+
+  it('handles landscape fullscreen enter, exit, vendor prefix, and unsupported browser fallbacks safely', async () => {
+    // 1. 正常成功経路（Android Chrome 等: requestFullscreen -> screen.orientation.lock('landscape')）
+    const callOrder: string[] = [];
+    let fsEl: object | null = null;
+    const supportedEnv: FullscreenOrientationEnv = {
+      doc: {
+        get fullscreenElement() {
+          return fsEl;
+        },
+        documentElement: {
+          requestFullscreen: async () => {
+            callOrder.push('requestFullscreen');
+            fsEl = {};
+          },
+        },
+        exitFullscreen: async () => {
+          callOrder.push('exitFullscreen');
+          fsEl = null;
+        },
+      },
+      orientation: {
+        type: 'portrait-primary',
+        lock: async (mode) => {
+          callOrder.push(`lock:${mode}`);
+        },
+        unlock: () => {
+          callOrder.push('unlock');
+        },
+      },
+    };
+
+    expect(isFullscreenActive(supportedEnv)).toBe(false);
+    const enterRes = await enterLandscapeFullscreen(supportedEnv);
+    expect(enterRes).toEqual({
+      ok: true,
+      fullscreenEntered: true,
+      orientationLocked: true,
+      unsupported: false,
+    });
+    expect(isFullscreenActive(supportedEnv)).toBe(true);
+    expect(callOrder).toEqual(['requestFullscreen', 'lock:landscape']);
+
+    const exitRes = await exitLandscapeFullscreen(supportedEnv);
+    expect(exitRes).toEqual({
+      ok: true,
+      fullscreenExited: true,
+      orientationUnlocked: true,
+    });
+    expect(isFullscreenActive(supportedEnv)).toBe(false);
+    expect(callOrder).toEqual(['requestFullscreen', 'lock:landscape', 'unlock', 'exitFullscreen']);
+
+    // 2. ベンダープレフィックス経路（webkitRequestFullscreen / webkitExitFullscreen）
+    let webkitFsEl: object | null = null;
+    const webkitEnv: FullscreenOrientationEnv = {
+      doc: {
+        get webkitFullscreenElement() {
+          return webkitFsEl;
+        },
+        documentElement: {
+          webkitRequestFullscreen: async () => {
+            webkitFsEl = {};
+          },
+        },
+        webkitExitFullscreen: async () => {
+          webkitFsEl = null;
+        },
+      },
+      orientation: {
+        lock: async () => {},
+        unlock: () => {},
+      },
+    };
+    const webkitEnter = await enterLandscapeFullscreen(webkitEnv);
+    expect(webkitEnter.ok).toBe(true);
+    expect(webkitEnter.fullscreenEntered).toBe(true);
+    expect(isFullscreenActive(webkitEnv)).toBe(true);
+    const webkitExit = await exitLandscapeFullscreen(webkitEnv);
+    expect(webkitExit.fullscreenExited).toBe(true);
+    expect(isFullscreenActive(webkitEnv)).toBe(false);
+
+    // 3. 非対応ブラウザ安全フォールバック（iOS Safari 等: requestFullscreen / orientation.lock 非対応）
+    const iosEnv: FullscreenOrientationEnv = {
+      doc: {
+        documentElement: {},
+      },
+      orientation: null,
+    };
+    const iosEnter = await enterLandscapeFullscreen(iosEnv);
+    expect(iosEnter.ok).toBe(false);
+    expect(iosEnter.unsupported).toBe(true);
+    expect(iosEnter.reason).toBe('unsupported');
+    expect(safeUnlockScreenOrientation(iosEnv)).toBe(false);
+
+    // 4. 例外／権限拒否時の安全キャッチ（NotSupportedError 等）
+    const rejectedEnv: FullscreenOrientationEnv = {
+      doc: {
+        fullscreenElement: null,
+        documentElement: {
+          requestFullscreen: async () => {},
+        },
+      },
+      orientation: {
+        lock: async () => {
+          throw new Error('NotSupportedError');
+        },
+        unlock: () => {
+          throw new Error('unlock failed');
+        },
+      },
+    };
+    const rejEnter = await enterLandscapeFullscreen(rejectedEnv);
+    expect(rejEnter.ok).toBe(false);
+    expect(rejEnter.fullscreenEntered).toBe(true);
+    expect(rejEnter.orientationLocked).toBe(false);
+    expect(rejEnter.unsupported).toBe(true);
+    expect(rejEnter.reason).toBe('orientation_lock_failed');
+    expect(safeUnlockScreenOrientation(rejectedEnv)).toBe(false);
   });
 });

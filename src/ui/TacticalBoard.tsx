@@ -48,6 +48,7 @@ import {
   getOverlimitBuffBadgeGeometry,
   OVERLIMIT_HUD_VIEWBOX_SIZE,
   resolveAllyBoardHudModel,
+  resolveChiefPotestasDockTarget,
   resolveChiefPotestasHudModel,
   type AllyBoardHudModel,
 } from './board_hud.ts';
@@ -720,7 +721,12 @@ export function TacticalBoard({
     return Object.values(sim.dataset.chiefPotestas)[0];
   }, [sim.stage.chief_enabled, sim.dataset.chiefPotestas, activePotestasId]);
 
-  const showPotestasOrb = Boolean(sim.stage.chief_enabled && activePotestas);
+  // モバイル縦・横ともに局長権能 HUD は MobilePlaybackBar 右端ドックへ配置するため盤面 SVG 上では非表示とし、8×5 タイル被り 0px を保証する
+  const showPotestasOrb = Boolean(
+    resolveChiefPotestasDockTarget(isMobileViewport) === 'board_overlay' &&
+      sim.stage.chief_enabled &&
+      activePotestas
+  );
 
   const chiefPotestasHud = useMemo(
     () =>

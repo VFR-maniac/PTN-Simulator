@@ -30,6 +30,16 @@ export interface TransientResourceWarning {
   dismissHint: string;
 }
 
+export interface TransientInfoNotice {
+  signature: string;
+  trigger: 'notice';
+  headline: string;
+  detail: string;
+  dismissHint: string;
+}
+
+export type TransientBannerMessage = TransientResourceWarning | TransientInfoNotice;
+
 const MODIFIER_ONLY_KEYS = new Set([
   'Shift',
   'Control',
@@ -199,6 +209,21 @@ export function buildTransientResourceWarning(
     headline,
     detail,
     dismissHint,
+  };
+}
+
+export function buildTransientInfoNotice(
+  signature: string,
+  headline: string,
+  detail: string,
+  locale: Locale = DEFAULT_LOCALE
+): TransientInfoNotice {
+  return {
+    signature,
+    trigger: 'notice',
+    headline,
+    detail,
+    dismissHint: translate(locale, 'transientWarn.dismissHint'),
   };
 }
 

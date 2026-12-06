@@ -4,6 +4,19 @@
 
 ---
 
+## v0.38.1 — モバイル 360px 級横オーバーフロー根治・縦画面盤面先頭配置是正・狭小盤面 HUD 内包クランプ
+
+- **ルート幅封じ込め・1 行ヘッダ省略・実 DOM クラス名整合によるモバイル横溢れと縦順の根本修正（`src/ui/styles.css`, `src/App.tsx`, `src/ui/HeaderBar.tsx`, `src/ui/TacticalBoard.tsx`）**：
+  - デスクトップ版（`viewportMode === 'desktop'`）の 0px レイアウト不変を一切変更せず、`.app-shell.is-mobile-viewport` へ `grid-template-columns: minmax(0, 1fr); width: 100%; max-width: 100%; min-width: 0; overflow-x: clip;` を設定し、ヘッダラッパー（`.app-header-wrap`）および全モバイルコンテナへ `min-width: 0; max-width: 100%;` を徹底。
+  - `.mobile-chart-select` を `flex: 1 1 0; width: 0; min-width: 0; text-overflow: ellipsis;` とすることで長いチャート名の固有幅リークを遮断し、`320px〜360px` 級端末でも残り時間・コンパクト信頼度バッジ（`⚠N` / `✓`）・盤面開閉ボタン・`☰` メニューが右端で切れない 1 行ヘッダを確立。
+  - 実 DOM クラスと不一致だったモバイル CSS セレクタ（`.inspector-pane` → `.pane-inspector`、`.board-pane` → `.pane-board`、`.inspector-tabs` / `.inspector-tab` → `.tab-bar` / `.tab-btn`、`.finder-result-card` → `.finder-rank-card`、`.formula-bucket-card` → `.bucket-card`）を全件是正し、`mobile_portrait` で「上段：盤面（ステージ名＋折りたたみストリップ付き）→ タップ詳細カード → 親指再生バー / 下段：スクロール式インスペクタ」の上下順と、`mobile_landscape`（`800×360` 級）の左右 2 ペイン収容をデスクトップ左右入替クラス非依存で確定。
+- **盤面 SVG・右下局長権能 HUD 4 辺内包クランプ・6 ボタン再生バー・インスペクタ 6 タブ折り返し最適化（`src/ui/board_hud.ts`, `src/ui/styles.css`, `tests/ui/{mobile_layout,board_hud,playback_and_filters}.test.ts`, `package.json`, `package-lock.json`）**：
+  - `computeChiefPotestasHudLayout` へ極小コンテナ時の比率フィット補正と 4 辺内包クランプ（`0 <= left`, `left + width <= wrapW`, `0 <= top`, `top + height <= wrapH`）を追加し、CSS 側でも `.board-potestas-orb-wrap.is-mobile-compact .board-potestas-overlimit-svg` を `--potestas-hud-scale` で同倍率縮小して外周アークの右端はみ出しを根治。
+  - モバイル再生バーを `minmax(0, ...)` の 6 列グリッドへ最適化し、インスペクタ内のタブバー横スクロール化とかんたんリプレイ・詳細ログ（2 段カード折り返し）・警告・計算式・編成・最適刻印ファインダー・編集・ステージ各ペインの `360px` 横溢れゼロ保護を適用。
+  - `360×800` / `800×360` / `320×568` 判定・狭小盤面 HUD 4 辺内包クランプ・モバイル CSS 実 DOM クラス整合＆縦画面盤面先頭配置の静的ガードテストを追加し、全 41 テストファイル / 277 テスト合格・型エラーゼロ・本番ビルド警告ゼロを確認して `v0.38.1` へ更新。
+
+---
+
 ## v0.38.0 — モバイル縦横レスポンシブ＆IME レス操作基盤・盤面右下小型権能＆タップ詳細カード・タイムライン同一バフ帯 1 レーン統合
 
 - **タイムライン同一バフ／デバフ帯の階段状増殖を根治（`src/ui/types.ts`, `src/ui/view_helpers.ts`, `src/ui/TimelinePane.tsx`, `tests/ui/playback_and_filters.test.ts`）**：

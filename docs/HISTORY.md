@@ -4,6 +4,21 @@
 
 ---
 
+## v0.41.0 — Chart YAML 1 ファイル完全再現（インライン編成同梱＆コマンド昇順ソート）および戦闘エンジン／ログ監査 4 件根治
+
+- **戦闘エンジン・ログ監査 4 件の根治（`src/schema/common.ts`, `data/master/convicts/bianca.yaml`, `src/engine/{timeline,resources}.ts`, `src/ui/{chart_editor,log_export,view_helpers}.ts`, `tests/{engine/reforge_and_bianca,ui/log_export}.test.ts`）**：
+  - **ビアンカ P1 ＆【フォーカス】基本射程のレチクル前方 3×4（`front_3x4`）根治**：従来 `grid_3x3`（術者周囲 `dx=-1..+1`）仮置きのため、`(2, 0)`・`(2, 2)` 配置のビアンカが 2 マス先の厄像（`x=4..7`）および彫像（`(4, 2)`）へ届かず『世論の場・選択』OFF 時に P1 周期【破綻】消去が不発していた問題を特定。`EffectAreaSchema` および `getAreaTiles` へ術者起点の前方 3×4 射程 `front_3x4`（`dx=0..+3, dy=-1..+1`）を追加し、`bianca.yaml` の P1・追撃・【フォーカス】基本射程へ適用（遠方射程外敵は引き続き『世論の場・選択』ON 時のみ拡大）。
+  - **味方バフ付与ログの対象リスト不整合修正**：`effect_hit`（`type: 'buff'`）の実際付与対象配列を `resolvedBuffTargetIds` へ記録し、`log_export.ts` および `view_helpers.ts`（詳細ログ UI）の双方で味方全体／単体バフ（霽川『天道陣』・離塵 1 枷・マルガリータ【護衛】等）に敵リストが混入せず実味方ユニットのみ出力されるよう修正。
+  - **同一ユニット `0F` 開幕 EG ボーナスの 1 イベント合算統合**：`analyzeBattleResources` にて同一ユニット・`0F`・`opening_convict` の複数ボーナス（例：5 枷マルガリータの 2 枷 `+10` ＋ 5 枷 `+10`＝計 `+20`）を合計値を一切減らさず 1 イベントへ汎用統合し、`specBreakdown` 内訳付きで出力。
+  - **同フレーム消滅召喚物への後続バフ残留根治**：`timeline.ts` の `buff_apply`（敵対象デバフ）実行時に `enemyRuntime` の生存・対象可能フィルタを統一適用し、同フレームの `stack_zero` 等で消滅済みの敵扱い召喚物（`statue_of_peace#1`）へ後続デバフ（P2【ズーム】等）や不要な失効イベントが残留しないよう修正。
+- **Chart YAML の 1 ファイル完全再現化 ＆ `commands` 安定昇順ソート（`src/schema/roster_chart.ts`, `src/data/loader.ts`, `src/safety/safety_guard.ts`, `src/engine/{timeline,breakdown,causal_graph,crimebrand_finder}.ts`, `src/ui/{chart_editor,roster_editor,useChartEditor}.ts`, `src/App.tsx`, `tests/ui/{yaml_upload,chart_editor}.test.ts`, `package.json`, `package-lock.json`）**：
+  - `ChartFileSchema` へオプショナル `roster?: RosterFile` および単一純粋解決ヘルパ `resolveChartRoster` を追加（既存 `roster_id` のみのチャートと 100% 後方互換）。
+  - `serializeChartToYaml` にて `commands` を `input_f` 昇順（同フレームは元の出現順を維持する `sortChartCommandsStable`）へ整列出力し、現在の編成が基準ロスターと異なる場合は正規化済み `roster:` ブロックを自動同梱（未編集時は省略）、`duration_f`・`enemy_defeat_killers` も欠落なく出力。
+  - YAML 読込時（D&D・ファイル選択・クリップボード読込）はインライン `roster` を `safety_guard` で `roster.` パス付き厳格検証したうえで `[編成]` タブ・計算エンジン・再構築・刻印へ即時復元しつつ、同一 `roster_id` を共有する別チャート（例：`waves_sample`）の参照整合性を保護。
+  - 新設 `tests/ui/yaml_upload.test.ts` を含む全 43 テストファイル / 297 テスト合格・型エラーゼロ・本番ビルド警告ゼロを確認して `v0.41.0` へ更新。
+
+---
+
 ## v0.40.0 — 構造化戦闘ログのクリップボードコピー ＆ テキストファイルエクスポート機能
 
 - **純粋構造化戦闘ログフォーマッタ新設（`src/ui/log_export.ts` 新設, `vite.config.ts`）**：

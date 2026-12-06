@@ -4,6 +4,20 @@
 
 ---
 
+## v0.38.2 — モバイル実機 UI 5 件一括修正（盤面非重複局長権能ドック・シークバー端見切れ解消・横画面全画面切替・重複トグル＆メニュー整理）
+
+- **モバイル局長権能 HUD の再生バー右端 2 段ぶち抜きドック移設 ＆ シークバー左右見切れ根治（`src/ui/board_hud.ts`, `src/ui/TacticalBoard.tsx`, `src/ui/MobilePlaybackBar.tsx`, `src/ui/MobileEntityCard.tsx`, `src/ui/styles.css`）**：
+  - デスクトップ版（`viewportMode === 'desktop'`）の 0px レイアウト不変・盤面右下 `86px` 権能オーブを 1px も変更せず、モバイル縦横（`isMobileViewport`）では `resolveChiefPotestasDockTarget(true) === 'playback_bar'` により盤面 SVG 上の権能オーブを非表示化し、8×5 盤面タイル（右下 `(7, 4)` 含む）への被りを完全ゼロ化。
+  - `MobilePlaybackBar` を 2 カラムグリッド（`grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px;`）へ刷新し、右端 2 段ぶち抜きスロット（幅 `68px`・オーブ直径 `50px`・外周限界突破 SVG `64px`）へ既存 `resolveChiefPotestasHudModel` 準拠の局長権能 HUD を収容。通常権能ひし形ドット／【限界突破】左上 `120°` 部分弧（`150°→270°`）＆右下 `45°` 【深層狂瞳】スタックバッジ非交差・閲覧時タップ詳細カード（`MobileEntityCard` `kind: 'chief'`）・編集時発動／ターゲティング（盤面折りたたみ時は自動展開）を維持。
+  - 左カラムのタッチシークバー（`.mobile-seek-track`）へサム半径以上の左右内側余白（`padding-inline: 12px; box-sizing: border-box;`）と内側レール基準座標計算を導入して `0%` / `100%` 端でのつまみ見切れを解消し、下段 6 ボタンを `前Ev / -1F / ▶ / +1F / 次Ev / TL` の簡潔表記へ整理。
+- **縦ロック端末向け「横画面（全画面）切替ボタン」・重複 `▲` 削除・モバイルメニュー整理（`src/ui/viewport_layout.ts`, `src/ui/HeaderBar.tsx`, `src/ui/MobileMenuSheet.tsx`, `src/ui/transient_warning.ts`, `src/ui/TransientWarningBanner.tsx`, `src/App.tsx`, `src/i18n/locales/{ja,en}.ts`）**：
+  - React/DOM 非依存かつモック単体テスト可能な純粋ヘルパ `enterLandscapeFullscreen` / `exitLandscapeFullscreen` / `isFullscreenActive` / `safeUnlockScreenOrientation` を `src/ui/viewport_layout.ts` へ追加し、`requestFullscreen`（`webkitRequestFullscreen` 含む）→ `screen.orientation.lock('landscape')` および解除経路、`fullscreenchange` / `orientationchange` 同期、非対応ブラウザ（iOS Safari 等）での安全な `TransientWarningBanner` 案内（`buildTransientInfoNotice`・日英対応）を実装。
+  - モバイル 1 行ヘッダ右上の重複盤面折りたたみ `▲` ボタンを削除して盤面側バー（`盤面を畳む ▲` / `盤面を開く ▼`）へ一本化し、跡地へ `34px` 正方形タップ領域＆`useTooltip` 付きの横画面切替ボタン（`↻` / `↺`）を配置（`MobileMenuSheet` の「表示・評価設定」内にもラベル付きボタンを併設）。
+  - `MobileMenuSheet` からスマホ無意味な `⌨ 操作キー` ボタンと `(D&D可)` 文言を削除し、上段 2 ボタンを `📋 クリップボード読込`（en: `📋 Paste YAML`）／`📂 ファイル読込`（en: `📂 Load File`）へ短縮、全ボタンの `min-width: 0; overflow: hidden; text-overflow: ellipsis;` 徹底と最下部非公式免責フッターを追加。
+  - ドック幾何学検証・横画面全画面ヘルパ（成功／ベンダープレフィックス／解除／非対応／権限拒否）・CSS／TSX 静的ガード・日英ラベル＆通知テストを追加し、全 41 テストファイル / 281 テスト合格・型エラーゼロ・本番ビルド警告ゼロを確認して `v0.38.2` へ更新。
+
+---
+
 ## v0.38.1 — モバイル 360px 級横オーバーフロー根治・縦画面盤面先頭配置是正・狭小盤面 HUD 内包クランプ
 
 - **ルート幅封じ込め・1 行ヘッダ省略・実 DOM クラス名整合によるモバイル横溢れと縦順の根本修正（`src/ui/styles.css`, `src/App.tsx`, `src/ui/HeaderBar.tsx`, `src/ui/TacticalBoard.tsx`）**：

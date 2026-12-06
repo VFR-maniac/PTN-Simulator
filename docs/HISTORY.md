@@ -4,6 +4,20 @@
 
 ---
 
+## v0.42.0 — 汎用レンジ（盤面エリア）基盤の統一と動的攻撃範囲（`self_attack_range`）対応
+
+- **汎用レンジ型スキーマ拡張 ＆ 動的攻撃範囲パッチ契約（`src/schema/common.ts`, `src/schema/convict.ts`）**：
+  - `AreaSpecSchema`（`EffectAreaSchema` / `FieldAreaSchema` の 100% 後方互換単一ソース）を新設し、既存全プリセット（`single` / `all_board` 含む）、ユニット現在攻撃範囲エイリアス `'self_attack_range'`、相対オフセット配列 `{ offsets: [dx, dy][] }`（後方マス・L 字・中抜け・非対称形状対応）、および盤面絶対指定 `{ rect: { x_min, x_max, y_min, y_max } }`（`x_min <= x_max, y_min <= y_max` 厳格検証）／`{ cells: [x, y][] }` を統一表現。
+  - `ConvictSchema` へオプショナル `attack_range?: ConcreteAreaSpec`（自己参照 `'self_attack_range'` 拒否）を追加し、再構築アンカー・EX（`attack_range_patches?: AttackRangePatch[]`）およびバフ／パッシブ（`ModifierSpec.attack_range_patch`：`replace` / `add_offsets` / `remove_offsets`）からのデータ駆動範囲変更フックと、宣言的空間条件 `ModifierSpec.target_in_area` を接続。
+- **単一真実の純粋エリア解決モジュール新設 ＆ エンジン／UI 全面統一（`src/engine/area.ts` 新設, `src/engine/{index,reforge,timeline,state,breakdown,lint}.ts`, `src/ui/{chart_editor,TacticalBoard.tsx,easy_replay_feed,log_export}.ts`）**：
+  - React/DOM 非依存の純粋モジュール `src/engine/area.ts`（`vite.config.ts` で `app-core` チャンクへ自動分類・循環チャンクゼロ）へ既存エリア展開・重複排除・境界クリッピング（既定 `8 × 5`）・決定論的整列（`y` 昇順 → `x` 昇順）・`facing: 'right' | 'left'` 鏡像反転（絶対座標は非反転）・複数基準点＆生存中召喚物アンカー和集合・動的 `'self_attack_range'` 合成を集約し、エンジン／UI の重複実装を根絶。
+  - `timeline.ts` にて `attack_range_patch` 保有バフのみ疎に追跡して着弾フレーム・周期マーク消去・追撃・召喚オーラの `'self_attack_range'` を動的解決（バフ失効後は自動復元・非対象編成ゼロオーバーヘッド）し、`state.ts` へ `resolveSnapshotUnitAttackRange` / `resolveSnapshotUnitAttackRangeTiles`、`breakdown.ts` へ O(1) ゼロアロケーション空間判定 `isPosInPresetArea` / `isFootprintInPresetArea` および `target_in_area` / `enemy_in_self_attack_range` / `enemy_in_bearer_attack_range` を統合。
+- **既存レチクル勢マスタ整合・網羅テスト・バージョン更新（`data/master/convicts/{bianca,emp}.yaml`, `tests/engine/area.test.ts` 新設, `tests/build/vite_config.test.ts`, `tests/ui/playback_and_filters.test.ts`, `package.json`, `package-lock.json`）**：
+  - `bianca.yaml` および `emp.yaml` へ `attack_range: front_3x4` を整合し、ビアンカの【フォーカス】および P1 周期【破綻】消去を `self_attack_range` 参照へ統一（未実測の端マス境界は `pending_verifications` に `estimated` 記録、他キャラは推測ハードコードせず未指定後方互換を維持）。
+  - 新設 `tests/engine/area.test.ts` を含む全 44 テストファイル / 306 テスト合格・型エラーゼロ・本番ビルド警告ゼロを確認して `v0.42.0` へ更新。
+
+---
+
 ## v0.41.0 — Chart YAML 1 ファイル完全再現（インライン編成同梱＆コマンド昇順ソート）および戦闘エンジン／ログ監査 4 件根治
 
 - **戦闘エンジン・ログ監査 4 件の根治（`src/schema/common.ts`, `data/master/convicts/bianca.yaml`, `src/engine/{timeline,resources}.ts`, `src/ui/{chart_editor,log_export,view_helpers}.ts`, `tests/{engine/reforge_and_bianca,ui/log_export}.test.ts`）**：

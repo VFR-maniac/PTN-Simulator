@@ -101,6 +101,12 @@ export interface EnergyRecoveryBonusBreakdownItem {
   value: number;
 }
 
+export interface ResourceGainBreakdownItem {
+  specId: string;
+  label?: LocalizedText;
+  amount: number;
+}
+
 export interface ResourceGainEvent {
   id: string;
   kind: ResourceGainEventKind;
@@ -123,6 +129,8 @@ export interface ResourceGainEvent {
   overflowReleased?: number;
   crimebrandId?: string;
   specId?: string;
+  /** 同一ユニット・同フレーム・同種別の複数ボーナス統合時の内訳 */
+  specBreakdown?: ResourceGainBreakdownItem[];
   triggerCommandId?: string;
   triggerActionId?: string;
   /** コア破壊リチャージや通常攻撃ヒットで対象となった敵 ID */
@@ -616,7 +624,12 @@ export function computeBattleResources(
     ? OVERLIMIT_CHIEF_MAX_ENERGY
     : DEFAULT_CHIEF_MAX_ENERGY;
   let rawChiefInitial = stage.initial_chief_energy ?? DEFAULT_CHIEF_INITIAL_ENERGY;
-  const openingChiefGainQueue: Array<{ unitId: string; specId: string; amount: number }> = [];
+  const openingChiefGainQueue: Array<{
+    unitId: string;
+    specId: string;
+    label?: LocalizedText;
+    amount: number;
+  }> = [];
   for (const entry of roster.entries) {
     const convict = master.convicts[entry.convict_id];
     for (const bonus of convict?.opening_resource_bonuses ?? []) {
@@ -626,27 +639,43 @@ export function computeBattleResources(
       openingChiefGainQueue.push({
         unitId: entry.convict_id,
         specId: bonus.id,
+        label: bonus.label,
         amount: bonus.amount,
       });
     }
   }
   const baseChiefClamped = Math.max(0, Math.min(chiefMaxEnergy, rawChiefInitial));
   let runningChiefInitial = baseChiefClamped;
-  const openingChiefGainRecords: Array<{
-    unitId: string;
-    specId: string;
-    amount: number;
-    applied: number;
-  }> = [];
+  const openingChiefGainByUnit = new Map<
+    string,
+    {
+      unitId: string;
+      amount: number;
+      applied: number;
+      parts: ResourceGainBreakdownItem[];
+    }
+  >();
   for (const g of openingChiefGainQueue) {
     const before = runningChiefInitial;
     runningChiefInitial = Math.max(0, Math.min(chiefMaxEnergy, runningChiefInitial + g.amount));
-    openingChiefGainRecords.push({
-      unitId: g.unitId,
-      specId: g.specId,
-      amount: g.amount,
-      applied: roundResource(Math.max(0, runningChiefInitial - before)),
-    });
+    const appliedDelta = roundResource(Math.max(0, runningChiefInitial - before));
+    const existing = openingChiefGainByUnit.get(g.unitId);
+    if (existing) {
+      existing.amount = roundResource(existing.amount + g.amount);
+      existing.applied = roundResource(existing.applied + appliedDelta);
+      existing.parts.push({
+        specId: g.specId,
+        label: g.label,
+        amount: roundResource(g.amount),
+      });
+    } else {
+      openingChiefGainByUnit.set(g.unitId, {
+        unitId: g.unitId,
+        amount: roundResource(g.amount),
+        applied: appliedDelta,
+        parts: [{ specId: g.specId, label: g.label, amount: roundResource(g.amount) }],
+      });
+    }
   }
   const chiefInitialEnergy = runningChiefInitial;
 
@@ -807,7 +836,7 @@ export function computeBattleResources(
   const unitValues: Record<string, number> = {};
   const perUnitOverlimitGained: Record<string, number> = {};
   const gainEvents: ResourceGainEvent[] = [];
-  for (const cg of openingChiefGainRecords) {
+  for (const cg of openingChiefGainByUnit.values()) {
     gainEvents.push({
       id: nextGainEventId('open_chief'),
       kind: 'opening_convict',
@@ -818,8 +847,10 @@ export function computeBattleResources(
       targetUnitId: 'chief',
       resource: 'chief_energy',
       amount: roundResource(cg.amount),
-      appliedAmount: cg.applied,
-      specId: cg.specId,
+      appliedAmount: roundResource(cg.applied),
+      specId:
+        cg.parts.length === 1 ? cg.parts[0]!.specId : cg.parts.map((p) => p.specId).join('+'),
+      ...(cg.parts.length > 1 ? { specBreakdown: cg.parts } : {}),
     });
   }
 
@@ -882,13 +913,24 @@ export function computeBattleResources(
       let initial = convict?.initial_energy ?? 0;
 
       // 開幕自身 EG 獲得：全コンビクトで opening_resource_bonuses による完全データ駆動へ統一
+      // 同一ユニット・0F・同種別の複数ボーナス（例：2枷+10 ＆ 5枷+10）は合算した 1 イベントへ統合する
+      const openingSelfParts: ResourceGainBreakdownItem[] = [];
+      let openingSelfRawTotal = 0;
+      const beforeOpeningSelf = max > 0 ? Math.min(max, Math.max(0, initial)) : Math.max(0, initial);
       for (const bonus of convict?.opening_resource_bonuses ?? []) {
         if (bonus.resource !== 'energy') continue;
         if (!matchesEntryRequires(bonus.requires, entry)) continue;
         if (bonus.amount === 0) continue;
-        const before = max > 0 ? Math.min(max, Math.max(0, initial)) : Math.max(0, initial);
         initial += bonus.amount;
-        const after = max > 0 ? Math.min(max, Math.max(0, initial)) : Math.max(0, initial);
+        openingSelfRawTotal += bonus.amount;
+        openingSelfParts.push({
+          specId: bonus.id,
+          label: bonus.label,
+          amount: roundResource(bonus.amount),
+        });
+      }
+      if (openingSelfParts.length > 0) {
+        const afterOpeningSelf = max > 0 ? Math.min(max, Math.max(0, initial)) : Math.max(0, initial);
         gainEvents.push({
           id: nextGainEventId('open_unit'),
           kind: 'opening_convict',
@@ -898,9 +940,13 @@ export function computeBattleResources(
           sourceUnitId: uid,
           targetUnitId: uid,
           resource: 'energy',
-          amount: roundResource(bonus.amount),
-          appliedAmount: roundResource(Math.max(0, after - before)),
-          specId: bonus.id,
+          amount: roundResource(openingSelfRawTotal),
+          appliedAmount: roundResource(Math.max(0, afterOpeningSelf - beforeOpeningSelf)),
+          specId:
+            openingSelfParts.length === 1
+              ? openingSelfParts[0]!.specId
+              : openingSelfParts.map((p) => p.specId).join('+'),
+          ...(openingSelfParts.length > 1 ? { specBreakdown: openingSelfParts } : {}),
         });
       }
 

@@ -1455,4 +1455,257 @@ describe('Generic Reforge I/F, S-Rank Reticle Bianca, and Margaret x Bianca Weak
       )
     ).toContain('REFORGE_COST_EXCEEDED');
   });
+
+  it('triggers Bianca P1 periodic weakspot consume with Court of Public Opinion OFF within front_3x4 range on 4x5 boss & statue', () => {
+    const yakuzoEnemies: Stage['enemies'] = [
+      {
+        instance_id: 'yakuzo',
+        name: { ja: '封印崩しの厄像', en: 'Seal-Breaker Idol' },
+        classification: 'boss',
+        size: '2x2',
+        footprint: { w: 4, h: 5 },
+        allow_ally_overlap: true,
+        stats: { hp: 500000, def: 200, mdf: 200 },
+        spawn: { pos: { x: 4, y: 0 }, appear_f: 0, targetable_f: 0 },
+        core_spec: {
+          has_core: true,
+          initial_state: 'exposed',
+          initial_cores: 4,
+          break_duration_f: 150,
+          expose_events: [],
+        },
+        path: [],
+      },
+    ];
+
+    // ケース A: ビアンカ (2, 2) に配置・『世論の場・選択』OFF（『独占インタビュー・選択』ON）
+    // front_3x4 (x=2..5, y=1..3) は 4×5 厄像 (x=4..7, y=0..4) と 彫像 (4, 2) の両方に交差するため、
+    // P1 周期【破綻】消去 (22.5F 周期) が正常に複数回発火する。
+    const scenCenter = buildBiancaScenario({
+      biancaShackle: 4,
+      biancaEcb: 3,
+      biancaPos: { x: 2, y: 2 },
+      includeMargaret: true,
+      margaretShackle: 5,
+      margaretEcb: 1,
+      margaretPos: { x: 1, y: 2 },
+      biancaReforge: {
+        stage: 4,
+        selected_anchor_ids: ['bianca_s4_exclusive_interview'],
+      },
+      enemies: yakuzoEnemies,
+      durationF: 450,
+      commands: [
+        {
+          id: 'cmd_marg_ult',
+          input_f: 150,
+          sub_f: 0,
+          actor: 'margaret',
+          action_id: 'margaret_ult',
+          purpose: 'action',
+          target_pos: { x: 4, y: 2 },
+          depends_on: [],
+          tier: 'core',
+        },
+        {
+          id: 'cmd_bianca_ult',
+          input_f: 160,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_ult',
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+      ],
+    });
+    const simCenter = buildTimeline(scenCenter.dataset, scenCenter.chartId, 'ja');
+    const p1ConsumesCenter = simCenter.events.filter(
+      (e) =>
+        e.kind === 'mark_consume' &&
+        e.consumerUnitId === 'bianca' &&
+        e.actionId === 'bianca_p1_auto_weakspot'
+    );
+    expect(p1ConsumesCenter.length).toBeGreaterThanOrEqual(2);
+    const p1FollowUpHitsCenter = simCenter.events.filter(
+      (e) =>
+        e.kind === 'effect_hit' &&
+        e.actor === 'bianca' &&
+        e.actionId === 'bianca_focus' &&
+        e.commandId.startsWith('pc_bianca_p1_auto_weakspot_') &&
+        e.effect.type === 'dmg' &&
+        (e.hitEnemyIds?.length ?? 0) > 0
+    );
+    expect(p1FollowUpHitsCenter.length).toBeGreaterThanOrEqual(2);
+
+    // ケース B: ビアンカ (2, 0) に配置・『世論の場・選択』OFF
+    // front_3x4 (x=2..5, y=0..1) は 4×5 厄像 (x=4..7, y=0..4) と交差するため P1 は厄像へ正常発火する。
+    // 一方で射程外の遠方雑魚 (7, 4) には『世論の場・選択』OFF 時は当たらない。
+    const scenTop = buildBiancaScenario({
+      biancaShackle: 4,
+      biancaEcb: 1,
+      biancaPos: { x: 2, y: 0 },
+      includeMargaret: true,
+      margaretShackle: 5,
+      margaretEcb: 1,
+      margaretPos: { x: 1, y: 0 },
+      biancaReforge: {
+        stage: 4,
+        selected_anchor_ids: ['bianca_s4_exclusive_interview'],
+      },
+      enemies: [
+        ...yakuzoEnemies,
+        {
+          instance_id: 'far_mob',
+          name: { ja: '遠方雑魚', en: 'Far Mob' },
+          classification: 'normal',
+          size: '1x1',
+          allow_ally_overlap: false,
+          stats: { hp: 50000, def: 100, mdf: 100 },
+          spawn: { pos: { x: 7, y: 4 }, appear_f: 0, targetable_f: 0 },
+          core_spec: {
+            has_core: false,
+            initial_state: 'none',
+            initial_cores: 0,
+            break_duration_f: 0,
+            expose_events: [],
+          },
+          path: [],
+        },
+      ],
+      durationF: 450,
+      commands: [
+        {
+          id: 'cmd_marg_ult_top',
+          input_f: 150,
+          sub_f: 0,
+          actor: 'margaret',
+          action_id: 'margaret_ult',
+          purpose: 'action',
+          target_pos: { x: 4, y: 0 },
+          depends_on: [],
+          tier: 'core',
+        },
+        {
+          id: 'cmd_bianca_ult_top',
+          input_f: 160,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_ult',
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+      ],
+    });
+    const simTop = buildTimeline(scenTop.dataset, scenTop.chartId, 'ja');
+    const p1ConsumesTop = simTop.events.filter(
+      (e) =>
+        e.kind === 'mark_consume' &&
+        e.consumerUnitId === 'bianca' &&
+        e.actionId === 'bianca_p1_auto_weakspot'
+    );
+    expect(p1ConsumesTop.length).toBeGreaterThanOrEqual(2);
+    expect(p1ConsumesTop.every((e) => e.kind === 'mark_consume' && e.enemyId !== 'far_mob')).toBe(
+      true
+    );
+    const p1FocusHitsTop = simTop.events.filter(
+      (e) =>
+        e.kind === 'effect_hit' &&
+        e.actor === 'bianca' &&
+        e.actionId === 'bianca_focus' &&
+        e.commandId.startsWith('pc_bianca_p1_auto_weakspot_') &&
+        e.effect.type === 'dmg'
+    );
+    expect(p1FocusHitsTop.length).toBeGreaterThanOrEqual(2);
+    for (const hitEv of p1FocusHitsTop) {
+      if (hitEv.kind !== 'effect_hit') continue;
+      expect(hitEv.hitEnemyIds).toContain('yakuzo');
+      expect(hitEv.hitEnemyIds).not.toContain('far_mob');
+    }
+  });
+
+  it('excludes same-frame stack_zero despawned statue_of_peace from subsequent same-frame P2 Zoom buff_apply', () => {
+    // ビアンカをマルガリータより先頭に配置し、同一フレーム mark_consume 連鎖内で
+    // 専属【特殊フォーカス】＆ P2【ズーム】生成と statue_of_peace#1 の stack_zero 消滅が競合する状況を再現
+    const scen = buildBiancaScenario({
+      biancaShackle: 4,
+      biancaEcb: 3,
+      biancaPos: { x: 2, y: 2 },
+      includeMargaret: true,
+      margaretShackle: 5,
+      margaretEcb: 1,
+      margaretPos: { x: 1, y: 2 },
+      biancaReforge: {
+        stage: 4,
+        selected_anchor_ids: ['bianca_s4_public_opinion'],
+      },
+      durationF: 600,
+      commands: [
+        {
+          id: 'cmd_marg_ult_despawn',
+          input_f: 150,
+          sub_f: 0,
+          actor: 'margaret',
+          action_id: 'margaret_ult',
+          purpose: 'action',
+          target_pos: { x: 4, y: 2 },
+          depends_on: [],
+          tier: 'core',
+        },
+        {
+          id: 'cmd_bianca_ult_despawn',
+          input_f: 160,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_ult',
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+      ],
+    });
+
+    const sim = buildTimeline(scen.dataset, scen.chartId, 'ja');
+    const despawnEv = sim.events.find(
+      (e) =>
+        e.kind === 'enemy_summon_despawn' &&
+        e.summonId === 'statue_of_peace' &&
+        e.reason === 'stack_zero'
+    );
+    expect(despawnEv).toBeDefined();
+    if (!despawnEv || despawnEv.kind !== 'enemy_summon_despawn') return;
+
+    const despawnF = despawnEv.abs_f;
+    const summonInstanceId = despawnEv.summonInstanceId;
+
+    // 同フレームで消滅した statue_of_peace#1 に対し、消滅後の同フレーム buff_apply（P2【ズーム】等）へ残留していないこと
+    const despawnIdx = sim.events.findIndex((e) => e.id === despawnEv.id);
+    const sameFrameZoomBuffs = sim.events
+      .slice(despawnIdx + 1)
+      .filter(
+        (e) =>
+          e.kind === 'buff_apply' &&
+          e.abs_f === despawnF &&
+          e.modifier.id === 'bianca_p2_zoom'
+      );
+    expect(sameFrameZoomBuffs.length).toBeGreaterThan(0);
+    for (const bEv of sameFrameZoomBuffs) {
+      if (bEv.kind !== 'buff_apply') continue;
+      expect(bEv.targetUnitIds).not.toContain(summonInstanceId);
+      expect(bEv.targetUnitIds).toContain('boss_1');
+    }
+    // 消滅以降の全 buff_apply にも statue_of_peace#1 が一切含まれないこと
+    for (const ev of sim.events.slice(despawnIdx + 1)) {
+      if (ev.kind === 'buff_apply') {
+        expect(ev.targetUnitIds).not.toContain(summonInstanceId);
+      }
+    }
+
+    // 消滅後の同フレーム時点スナップショットでも statue_of_peace#1 に P2【ズーム】が残存していないこと
+    const snapAfter = getStateAt(sim, despawnF, 0);
+    const summonSnap = snapAfter.enemies[summonInstanceId];
+    expect(summonSnap?.defeated).toBe(true);
+    expect(summonSnap?.debuffs.some((d) => d.modifier.id === 'bianca_p2_zoom')).toBe(false);
+  });
 });

@@ -768,8 +768,19 @@ export function buildBattleLogExportText(options: BattleLogExportOptions): strin
         Math.abs(g.appliedAmount - g.amount) > 1e-6
           ? ` (applied +${formatNumCompact(g.appliedAmount, 1)})`
           : '';
+      const breakdownPart =
+        g.specBreakdown && g.specBreakdown.length > 1
+          ? ` [${g.specBreakdown
+              .map((part) => {
+                const partLabel = part.label
+                  ? resolveLocalizedText(part.label, locale, undefined, part.specId)
+                  : part.specId;
+                return `${partLabel}: +${formatNumCompact(part.amount, 1)}`;
+              })
+              .join(' + ')}]`
+          : '';
       lines.push(
-        `${ts(g.abs_f, g.sub_f)} [EG] ${srcName} | ${label} | -> ${tgtName} (${g.resource} +${formatNumCompact(g.amount, 1)}${appliedPart}${overflowPart})`
+        `${ts(g.abs_f, g.sub_f)} [EG] ${srcName} | ${label} | -> ${tgtName} (${g.resource} +${formatNumCompact(g.amount, 1)}${appliedPart}${overflowPart}${breakdownPart})`
       );
       continue;
     }
@@ -1038,12 +1049,27 @@ export function buildBattleLogExportText(options: BattleLogExportOptions): strin
 
         if (eff.type === 'buff') {
           const modLabel = resolveLocalizedText(eff.modifier.label, locale, undefined, eff.modifier.id);
+          const resolvedTargets =
+            ev.resolvedBuffTargetIds ??
+            (() => {
+              const scope = eff.modifier.scope;
+              if (scope === 'self') return [ev.actor];
+              if (scope === 'team') return sim.roster.entries.map((r) => r.convict_id);
+              if (scope === 'other_allies') {
+                return sim.roster.entries
+                  .filter((r) => r.convict_id !== ev.actor)
+                  .map((r) => r.convict_id);
+              }
+              if (scope === 'ally') {
+                if (ev.lockedPos) return ev.resolvedAllyId ? [ev.resolvedAllyId] : [];
+                return ev.targetUnit ? [ev.targetUnit] : [ev.actor];
+              }
+              return ev.targetEnemyIds;
+            })();
           const targetDesc =
-            ev.targetEnemyIds.length > 0
-              ? formatTargetIdList(sim, summonLabelById, ev.targetEnemyIds, locale)
-              : ev.targetUnit
-                ? resolveEntityName(sim, summonLabelById, ev.targetUnit, locale)
-                : eff.modifier.scope;
+            resolvedTargets.length > 0
+              ? formatTargetIdList(sim, summonLabelById, resolvedTargets, locale)
+              : eff.modifier.scope;
           lines.push(
             `${ts(ev.abs_f, ev.sub_f)} [BUFF] ${actorName} | ${actionLabel}: ${modLabel} (${eff.modifier.bucket}=${formatModifierValue(eff.modifier)}) | -> ${targetDesc}`
           );

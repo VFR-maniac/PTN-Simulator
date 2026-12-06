@@ -2,8 +2,10 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  analyzeBattleResources,
   buildDamageLedger,
   buildTimeline,
+  getResourceSnapshotAt,
   type SimulationTimeline,
 } from '../../src/engine/index.ts';
 import type {
@@ -20,6 +22,7 @@ import {
   sanitizeExportFilenameSegment,
 } from '../../src/ui/log_export.ts';
 import { APP_VERSION } from '../../src/ui/version.ts';
+import { buildLogRows } from '../../src/ui/view_helpers.ts';
 import { loadClonedSampleDataset } from '../engine/fixtures.ts';
 
 function buildBiancaMargaretExportScenario(options?: {
@@ -352,5 +355,77 @@ describe('Structured battle log export (src/ui/log_export.ts)', () => {
     expect(buildBattleLogExportFilename('   ', fixedDate)).toBe(
       'ptn_log_chart_20261206-090542.txt'
     );
+  });
+
+  it('outputs ally recipients (never enemies) on team/ally [BUFF] apply logs in both export and UI rows', () => {
+    const dataset = loadClonedSampleDataset();
+    const sim = buildTimeline(dataset, 'yakuzo_requiem6_sample', 'ja');
+    const logText = buildBattleLogExportText({ sim, locale: 'ja' });
+    const uiRows = buildLogRows(sim, undefined, undefined, 'ja');
+
+    // 霽川『天道陣』や離塵 1 枷など味方全体バフ（scope: 'team'）の [BUFF] 行は味方名のみを出力し、敵名を含まないこと
+    const jichuanBuffLines = logText
+      .split('\n')
+      .filter((line) => line.includes('[BUFF] 霽川') && line.includes('天道陣'));
+    expect(jichuanBuffLines.length).toBeGreaterThan(0);
+    for (const line of jichuanBuffLines) {
+      expect(line).toContain('-> ');
+      expect(line).toContain('レクイエム');
+      expect(line).toContain('霽川');
+      expect(line).not.toContain('封印崩しの厄像');
+      expect(line).not.toContain('雑魚A');
+    }
+
+    const lichenS1BuffLines = logText
+      .split('\n')
+      .filter((line) => line.includes('[BUFF] 離塵') && line.includes('1枷'));
+    expect(lichenS1BuffLines.length).toBeGreaterThan(0);
+    for (const line of lichenS1BuffLines) {
+      expect(line).toContain('レクイエム');
+      expect(line).not.toContain('封印崩しの厄像');
+      expect(line).not.toContain('雑魚A');
+    }
+
+    // 詳細ログ UI 行（buildLogRows）でも味方全体バフの targetLabel に敵名が混入しないこと
+    const jichuanUiBuffRows = uiRows.filter(
+      (row) =>
+        row.detailBadge === 'BUFF' &&
+        row.actorId === 'jichuan' &&
+        row.actionLabel.includes('天道陣')
+    );
+    expect(jichuanUiBuffRows.length).toBeGreaterThan(0);
+    for (const row of jichuanUiBuffRows) {
+      expect(row.targetLabel).toContain('レクイエム');
+      expect(row.targetLabel).not.toContain('封印崩しの厄像');
+      expect(row.targetLabel).not.toContain('雑魚A');
+    }
+  });
+
+  it('consolidates same-unit 0F opening EG bonuses (Margaret S5 +10 +10 => single +20 event) without reducing total', () => {
+    const { sim } = buildBiancaMargaretExportScenario();
+    const res = analyzeBattleResources(sim);
+
+    // 5 枷マルガリータは 2 枷 (+10) ＋ 5 枷 (+10) ＝ 合計 +20 を維持しつつ、0F opening_convict は 1 イベントへ統合される
+    expect(getResourceSnapshotAt(res, 0).units.margaret?.current).toBe(20);
+    const margOpeningEvents = res.gainEvents.filter(
+      (e) =>
+        e.kind === 'opening_convict' &&
+        e.abs_f === 0 &&
+        e.targetUnitId === 'margaret' &&
+        e.resource === 'energy'
+    );
+    expect(margOpeningEvents).toHaveLength(1);
+    expect(margOpeningEvents[0]?.amount).toBe(20);
+    expect(margOpeningEvents[0]?.appliedAmount).toBe(20);
+    expect(margOpeningEvents[0]?.specBreakdown).toHaveLength(2);
+
+    // 構造化戦闘ログでも +10 が 2 行に分裂せず、+20 の 1 行へ統合出力されること
+    const logText = buildBattleLogExportText({ sim, resourceAnalysis: res, locale: 'ja' });
+    const margOpeningLines = logText
+      .split('\n')
+      .filter((line) => line.includes('(0F) [EG] マルガリータ') && line.includes('-> マルガリータ'));
+    expect(margOpeningLines).toHaveLength(1);
+    expect(margOpeningLines[0]).toContain('energy +20');
+    expect(margOpeningLines[0]).not.toContain('energy +10');
   });
 });

@@ -26,6 +26,7 @@ import {
   resolveMarkLabel,
   translate,
   type Locale,
+  type LocalizedText,
 } from '../i18n/index.ts';
 import {
   getBoardTileType,
@@ -856,6 +857,13 @@ export function buildLogRows(
     }
   }
 
+  const summonLabelById = new Map<string, LocalizedText>();
+  for (const ev of sim.events) {
+    if (ev.kind === 'enemy_summon_spawn') {
+      summonLabelById.set(ev.summonInstanceId, ev.label);
+    }
+  }
+
   for (const ev of sim.events) {
     if (ev.kind === 'wave_start') {
       const waveName = resolveWaveDisplayName(
@@ -1125,18 +1133,49 @@ export function buildLogRows(
         continue;
       }
 
-      const targetEnemies = ev.targetEnemyIds
-        .map((id) => {
-          const eObj = sim.stage.enemies.find((e) => e.instance_id === id);
-          return resolveLocalizedText(eObj?.name, locale, undefined, id);
-        })
-        .join(', ');
+      const resolveTargetDisplayName = (id: string): string => {
+        const summonLabel = summonLabelById.get(id);
+        if (summonLabel) {
+          return resolveLocalizedText(summonLabel, locale, undefined, id);
+        }
+        const eObj = sim.stage.enemies.find((e) => e.instance_id === id);
+        if (eObj) {
+          return resolveLocalizedText(eObj.name, locale, undefined, id);
+        }
+        return resolveActorName(sim.dataset, id, locale);
+      };
+      let resolvedTargetLabel: string;
+      if (eff.type === 'buff') {
+        const buffTargets =
+          ev.resolvedBuffTargetIds ??
+          (() => {
+            const scope = eff.modifier.scope;
+            if (scope === 'self') return [ev.actor];
+            if (scope === 'team') return sim.roster.entries.map((r) => r.convict_id);
+            if (scope === 'other_allies') {
+              return sim.roster.entries
+                .filter((r) => r.convict_id !== ev.actor)
+                .map((r) => r.convict_id);
+            }
+            if (scope === 'ally') {
+              if (ev.lockedPos) return ev.resolvedAllyId ? [ev.resolvedAllyId] : [];
+              return ev.targetUnit ? [ev.targetUnit] : [ev.actor];
+            }
+            return ev.targetEnemyIds;
+          })();
+        resolvedTargetLabel =
+          buffTargets.length > 0
+            ? buffTargets.map(resolveTargetDisplayName).join(', ')
+            : `(${ev.targetPos.x},${ev.targetPos.y})`;
+      } else {
+        const targetEnemies = ev.targetEnemyIds.map(resolveTargetDisplayName).join(', ');
+        resolvedTargetLabel = ev.lockedPos
+          ? ev.resolvedAllyId
+            ? `${resolveActorName(sim.dataset, ev.resolvedAllyId, locale)} (${ev.lockedPos.x},${ev.lockedPos.y})`
+            : `(${ev.lockedPos.x},${ev.lockedPos.y})`
+          : targetEnemies || `(${ev.targetPos.x},${ev.targetPos.y})`;
+      }
       const causal = resolvedCausal.byCommandId.get(ev.commandId);
-      const resolvedTargetLabel = ev.lockedPos
-        ? ev.resolvedAllyId
-          ? `${resolveActorName(sim.dataset, ev.resolvedAllyId, locale)} (${ev.lockedPos.x},${ev.lockedPos.y})`
-          : `(${ev.lockedPos.x},${ev.lockedPos.y})`
-        : targetEnemies || `(${ev.targetPos.x},${ev.targetPos.y})`;
 
       rows.push({
         id: ev.id,

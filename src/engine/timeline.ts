@@ -276,6 +276,8 @@ export type TimelineEvent =
       targetEnemyIds: string[];
       /** ダメージ命中時に生存・対象可能だった実命中敵 ID（空振り除外） */
       hitEnemyIds?: string[];
+      /** buff 効果の実際の付与対象ユニット ID（味方バフは味方配列、敵デバフは生存対象可能敵配列） */
+      resolvedBuffTargetIds?: string[];
       effect: EffectAtom;
       // 局長権能（能力付与等）の発動時座標ロック＆着弾結果メタデータ
       lockedPos?: GridPos;
@@ -725,6 +727,14 @@ export function getAreaTiles(area: string, center: GridPos, cols: number, rows: 
       break;
     case 'grid_3x3':
       for (let dx = -1; dx <= 1; dx += 1) {
+        for (let dy = -1; dy <= 1; dy += 1) {
+          pushIfValid(center.x + dx, center.y + dy);
+        }
+      }
+      break;
+    case 'front_3x4':
+      // レチクル標準前方 3×4 射程（自身列 x..x+3、上下 1 行 y-1..y+1 の計 12 マス）
+      for (let dx = 0; dx <= 3; dx += 1) {
         for (let dy = -1; dy <= 1; dy += 1) {
           pushIfValid(center.x + dx, center.y + dy);
         }
@@ -2132,7 +2142,9 @@ function buildTimelineSinglePass(
         }
         affectedTiles = locked.length > 0 ? locked : getAreaTiles('tile', targetPos, stage.grid.cols, stage.grid.rows);
       } else {
-        affectedTiles = getAreaTiles(effectiveStepArea, targetPos, stage.grid.cols, stage.grid.rows);
+        // front_3x4 はレチクル通常射程であり常に術者自身の座標を起点とする
+        const areaCenter = effectiveStepArea === 'front_3x4' ? casterPos : targetPos;
+        affectedTiles = getAreaTiles(effectiveStepArea, areaCenter, stage.grid.cols, stage.grid.rows);
       }
 
       let targetEnemyIds = resolveTargetEnemyIds(
@@ -4457,17 +4469,23 @@ function buildTimelineSinglePass(
     }
 
     if (ev.kind === 'buff_apply') {
+      const isEnemyDebuff =
+        ev.targetScope === 'enemy' ||
+        ev.targetScope === 'all_enemies' ||
+        ev.targetScope === 'target';
       if (ev.resolveEnemiesAtApply && ev.targetScope === 'all_enemies') {
         ev.targetUnitIds = getAliveTargetableEnemyIdsAt(ev.abs_f);
+      } else if (isEnemyDebuff) {
+        // 同フレーム先行イベントで撃破／消滅した敵および敵扱い召喚物を付随デバフ付与対象から確実に除外する
+        ev.targetUnitIds = ev.targetUnitIds.filter((eid) => {
+          const rt = enemyRuntime.get(eid);
+          return Boolean(rt && !rt.defeated && rt.targetable);
+        });
       }
       if (ev.targetUnitIds.length === 0) {
         continue;
       }
       finalEvents.push(ev);
-      const isEnemyDebuff =
-        ev.targetScope === 'enemy' ||
-        ev.targetScope === 'all_enemies' ||
-        ev.targetScope === 'target';
       const stateKey = makeBuffStateKey(ev.sourceUnitId, ev.modifier.id, ev.uniqueGroupKey);
       if (!isEnemyDebuff) {
         for (const targetId of ev.targetUnitIds) {
@@ -4799,6 +4817,7 @@ function buildTimelineSinglePass(
             return Boolean(rt && !rt.defeated && rt.targetable);
           });
         }
+        ev.resolvedBuffTargetIds = [...targets];
 
         if (!isEnemyDebuff) {
           for (const targetId of targets) {

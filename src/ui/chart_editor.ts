@@ -683,6 +683,7 @@ export interface ActionTargetingInfo {
     | 'diamond_5'
     | 'diamond'
     | 'grid_3x3'
+    | 'front_3x4'
     | 'row_col'
     | 'all_enemy_tiles'
     | 'global';
@@ -1074,7 +1075,12 @@ export function inspectActionTargeting(
     };
   }
 
-  if (previewArea === 'self' || previewArea === 'global' || previewArea === 'all_enemy_tiles') {
+  if (
+    previewArea === 'self' ||
+    previewArea === 'global' ||
+    previewArea === 'all_enemy_tiles' ||
+    previewArea === 'front_3x4'
+  ) {
     return {
       action,
       targetMode: 'instant',

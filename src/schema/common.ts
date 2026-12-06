@@ -191,6 +191,7 @@ export const EffectAreaSchema = z.enum([
   'diamond_5',
   'diamond',
   'grid_3x3',
+  'front_3x4',
   'row_col',
   'all_enemy_tiles',
   'global',

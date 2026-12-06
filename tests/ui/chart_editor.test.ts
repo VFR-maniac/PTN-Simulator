@@ -30,6 +30,7 @@ import {
   serializeChartToYaml,
   setEnemyDefeatFrame,
   setWaveClearFrame,
+  sortChartCommandsStable,
   transitionLiveAutoHold,
   undoChartEdit,
   updateCommand,
@@ -239,7 +240,12 @@ describe('Chart editor state & Undo/Redo invariants (src/ui/chart_editor.ts)', (
     });
     expect(yakuzoParsed.ok).toBe(true);
     if (yakuzoParsed.ok) {
-      expect(areChartsEqual(yakuzoParsed.data, editedYakuzo)).toBe(true);
+      expect(
+        areChartsEqual(yakuzoParsed.data, {
+          ...editedYakuzo,
+          commands: sortChartCommandsStable(editedYakuzo.commands),
+        })
+      ).toBe(true);
     }
 
     // 2. Edit waves_sample (shift enemy_defeat, set wave_clear, duplicate command)
@@ -255,7 +261,12 @@ describe('Chart editor state & Undo/Redo invariants (src/ui/chart_editor.ts)', (
     });
     expect(wavesParsed.ok).toBe(true);
     if (wavesParsed.ok) {
-      expect(areChartsEqual(wavesParsed.data, editedWaves)).toBe(true);
+      expect(
+        areChartsEqual(wavesParsed.data, {
+          ...editedWaves,
+          commands: sortChartCommandsStable(editedWaves.commands),
+        })
+      ).toBe(true);
     }
 
     // 3. Re-feed both serialized YAMLs into loadDatasetFromRawFiles -> zero errors & exact match
@@ -267,8 +278,18 @@ describe('Chart editor state & Undo/Redo invariants (src/ui/chart_editor.ts)', (
     const reloaded = loadDatasetFromRawFiles(mergedRaw);
     expect(reloaded.ok).toBe(true);
     if (reloaded.ok) {
-      expect(areChartsEqual(reloaded.data.charts.yakuzo_sample, editedYakuzo)).toBe(true);
-      expect(areChartsEqual(reloaded.data.charts.waves_sample, editedWaves)).toBe(true);
+      expect(
+        areChartsEqual(reloaded.data.charts.yakuzo_sample, {
+          ...editedYakuzo,
+          commands: sortChartCommandsStable(editedYakuzo.commands),
+        })
+      ).toBe(true);
+      expect(
+        areChartsEqual(reloaded.data.charts.waves_sample, {
+          ...editedWaves,
+          commands: sortChartCommandsStable(editedWaves.commands),
+        })
+      ).toBe(true);
     }
   });
 
@@ -509,9 +530,13 @@ describe('Chart editor state & Undo/Redo invariants (src/ui/chart_editor.ts)', (
     const parsed = parseAndValidateYaml(yamlOut, ChartFileSchema, {
       source: 'yakuzo_board_edited.yaml',
     });
+    const expectedSortedCastChart = {
+      ...castOnDefeated.chart,
+      commands: sortChartCommandsStable(castOnDefeated.chart.commands),
+    };
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
-      expect(areChartsEqual(parsed.data, castOnDefeated.chart)).toBe(true);
+      expect(areChartsEqual(parsed.data, expectedSortedCastChart)).toBe(true);
     }
 
     const reloaded = loadDatasetFromRawFiles({
@@ -520,7 +545,9 @@ describe('Chart editor state & Undo/Redo invariants (src/ui/chart_editor.ts)', (
     });
     expect(reloaded.ok).toBe(true);
     if (reloaded.ok) {
-      expect(areChartsEqual(reloaded.data.charts.yakuzo_sample, castOnDefeated.chart)).toBe(true);
+      expect(areChartsEqual(reloaded.data.charts.yakuzo_sample, expectedSortedCastChart)).toBe(
+        true
+      );
     }
   });
 

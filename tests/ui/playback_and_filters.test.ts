@@ -996,7 +996,7 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
   });
 
   it('syncs APP_VERSION automatically from package.json and exports full vs filtered battle logs cleanly', () => {
-    expect(APP_VERSION).toBe('0.40.0');
+    expect(APP_VERSION).toBe('0.41.0');
 
     const dataset = loadClonedSampleDataset();
     const sim = buildTimeline(dataset, 'yakuzo_requiem6_sample', 'ja');

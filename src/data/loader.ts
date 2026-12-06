@@ -313,6 +313,14 @@ export function loadDatasetFromRawFiles(
     return { ok: false, issues: integrityIssues };
   }
 
+  // 検証通過後、インライン roster 同梱チャートで参照先 roster_id が独立ファイルに存在しない場合のみ
+  // rosters マップへ自動登録する（他チャートと roster_id を共有する既存バンドル編成は破壊しない）
+  for (const chart of Object.values(charts)) {
+    if (chart.roster && !rosters[chart.roster_id]) {
+      rosters[chart.roster_id] = chart.roster;
+    }
+  }
+
   return { ok: true, data: dataset };
 }
 

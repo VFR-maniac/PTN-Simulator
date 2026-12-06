@@ -2,7 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { BattleSnapshot, SimulationTimeline } from '../engine/index.ts';
-import type { ChartFile, GameDataset, GridPos, RosterFile } from '../schema/index.ts';
+import {
+  resolveChartRoster,
+  type ChartFile,
+  type GameDataset,
+  type GridPos,
+  type RosterFile,
+} from '../schema/index.ts';
 import {
   addCommand,
   canPickTileForCommand,
@@ -94,7 +100,7 @@ export function useChartEditor({
   );
 
   const baseRoster = useMemo(
-    () => (dataset && baseChart ? (dataset.rosters[baseChart.roster_id] ?? null) : null),
+    () => (dataset && baseChart ? (resolveChartRoster(dataset, baseChart) ?? null) : null),
     [dataset, baseChart]
   );
 
@@ -163,6 +169,9 @@ export function useChartEditor({
   const activeRosterStateRef = useRef<RosterEditorState | null>(activeRosterState);
   activeRosterStateRef.current = activeRosterState;
 
+  const datasetRef = useRef<GameDataset | null>(dataset);
+  datasetRef.current = dataset;
+
   // 装備中の局長権能は draftRoster.chief_potestas を単一ソースとして管理する
   // （[編成]タブ・[編集]タブ・盤面右下丸ボタン・Fキー・Roster YAML出力がすべて連動）
   const activePotestasId = useMemo(() => {
@@ -187,7 +196,13 @@ export function useChartEditor({
     if (!dataset) return null;
     const nextCharts =
       effectiveChartId && activeEditorState
-        ? { ...dataset.charts, [effectiveChartId]: activeEditorState.draftChart }
+        ? {
+            ...dataset.charts,
+            [effectiveChartId]:
+              activeEditorState.draftChart.roster !== undefined
+                ? { ...activeEditorState.draftChart, roster: undefined }
+                : activeEditorState.draftChart,
+          }
         : dataset.charts;
     const nextRosters =
       baseChart && activeRosterState
@@ -643,11 +658,30 @@ export function useChartEditor({
     [selectedCommandId, handleUpdateCommand, runtimeRef]
   );
 
+  const buildCurrentChartYaml = useCallback((): string | null => {
+    const cur = activeEditorStateRef.current;
+    if (!cur) return null;
+    const curDataset = datasetRef.current;
+    const curRoster = activeRosterStateRef.current;
+    const datasetRoster = curDataset?.rosters[cur.draftChart.roster_id];
+    // インライン roster のみの独自 roster_id（loader.ts が chart.roster と同一参照を登録したケース）は
+    // 再エクスポート時にも roster: を省略せず 1 ファイル完全再現性を維持する
+    const externalBaseRoster =
+      cur.baseChart.roster !== undefined &&
+      (!datasetRoster || datasetRoster === cur.baseChart.roster)
+        ? undefined
+        : datasetRoster;
+    return serializeChartToYaml(cur.draftChart, {
+      activeRoster: curRoster?.draftRoster,
+      baseRoster: externalBaseRoster,
+      convictMaster: curDataset?.convicts,
+    });
+  }, []);
+
   // YAML クリップボードコピー ＆ ファイル保存（ObjectURL は即時解放）
   const handleCopyYaml = useCallback(() => {
-    const cur = activeEditorStateRef.current;
-    if (!cur) return;
-    const yamlText = serializeChartToYaml(cur.draftChart);
+    const yamlText = buildCurrentChartYaml();
+    if (yamlText === null) return;
     const markCopied = () => {
       setYamlCopied(true);
       if (copyTimerRef.current !== null) {
@@ -679,12 +713,12 @@ export function useChartEditor({
     } else {
       fallbackCopy();
     }
-  }, []);
+  }, [buildCurrentChartYaml]);
 
   const handleDownloadYaml = useCallback(() => {
     const cur = activeEditorStateRef.current;
-    if (!cur) return;
-    const yamlText = serializeChartToYaml(cur.draftChart);
+    const yamlText = buildCurrentChartYaml();
+    if (!cur || yamlText === null) return;
     const blob = new Blob([yamlText], { type: 'text/yaml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     try {
@@ -697,7 +731,7 @@ export function useChartEditor({
     } finally {
       URL.revokeObjectURL(url);
     }
-  }, [dataset]);
+  }, [buildCurrentChartYaml]);
 
   // ---- 編成（Roster）編集ハンドラ群（観覧モードのまま即時シミュレーション反映） ----
   const handleUpdateRosterUnitParams = useCallback(

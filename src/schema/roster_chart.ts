@@ -108,6 +108,8 @@ export const ChartFileSchema = z.object({
   description: LocalizedTextSchema.optional(),
   stage_id: z.string().min(1),
   roster_id: z.string().min(1),
+  // 任意：1 ファイル完全再現用のインライン編成スナップショット（未指定時は dataset.rosters[roster_id] を参照）
+  roster: RosterFileSchema.optional(),
   selected_buffs: z.array(z.string().min(1)).default([]),
   selected_modules: z.array(z.string().min(1)).default([]),
   initial_positions: z.record(z.string(), GridPosSchema),
@@ -145,4 +147,25 @@ export function isAssistRosterUnit(
   unit: { owner_id?: string } | null | undefined
 ): boolean {
   return resolveRosterUnitOwnerId(unit) !== SELF_ROSTER_OWNER_ID;
+}
+
+// チャートがインライン roster スナップショットを同梱していればそれを優先し、
+// 未同梱時は dataset.rosters[chart.roster_id] へフォールバックする単一純粋ヘルパ
+export function resolveChartRoster(
+  dataset: {
+    charts: Readonly<Record<string, ChartFile>>;
+    rosters: Readonly<Record<string, RosterFile>>;
+  },
+  chartOrId: ChartFile | string | undefined | null,
+  fallbackRosterId?: string
+): RosterFile | undefined {
+  const chart =
+    typeof chartOrId === 'string'
+      ? dataset.charts[chartOrId]
+      : chartOrId ?? undefined;
+  if (chart?.roster) {
+    return chart.roster;
+  }
+  const rosterId = chart?.roster_id ?? fallbackRosterId;
+  return rosterId ? dataset.rosters[rosterId] : undefined;
 }

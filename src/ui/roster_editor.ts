@@ -43,6 +43,7 @@ import {
 } from '../schema/index.ts';
 import {
   areChartsEqual,
+  buildSerializableRosterPayload,
   canMoveUnitToTile,
   cloneChart,
   previewChartEdit,
@@ -2537,98 +2538,7 @@ export function serializeRosterToYaml(
   convictMaster?: Readonly<Record<string, Convict>>
 ): string {
   const cleaned = cleanRoster(roster);
-  const payload: Record<string, unknown> = {
-    id: cleaned.id,
-    name: cleaned.name,
-  };
-
-  if (cleaned.description !== undefined) {
-    payload.description = cleaned.description;
-  }
-  if (cleaned.chief_potestas !== undefined) {
-    payload.chief_potestas = cleaned.chief_potestas;
-  }
-
-  payload.entries = cleaned.entries.map((entry) => {
-    const row: Record<string, unknown> = {
-      convict_id: entry.convict_id,
-    };
-    // 自前プール（'self' または未指定）時は出力を省略し既存 YAML 互換を維持、助戦時のみ出力
-    if (isAssistRosterUnit(entry)) {
-      row.owner_id = resolveRosterUnitOwnerId(entry);
-    }
-    row.level = entry.level;
-    if (entry.overflow_level !== undefined && entry.overflow_level > 0) {
-      row.overflow_level = entry.overflow_level;
-    }
-    if (entry.reforge_atk_bonus !== undefined && entry.reforge_atk_bonus > 0) {
-      row.reforge_atk_bonus = entry.reforge_atk_bonus;
-    }
-    row.shackle = entry.shackle;
-    // 新仕様：公開 Roster YAML 書き出し時は新しい compliance_pct を出力する
-    // （ただし旧 compliance_atk_bonus / compliance_atk のみを持つ未変更の旧データはその互換値を保持）
-    if (entry.compliance_pct !== undefined) {
-      row.compliance_pct = entry.compliance_pct;
-    } else if (entry.compliance_atk_bonus !== undefined && entry.compliance_atk_bonus > 0) {
-      row.compliance_atk_bonus = entry.compliance_atk_bonus;
-    } else if (entry.compliance_atk !== undefined && entry.compliance_atk > 0) {
-      row.compliance_atk = entry.compliance_atk;
-    } else if (entry.compliance !== undefined) {
-      row.compliance_pct = entry.compliance;
-    } else {
-      row.compliance_pct = getConvictComplianceMaxPct(convictMaster?.[entry.convict_id]);
-    }
-    row.ecb_level = entry.ecb_level;
-    row.skills = [...entry.skills];
-    if (entry.reconstructions.length > 0) {
-      row.reconstructions = [...entry.reconstructions];
-    }
-    if (
-      entry.reforge &&
-      (entry.reforge.stage > 0 ||
-        entry.reforge.selected_anchor_ids.length > 0 ||
-        (entry.reforge.selected_ex_anchor_ids?.length ?? 0) > 0)
-    ) {
-      const rfRow: Record<string, unknown> = {
-        stage: entry.reforge.stage,
-      };
-      if (entry.reforge.jump_unlocked === false) {
-        rfRow.jump_unlocked = false;
-      } else if (entry.reforge.jump_unlocked === true) {
-        rfRow.jump_unlocked = true;
-      }
-      if (entry.reforge.jump_stages && entry.reforge.jump_stages.length > 0) {
-        rfRow.jump_stages = [...entry.reforge.jump_stages];
-      }
-      if (
-        entry.reforge.disabled_stat_node_ids &&
-        entry.reforge.disabled_stat_node_ids.length > 0
-      ) {
-        rfRow.disabled_stat_node_ids = [...entry.reforge.disabled_stat_node_ids];
-      }
-      if (
-        entry.reforge.disabled_jump_stages &&
-        entry.reforge.disabled_jump_stages.length > 0
-      ) {
-        rfRow.disabled_jump_stages = [...entry.reforge.disabled_jump_stages];
-      }
-      rfRow.selected_anchor_ids = [...entry.reforge.selected_anchor_ids];
-      if (
-        entry.reforge.selected_ex_anchor_ids &&
-        entry.reforge.selected_ex_anchor_ids.length > 0
-      ) {
-        rfRow.selected_ex_anchor_ids = [...entry.reforge.selected_ex_anchor_ids];
-      }
-      row.reforge = rfRow;
-    }
-    if (entry.crimebrands.length > 0) {
-      row.crimebrands = [...entry.crimebrands];
-    }
-    if (entry.stat_override) {
-      row.stat_override = { ...entry.stat_override };
-    }
-    return row;
-  });
+  const payload = buildSerializableRosterPayload(cleaned, convictMaster);
 
   return yaml.dump(payload, {
     schema: yaml.CORE_SCHEMA,

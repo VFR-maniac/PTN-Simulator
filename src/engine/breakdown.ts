@@ -7,32 +7,33 @@ import {
   translate,
   type Locale,
 } from '../i18n/index.ts';
-import type {
-  ActionSpec,
-  AppliedCritSourceEntry,
-  AppliedSlotStatEntry,
-  AppliedStatModifierEntry,
-  AssumedActionRequirement,
-  BucketEntryTrace,
-  BucketTrace,
-  Convict,
-  Crimebrand,
-  CritEligibilityReason,
-  CritEvalMode,
-  CritMode,
-  DamageBreakdown,
-  DamageCritContext,
-  DamageStatContext,
-  DefenseKind,
-  DependencyTrace,
-  EffectAtom,
-  GameDataset,
-  GridPos,
-  ModifierSourceType,
-  ModifierSpec,
-  PeriodicDotEvaluationMode,
-  RosterEntry,
-  RulesFile,
+import {
+  resolveChartRoster,
+  type ActionSpec,
+  type AppliedCritSourceEntry,
+  type AppliedSlotStatEntry,
+  type AppliedStatModifierEntry,
+  type AssumedActionRequirement,
+  type BucketEntryTrace,
+  type BucketTrace,
+  type Convict,
+  type Crimebrand,
+  type CritEligibilityReason,
+  type CritEvalMode,
+  type CritMode,
+  type DamageBreakdown,
+  type DamageCritContext,
+  type DamageStatContext,
+  type DefenseKind,
+  type DependencyTrace,
+  type EffectAtom,
+  type GameDataset,
+  type GridPos,
+  type ModifierSourceType,
+  type ModifierSpec,
+  type PeriodicDotEvaluationMode,
+  type RosterEntry,
+  type RulesFile,
   SkillSlot,
 } from '../schema/index.ts';
 import {
@@ -577,7 +578,7 @@ export function resolveUnitCombatStats(
   ignoreCoreBreakEffects = false
 ): UnitCombatStats | null {
   const convict = dataset.convicts[unitId];
-  const roster = dataset.rosters[state.rosterId];
+  const roster = resolveChartRoster(dataset, state.chartId, state.rosterId);
   const rosterEntry = roster?.entries.find((e) => e.convict_id === unitId);
   const allySnap = state.allies[unitId];
   const swapKind = detectUnitWhiteStatSwap(allySnap);
@@ -1249,7 +1250,7 @@ function collectCandidateModifiers(
   options: DamageBreakdownOptions
 ): CandidateModifier[] {
   const candidates: CandidateModifier[] = [];
-  const roster = dataset.rosters[state.rosterId];
+  const roster = resolveChartRoster(dataset, state.chartId, state.rosterId);
   const stage = dataset.stages[state.stageId];
   const casterSnap = state.allies[casterId];
   const enemySnap = state.enemies[targetEnemyId];
@@ -1534,7 +1535,7 @@ export function evaluateDamageBreakdown(
 ): DamageBreakdown {
   const locale: Locale = options.locale ?? DEFAULT_LOCALE;
   const caster = dataset.convicts[casterId];
-  const roster = dataset.rosters[state.rosterId];
+  const roster = resolveChartRoster(dataset, state.chartId, state.rosterId);
   const rosterEntry = roster?.entries.find((e) => e.convict_id === casterId);
   const casterSnap = state.allies[casterId];
   const enemySnap = state.enemies[targetEnemyId];

@@ -12,15 +12,16 @@ import {
   translate,
   type Locale,
 } from '../i18n/index.ts';
-import type {
-  ActionSpec,
-  BucketEntryTrace,
-  DamageBreakdown,
-  DependencyKind,
-  EffectAtom,
-  GameDataset,
-  ModifierSourceType,
-  RulesFile,
+import {
+  resolveChartRoster,
+  type ActionSpec,
+  type BucketEntryTrace,
+  type DamageBreakdown,
+  type DependencyKind,
+  type EffectAtom,
+  type GameDataset,
+  type ModifierSourceType,
+  type RulesFile,
 } from '../schema/index.ts';
 import {
   evaluateCondition,
@@ -244,7 +245,7 @@ function buildBaseExprEnv(
   seq?: number
 ): Record<string, unknown> {
   const caster = dataset.convicts[casterId];
-  const roster = dataset.rosters[snapshot.rosterId];
+  const roster = resolveChartRoster(dataset, snapshot.chartId, snapshot.rosterId);
   const rosterEntry = roster?.entries.find((e) => e.convict_id === casterId);
   const casterSnap = snapshot.allies[casterId];
   const enemySnap = snapshot.enemies[targetEnemyId];

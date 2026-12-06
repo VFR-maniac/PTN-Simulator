@@ -9,6 +9,7 @@ import {
 } from '../engine/reforge.ts';
 import {
   getStructuredCrimebrandTriggers,
+  resolveChartRoster,
   type ChartCommand,
   type Convict,
   type EnemyCoreSpec,
@@ -17,6 +18,7 @@ import {
   type GridPos,
   type GridSize,
   type ModifierSpec,
+  type RosterFile,
   type Stage,
 } from '../schema/index.ts';
 
@@ -929,9 +931,12 @@ export function validateDatasetIntegrity(
     });
   }
 
-  // 5. Rosters クロスリファレンスチェック
-  for (const [rosterId, roster] of Object.entries(dataset.rosters)) {
-    const source = sources.rosters?.[rosterId] ?? `roster:${rosterId}`;
+  // 5. Rosters クロスリファレンスチェック（独立 Roster YAML と Chart インライン roster の共通検証）
+  const validatedRosterRefs = new Set<RosterFile>();
+  const validateSingleRoster = (roster: RosterFile, source: string, pathPrefix: string): void => {
+    if (validatedRosterRefs.has(roster)) return;
+    validatedRosterRefs.add(roster);
+    const p = (sub: string) => (pathPrefix ? `${pathPrefix}${sub}` : sub);
     const seenConvicts = new Set<string>();
 
     // 編成が装備する 1 戦闘 1 種類の局長権能 ID の実在性を検証する
@@ -939,7 +944,7 @@ export function validateDatasetIntegrity(
       issues.push({
         code: 'MISSING_REFERENCE',
         source,
-        path: 'chief_potestas',
+        path: p('chief_potestas'),
         message: translate(locale, 'safety.undefinedRosterPotestas', {
           potestasId: roster.chief_potestas,
           rosterId: roster.id,
@@ -952,7 +957,7 @@ export function validateDatasetIntegrity(
         issues.push({
           code: 'DUPLICATE_ID',
           source,
-          path: `entries[${idx}].convict_id`,
+          path: p(`entries[${idx}].convict_id`),
           message: translate(locale, 'safety.duplicateConvict', {
             convictId: entry.convict_id,
             rosterId: roster.id,
@@ -967,7 +972,7 @@ export function validateDatasetIntegrity(
         issues.push({
           code: 'MISSING_REFERENCE',
           source,
-          path: `entries[${idx}].convict_id`,
+          path: p(`entries[${idx}].convict_id`),
           message: translate(locale, 'safety.undefinedConvict', {
             convictId: entry.convict_id,
             rosterId: roster.id,
@@ -982,7 +987,7 @@ export function validateDatasetIntegrity(
           issues.push({
             code: 'MISSING_REFERENCE',
             source,
-            path: `entries[${idx}].reconstructions[${rIdx}]`,
+            path: p(`entries[${idx}].reconstructions[${rIdx}]`),
             message: translate(locale, 'safety.undefinedReconstruction', {
               nodeId,
               convictId: entry.convict_id,
@@ -999,7 +1004,7 @@ export function validateDatasetIntegrity(
             issues.push({
               code: 'REFORGE_UNSUPPORTED',
               source,
-              path: `entries[${idx}].reforge`,
+              path: p(`entries[${idx}].reforge`),
               message: translate(locale, 'safety.reforgeUnsupported', {
                 convictId: entry.convict_id,
               }),
@@ -1009,7 +1014,7 @@ export function validateDatasetIntegrity(
             issues.push({
               code: 'REFORGE_UNKNOWN_ANCHOR',
               source,
-              path: `entries[${idx}].reforge.selected_anchor_ids`,
+              path: p(`entries[${idx}].reforge.selected_anchor_ids`),
               message: translate(locale, 'safety.reforgeUnknownAnchor', {
                 convictId: entry.convict_id,
                 anchorId: rIssue.anchorId ?? '',
@@ -1020,7 +1025,7 @@ export function validateDatasetIntegrity(
             issues.push({
               code: 'DUPLICATE_ID',
               source,
-              path: `entries[${idx}].reforge.selected_anchor_ids`,
+              path: p(`entries[${idx}].reforge.selected_anchor_ids`),
               message: translate(locale, 'safety.reforgeDuplicateAnchor', {
                 convictId: entry.convict_id,
                 anchorId: rIssue.anchorId ?? '',
@@ -1031,7 +1036,7 @@ export function validateDatasetIntegrity(
             issues.push({
               code: 'REFORGE_ANCHOR_STAGE_LOCKED',
               source,
-              path: `entries[${idx}].reforge.selected_anchor_ids`,
+              path: p(`entries[${idx}].reforge.selected_anchor_ids`),
               message: translate(locale, 'safety.reforgeAnchorStageLocked', {
                 convictId: entry.convict_id,
                 anchorId: rIssue.anchorId ?? '',
@@ -1044,7 +1049,7 @@ export function validateDatasetIntegrity(
             issues.push({
               code: 'REFORGE_EXCLUSIVE_GROUP_CONFLICT',
               source,
-              path: `entries[${idx}].reforge.selected_anchor_ids`,
+              path: p(`entries[${idx}].reforge.selected_anchor_ids`),
               message: translate(locale, 'safety.reforgeExclusiveConflict', {
                 convictId: entry.convict_id,
                 anchorId: rIssue.anchorId ?? '',
@@ -1056,7 +1061,7 @@ export function validateDatasetIntegrity(
             issues.push({
               code: 'REFORGE_UNKNOWN_EX_ANCHOR',
               source,
-              path: `entries[${idx}].reforge.selected_ex_anchor_ids`,
+              path: p(`entries[${idx}].reforge.selected_ex_anchor_ids`),
               message: translate(locale, 'safety.reforgeUnknownExAnchor', {
                 convictId: entry.convict_id,
                 exAnchorId: rIssue.exAnchorId ?? '',
@@ -1067,7 +1072,7 @@ export function validateDatasetIntegrity(
             issues.push({
               code: 'DUPLICATE_ID',
               source,
-              path: `entries[${idx}].reforge.selected_ex_anchor_ids`,
+              path: p(`entries[${idx}].reforge.selected_ex_anchor_ids`),
               message: translate(locale, 'safety.reforgeDuplicateExAnchor', {
                 convictId: entry.convict_id,
                 exAnchorId: rIssue.exAnchorId ?? '',
@@ -1078,7 +1083,7 @@ export function validateDatasetIntegrity(
             issues.push({
               code: 'REFORGE_EX_STAGE_LOCKED',
               source,
-              path: `entries[${idx}].reforge.selected_ex_anchor_ids`,
+              path: p(`entries[${idx}].reforge.selected_ex_anchor_ids`),
               message: translate(locale, 'safety.reforgeExStageLocked', {
                 convictId: entry.convict_id,
                 exAnchorId: rIssue.exAnchorId ?? '',
@@ -1091,7 +1096,7 @@ export function validateDatasetIntegrity(
             issues.push({
               code: 'REFORGE_EX_TENDENCY_MISMATCH',
               source,
-              path: `entries[${idx}].reforge.selected_ex_anchor_ids`,
+              path: p(`entries[${idx}].reforge.selected_ex_anchor_ids`),
               message: translate(locale, 'safety.reforgeExTendencyMismatch', {
                 convictId: entry.convict_id,
                 exAnchorId: rIssue.exAnchorId ?? '',
@@ -1108,7 +1113,7 @@ export function validateDatasetIntegrity(
             issues.push({
               code: 'REFORGE_EX_LIMIT_EXCEEDED',
               source,
-              path: `entries[${idx}].reforge.selected_ex_anchor_ids`,
+              path: p(`entries[${idx}].reforge.selected_ex_anchor_ids`),
               message: translate(locale, 'safety.reforgeExLimitExceeded', {
                 convictId: entry.convict_id,
                 exAnchorId: rIssue.exAnchorId ?? '',
@@ -1120,7 +1125,7 @@ export function validateDatasetIntegrity(
             issues.push({
               code: 'REFORGE_COST_EXCEEDED',
               source,
-              path: `entries[${idx}].reforge.selected_anchor_ids`,
+              path: p(`entries[${idx}].reforge.selected_anchor_ids`),
               message: translate(locale, 'safety.reforgeCostExceeded', {
                 convictId: entry.convict_id,
                 usedCost: rIssue.usedCost ?? 0,
@@ -1138,7 +1143,7 @@ export function validateDatasetIntegrity(
           issues.push({
             code: 'DUPLICATE_ID',
             source,
-            path: `entries[${idx}].crimebrands[${cIdx}]`,
+            path: p(`entries[${idx}].crimebrands[${cIdx}]`),
             message: translate(locale, 'safety.duplicateCrimebrand', {
               cbId,
               convictId: entry.convict_id,
@@ -1153,7 +1158,7 @@ export function validateDatasetIntegrity(
           issues.push({
             code: 'MISSING_REFERENCE',
             source,
-            path: `entries[${idx}].crimebrands[${cIdx}]`,
+            path: p(`entries[${idx}].crimebrands[${cIdx}]`),
             message: translate(locale, 'safety.undefinedCrimebrand', {
               cbId,
               convictId: entry.convict_id,
@@ -1169,7 +1174,7 @@ export function validateDatasetIntegrity(
             issues.push({
               code: 'CRIMEBRAND_SLOT_CONFLICT',
               source,
-              path: `entries[${idx}].crimebrands[${cIdx}]`,
+              path: p(`entries[${idx}].crimebrands[${cIdx}]`),
               message: translate(locale, 'safety.crimebrandSlotConflict', {
                 cbId,
                 otherCbId: prevCbId,
@@ -1183,13 +1188,21 @@ export function validateDatasetIntegrity(
         }
       });
     });
+  };
+
+  for (const [rosterId, roster] of Object.entries(dataset.rosters)) {
+    const source = sources.rosters?.[rosterId] ?? `roster:${rosterId}`;
+    validateSingleRoster(roster, source, '');
   }
 
   // 6. Charts クロスリファレンス・座標境界・循環参照チェック
   for (const [chartId, chart] of Object.entries(dataset.charts)) {
     const source = sources.charts?.[chartId] ?? `chart:${chartId}`;
     const stage = dataset.stages[chart.stage_id];
-    const roster = dataset.rosters[chart.roster_id];
+    if (chart.roster) {
+      validateSingleRoster(chart.roster, source, 'roster.');
+    }
+    const roster = resolveChartRoster(dataset, chart);
 
     if (!stage) {
       issues.push({

@@ -1687,10 +1687,11 @@ function createSwappedDataset(
     rosters: {
       ...baseDataset.rosters,
       [roster.id]: swappedRoster,
+      [chart.roster_id]: swappedRoster,
     },
     charts: {
       ...baseDataset.charts,
-      [chart.id]: chart,
+      [chart.id]: chart.roster ? { ...chart, roster: swappedRoster } : chart,
     },
   };
 }

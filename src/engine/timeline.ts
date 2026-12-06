@@ -5,6 +5,7 @@ import { getFootprintTiles } from '../safety/safety_guard.ts';
 import {
   getStructuredCrimebrandTriggers,
   resolveActionCostResource,
+  resolveChartRoster,
   resolveEffectiveStackMax,
   resolveEffectiveStateMarkerMaxBearers,
   type ActionSpec,
@@ -899,7 +900,7 @@ export function buildTimeline(
   if (!stage) {
     throw new Error(`Stage '${chart.stage_id}' not found in dataset.`);
   }
-  const roster = dataset.rosters[chart.roster_id];
+  const roster = resolveChartRoster(dataset, chart);
   if (!roster) {
     throw new Error(`Roster '${chart.roster_id}' not found in dataset.`);
   }

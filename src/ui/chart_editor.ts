@@ -5,13 +5,18 @@ import type { BattleSnapshot } from '../engine/index.ts';
 import type { Locale } from '../i18n/index.ts';
 import {
   canAllyOccupyTile,
+  getConvictComplianceMaxPct,
+  isAssistRosterUnit,
   isStageTileInBounds,
+  resolveRosterUnitOwnerId,
   type ActionSpec,
   type ChartCommand,
   type ChartFile,
+  type Convict,
   type GameDataset,
   type GridPos,
   type LocalizedText,
+  type RosterFile,
   type Stage,
 } from '../schema/index.ts';
 
@@ -1293,9 +1298,148 @@ function buildSerializableCommand(cmd: ChartCommand): Record<string, unknown> {
   return out;
 }
 
+export interface SerializeChartOptions {
+  /** 現在アクティブな編成スナップショット（未指定時は chart.roster があればそれを使用） */
+  activeRoster?: RosterFile;
+  /** バンドル元・参照元の基準編成（activeRoster と完全一致する場合は冗長な roster: を省略） */
+  baseRoster?: RosterFile;
+  /** 服従度 MAX 解決等の正規化に用いるコンビクトマスタ */
+  convictMaster?: Readonly<Record<string, Convict>>;
+}
+
+// RosterFile を CORE_SCHEMA 互換かつ決定論的なシリアライズ対象オブジェクトへ正規化する。
+// 独立 Roster YAML（roster_editor.ts）と Chart YAML 内インライン roster の双方で単一ソースとして共有する。
+export function buildSerializableRosterPayload(
+  roster: RosterFile,
+  convictMaster?: Readonly<Record<string, Convict>>
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    id: roster.id,
+    name: typeof roster.name === 'string' ? roster.name : { ...roster.name },
+  };
+
+  const cleanedDesc = cleanLocalizedText(roster.description);
+  if (cleanedDesc !== undefined) {
+    payload.description = cleanedDesc;
+  }
+  if (typeof roster.chief_potestas === 'string' && roster.chief_potestas.trim().length > 0) {
+    payload.chief_potestas = roster.chief_potestas.trim();
+  }
+
+  payload.entries = roster.entries.map((entry) => {
+    const row: Record<string, unknown> = {
+      convict_id: entry.convict_id,
+    };
+    // 自前プール（'self' または未指定）時は出力を省略し既存 YAML 互換を維持、助戦時のみ出力
+    if (isAssistRosterUnit(entry)) {
+      row.owner_id = resolveRosterUnitOwnerId(entry);
+    }
+    row.level = entry.level;
+    if (entry.overflow_level !== undefined && entry.overflow_level > 0) {
+      row.overflow_level = entry.overflow_level;
+    }
+    if (entry.reforge_atk_bonus !== undefined && entry.reforge_atk_bonus > 0) {
+      row.reforge_atk_bonus = entry.reforge_atk_bonus;
+    }
+    row.shackle = entry.shackle;
+    // 公開 YAML 書き出し時は新しい compliance_pct を出力する
+    // （ただし旧 compliance_atk_bonus / compliance_atk のみを持つ未変更の旧データはその互換値を保持）
+    if (entry.compliance_pct !== undefined) {
+      row.compliance_pct = entry.compliance_pct;
+    } else if (entry.compliance_atk_bonus !== undefined && entry.compliance_atk_bonus > 0) {
+      row.compliance_atk_bonus = entry.compliance_atk_bonus;
+    } else if (entry.compliance_atk !== undefined && entry.compliance_atk > 0) {
+      row.compliance_atk = entry.compliance_atk;
+    } else if (entry.compliance !== undefined) {
+      row.compliance_pct = entry.compliance;
+    } else {
+      row.compliance_pct = getConvictComplianceMaxPct(convictMaster?.[entry.convict_id]);
+    }
+    row.ecb_level = entry.ecb_level;
+    row.skills = [...entry.skills];
+    if (entry.reconstructions.length > 0) {
+      row.reconstructions = [...entry.reconstructions];
+    }
+    if (
+      entry.reforge &&
+      (entry.reforge.stage > 0 ||
+        entry.reforge.selected_anchor_ids.length > 0 ||
+        (entry.reforge.selected_ex_anchor_ids?.length ?? 0) > 0)
+    ) {
+      const rfRow: Record<string, unknown> = {
+        stage: entry.reforge.stage,
+      };
+      if (entry.reforge.jump_unlocked === false) {
+        rfRow.jump_unlocked = false;
+      } else if (entry.reforge.jump_unlocked === true) {
+        rfRow.jump_unlocked = true;
+      }
+      if (entry.reforge.jump_stages && entry.reforge.jump_stages.length > 0) {
+        rfRow.jump_stages = [...entry.reforge.jump_stages];
+      }
+      if (
+        entry.reforge.disabled_stat_node_ids &&
+        entry.reforge.disabled_stat_node_ids.length > 0
+      ) {
+        rfRow.disabled_stat_node_ids = [...entry.reforge.disabled_stat_node_ids];
+      }
+      if (
+        entry.reforge.disabled_jump_stages &&
+        entry.reforge.disabled_jump_stages.length > 0
+      ) {
+        rfRow.disabled_jump_stages = [...entry.reforge.disabled_jump_stages];
+      }
+      rfRow.selected_anchor_ids = [...entry.reforge.selected_anchor_ids];
+      if (
+        entry.reforge.selected_ex_anchor_ids &&
+        entry.reforge.selected_ex_anchor_ids.length > 0
+      ) {
+        rfRow.selected_ex_anchor_ids = [...entry.reforge.selected_ex_anchor_ids];
+      }
+      row.reforge = rfRow;
+    }
+    if (entry.crimebrands.length > 0) {
+      row.crimebrands = [...entry.crimebrands];
+    }
+    if (entry.stat_override) {
+      row.stat_override = { ...entry.stat_override };
+    }
+    return row;
+  });
+
+  return payload;
+}
+
+// 2 つの編成スナップショットがシリアライズ結果レベルで等価か判定する純粋ヘルパ
+export function areSerializedRostersEqual(
+  a: RosterFile,
+  b: RosterFile,
+  convictMaster?: Readonly<Record<string, Convict>>
+): boolean {
+  return (
+    JSON.stringify(buildSerializableRosterPayload(a, convictMaster)) ===
+    JSON.stringify(buildSerializableRosterPayload(b, convictMaster))
+  );
+}
+
+// コマンド配列を input_f 昇順（同フレームは元の出現順を維持する安定ソート）へ整列する純粋ヘルパ
+export function sortChartCommandsStable(commands: readonly ChartCommand[]): ChartCommand[] {
+  return commands
+    .map((cmd, index) => ({ cmd, index }))
+    .sort((a, b) =>
+      a.cmd.input_f !== b.cmd.input_f ? a.cmd.input_f - b.cmd.input_f : a.index - b.index
+    )
+    .map((item) => item.cmd);
+}
+
 // ChartFile を人間可読かつ CORE_SCHEMA 互換の YAML 文字列へシリアライズする。
-// undefined フィールドや空のオプショナルマップを出力せず、再読込時に完全等価復元できる。
-export function serializeChartToYaml(chart: ChartFile): string {
+// - commands は input_f 昇順（同フレームは元の出現順を維持する安定ソート）へ整列出力する。
+// - activeRoster が基準編成 baseRoster と異なる（または baseRoster 未指定）場合は
+//   1 ファイル完全再現用のインライン roster: ブロックを自動同梱する。
+export function serializeChartToYaml(
+  chart: ChartFile,
+  options?: SerializeChartOptions
+): string {
   const doc: Record<string, unknown> = {
     id: chart.id,
     name: chart.name,
@@ -1308,6 +1452,16 @@ export function serializeChartToYaml(chart: ChartFile): string {
 
   doc.stage_id = chart.stage_id;
   doc.roster_id = chart.roster_id;
+
+  const candidateRoster = options?.activeRoster ?? chart.roster;
+  if (candidateRoster) {
+    const shouldEmbedRoster =
+      !options?.baseRoster ||
+      !areSerializedRostersEqual(candidateRoster, options.baseRoster, options.convictMaster);
+    if (shouldEmbedRoster) {
+      doc.roster = buildSerializableRosterPayload(candidateRoster, options?.convictMaster);
+    }
+  }
 
   if (chart.selected_buffs && chart.selected_buffs.length > 0) {
     doc.selected_buffs = [...chart.selected_buffs];
@@ -1328,15 +1482,24 @@ export function serializeChartToYaml(chart: ChartFile): string {
     };
   }
 
+  if (chart.duration_f !== undefined) {
+    doc.duration_f = chart.duration_f;
+  }
+
   if (chart.enemy_defeats && Object.keys(chart.enemy_defeats).length > 0) {
     doc.enemy_defeats = { ...chart.enemy_defeats };
+  }
+
+  if (chart.enemy_defeat_killers && Object.keys(chart.enemy_defeat_killers).length > 0) {
+    doc.enemy_defeat_killers = { ...chart.enemy_defeat_killers };
   }
 
   if (chart.wave_clears && Object.keys(chart.wave_clears).length > 0) {
     doc.wave_clears = { ...chart.wave_clears };
   }
 
-  doc.commands = chart.commands.map(buildSerializableCommand);
+  // commands は input_f 昇順（同フレームは元の配列順を維持する安定ソート）へ整列して出力
+  doc.commands = sortChartCommandsStable(chart.commands).map(buildSerializableCommand);
 
   return yaml.dump(doc, {
     schema: yaml.CORE_SCHEMA,

@@ -17,7 +17,12 @@ import {
 } from './engine/index.ts';
 import { useLocale } from './i18n/LocaleContext.tsx';
 import type { SafetyValidationIssue } from './safety/safety_guard.ts';
-import type { CritEvalMode, GameDataset, GridPos } from './schema/index.ts';
+import {
+  resolveChartRoster,
+  type CritEvalMode,
+  type GameDataset,
+  type GridPos,
+} from './schema/index.ts';
 import { ErrorPanel } from './ui/ErrorPanel.tsx';
 import { buildEasyReplayFeed } from './ui/easy_replay_feed.ts';
 import {
@@ -451,7 +456,7 @@ export function App() {
     };
 
     const currentChart = effectiveChartId ? base.charts[effectiveChartId] : undefined;
-    const currentRoster = currentChart ? base.rosters[currentChart.roster_id] : undefined;
+    const currentRoster = currentChart ? resolveChartRoster(base, currentChart) : undefined;
     const validAllyIds = currentRoster
       ? new Set(currentRoster.entries.map((entry) => entry.convict_id))
       : undefined;
@@ -924,7 +929,8 @@ export function App() {
       setPinnedEasyReplayId(null);
       setManualFormulaAction(null);
       const nextChart = targetDataset?.charts[chartId];
-      const nextRoster = nextChart ? targetDataset?.rosters[nextChart.roster_id] : undefined;
+      const nextRoster =
+        nextChart && targetDataset ? resolveChartRoster(targetDataset, nextChart) : undefined;
       const nextStage = nextChart ? targetDataset?.stages[nextChart.stage_id] : undefined;
       editor.resetEditorForChart(nextChart, nextRoster);
       stageEditor.resetStageEditorForStage(nextStage);
@@ -1440,7 +1446,7 @@ export function App() {
             : pickInitialChartId(mergeOutcome.result.data);
         const keepChart = mergeOutcome.result.data.charts[keepId];
         const keepRoster = keepChart
-          ? mergeOutcome.result.data.rosters[keepChart.roster_id]
+          ? resolveChartRoster(mergeOutcome.result.data, keepChart)
           : undefined;
         const keepStageId =
           mergeOutcome.preferredStageId &&

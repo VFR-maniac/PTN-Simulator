@@ -4,6 +4,19 @@
 
 ---
 
+## v0.48.3 — 周期マーク消去（`periodic_auto`）の由来ソース名明示（UI 詳細ログ＆構造化ログ出力）
+
+- **データ駆動の由来ソースメタ情報付与（`src/schema/convict.ts`, `src/engine/timeline.ts`, `data/master/convicts/{bianca,margaret}.yaml`）**：
+  - `PeriodicMarkConsumerSpecSchema` へオプショナルな多言語 `label?: LocalizedText` を追加し、ビアンカ P1（`P1『#タグを追記する』` / `P1 '#AddTag'`）およびマルガリータ【護衛】（`【護衛】` / `[Escort]`）へ設定。
+  - `TimelineEvent`（`kind: 'mark_consume'`）へオプショナルな `sourceModifierId` / `sourceLabel` メタフィールドを追加し、`resolvePeriodicMarkConsumerSource` により「明示 `label` → `required_stack_buff_id` / `required_self_buff_id` のモディファイア `label` → `consumer_state_marker_id` の `label` → `trigger_action_ids[0]` のアクション `name` → `spec.id`」の優先順で特定キャラ ID ハードコードなしに自動解決（実行アクター `consumerUnitId` や下流の破綻連鎖・スタック消費計算は一切非破壊）。
+- **UI 詳細ログ・ツールチップ・構造化ログ出力＆日英 1:1 同期（`src/ui/{types,view_helpers,log_export,InspectorPane}.ts(x)`, `src/i18n/locales/{ja,en}.ts`）**：
+  - 共通純粋ヘルパ `formatMarkConsumeSourceLabel` を新設し、構造化ログ出力（`log_export.ts`）の `mark_consume` 行へ由来ユニット・由来効果名を併記（例：`(-1, periodic_auto / ビアンカ P1『#タグを追記する』)` と `(-1, periodic_auto / マルガリータ【護衛】)`）。
+  - UI 詳細ログ（`buildLogRows`）へ `mark_consume` 行（`detailBadge: 'MARK'`・由来ソース名表示）を追加し、`InspectorPane.tsx` にて由来ソース・発火種別・実行アクター・関連バフ ID を共通 `useTooltip`（ネイティブ `title` ゼロ・PC 0px レイアウト不変・モバイル 360px 折り返し維持）で表示。
+- **回帰テスト補強 ＆ バージョン・仕様書同期（`tests/ui/{log_export,playback_and_filters}.test.ts`, `docs/specs/engine_and_ui.md`, `package.json`, `package-lock.json`）**：
+  - マルガリータ×再構築ビアンカシナリオにおけるビアンカ P1 対マルガリータ【護衛】のエンジンイベント・UI 詳細ログ・構造化ログの日英区別出力、および `spec.label` 省略時のモディファイア名自動フォールバックを単体テストで物理ロックし、型チェック 0 エラー・本番ビルド警告ゼロ・全 46 テストファイル / 344 テスト合格（`--maxWorkers=2`・単独実行確認）を確認して `v0.48.3` へ更新。
+
+---
+
 ## v0.48.2 — かんたんリプレイ行の固定幅 3 カラム構造化（詳細ログ準拠の縦スキャン視認性改善）
 
 - **固定幅 3 カラムグリッドへの刷新（`src/ui/InspectorPane.tsx`, `src/ui/styles.css`）**：

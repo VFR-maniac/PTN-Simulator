@@ -174,17 +174,18 @@ describe('S-Rank Catalyst Margaret, Enemy-Faction Summons, Cast Move-Cancel, Wea
     expect(compMax.atk).toBe(14);
     expect(compMax.hp).toBe(203);
 
-    // 必須 5 件の pending_verifications 登録確認
+    // 必須 5 件の pending_verifications 登録確認（2.5s=+38F 周期は実測確定済みのため解除、連鎖ディレイ帰属を追加）
     const pvIds = (margaret.pending_verifications ?? []).map((pv) => pv.id);
     expect(pvIds).toEqual(
       expect.arrayContaining([
         'margaret_cast_cancel_eg_consumption',
         'margaret_initial_escort_stack_cost',
-        'margaret_auto_weakspot_discretization',
+        'margaret_weakspot_chain_delay',
         'margaret_s1_diamond_tiles',
         'margaret_escort_action_normal_scaling',
       ])
     );
+    expect(pvIds).not.toContain('margaret_auto_weakspot_discretization');
 
     // S5 開幕 EG +20 (S2 +10 + S5 +10), 回能 +15% (1.15 EG/s), 2チャージ上限 60
     const simS5 = buildTimeline(ds, 'test_margaret_chart');
@@ -763,7 +764,7 @@ describe('S-Rank Catalyst Margaret, Enemy-Faction Summons, Cast Move-Cancel, Wea
     expect(sumNormal.totalEffectiveMultiplier).toBeCloseTo(baseBossMult * 2, 5);
   });
 
-  it('verifies P1 (+9.6% -> +24.0% max 24 stacks), P2 (S0 +10%/+25% vs S1 +40% & 13-tile diamond), S3 (+24% vs weakspot), S4 (+1 EG every 2 consumes), 37.5F auto-consume, and stack-0 despawn', () => {
+  it('verifies P1 (+9.6% -> +24.0% max 24 stacks), P2 (S0 +10%/+25% vs S1 +40% & 13-tile diamond), S3 (+24% vs weakspot), S4 (+1 EG every 2 consumes), 38F fixed auto-consume, and stack-0 despawn', () => {
     // 1. 菱形 13 マス範囲ジオメトリ検証
     const diamondTiles = getAreaTiles('diamond', { x: 4, y: 2 }, 8, 5);
     expect(diamondTiles).toHaveLength(13);
@@ -845,7 +846,7 @@ describe('S-Rank Catalyst Margaret, Enemy-Faction Summons, Cast Move-Cancel, Wea
     const bdS0Tip = evaluateDamageBreakdown(stS0_460, dsS0.rules, dsS0, 'emp', 'emp_normal', 'boss_tip');
     expect(bdS0Tip.buckets.find((b) => b.bucketId === 'dmg_taken_up')?.effectiveValue).toBeCloseTo(1.0, 6);
 
-    // 486F (455 + 31F, 追撃30Fデバフ切れ、次37.5F自動消去=493F前): 常時 +10% のみへ戻る
+    // 486F (455 + 31F, 追撃30Fデバフ切れ、次+38F固定自動消去=493F前): 常時 +10% のみへ戻る
     const bdS0_486 = evaluateDamageBreakdown(
       getStateAt(simS0, 486),
       dsS0.rules,
@@ -856,11 +857,11 @@ describe('S-Rank Catalyst Margaret, Enemy-Faction Summons, Cast Move-Cancel, Wea
     );
     expect(bdS0_486.buckets.find((b) => b.bucketId === 'dmg_taken_up')?.effectiveValue).toBeCloseTo(1.1, 6);
 
-    // 2.5s (37.5F 端数繰越) 自動消去周期の検証: 455 + 38 = 493F, 455 + 75 = 530F, 455 + 113 = 568F, 455 + 150 = 605F
+    // 2.5s (+38F 整数固定周期) 自動消去周期の検証: 455 + 38 = 493F, +76 = 531F, +114 = 569F, +152 = 607F
     const autoConsumeFrames = simS0.events
       .filter((e) => e.kind === 'mark_consume' && e.triggerKind === 'periodic_auto')
       .map((e) => e.abs_f);
-    expect(autoConsumeFrames.slice(0, 4)).toEqual([493, 530, 568, 605]);
+    expect(autoConsumeFrames.slice(0, 4)).toEqual([493, 531, 569, 607]);
 
     // S1 検証: 菱形拡大により距離 2 の boss_tip にも【破綻】＋ P2 常時+10%＋追撃2倍+30% = +40% が適用される
     const dsS1 = buildMargaretTestDataset({
@@ -954,7 +955,7 @@ describe('S-Rank Catalyst Margaret, Enemy-Faction Summons, Cast Move-Cancel, Wea
     for (let i = 0; i < 12; i += 1) {
       commands.push({
         id: `pop_1_${i}`,
-        input_f: 156 + i * 2, // 156, 158, ..., 178F (37.5F自動消去=193Fより前に12回完遂)
+        input_f: 156 + i * 2, // 156, 158, ..., 178F (+38F自動消去=193Fより前に12回完遂)
         sub_f: 0,
         actor: 'ws_breaker',
         action_id: 'consume_ws',
@@ -1118,7 +1119,7 @@ describe('S-Rank Catalyst Margaret, Enemy-Faction Summons, Cast Move-Cancel, Wea
     expect(s4EgEvents.filter((e) => e.abs_f <= 960)).toHaveLength(12);
     expect(s4EgEvents).toHaveLength(13);
     expect(s4EgEvents[0]?.abs_f).toBe(158); // 2回目消費フレーム
-    expect(s4EgEvents[12]?.abs_f).toBe(993); // 26回目(37.5F自動消去)フレーム
+    expect(s4EgEvents[12]?.abs_f).toBe(993); // 26回目(+38F自動消去)フレーム
     expect(s4EgEvents[0]?.targetUnitIds.sort()).toEqual(['margaret', 'ws_breaker']);
   });
 
@@ -1331,5 +1332,81 @@ describe('S-Rank Catalyst Margaret, Enemy-Faction Summons, Cast Move-Cancel, Wea
     const collectNoCoreEv = simNoCores.events.find((e) => e.kind === 'ground_drop_collect');
     expect(collectNoCoreEv?.kind === 'ground_drop_collect' ? collectNoCoreEv.coreDamageDealt : -1).toBe(0);
     expect(collectNoCoreEv?.kind === 'ground_drop_collect' ? collectNoCoreEv.coreTargetEnemyId : 'x').toBeNull();
+  });
+
+  it('matches live 15fps golden measurement for Margaret Statue of Peace Escort Action (15F ult -> 20F initial -> 58F -> 96F -> 134F -> 172F fixed +38F) and fractional ceil compatibility', () => {
+    const ds = buildMargaretTestDataset({
+      margaretShackle: 5,
+      commands: [
+        {
+          id: 'cmd_m_ult_15',
+          input_f: 15,
+          sub_f: 0,
+          actor: 'margaret',
+          action_id: 'margaret_ult',
+          purpose: 'action',
+          target_pos: { x: 4, y: 2 },
+          depends_on: [],
+          tier: 'core',
+        },
+      ],
+      durationF: 200,
+    });
+    const sim = buildTimeline(ds, 'test_margaret_chart', 'ja', { skipResourceFizzle: true });
+
+    const periodicConsumeFrames = sim.events
+      .filter(
+        (e) =>
+          e.kind === 'mark_consume' &&
+          e.triggerKind === 'periodic_auto' &&
+          e.actionId === 'margaret_trait_auto_weakspot'
+      )
+      .map((e) => e.abs_f);
+    expect(periodicConsumeFrames).toEqual([58, 96, 134, 172]);
+
+    const escortActionHitFrames = sim.events
+      .filter(
+        (e) =>
+          e.kind === 'effect_hit' &&
+          e.actor === 'margaret' &&
+          e.actionId === 'margaret_escort_action' &&
+          e.effect.type === 'dmg'
+      )
+      .map((e) => e.abs_f);
+    // 20F (+5F 召喚同時初回護衛行動) -> 58F (+38F) -> 96F (+38F) -> 134F (+38F) -> 172F (+38F)
+    expect(escortActionHitFrames).toEqual([20, 58, 96, 134, 172]);
+
+    // 後方互換確認: 小数 interval_frames (37.5) ＋ initial_delay_f 省略時も ceil(37.5)=38F の固定ステップでブレゼロ
+    const dsFrac = buildMargaretTestDataset({
+      margaretShackle: 5,
+      commands: [
+        {
+          id: 'cmd_m_ult_15_frac',
+          input_f: 15,
+          sub_f: 0,
+          actor: 'margaret',
+          action_id: 'margaret_ult',
+          purpose: 'action',
+          target_pos: { x: 4, y: 2 },
+          depends_on: [],
+          tier: 'core',
+        },
+      ],
+      durationF: 200,
+    });
+    const consumer = dsFrac.convicts.margaret?.periodic_mark_consumers?.[0];
+    expect(consumer).toBeDefined();
+    consumer!.interval_frames = 37.5;
+    delete consumer!.initial_delay_f;
+    const simFrac = buildTimeline(dsFrac, 'test_margaret_chart', 'ja', { skipResourceFizzle: true });
+    const fracConsumeFrames = simFrac.events
+      .filter(
+        (e) =>
+          e.kind === 'mark_consume' &&
+          e.triggerKind === 'periodic_auto' &&
+          e.actionId === 'margaret_trait_auto_weakspot'
+      )
+      .map((e) => e.abs_f);
+    expect(fracConsumeFrames).toEqual([58, 96, 134, 172]);
   });
 });

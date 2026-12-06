@@ -33,14 +33,14 @@ compliance_bonuses:
   - { pct: 50, atk: 7 }
 frame_accuracy: provisional
 frame_notes:
-  ja: "通常攻撃『露光』2段サイクル（攻速0%実測：総16F・保証/着弾 9F/10F、待機索敵遅延1F・移動ロック0F暫定正本）および必殺『焦点』（硬直20F・+7Fモーキャン実測済み・持続180F）中の強化通常【フォーカス】（総23F・保証/着弾18F）、P1 1.5s(22.5F端数繰越)自動【破綻】消去、P2【ズーム】150F(1枷永続)、専属『裁決の眼』1秒(15F)最大3回レート制限、再構築段階Ⅰ〜Ⅳ全14アンカーを収録。候補A/B切り分け・移動距離依存・必殺最速キャンセル境界(1F〜7F)・攻速バフ時guarantee_f丸め・専属Lv2/Lv3倍率・基本射程形状・レート窓方式・【ズーム】乗区帰属は pending_verifications へ登録済み。"
-  en: "Includes live-measured 15fps 0%-ASPD Normal 'Exposure' 2-step cycle (16F total, 9F/10F guarantee/hit; provisional Candidate A: acquire_delay_f=1, move_lock_f=0), Ult 'Focus' (20F cast_lock_f, +7F cancel verified, 180F duration), empowered [Focus] (23F total, 18F guarantee/hit), P1 1.5s (22.5F carry-over) auto [Weakspot] consume, P2 [Zoom] 150F (permanent at S1), ECB 'Eye of Judgment' max 3/sec (15F), and all 14 Reforge Stage I-IV anchors. Candidate A vs B split, move-distance dependency, exact Ult cancelable_from_f (1F-7F), ASPD guarantee rounding, ECB Lv2/Lv3 ratios, base range grid, rate-limit window mode, and [Zoom] bucket placement are tracked in pending_verifications."
+  ja: "通常攻撃『露光』2段サイクル（攻速0%実測：総16F・保証/着弾 9F/10F、待機索敵遅延1F・移動ロック0F暫定正本）、必殺『焦点』（硬直20F・+7Fモーキャン実測済み・持続180F）中の強化通常【フォーカス】（総23F・保証/着弾18F）、P1 自動【破綻】消去（必殺発動+1F初回即発火・以後+23F整数固定周期実測確定）、P2【ズーム】150F(1枷永続)、専属『裁決の眼』1秒(15F)最大3回レート制限、再構築段階Ⅰ〜Ⅳ全14アンカーを収録。候補A/B切り分け・移動距離依存・必殺最速キャンセル境界(1F〜7F)・攻速バフ時guarantee_f丸め・専属Lv2/Lv3倍率・基本射程形状・レート窓方式・【ズーム】乗区帰属・破綻連鎖ディレイ(+2F/+3F)帰属は pending_verifications へ登録済み。"
+  en: "Includes live-measured 15fps 0%-ASPD Normal 'Exposure' 2-step cycle (16F total, 9F/10F guarantee/hit; provisional Candidate A: acquire_delay_f=1, move_lock_f=0), Ult 'Focus' (20F cast_lock_f, +7F cancel verified, 180F duration), empowered [Focus] (23F total, 18F guarantee/hit), P1 auto [Weakspot] consume (live-verified +1F initial delay then fixed +23F integer cycle), P2 [Zoom] 150F (permanent at S1), ECB 'Eye of Judgment' max 3/sec (15F), and all 14 Reforge Stage I-IV anchors. Candidate A vs B split, move-distance dependency, exact Ult cancelable_from_f (1F-7F), ASPD guarantee rounding, ECB Lv2/Lv3 ratios, base range grid, rate-limit window mode, [Zoom] bucket placement, and multi-stage [Weakspot] chain delay (+2F/+3F) attribution are tracked in pending_verifications."
 description:
   ja: "【破綻】付与／消去連鎖で戦場全体を殲滅する S 級レチクル主砲（再構築Ⅰ〜Ⅳ対応）。必殺『焦点』(180F・自然EG回復停止)で通常攻撃が範囲物理【フォーカス】(通常扱い・クリ可)へ変化し、P1 が 1.5 秒ごとに【破綻】を自動消去して追加【フォーカス】を発動。専属『裁決の眼』は味方全体の【破綻】付与・消去に連動して戦場全体特殊【フォーカス】(1秒最大3回)を連打する。"
   en: "S-rank Reticle main carry for [Weakspot] apply/consume chains with full Reforge Stage I-IV support. Ult 'Focus' (180F, pauses passive EG regen) transforms Normal Attack into AoE physical [Focus] (normal attack, crittable) while P1 auto-consumes [Weakspot] every 1.5s for extra [Focus]. ECB 'Eye of Judgment' fires battlefield-wide Special [Focus] (up to 3/sec) whenever any ally applies or consumes [Weakspot]."
 notes:
-  ja: "特性：与ダメ+5%、コアブレイク中の敵へ追加+5%。狂瞳深化：【破綻】所持敵への与ダメ+20%。通常『露光』：単体物理 90%→180%。必殺『焦点』：消費24・持続180F(12s)・期間中通常が【フォーカス】へ変化し自然EG回復停止(再構築『シャッター連写』で解除)。【フォーカス】：範囲内全敵へ物理 150%→300%(通常扱い・クリ可)＋P2【ズーム】付与。P1『#タグを追記する』：常時ATK+6%→+12%、必殺中 1.5秒(22.5F)ごとに範囲内敵の【破綻】1消去＆追加【フォーカス】。P2『クローズアップ』：命中敵へ【ズーム】付与(150F・最大10層、1枷で15層＆永続化)、1層ごと『露光』・【フォーカス】被ダメ+4.5%→+9%。枷：1枷【ズーム】+5層＆永続 / 2枷ATK+5% / 3枷【破綻】消去ごと物理貫通+24点(75F・最大5層=+120) / 4枷開幕EG+15 / 5枷ATK+5%。専属『裁決の眼』：【フォーカス】与ダメ+10%/+15%/+20%、味方の【破綻】付与・消去ごとに戦場全体特殊【フォーカス】(30%/40%/50%・1秒最大3回)。再構築：段階Ⅰ〜Ⅳ累計 HP+1000 / ATK+100・全14アンカー。"
-  en: "Trait: +5% DMG, +5% extra vs core-broken enemies. Deepen: +20% DMG vs [Weakspot]. Normal 'Exposure': 90%->180% single-target physical. Ult 'Focus': 24 EG, 180F (12s), transforms Normal into [Focus] and pauses passive EG regen (overridden by Reforge 'Shutter Burst'). [Focus]: 150%->300% AoE physical (normal attack, crittable) + applies P2 [Zoom]. P1 '#AddTag': permanent +6%->+12% ATK; during Ult consumes 1 [Weakspot] every 1.5s (22.5F) to fire extra [Focus]. P2 'Close-Up': applies [Zoom] (150F, max 10; 15 & permanent at S1), +4.5%->+9% DMG taken from Exposure/[Focus] per stack. Shackles: S1 +5 [Zoom] cap & permanent; S2 +5% ATK; S3 +24 flat Phys Pen per [Weakspot] consumed (75F, max 5 = +120); S4 +15 opening EG; S5 +5% ATK. ECB 'Eye of Judgment': +10%/15%/20% [Focus] DMG; triggers global Special [Focus] (30%/40%/50%, max 3/s) on ally [Weakspot] apply/consume. Reforge: Stage I-IV total +1000 HP, +100 ATK, 14 anchors."
+  ja: "特性：与ダメ+5%、コアブレイク中の敵へ追加+5%。狂瞳深化：【破綻】所持敵への与ダメ+20%。通常『露光』：単体物理 90%→180%。必殺『焦点』：消費24・持続180F(12s)・期間中通常が【フォーカス】へ変化し自然EG回復停止(再構築『シャッター連写』で解除)。【フォーカス】：範囲内全敵へ物理 150%→300%(通常扱い・クリ可)＋P2【ズーム】付与。P1『#タグを追記する』：常時ATK+6%→+12%、必殺中 初回+1F・以後1.5秒(+23F固定周期)ごとに範囲内敵の【破綻】1消去＆追加【フォーカス】。P2『クローズアップ』：命中敵へ【ズーム】付与(150F・最大10層、1枷で15層＆永続化)、1層ごと『露光』・【フォーカス】被ダメ+4.5%→+9%。枷：1枷【ズーム】+5層＆永続 / 2枷ATK+5% / 3枷【破綻】消去ごと物理貫通+24点(75F・最大5層=+120) / 4枷開幕EG+15 / 5枷ATK+5%。専属『裁決の眼』：【フォーカス】与ダメ+10%/+15%/+20%、味方の【破綻】付与・消去ごとに戦場全体特殊【フォーカス】(30%/40%/50%・1秒最大3回)。再構築：段階Ⅰ〜Ⅳ累計 HP+1000 / ATK+100・全14アンカー。"
+  en: "Trait: +5% DMG, +5% extra vs core-broken enemies. Deepen: +20% DMG vs [Weakspot]. Normal 'Exposure': 90%->180% single-target physical. Ult 'Focus': 24 EG, 180F (12s), transforms Normal into [Focus] and pauses passive EG regen (overridden by Reforge 'Shutter Burst'). [Focus]: 150%->300% AoE physical (normal attack, crittable) + applies P2 [Zoom]. P1 '#AddTag': permanent +6%->+12% ATK; during Ult consumes 1 [Weakspot] at +1F initial delay then every 1.5s (+23F fixed cycle) to fire extra [Focus]. P2 'Close-Up': applies [Zoom] (150F, max 10; 15 & permanent at S1), +4.5%->+9% DMG taken from Exposure/[Focus] per stack. Shackles: S1 +5 [Zoom] cap & permanent; S2 +5% ATK; S3 +24 flat Phys Pen per [Weakspot] consumed (75F, max 5 = +120); S4 +15 opening EG; S5 +5% ATK. ECB 'Eye of Judgment': +10%/15%/20% [Focus] DMG; triggers global Special [Focus] (30%/40%/50%, max 3/s) on ally [Weakspot] apply/consume. Reforge: Stage I-IV total +1000 HP, +100 ATK, 14 anchors."
 
 ecb:
   name: { ja: "裁決の眼", en: "Eye of Judgment" }
@@ -61,7 +61,8 @@ periodic_mark_consumers:
   - id: bianca_p1_auto_weakspot
     label: { ja: "P1『#タグを追記する』", en: "P1 '#AddTag'" }
     mark_tag: weakspot
-    interval_frames: 22.5
+    interval_frames: 23
+    initial_delay_f: 1
     required_self_buff_id: bianca_ult_focus_state
     trigger_action_ids: [bianca_ult]
     area: self_attack_range
@@ -334,8 +335,8 @@ actions:
     max_charges: 1
     pause_passive_energy_regen: true
     notes:
-      ja: "消費 EG 24・持続 180F（12 秒）。期間中は通常攻撃が【フォーカス】へ変化し、自然 EG 回復が停止（再構築段階Ⅱ『シャッター連写・選択』で解除）。P1 が 1.5 秒（22.5F）ごとに範囲内敵の【破綻】を自動消去し追加【フォーカス】を発動する。"
-      en: "Costs 24 EG, lasts 180F (12s). Transforms Normal Attack into [Focus] and pauses passive EG regen (overridden by Reforge Stage II 'Shutter Burst'). P1 auto-consumes [Weakspot] every 1.5s (22.5F) to fire extra [Focus]."
+      ja: "消費 EG 24・持続 180F（12 秒）。期間中は通常攻撃が【フォーカス】へ変化し、自然 EG 回復が停止（再構築段階Ⅱ『シャッター連写・選択』で解除）。P1 が発動 +1F で初回即発火し、以後 1.5 秒（+23F 整数固定周期）ごとに範囲内敵の【破綻】を自動消去し追加【フォーカス】を発動する。"
+      en: "Costs 24 EG, lasts 180F (12s). Transforms Normal Attack into [Focus] and pauses passive EG regen (overridden by Reforge Stage II 'Shutter Burst'). P1 auto-consumes [Weakspot] at +1F initial delay then every 1.5s (+23F fixed integer cycle) to fire extra [Focus]."
     events:
       - seq: 1
         timing: { mode: fixed, offset_f: 0 }
@@ -867,3 +868,18 @@ pending_verifications:
       skill_ids: [bianca_normal, bianca_focus, bianca_ecb_special_focus]
       modifier_ids: [bianca_p2_zoom]
       affects_damage: true
+
+  - id: bianca_weakspot_chain_delay
+    field_path: on_mark_consumed[bianca_ecb_eye_of_judgment].follow_up
+    status: assumed
+    category: frame_timing
+    current_value: "0F same-frame chain (live 15fps 4-frame capture shows +0F -> +2F -> +3F multi-stage chain; exact delay attribution unverified)"
+    summary:
+      ja: "ビアンカ×マルガリータ等の【破綻】多段連鎖では実機 15fps 4 連写で +0F → +2F → +3F の遅延着弾が観測されていますが、+2F / +3F が護衛行動・【破綻】再付与・専属特殊【フォーカス】本体のいずれに由来するか未切り分けのため、現行エンジンでは同フレーム即時連鎖（0F）を維持しています。"
+      en: "Live 15fps 4-frame captures of [Weakspot] multi-stage chains (e.g., Bianca + Margaret) show +0F -> +2F -> +3F staggered hits; because the exact attribution of +2F and +3F across [Escort Action], [Weakspot] reapplication, and ECB Special [Focus] is not yet isolated, the engine keeps 0F same-frame chaining."
+    how_to_verify:
+      ja: "マルガリータ抜きで単独【破綻】付与／消去に対する特殊【フォーカス】着弾遅延を 15fps 計測し、護衛行動側の遅延と切り分けてください（詳細は docs/AUTO_ATTACK_VERIFICATION.md 参照）。"
+      en: "Measure ECB Special [Focus] landing delay on standalone [Weakspot] apply/consume without Margaret at 15fps to isolate it from [Escort Action] delay (see docs/AUTO_ATTACK_VERIFICATION.md)."
+    scope:
+      skill_ids: [bianca_focus, bianca_ecb_special_focus]
+      affects_timing: true

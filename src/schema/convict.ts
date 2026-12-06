@@ -333,13 +333,15 @@ export const MarkConsumeFollowUpAttackSpecSchema = z.object({
     .optional(),
 });
 
-// 周期的マーク自動消去定義（例: 【護衛】保持中 2.5秒=37.5F ごと、または必殺継続中 1.5秒=22.5F ごとの自動消去）
+// 周期的マーク自動消去定義（例: 【護衛】保持中 2.5秒=38F 整数固定周期、または必殺継続中 初回+1F・以後1.5秒=23F 整数固定周期の自動消去）
 export const PeriodicMarkConsumerSpecSchema = z.object({
   id: z.string().min(1),
   // 任意：由来パッシブ／バフの多言語表示名（未指定時は関連バフ・状態マーカー・起動アクション名へ自動フォールバック）
   label: LocalizedTextSchema.optional(),
   mark_tag: z.string().min(1),
   interval_frames: z.number().positive(),
+  // 任意：開始基準フレーム（originF）から初回発火までの遅延フレーム（>= 0 の整数。省略時は 1 周期後 = Math.max(1, Math.ceil(interval_frames))）
+  initial_delay_f: z.number().int().min(0).optional(),
   consumer_state_marker_id: z.string().min(1).optional(),
   required_stack_buff_id: z.string().min(1).optional(),
   // 術者自身の特定バフ継続中のみ稼働させる条件（例: 必殺継続中の自動消去）

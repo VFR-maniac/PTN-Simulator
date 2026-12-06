@@ -3141,6 +3141,7 @@ function buildTimelineSinglePassCore(
     sourceLabel?: LocalizedText;
     sessionSeq: number;
     startF: number;
+    startSubF: number;
   }
 
   /**
@@ -3278,6 +3279,7 @@ function buildTimelineSinglePassCore(
         sourceLabel: resolvedSource.sourceLabel,
         sessionSeq: 0,
         startF: 0,
+        startSubF: 0,
       });
     }
     for (const rx of convict.on_mark_consumed ?? []) {
@@ -4344,11 +4346,15 @@ function buildTimelineSinglePassCore(
     return true;
   };
 
+  // 15fps 実機規則：周期マーク消去は小数累積丸めではなく整数切り上げ固定ステップ（stepF = max(1, ceil(interval_frames))）で刻む。
+  // 初回発火は originF + (initial_delay_f ?? stepF)、以後は firstF + (tickIndex - 1) * stepF の決定論的等差数列。
   const schedulePeriodicMarkConsumerTick = (
     rt: PeriodicMarkConsumerRuntime,
     tickIndex: number
   ): void => {
-    const tickF = rt.startF + Math.round(tickIndex * rt.spec.interval_frames);
+    const stepF = Math.max(1, Math.ceil(rt.spec.interval_frames));
+    const firstDelayF = rt.spec.initial_delay_f ?? stepF;
+    const tickF = rt.startF + firstDelayF + (tickIndex - 1) * stepF;
     if (tickF < 0 || tickF > chartEndF) return;
     insertSorted({
       kind: '__periodic_mark_consume',
@@ -4356,7 +4362,7 @@ function buildTimelineSinglePassCore(
       sessionSeq: rt.sessionSeq,
       tickIndex,
       abs_f: tickF,
-      sub_f: 0,
+      sub_f: tickF === rt.startF ? rt.startSubF : 0,
       priority: 35,
       seqOrder: allocSeq(),
     });
@@ -6055,6 +6061,7 @@ function buildTimelineSinglePassCore(
             if (!matchesAction && !matchesSelfBuff) continue;
             pcRt.sessionSeq += 1;
             pcRt.startF = ev.abs_f;
+            pcRt.startSubF = ev.sub_f;
             schedulePeriodicMarkConsumerTick(pcRt, 1);
           }
         }
@@ -6404,12 +6411,13 @@ function buildTimelineSinglePassCore(
           });
         }
 
-        // 周期的マーク自動消去（periodic_mark_consumers）のタイマー起動（端数繰越 37.5F 周期）
+        // 周期的マーク自動消去（periodic_mark_consumers）のタイマー起動（整数切り上げ固定ステップ周期）
         for (const pcRt of periodicMarkConsumers.values()) {
           if (pcRt.ownerUnitId !== ev.actor) continue;
           if (pcRt.spec.target_summon_id && pcRt.spec.target_summon_id !== eff.summon_id) continue;
           pcRt.sessionSeq += 1;
           pcRt.startF = ev.abs_f;
+          pcRt.startSubF = ev.sub_f;
           schedulePeriodicMarkConsumerTick(pcRt, 1);
         }
 

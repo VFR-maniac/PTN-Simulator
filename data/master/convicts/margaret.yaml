@@ -31,14 +31,14 @@ compliance_bonuses:
   - { pct: 50, hp: 41, atk: 3 }
 frame_accuracy: provisional
 frame_notes:
-  ja: "必殺『最後通牒』の 5F 召喚遅延・4F 以内移動キャンセルは確認済み。キャンセル時 EG 消費有無・初回【護衛行動】スタック消費有無・2.5s(37.5F)自動消去離散化・1枷菱形厳密座標・【護衛行動】通常倍率参照は pending_verifications へ登録済み。"
-  en: "Ult 'Ultimatum' 5F cast delay and <=4F move-cancel are verified. Cancel EG consumption, initial [Escort Action] stack cost, 2.5s (37.5F) rounding, S1 diamond exact tiles, and [Escort Action] normal-attack buff scaling are tracked in pending_verifications."
+  ja: "必殺『最後通牒』の 5F 召喚遅延・4F 以内移動キャンセルおよび【護衛】2.5秒（+38F 整数固定周期：20F→58F→96F→134F→172F）は 15fps 実測確定済み。キャンセル時 EG 消費有無・初回【護衛行動】スタック消費有無・破綻連鎖ディレイ(+2F/+3F)帰属・1枷菱形厳密座標・【護衛行動】通常倍率参照は pending_verifications へ登録済み。"
+  en: "Ult 'Ultimatum' 5F cast delay, <=4F move-cancel, and [Escort] 2.5s fixed integer cycle (+38F: 20F->58F->96F->134F->172F) are live-verified at 15fps. Cancel EG consumption, initial [Escort Action] stack cost, multi-stage [Weakspot] chain delay (+2F/+3F) attribution, S1 diamond exact tiles, and [Escort Action] normal-attack buff scaling are tracked in pending_verifications."
 description:
   ja: "破綻パおよびクリティカル軸の中核を担う S 級カタリシス。開幕正面味方を【護衛者】化し、必殺『最後通牒』（+5F 召喚・4F 以内移動キャンセル）で敵扱い召喚物【平和の彫像】（集計除外）を展開。【破綻】消去連動の【護衛行動】（通常扱い・クリ可）で P1 永続クリ率最大+24.0%・P2 被物理ダメ最大+40%（1枷）・3枷与ダメ+24%・4枷 EG 供給・専属【平和の羽】回収コア破壊を提供する。"
   en: "Core S-rank Catalyst for Weakspot and Critical teams. Designates the front ally at 0F as [Protector], deploys enemy-faction summon [Statue of Peace] (excluded from damage score) via Ult 'Ultimatum' (+5F cast delay, cancelled on move within 4F), and chains [Weakspot] consumption into [Escort Action] (normal attack, crittable) for up to +24.0% permanent Crit Rate (P1), +40% Physical DMG Taken (P2+S1), +24% Weakspot DMG Up (S3), EG supply (S4), and ECB [Feather of Peace] pickup core break."
 notes:
-  ja: "特性：開幕(0F)正面マス(x+1,y・不在時は自身)の味方を永続【護衛者】化。【護衛】保持中、2.5秒(37.5F端数繰越)ごとに【平和の彫像】の【破綻】を自動消去。狂瞳深化『調停者』：自身回能速度+15%。通常『停戦』：単体物理 56%→112%。必殺『最後通牒』：消費30・最大2チャージ(上限60)・詠唱5F(4F以内移動キャンセル)。完了時に周囲3×3(1枷菱形)全敵へ【破綻】付与＋中央へ敵扱い召喚物【平和の彫像】(300F・最大1体・集計除外・通常攻撃対象外)召喚＋【護衛者】へ【護衛】12層(300F)付与＋初回【護衛行動】発動。【護衛行動】：【護衛者】が【破綻】を消去するたび【護衛】1層消費し彫像周囲3×3(1枷菱形)全敵へ物理128%→256%(通常扱い・クリ可)＋【破綻】再付与。P1『相互利益の局面』：【護衛者】クリ率+4.8%→+9.6%＋【護衛】1消費ごと永続+0.3%→+0.6%(最大24層・Lv10合計+24.0%)。P2『平和的抑止』：彫像範囲内敵の被物理ダメ+5%→+10%、【護衛行動】発動後30F追加+7.5%→+15%(1枷2倍→Lv10合計+40%)。枷：1枷『普照』範囲菱形化＆P2追加2倍 / 2枷開幕EG+10 / 3枷『諫言』【護衛者】の【破綻】敵与ダメ+24% / 4枷『互恵』【護衛】2消費ごと自身＆【護衛者】EG+1 / 5枷開幕EG+10。専属『平和』：彫像消滅時に【平和の羽】生成(Lv1/2/3上限1/2/3枚)、マルガリータ回収で露出コア最多敵へ1コアダメ。"
-  en: "Trait: At 0F, designates the ally on front tile (x+1, y; self if empty) as permanent [Protector]. While holding [Escort], auto-consumes [Weakspot] on [Statue of Peace] every 2.5s (37.5F). Deepen 'Mediator': +15% self Energy Regen. Normal 'Ceasefire': single-target physical 56%->112%. Ult 'Ultimatum': 30 EG, max 2 charges (cap 60), 5F cast delay (move within 4F cancels). On completion, applies [Weakspot] in 3x3 (S1 diamond), summons enemy-faction [Statue of Peace] (300F, max 1, score-excluded, untargetable by normal attacks), grants [Protector] 12 [Escort] stacks (300F), and triggers initial [Escort Action]. [Escort Action]: whenever [Protector] consumes [Weakspot], spends 1 [Escort] stack to deal 128%->256% physical DMG (normal attack, crittable) in 3x3 (S1 diamond) around the statue and reapplies [Weakspot]. P1 'Mutual Benefit': [Protector] Crit Rate +4.8%->+9.6% plus permanent +0.3%->+0.6% per [Escort] consumed (max 24 stacks -> +24.0% at Lv10). P2 'Peaceful Deterrence': enemies in statue area take +5%->+10% physical DMG, plus +7.5%->+15% for 30F after [Escort Action] (x2 at S1 -> +40% total at Lv10). Shackles: S1 diamond AoE & 2x P2 follow-up vuln; S2 +10 opening EG; S3 [Protector] +24% DMG vs [Weakspot]; S4 +1 EG to Margaret & [Protector] every 2 [Escort] consumed; S5 +10 opening EG. ECB 'Peace': spawns [Feather of Peace] on statue despawn (max 1/2/3 at Lv1/2/3); Margaret picks up to deal 1 Core DMG to enemy with most exposed cores."
+  ja: "特性：開幕(0F)正面マス(x+1,y・不在時は自身)の味方を永続【護衛者】化。【護衛】保持中、2.5秒(+38F整数固定周期)ごとに【平和の彫像】の【破綻】を自動消去。狂瞳深化『調停者』：自身回能速度+15%。通常『停戦』：単体物理 56%→112%。必殺『最後通牒』：消費30・最大2チャージ(上限60)・詠唱5F(4F以内移動キャンセル)。完了時に周囲3×3(1枷菱形)全敵へ【破綻】付与＋中央へ敵扱い召喚物【平和の彫像】(300F・最大1体・集計除外・通常攻撃対象外)召喚＋【護衛者】へ【護衛】12層(300F)付与＋初回【護衛行動】発動。【護衛行動】：【護衛者】が【破綻】を消去するたび【護衛】1層消費し彫像周囲3×3(1枷菱形)全敵へ物理128%→256%(通常扱い・クリ可)＋【破綻】再付与。P1『相互利益の局面』：【護衛者】クリ率+4.8%→+9.6%＋【護衛】1消費ごと永続+0.3%→+0.6%(最大24層・Lv10合計+24.0%)。P2『平和的抑止』：彫像範囲内敵の被物理ダメ+5%→+10%、【護衛行動】発動後30F追加+7.5%→+15%(1枷2倍→Lv10合計+40%)。枷：1枷『普照』範囲菱形化＆P2追加2倍 / 2枷開幕EG+10 / 3枷『諫言』【護衛者】の【破綻】敵与ダメ+24% / 4枷『互恵』【護衛】2消費ごと自身＆【護衛者】EG+1 / 5枷開幕EG+10。専属『平和』：彫像消滅時に【平和の羽】生成(Lv1/2/3上限1/2/3枚)、マルガリータ回収で露出コア最多敵へ1コアダメ。"
+  en: "Trait: At 0F, designates the ally on front tile (x+1, y; self if empty) as permanent [Protector]. While holding [Escort], auto-consumes [Weakspot] on [Statue of Peace] every 2.5s (+38F fixed integer cycle). Deepen 'Mediator': +15% self Energy Regen. Normal 'Ceasefire': single-target physical 56%->112%. Ult 'Ultimatum': 30 EG, max 2 charges (cap 60), 5F cast delay (move within 4F cancels). On completion, applies [Weakspot] in 3x3 (S1 diamond), summons enemy-faction [Statue of Peace] (300F, max 1, score-excluded, untargetable by normal attacks), grants [Protector] 12 [Escort] stacks (300F), and triggers initial [Escort Action]. [Escort Action]: whenever [Protector] consumes [Weakspot], spends 1 [Escort] stack to deal 128%->256% physical DMG (normal attack, crittable) in 3x3 (S1 diamond) around the statue and reapplies [Weakspot]. P1 'Mutual Benefit': [Protector] Crit Rate +4.8%->+9.6% plus permanent +0.3%->+0.6% per [Escort] consumed (max 24 stacks -> +24.0% at Lv10). P2 'Peaceful Deterrence': enemies in statue area take +5%->+10% physical DMG, plus +7.5%->+15% for 30F after [Escort Action] (x2 at S1 -> +40% total at Lv10). Shackles: S1 diamond AoE & 2x P2 follow-up vuln; S2 +10 opening EG; S3 [Protector] +24% DMG vs [Weakspot]; S4 +1 EG to Margaret & [Protector] every 2 [Escort] consumed; S5 +10 opening EG. ECB 'Peace': spawns [Feather of Peace] on statue despawn (max 1/2/3 at Lv1/2/3); Margaret picks up to deal 1 Core DMG to enemy with most exposed cores."
 
 ecb:
   name: { ja: "平和", en: "Peace" }
@@ -108,7 +108,7 @@ periodic_mark_consumers:
   - id: margaret_trait_auto_weakspot
     label: { ja: "【護衛】", en: "[Escort]" }
     mark_tag: weakspot
-    interval_frames: 37.5
+    interval_frames: 38
     consumer_state_marker_id: protector
     required_stack_buff_id: margaret_escort_stacks
     target_summon_id: statue_of_peace
@@ -366,17 +366,17 @@ pending_verifications:
       skill_ids: [margaret_ult, margaret_escort_action]
       affects_damage: true
       affects_resource: true
-  - id: margaret_auto_weakspot_discretization
-    field_path: periodic_mark_consumers[0].interval_frames
-    status: estimated
+  - id: margaret_weakspot_chain_delay
+    field_path: on_mark_consumed[margaret_escort_reaction].follow_up
+    status: assumed
     category: frame_timing
-    current_value: "37.5F (2.5s) cumulative carry-over rounding (+38F, +75F, +113F, +150F...)"
+    current_value: "0F same-frame chain (live 15fps 4-frame capture shows +0F -> +2F -> +3F multi-stage chain; exact delay attribution unverified)"
     summary:
-      ja: "特性による 2.5 秒（15fps 換算 37.5F）周期の【平和の彫像】【破綻】自動消去は、現在端数繰越（Math.round(k * 37.5)）で離散化していますが、実機内部クロックの切上げ／切捨て挙動は未実測です。"
-      en: "The 2.5s (37.5F at 15fps) periodic [Weakspot] auto-consumption on [Statue of Peace] is discretized with cumulative carry-over rounding (Math.round(k * 37.5)); exact live rounding is unmeasured."
+      ja: "マルガリータ×ビアンカの【破綻】多段連鎖では実機 15fps 4 連写で +0F → +2F → +3F の遅延着弾が観測されていますが、+2F / +3F が【護衛行動】本体・【破綻】再付与・ビアンカ特殊【フォーカス】本体のいずれの発動ディレイに由来するか未切り分けのため、現行エンジンでは同フレーム即時連鎖（0F）を維持しています。"
+      en: "Live 15fps 4-frame captures of Margaret + Bianca [Weakspot] chains show +0F -> +2F -> +3F staggered hits; because the exact attribution of +2F and +3F across [Escort Action], [Weakspot] reapplication, and Bianca Special [Focus] is not yet isolated, the engine keeps 0F same-frame chaining."
     how_to_verify:
-      ja: "15fps 録画で彫像召喚後の自動【護衛行動】発生フレーム間隔（37F/38F 交互か固定か）を連続計測してください。"
-      en: "Record at 15fps and measure frame intervals between consecutive automatic [Escort Action] procs after statue summon."
+      ja: "ビアンカ抜きで【護衛者】の【破綻】消去に対する【護衛行動】着弾遅延と【破綻】再付与フレームを 15fps 計測し、特殊【フォーカス】側の遅延と切り分けてください（詳細は docs/AUTO_ATTACK_VERIFICATION.md 参照）。"
+      en: "Measure [Escort Action] hit delay and [Weakspot] reapplication frame on a [Protector] [Weakspot] consume without Bianca at 15fps to isolate it from Special [Focus] delay (see docs/AUTO_ATTACK_VERIFICATION.md)."
     scope:
       skill_ids: [margaret_escort_action]
       affects_timing: true

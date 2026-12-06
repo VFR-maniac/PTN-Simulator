@@ -880,11 +880,12 @@ describe('15fps Auto-Attack, Motion Cycle, and Animation Cancel Engine (src/engi
     // Empowered AA [Focus] still hits at 53F and 76F
     expect(getAutoAttackDmgFrames(sim, 'bianca', 'bianca_focus')).toEqual([53, 76]);
 
-    // Independently, P1 periodic_mark_consumers consumes [Weakspot] at 15 + ceil(22.5) = 38F (non-AA follow-up)
+    // Independently, P1 periodic_mark_consumers consumes [Weakspot] at 15 + 1 = 16F (initial_delay_f=1, then +23F fixed; non-AA follow-up)
     const p1ConsumeEvents = sim.events.filter(
       (ev) => ev.kind === 'mark_consume' && ev.consumerUnitId === 'bianca' && ev.tag === 'weakspot'
     );
     expect(p1ConsumeEvents.length).toBeGreaterThanOrEqual(1);
+    expect(p1ConsumeEvents[0]?.abs_f).toBe(16);
     const nonAaFocusHits = sim.events.filter(
       (ev) =>
         ev.kind === 'effect_hit' &&

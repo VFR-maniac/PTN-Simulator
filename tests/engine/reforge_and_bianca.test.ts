@@ -632,7 +632,7 @@ describe('Generic Reforge I/F, S-Rank Reticle Bianca, and Margaret x Bianca Weak
           depends_on: [],
           tier: 'core',
         },
-        // 160F: ビアンカ必殺『焦点』 -> 1.5s(22.5F)ごとに範囲内敵の【破綻】自動消去＆追加【フォーカス】
+        // 160F: ビアンカ必殺『焦点』 -> 初回+1F(161F)・以後1.5s(+23F固定)ごとに範囲内敵の【破綻】自動消去＆追加【フォーカス】
         {
           id: 'cmd_bianca_ult',
           input_f: 160,
@@ -653,7 +653,7 @@ describe('Generic Reforge I/F, S-Rank Reticle Bianca, and Margaret x Bianca Weak
     const st0 = getStateAt(sim, 0);
     expect(st0.stateMarkerBearers['margaret:protector']).toEqual(['bianca']);
 
-    // 2. ビアンカ P1（22.5F 周期）およびマルガリータ特性（37.5F 周期）により【破綻】消去が発生し、
+    // 2. ビアンカ P1（初回+1F・+23F 固定周期）およびマルガリータ特性（+38F 固定周期）により【破綻】消去が発生し、
     //    【護衛行動】とビアンカ専属『裁決の眼』特殊【フォーカス】が連鎖発火していること
     const markConsumes = sim.events.filter((e) => e.kind === 'mark_consume' && e.tag === 'weakspot');
     expect(markConsumes.length).toBeGreaterThanOrEqual(6);
@@ -1480,7 +1480,7 @@ describe('Generic Reforge I/F, S-Rank Reticle Bianca, and Margaret x Bianca Weak
 
     // ケース A: ビアンカ (2, 2) に配置・『世論の場・選択』OFF（『独占インタビュー・選択』ON）
     // front_3x4 (x=2..5, y=1..3) は 4×5 厄像 (x=4..7, y=0..4) と 彫像 (4, 2) の両方に交差するため、
-    // P1 周期【破綻】消去 (22.5F 周期) が正常に複数回発火する。
+    // P1 周期【破綻】消去 (初回+1F・+23F 固定周期) が正常に複数回発火する。
     const scenCenter = buildBiancaScenario({
       biancaShackle: 4,
       biancaEcb: 3,
@@ -1707,5 +1707,119 @@ describe('Generic Reforge I/F, S-Rank Reticle Bianca, and Margaret x Bianca Weak
     const summonSnap = snapAfter.enemies[summonInstanceId];
     expect(summonSnap?.defeated).toBe(true);
     expect(summonSnap?.debuffs.some((d) => d.modifier.id === 'bianca_p2_zoom')).toBe(false);
+  });
+
+  it('matches live 15fps golden measurement for Bianca P1 auto-consume (30F ult -> 31F -> 54F -> 77F, initial_delay_f=1 + fixed 23F), buff end boundary, and omitted initial_delay_f compatibility', () => {
+    // 1. 実機 15fps ゴールデン検証: マルガリータ 15F 必殺(20F彫像) ＋ ビアンカ 30F 必殺
+    //    ビアンカ P1 は 30+1=31F で初回即発火し、以後 +23F 固定（31, 54, 77, 100, 123, 146, 169, 192F）で回り、
+    //    必殺バフ終了(30+180=210F)以降は発火しないこと。
+    const scen = buildBiancaScenario({
+      biancaShackle: 4,
+      biancaEcb: 3,
+      biancaPos: { x: 2, y: 2 },
+      includeMargaret: true,
+      margaretShackle: 5,
+      margaretEcb: 1,
+      margaretPos: { x: 1, y: 2 },
+      durationF: 260,
+      commands: [
+        {
+          id: 'cmd_m_ult_15',
+          input_f: 15,
+          sub_f: 0,
+          actor: 'margaret',
+          action_id: 'margaret_ult',
+          purpose: 'action',
+          target_pos: { x: 4, y: 2 },
+          depends_on: [],
+          tier: 'core',
+        },
+        {
+          id: 'cmd_b_ult_30',
+          input_f: 30,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_ult',
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+      ],
+    });
+    const sim = buildTimeline(scen.dataset, scen.chartId, 'ja', { skipResourceFizzle: true });
+
+    const p1ConsumeFrames = sim.events
+      .filter(
+        (e) =>
+          e.kind === 'mark_consume' &&
+          e.triggerKind === 'periodic_auto' &&
+          e.actionId === 'bianca_p1_auto_weakspot'
+      )
+      .map((e) => e.abs_f);
+    expect(p1ConsumeFrames.slice(0, 3)).toEqual([31, 54, 77]);
+    expect(p1ConsumeFrames).toEqual([31, 54, 77, 100, 123, 146, 169, 192]);
+    // 必殺バフ終了 (30 + 180 = 210F) 以降は発火しない
+    expect(p1ConsumeFrames.every((f) => f < 210)).toBe(true);
+
+    // 2. 後方互換＆小数 interval_frames 切り上げ固定ステップ＆終了フレーム境界 (tickF === expiresAtF は発火しない) の検証
+    const scenCompat = buildBiancaScenario({
+      biancaShackle: 4,
+      biancaEcb: 1,
+      biancaPos: { x: 2, y: 2 },
+      includeMargaret: true,
+      margaretShackle: 5,
+      margaretEcb: 1,
+      margaretPos: { x: 1, y: 2 },
+      durationF: 140,
+      commands: [
+        {
+          id: 'cmd_m_ult_15_compat',
+          input_f: 15,
+          sub_f: 0,
+          actor: 'margaret',
+          action_id: 'margaret_ult',
+          purpose: 'action',
+          target_pos: { x: 4, y: 2 },
+          depends_on: [],
+          tier: 'core',
+        },
+        {
+          id: 'cmd_b_ult_30_compat',
+          input_f: 30,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_ult',
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+      ],
+    });
+    const biancaConvict = scenCompat.dataset.convicts.bianca!;
+    const p1Spec = biancaConvict.periodic_mark_consumers![0]!;
+    p1Spec.interval_frames = 22.5;
+    delete p1Spec.initial_delay_f;
+    // バフ持続を 69F（30F + 69F = 99F 終了）に短縮し、ちょうど 99F (30 + 3*23) 境界で範囲外発火しないことも検証
+    const ultBuffEff = biancaConvict.actions
+      .find((a) => a.id === 'bianca_ult')
+      ?.events[0]?.effects.find((e) => e.type === 'buff');
+    expect(ultBuffEff?.type).toBe('buff');
+    if (ultBuffEff?.type === 'buff') {
+      ultBuffEff.modifier.duration_f = 69;
+    }
+
+    const simCompat = buildTimeline(scenCompat.dataset, scenCompat.chartId, 'ja', {
+      skipResourceFizzle: true,
+    });
+    const compatFrames = simCompat.events
+      .filter(
+        (e) =>
+          e.kind === 'mark_consume' &&
+          e.triggerKind === 'periodic_auto' &&
+          e.actionId === 'bianca_p1_auto_weakspot'
+      )
+      .map((e) => e.abs_f);
+    // initial_delay_f 省略時は originF + ceil(22.5) = 30 + 23 = 53F から +23F 固定 (53, 76)、99F === expiresAtF は発火せず
+    expect(compatFrames).toEqual([53, 76]);
   });
 });

@@ -4,6 +4,20 @@
 
 ---
 
+## v0.48.1 — かんたんリプレイモードのログ（フィード）文字サイズ・コントラスト・2段カード視認性改善
+
+- **詳細ログ以上のタイポグラフィ＆高コントラスト化（`src/ui/styles.css`, `src/ui/InspectorPane.tsx`, `src/ui/easy_replay_feed.ts`）**：
+  - 「1. かんたんリプレイ」フィード内の全テキスト（行基本サイズ `1.04rem`、時刻 `1rem`、フレーム／連番 `0.92rem`、アクター名 `1.08rem`、行動名 `1.02rem`、種別・数値バッジ `0.9rem〜0.92rem`、対象チップ・補足メモ `0.96rem`、フェーズ見出し `0.95rem`、ツールバー操作ボタン `0.88rem〜0.94rem`）を詳細ログ（`.log-row`）と同等以上の `rem` サイズ（`--ui-scale` 100% / 115% / 130% 比例連動）へ引き上げ、`0.72rem〜0.77rem`（10px〜11px 相当）の極小補助文字を撤廃。
+  - `0F` 初期表示を含む未到達行（`.easy-replay-row.is-future`）に掛かっていた `opacity: 0.72` の全体減光を廃止して `opacity: 1`＋背景トーン差の区別へ改め、時刻・フレーム・対象・メモの暗背景上コントラストを抜本改善するとともに、アクティブ行／現在フレーム一致行およびピル型フェーズ見出しの視認性を強化。
+- **左右間延びの解消＆スキル固有名称・全文メモの自然な 2 段カード配置（`src/ui/InspectorPane.tsx`, `src/ui/easy_replay_feed.ts`, `src/ui/styles.css`）**：
+  - `margin-left: auto` で右端へ飛ばされていた対象・数値群（`.easy-replay-right`）を廃止し、上段「連番・時刻・アクター・行動バッジ・スキル固有名称」／下段左寄せ「対象＆座標・ダメージ・破核・遅延・権能判定」（`.easy-replay-meta`）／折り返し全文メモ行（`.easy-replay-note`）の自然な視線フローへ再構成。
+  - 純粋ヘルパ `formatEasyReplayActionName` を `src/ui/easy_replay_feed.ts` へ追加し、従来 `makeCompactActionName` で隠蔽・省略されていたスキル固有名称（例：`必殺『幸福降臨式』` → `『幸福降臨式』`、`必殺4 挽歌-憤怒の炎` はそのまま保持）を切り詰めず表示。
+  - PC 3 ペイン配置および固定高 Row 3 の 0px レイアウト不変、モバイル 360px 横オーバーフローゼロ、ネイティブ `title` 属性ゼロ（共通 `useTooltip` のみ）、およびクリックシーク・ピン留め・ログコピー／保存等の既存機能 100% 非破壊維持を保持。
+- **回帰テスト補強 ＆ バージョン・仕様書同期（`tests/ui/easy_replay_feed.test.ts`, `tests/ui/playback_and_filters.test.ts`, `docs/specs/engine_and_ui.md`, `package.json`, `package-lock.json`）**：
+  - `tests/ui/easy_replay_feed.test.ts` へ `formatEasyReplayActionName` の単体テストおよび詳細ログ基準サイズ対比・`is-future` 非減光・折り返し・2 段カード構成の CSS/TSX 回帰ロックを追加し、型チェック 0 エラー・本番ビルド警告ゼロ・全 46 テストファイル / 342 テスト合格（`--maxWorkers=2`・単独実行確認）を確認して `v0.48.1` へ更新。
+
+---
+
 ## v0.48.0 — ガオ必殺即時発動化（マス指定撤去）＆ 移動可能な味方召喚物汎用基盤・【七星】盤面 D&D 移動対応
 
 - **ガオ必殺『吉星高照』の即時発動化（マス指定撤去：`src/ui/{chart_editor,BoardActionDock,TacticalBoardHudOverlays,TacticalBoard,CommandEditorPane}.ts(x)`）**：

@@ -29,6 +29,7 @@ import type {
 import {
   assignBuffBandSubRows,
   chooseTickSteps,
+  clusterDamageSummaryPins,
   filterTimelineBandsForResolution,
   getTimelineHeaderWidth,
   layoutTimelinePins,
@@ -674,11 +675,6 @@ export function TimelinePane({
                       4 * uiScale
                   )
                 : 0;
-            const extraLaneHeightStyle =
-              neededBandBottom > laneHeightPx
-                ? { minHeight: `${neededBandBottom}px`, height: `${neededBandBottom}px` }
-                : undefined;
-
             const visiblePins = lane.pins.filter((p) => {
               if (isDamageSummaryLane || p.kind === 'enemy_defeat') {
                 return true;
@@ -698,7 +694,24 @@ export function TimelinePane({
               return true;
             });
 
-            const positionedPins = layoutTimelinePins(visiblePins, pxPerFrame, lane.kind, uiScale);
+            const effectivePins = isDamageSummaryLane
+              ? clusterDamageSummaryPins(visiblePins, pxPerFrame, uiScale, {
+                  timeLimitF: sim.timeLimitF,
+                  fps: sim.fps,
+                  locale,
+                })
+              : visiblePins;
+
+            const positionedPins = layoutTimelinePins(effectivePins, pxPerFrame, lane.kind, uiScale);
+            const hasTier1Pin = positionedPins.some((pp) => pp.tier === 1);
+            const neededPinBottom = hasTier1Pin
+              ? Math.ceil((isDamageSummaryLane ? 66 : 64) * uiScale)
+              : 0;
+            const requiredLaneHeight = Math.max(neededBandBottom, neededPinBottom);
+            const extraLaneHeightStyle =
+              requiredLaneHeight > laneHeightPx
+                ? { minHeight: `${requiredLaneHeight}px`, height: `${requiredLaneHeight}px` }
+                : undefined;
 
             // 味方／局長トラック内の「発動 ──→ 遅延着弾」SVGアークを算出（クモの巣防止のため非アクティブ時は極薄表示）
             const causalArcs: Array<{
@@ -1036,7 +1049,10 @@ export function TimelinePane({
 
                   {positionedPins.map(({ pin, leftPx, tier, displayText, showLabel }) => {
                     const isDmgPin = pin.kind === 'damage_summary' || pin.kind === 'hit_dmg';
-                    const isActiveNow = pin.abs_f === absF && pin.sub_f === subF;
+                    const isActiveNow =
+                      pin.clusterFrames && pin.clusterFrames.length > 0
+                        ? pin.clusterFrames.some((f) => f.abs_f === absF && f.sub_f === subF)
+                        : pin.abs_f === absF && pin.sub_f === subF;
                     const pinCommandIds =
                       pin.commandIds && pin.commandIds.length > 0
                         ? pin.commandIds
@@ -1137,6 +1153,8 @@ export function TimelinePane({
                         key={pin.id}
                         type="button"
                         className={`tl-pin kind-${pin.kind} tier-${tier}${
+                          pin.isClustered ? ' is-clustered' : ''
+                        }${
                           pin.isRejected ? ' is-rejected' : ''
                         }${
                           pin.isCastCancelled ? ' is-cast-cancelled' : ''

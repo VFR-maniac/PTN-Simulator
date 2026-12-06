@@ -472,13 +472,16 @@ function pickPrimaryHit(
   hits: readonly DamageHitRecord[]
 ): DamageHitRecord | undefined {
   if (hits.length === 0) return undefined;
+  // マルガリータ【平和の彫像】のような集計除外召喚物より実敵（スコア対象）ヒットを代表優先する
+  const scoredHits = hits.filter((h) => !h.excludedFromScore);
+  const candidates = scoredHits.length > 0 ? scoredHits : hits;
   const bossIds = new Set(
     sim.stage.enemies.filter((e) => e.classification === 'boss').map((e) => e.instance_id)
   );
-  const bossHit = hits.find((h) => bossIds.has(h.targetEnemyId));
+  const bossHit = candidates.find((h) => bossIds.has(h.targetEnemyId));
   if (bossHit) return bossHit;
-  let best = hits[0];
-  for (const h of hits) {
+  let best = candidates[0];
+  for (const h of candidates) {
     if (best && h.effectiveMultiplier > best.effectiveMultiplier) {
       best = h;
     }
@@ -2077,7 +2080,7 @@ export function buildTimelineLanes(
           : `${primaryFullText}${singleCmdTag}`;
       const shortLabel = `${primaryShortText}${singleCmdTag}`;
 
-      const detailLines = frameHits.map((h) => {
+      const detailLinesAll = frameHits.map((h) => {
         const casterName = resolveActorName(sim.dataset, h.casterId, locale);
         const actionName = resolveActionLabel(sim.dataset, h.casterId, h.actionId, locale);
         const enemyObj = sim.stage.enemies.find((e) => e.instance_id === h.targetEnemyId);
@@ -2109,6 +2112,41 @@ export function buildTimelineLanes(
           h.isCoreBrokenAtHit ? ' [BREAK]' : ''
         }${dotSuffix} ${delayInfo}`;
       });
+      const MAX_SINGLE_FRAME_DETAIL_LINES = 10;
+      const detailLines =
+        detailLinesAll.length > MAX_SINGLE_FRAME_DETAIL_LINES
+          ? [
+              ...detailLinesAll.slice(0, MAX_SINGLE_FRAME_DETAIL_LINES),
+              translate(locale, 'timeline.laneDmgMoreHits', {
+                count: detailLinesAll.length - MAX_SINGLE_FRAME_DETAIL_LINES,
+              }),
+            ]
+          : detailLinesAll;
+
+      const unitContribMap = new Map<
+        string,
+        { unitId: string; unitName: string; hitCount: number; multiplierSum: number }
+      >();
+      for (const h of frameHits) {
+        const cur = unitContribMap.get(h.casterId);
+        if (cur) {
+          cur.hitCount += 1;
+          cur.multiplierSum += h.effectiveMultiplier;
+        } else {
+          unitContribMap.set(h.casterId, {
+            unitId: h.casterId,
+            unitName: resolveActorName(sim.dataset, h.casterId, locale),
+            hitCount: 1,
+            multiplierSum: h.effectiveMultiplier,
+          });
+        }
+      }
+      const sourceUnitCounts = Array.from(unitContribMap.values()).sort(
+        (a, b) =>
+          b.multiplierSum - a.multiplierSum ||
+          b.hitCount - a.hitCount ||
+          a.unitId.localeCompare(b.unitId)
+      );
 
       const isDotOnlyFrame = frameHits.every((h) => Boolean(h.isPeriodicDot));
       const frameVerif = aggregateHitRecordsVerification(frameHits);
@@ -2144,6 +2182,12 @@ export function buildTimelineLanes(
         effectiveMultiplier: primaryEnemyMult,
         estimatedDamage: primaryEnemyEstDmg,
         hitCount: frameHits.length,
+        damageDisplayMode,
+        sourceUnitCounts,
+        clusterStartF: pt.abs_f,
+        clusterEndF: pt.abs_f,
+        clusterFrameCount: 1,
+        clusterFrames: [{ abs_f: pt.abs_f, sub_f: pt.sub_f }],
         ...(isDotOnlyFrame
           ? {
               isPeriodicDot: true,
@@ -3324,8 +3368,304 @@ export function chooseTickSteps(
   return { majorStepF: 450, minorStepF: 150 };
 }
 
+export interface ClusterDamageSummaryOptions {
+  timeLimitF: number;
+  fps: number;
+  locale?: Locale;
+  damageDisplayMode?: DamageDisplayMode;
+}
+
+// ズーム倍率（pxPerFrame）に応じて近接するダメージ発生（DMG）サマリピンを 1 ピンへ合算集約する純粋関数。
+// 件数上限や後半打ち切りは一切設けず、戦闘開始から最終ダメージ発生フレームまで全時間帯を 100% カバーする。
+// また直前ピン距離（mergeGapPx）と先頭からの最大スパン（maxClusterSpanPx）の 2 軸制約により、
+// 連続高頻度ヒット時にタイムライン全体が 1 ピンへ雪だるま吸収されるチェーン膨張も構造的に防止する。
+export function clusterDamageSummaryPins(
+  pins: readonly TimelinePin[],
+  pxPerFrame: number,
+  uiScale: number = 1.0,
+  options?: ClusterDamageSummaryOptions
+): TimelinePin[] {
+  if (pins.length <= 1) {
+    return [...pins];
+  }
+
+  const safeScale = Number.isFinite(uiScale) && uiScale > 0 ? uiScale : DEFAULT_UI_SCALE;
+  const safePx = Math.max(0.05, Number.isFinite(pxPerFrame) ? pxPerFrame : 4.5);
+  const locale: Locale = options?.locale ?? DEFAULT_LOCALE;
+  const timeLimitF = options?.timeLimitF ?? 2250;
+  const fps = options?.fps && options.fps > 0 ? options.fps : DEFAULT_FPS;
+  const remPrefix = translate(locale, 'header.clockRemPrefix');
+  const fmtTipTime = (absF: number): string =>
+    `${remPrefix} ${formatRemainingTime(absF, timeLimitF, fps)} / ${absF}F`;
+
+  const mergeGapPx = 18 * safeScale;
+  const maxClusterSpanPx = 38 * safeScale;
+  const sorted = [...pins].sort((a, b) => compareTimePoint(a, b));
+
+  const groups: TimelinePin[][] = [];
+  for (const pin of sorted) {
+    const current = groups[groups.length - 1];
+    if (!current) {
+      groups.push([pin]);
+      continue;
+    }
+    const first = current[0]!;
+    const last = current[current.length - 1]!;
+    const sameFrame = pin.abs_f === last.abs_f;
+    const gapPx = (pin.abs_f - last.abs_f) * safePx;
+    const spanPx = (pin.abs_f - first.abs_f) * safePx;
+
+    if (sameFrame || (gapPx <= mergeGapPx && spanPx <= maxClusterSpanPx)) {
+      current.push(pin);
+    } else {
+      groups.push([pin]);
+    }
+  }
+
+  const clustered: TimelinePin[] = [];
+  for (const group of groups) {
+    if (group.length === 1) {
+      clustered.push(group[0]!);
+      continue;
+    }
+
+    const firstPin = group[0]!;
+    const lastPin = group[group.length - 1]!;
+    const displayMode: DamageDisplayMode =
+      options?.damageDisplayMode ?? firstPin.damageDisplayMode ?? 'multiplier';
+
+    // クリック先・代表ユニットはクラスタ内で最も寄与の大きいピン（推定ダメまたは倍率最大、同点なら先頭）を採用
+    let primaryPin = firstPin;
+    let primaryScore =
+      displayMode === 'estimated_damage' && firstPin.estimatedDamage != null
+        ? firstPin.estimatedDamage
+        : (firstPin.effectiveMultiplier ?? 0);
+    for (const p of group) {
+      const score =
+        displayMode === 'estimated_damage' && p.estimatedDamage != null
+          ? p.estimatedDamage
+          : (p.effectiveMultiplier ?? 0);
+      if (score > primaryScore) {
+        primaryScore = score;
+        primaryPin = p;
+      }
+    }
+
+    let totalMult = 0;
+    let hasEstDmg = false;
+    let totalEstDmg = 0;
+    let totalHits = 0;
+    const commandIdSet = new Set<string>();
+    const clusterFrames: Array<{ abs_f: number; sub_f: number }> = [];
+    const seenFrameKey = new Set<string>();
+    const unitContribMap = new Map<
+      string,
+      { unitId: string; unitName: string; hitCount: number; multiplierSum: number }
+    >();
+    const verifLabelSet = new Set<string>();
+    let maxAssumedCount = 0;
+    let maxEstimatedCount = 0;
+    let allPeriodicDot = true;
+
+    for (const p of group) {
+      totalMult += p.effectiveMultiplier ?? 0;
+      if (p.estimatedDamage !== null && p.estimatedDamage !== undefined) {
+        hasEstDmg = true;
+        totalEstDmg += p.estimatedDamage;
+      }
+      totalHits += p.hitCount ?? 1;
+      if (!p.isPeriodicDot) {
+        allPeriodicDot = false;
+      }
+
+      if (p.commandIds && p.commandIds.length > 0) {
+        for (const cid of p.commandIds) commandIdSet.add(cid);
+      } else if (p.commandId) {
+        commandIdSet.add(p.commandId);
+      }
+
+      const framesOfPin =
+        p.clusterFrames && p.clusterFrames.length > 0
+          ? p.clusterFrames
+          : [{ abs_f: p.abs_f, sub_f: p.sub_f }];
+      for (const f of framesOfPin) {
+        const fk = `${f.abs_f}:${f.sub_f}`;
+        if (!seenFrameKey.has(fk)) {
+          seenFrameKey.add(fk);
+          clusterFrames.push({ abs_f: f.abs_f, sub_f: f.sub_f });
+        }
+      }
+
+      if (p.sourceUnitCounts && p.sourceUnitCounts.length > 0) {
+        for (const uc of p.sourceUnitCounts) {
+          const cur = unitContribMap.get(uc.unitId);
+          if (cur) {
+            cur.hitCount += uc.hitCount;
+            cur.multiplierSum += uc.multiplierSum;
+          } else {
+            unitContribMap.set(uc.unitId, { ...uc });
+          }
+        }
+      } else if (p.sourceUnitId) {
+        const cur = unitContribMap.get(p.sourceUnitId);
+        if (cur) {
+          cur.hitCount += p.hitCount ?? 1;
+          cur.multiplierSum += p.effectiveMultiplier ?? 0;
+        } else {
+          unitContribMap.set(p.sourceUnitId, {
+            unitId: p.sourceUnitId,
+            unitName: p.sourceUnitId,
+            hitCount: p.hitCount ?? 1,
+            multiplierSum: p.effectiveMultiplier ?? 0,
+          });
+        }
+      }
+
+      if (p.pendingVerificationLabels) {
+        for (const lbl of p.pendingVerificationLabels) {
+          verifLabelSet.add(lbl);
+        }
+      }
+      if ((p.pendingVerificationAssumedCount ?? 0) > maxAssumedCount) {
+        maxAssumedCount = p.pendingVerificationAssumedCount ?? 0;
+      }
+      if ((p.pendingVerificationEstimatedCount ?? 0) > maxEstimatedCount) {
+        maxEstimatedCount = p.pendingVerificationEstimatedCount ?? 0;
+      }
+    }
+
+    const sortedUnits = Array.from(unitContribMap.values()).sort(
+      (a, b) =>
+        b.multiplierSum - a.multiplierSum ||
+        b.hitCount - a.hitCount ||
+        a.unitId.localeCompare(b.unitId)
+    );
+    const leadUnit = sortedUnits[0];
+    const startF = firstPin.clusterStartF ?? firstPin.abs_f;
+    const endF = lastPin.clusterEndF ?? lastPin.abs_f;
+    const frameCount = clusterFrames.length;
+
+    const useEstDisplay = displayMode === 'estimated_damage' && hasEstDmg;
+    const primaryFullVal = useEstDisplay
+      ? formatEstimatedDamage(totalEstDmg, false)
+      : `×${totalMult.toFixed(2)}`;
+    const primaryShortVal = useEstDisplay
+      ? formatEstimatedDamage(totalEstDmg, true)
+      : `×${totalMult.toFixed(1)}`;
+    const totalSummaryStr = hasEstDmg
+      ? `×${totalMult.toFixed(2)} / ${formatEstimatedDamage(totalEstDmg, false)}`
+      : `×${totalMult.toFixed(2)}`;
+
+    const MAX_CLUSTER_FRAME_LINES = 8;
+    const framePreviewLines: string[] = [];
+    for (let i = 0; i < Math.min(group.length, MAX_CLUSTER_FRAME_LINES); i += 1) {
+      const p = group[i]!;
+      const fVal =
+        displayMode === 'estimated_damage' && p.estimatedDamage != null
+          ? formatEstimatedDamage(p.estimatedDamage, false)
+          : `×${(p.effectiveMultiplier ?? 0).toFixed(2)}`;
+      const pHits = p.hitCount ?? 1;
+      const pLead = p.sourceUnitCounts?.[0]?.unitName;
+      framePreviewLines.push(
+        `• ${fmtTipTime(p.abs_f)}  ${fVal} (${pHits} Hit${pLead ? ` · ${pLead}` : ''})`
+      );
+    }
+    if (group.length > MAX_CLUSTER_FRAME_LINES) {
+      framePreviewLines.push(
+        translate(locale, 'timeline.laneDmgMoreFrames', {
+          count: group.length - MAX_CLUSTER_FRAME_LINES,
+        })
+      );
+    }
+
+    const unitSummaryLine =
+      sortedUnits.length > 0
+        ? translate(locale, 'timeline.laneDmgClusterUnits', {
+            units: sortedUnits.map((u) => `${u.unitName} ${u.hitCount}H`).join(' / '),
+          })
+        : null;
+
+    const verifLabels = Array.from(verifLabelSet);
+    const pendingCount =
+      verifLabels.length > 0
+        ? verifLabels.length
+        : Math.max(
+            maxAssumedCount + maxEstimatedCount,
+            ...group.map((p) => p.pendingVerificationCount ?? 0)
+          );
+
+    const tooltipLines: string[] = [
+      translate(locale, 'timeline.laneDmgClusterTip', {
+        start: fmtTipTime(startF),
+        end: fmtTipTime(endF),
+        frames: frameCount,
+        hits: totalHits,
+      }),
+      translate(locale, 'timeline.laneDmgClusterTotal', {
+        total: totalSummaryStr,
+        hits: totalHits,
+        unit: leadUnit?.unitName ?? primaryPin.sourceUnitId ?? '—',
+      }),
+      ...(unitSummaryLine ? [unitSummaryLine] : []),
+      ...framePreviewLines,
+      translate(locale, 'timeline.laneClickFormula'),
+    ];
+
+    clustered.push({
+      id: `dmg_cluster_${startF}_${firstPin.sub_f}_${endF}_${lastPin.sub_f}`,
+      abs_f: primaryPin.abs_f,
+      sub_f: primaryPin.sub_f,
+      kind: 'damage_summary',
+      label: allPeriodicDot
+        ? `${translate(locale, 'timeline.pinBadgeDot')} ${primaryFullVal} (${totalHits}H)`
+        : `${primaryFullVal} (${totalHits}H)`,
+      shortLabel: allPeriodicDot
+        ? `${translate(locale, 'timeline.pinBadgeDot')}${totalHits}`
+        : `${primaryShortVal}·${totalHits}H`,
+      tooltip: tooltipLines.join('\n'),
+      commandId: primaryPin.commandId,
+      commandIds: Array.from(commandIdSet),
+      sourceUnitId: leadUnit?.unitId ?? primaryPin.sourceUnitId,
+      targetEnemyId: primaryPin.targetEnemyId,
+      actionId: primaryPin.actionId,
+      seq: primaryPin.seq,
+      instanceLabel: primaryPin.instanceLabel,
+      castAbsF: primaryPin.castAbsF,
+      delayF: primaryPin.delayF,
+      effectiveMultiplier: totalMult,
+      estimatedDamage: hasEstDmg ? totalEstDmg : null,
+      hitCount: totalHits,
+      damageDisplayMode: displayMode,
+      sourceUnitCounts: sortedUnits,
+      clusterStartF: startF,
+      clusterEndF: endF,
+      clusterFrameCount: frameCount,
+      clusterFrames,
+      isClustered: true,
+      ...(allPeriodicDot
+        ? {
+            isPeriodicDot: true,
+            dotSourceMark: primaryPin.dotSourceMark,
+            dotTickIndex: primaryPin.dotTickIndex,
+          }
+        : {}),
+      ...(pendingCount > 0
+        ? {
+            pendingVerificationCount: pendingCount,
+            pendingVerificationAssumedCount: maxAssumedCount,
+            pendingVerificationEstimatedCount: maxEstimatedCount,
+            pendingVerificationLabels: verifLabels,
+          }
+        : {}),
+    });
+  }
+
+  return clustered;
+}
+
 // 同一トラック内の近接ピン同士でラベルが重ならないよう、ズーム倍率・UI表示倍率と水平衝突判定に応じて
 // 上下 2 段（tier 0 / tier 1）へ自動オフセット配置し、極端な密集時はマーカー主体表示へ縮退する。
+// いかなる高密度状況でもピンを途中打ち切り・破棄せず、入力全ピンを配置結果として返却する。
 export function layoutTimelinePins(
   pins: readonly TimelinePin[],
   pxPerFrame: number,
@@ -3354,7 +3694,8 @@ export function layoutTimelinePins(
       wantLabel = pxPerFrame >= 6.5 * safeScale;
       candidateText = pxPerFrame >= 9.5 * safeScale ? pin.label : (pin.shortLabel ?? pin.label);
     } else if (laneKind === 'damage_summary') {
-      wantLabel = pxPerFrame >= 1.8 * Math.sqrt(safeScale);
+      // クラスタリング後の DMG サマリピンは、空き幅がある限り低ズームでも短縮倍率／Hit数を表示する
+      wantLabel = Boolean(pin.isClustered) || pxPerFrame >= 1.2 * Math.sqrt(safeScale);
       candidateText = pxPerFrame >= 5.5 * safeScale ? pin.label : (pin.shortLabel ?? pin.label);
     } else if (pin.kind === 'hit_dmg' || pin.kind === 'hit_energy') {
       wantLabel = pxPerFrame >= 3.2 * Math.sqrt(safeScale);

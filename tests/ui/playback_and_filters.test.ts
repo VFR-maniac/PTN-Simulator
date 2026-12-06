@@ -32,6 +32,7 @@ import {
   buildPhaseFlowGroups,
   buildTimelineBuffGroupKey,
   buildTimelineLanes,
+  clusterDamageSummaryPins,
   computeCausalMiniTimelineLayout,
   consolidateTimelineBuffBands,
   deriveConditionalCrimebrandBuffSpans,
@@ -788,6 +789,206 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
     );
     expect(enNotice.trigger).toBe('notice');
     expect(enNotice.headline).toContain('rotation lock');
+  });
+
+  it('preserves full-span DMG summary pins without trailing truncation and clusters high-frequency hits across zoom levels', () => {
+    const dataset = loadClonedSampleDataset();
+    // 5体の敵を配置し、マルガリータ×再構築ビアンカ『世論の場・選択』ONで 150 Hit 超・全期間(30F〜540F+)を検証
+    const stageId = 'stage_dmg_summary_fullspan';
+    dataset.stages[stageId] = {
+      id: stageId,
+      name: { ja: '高頻度DMG検証ステージ', en: 'High-Freq DMG Test Stage' },
+      grid: {
+        cols: 8,
+        rows: 5,
+        blocked_tiles: [],
+        ally_blocked_tiles: [],
+        spawn_tiles: [],
+        chief_pos: { x: 0, y: 2 },
+      },
+      time_limit_f: 1800,
+      chief_enabled: true,
+      stage_modifiers: [],
+      enemies: [
+        {
+          instance_id: 'boss_main',
+          name: { ja: '検証ボス', en: 'Test Boss' },
+          classification: 'boss',
+          size: '1x1',
+          allow_ally_overlap: false,
+          stats: { hp: 500000, def: 200, mdf: 200 },
+          spawn: { pos: { x: 4, y: 2 }, appear_f: 0, targetable_f: 0 },
+          core_spec: { has_core: false, initial_state: 'none', initial_cores: 0, break_duration_f: 150, expose_events: [] },
+          path: [],
+        },
+        ...([1, 2, 3, 4] as const).map((idx) => ({
+          instance_id: `mob_${idx}`,
+          name: { ja: `雑魚${idx}`, en: `Mob ${idx}` },
+          classification: 'normal' as const,
+          size: '1x1' as const,
+          allow_ally_overlap: false,
+          stats: { hp: 100000, def: 150, mdf: 150 },
+          spawn: { pos: { x: 4 + (idx % 3), y: idx % 5 }, appear_f: 0, targetable_f: 0 },
+          core_spec: { has_core: false, initial_state: 'none' as const, initial_cores: 0, break_duration_f: 150, expose_events: [] },
+          path: [],
+        })),
+      ],
+    };
+
+    dataset.rosters.high_freq_dmg_roster = {
+      id: 'high_freq_dmg_roster',
+      name: { ja: 'マルガリータ×再構築ビアンカ検証', en: 'Margaret x Reforge Bianca Test' },
+      chief_potestas: 'empower',
+      entries: [
+        {
+          convict_id: 'margaret',
+          level: 90,
+          shackle: 5,
+          ecb_level: 3,
+          skills: [10, 10, 10, 10],
+          crimebrands: [],
+          reconstructions: [],
+        },
+        {
+          convict_id: 'bianca',
+          level: 90,
+          shackle: 5,
+          ecb_level: 3,
+          skills: [10, 10, 10, 10],
+          crimebrands: [],
+          reconstructions: [],
+          reforge: {
+            stage: 4,
+            selected_anchor_ids: ['bianca_s2_shutter_burst', 'bianca_s4_public_opinion'],
+          },
+        },
+      ],
+    };
+
+    dataset.charts.high_freq_dmg_chart = {
+      id: 'high_freq_dmg_chart',
+      name: { ja: '高頻度DMG全期間テスト', en: 'High-Freq DMG Full-Span Test' },
+      stage_id: stageId,
+      roster_id: 'high_freq_dmg_roster',
+      selected_buffs: [],
+      selected_modules: [],
+      initial_positions: {
+        margaret: { x: 2, y: 2 },
+        bianca: { x: 3, y: 2 },
+      },
+      duration_f: 600,
+      commands: [
+        {
+          id: 'm_ult_1',
+          input_f: 5,
+          sub_f: 0,
+          actor: 'margaret',
+          action_id: 'margaret_ult',
+          target_pos: { x: 4, y: 2 },
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+        {
+          id: 'b_ult_1',
+          input_f: 15,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_ult',
+          target_pos: { x: 4, y: 2 },
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+        {
+          id: 'b_ult_2',
+          input_f: 220,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_ult',
+          target_pos: { x: 4, y: 2 },
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+        {
+          id: 'b_ult_3',
+          input_f: 420,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_ult',
+          target_pos: { x: 4, y: 2 },
+          purpose: 'action',
+          depends_on: [],
+          tier: 'core',
+        },
+        // 30F 〜 555F まで 15F 刻みで 36 発の全体【フォーカス】を連続発生させる
+        ...Array.from({ length: 36 }, (_, idx) => ({
+          id: `bf_${idx}`,
+          input_f: 30 + idx * 15,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_focus',
+          target_pos: { x: 4, y: 2 },
+          purpose: 'action' as const,
+          depends_on: [] as string[],
+          tier: 'core' as const,
+        })),
+      ],
+      lint_config: dataset.charts.yakuzo_requiem6_sample!.lint_config,
+    };
+
+    const sim = buildTimeline(dataset, 'high_freq_dmg_chart', 'ja', { skipResourceFizzle: true });
+    const ledger = buildDamageLedger(sim, dataset.rules, dataset, 'ja');
+    expect(ledger.hits.length).toBeGreaterThanOrEqual(150);
+    expect(ledger.damageFrames.length).toBeGreaterThanOrEqual(25);
+
+    const firstDmgF = ledger.damageFrames[0]!.abs_f;
+    const lastDmgF = ledger.damageFrames[ledger.damageFrames.length - 1]!.abs_f;
+    expect(lastDmgF).toBeGreaterThanOrEqual(540);
+
+    const lanes = buildTimelineLanes(sim, sim.timeLimitF, ledger, undefined, 'ja');
+    const dmgLane = lanes.find((l) => l.kind === 'damage_summary');
+    expect(dmgLane).toBeDefined();
+    // 1. 生成ピン群が先頭 10 件等で打ち切られず全 damageFrames を 100% 保持すること
+    expect(dmgLane!.pins).toHaveLength(ledger.damageFrames.length);
+    expect(dmgLane!.pins[0]?.abs_f).toBe(firstDmgF);
+    expect(dmgLane!.pins[dmgLane!.pins.length - 1]?.abs_f).toBe(lastDmgF);
+
+    // 2. 低・中・高ズームのいずれでも先頭から最終ダメージ発生フレームまで欠落ゼロでカバーすること
+    for (const pxPerFrame of [0.8, 2.5, 12.0]) {
+      const clustered = clusterDamageSummaryPins(dmgLane!.pins, pxPerFrame, 1.0, {
+        timeLimitF: sim.timeLimitF,
+        fps: sim.fps,
+        locale: 'ja',
+      });
+      expect(clustered.length).toBeGreaterThanOrEqual(2);
+      expect(clustered[0]!.clusterStartF).toBe(firstDmgF);
+      expect(clustered[clustered.length - 1]!.clusterEndF).toBe(lastDmgF);
+
+      // 合算 Hit 数および網羅フレーム数が元の ledger と 100% 一致すること
+      const totalClusterHits = clustered.reduce((acc, p) => acc + (p.hitCount ?? 1), 0);
+      expect(totalClusterHits).toBe(ledger.hits.length);
+      const totalCoveredFrames = clustered.reduce((acc, p) => acc + (p.clusterFrameCount ?? 1), 0);
+      expect(totalCoveredFrames).toBe(ledger.damageFrames.length);
+
+      // 低ズーム時は近接連打が適切にクラスタ集約されつつ、チェーン膨張で 1 ピンに潰れないこと
+      if (pxPerFrame <= 1.0) {
+        expect(clustered.length).toBeLessThan(dmgLane!.pins.length);
+        expect(clustered.length).toBeGreaterThanOrEqual(5);
+        const sampleCluster = clustered.find((p) => p.isClustered);
+        expect(sampleCluster).toBeDefined();
+        expect(sampleCluster!.tooltip).toContain('Hit');
+        expect(sampleCluster!.commandIds && sampleCluster!.commandIds.length).toBeGreaterThanOrEqual(1);
+      }
+
+      // layoutTimelinePins 適用後も 1 ピンも破棄されず末尾フレームまで到達すること
+      const placed = layoutTimelinePins(clustered, pxPerFrame, 'damage_summary', 1.0);
+      expect(placed).toHaveLength(clustered.length);
+      const lastPlaced = placed[placed.length - 1]!;
+      expect(lastPlaced.pin.clusterEndF).toBe(lastDmgF);
+      expect(lastPlaced.leftPx).toBeGreaterThanOrEqual((lastPlaced.pin.clusterStartF ?? 0) * pxPerFrame);
+    }
   });
 
   it('syncs APP_VERSION automatically from package.json', () => {

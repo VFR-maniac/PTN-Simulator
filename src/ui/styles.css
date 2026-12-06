@@ -1976,6 +1976,19 @@ input {
   font-family: var(--font-mono);
 }
 
+.tl-pin.kind-damage_summary.tier-0 {
+  top: calc(4px * var(--ui-scale));
+}
+
+.tl-pin.kind-damage_summary.tier-1 {
+  top: calc(33px * var(--ui-scale));
+}
+
+.tl-pin.kind-damage_summary.is-clustered {
+  border-color: #fed7aa;
+  box-shadow: 0 0 0 1px rgba(251, 146, 60, 0.42);
+}
+
 .tl-pin.kind-damage_summary.is-compact {
   padding: 0.14rem 0.36rem;
 }

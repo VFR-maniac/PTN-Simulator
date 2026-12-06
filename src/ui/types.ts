@@ -412,6 +412,25 @@ export interface TimelinePin {
   effectiveMultiplier?: number;
   estimatedDamage?: number | null;
   hitCount?: number;
+  /** DMG サマリピンの表示指標（クラスタリング時のラベル再構築で使用） */
+  damageDisplayMode?: DamageDisplayMode;
+  /** DMG サマリピンのユニット別寄与内訳（クラスタリング時の代表ユニット・内訳表示用） */
+  sourceUnitCounts?: ReadonlyArray<{
+    unitId: string;
+    unitName: string;
+    hitCount: number;
+    multiplierSum: number;
+  }>;
+  /** ズーム連動 DMG クラスタの開始フレーム */
+  clusterStartF?: number;
+  /** ズーム連動 DMG クラスタの終了フレーム */
+  clusterEndF?: number;
+  /** クラスタに含まれる独立ダメージフレーム数 */
+  clusterFrameCount?: number;
+  /** クラスタに含まれる全ダメージ時刻一覧（現在フレームのハイライト追従用） */
+  clusterFrames?: ReadonlyArray<{ abs_f: number; sub_f: number }>;
+  /** 複数ダメージフレームが 1 ピンへ集約されたクラスタピンか */
+  isClustered?: boolean;
   isPeriodicDot?: boolean;
   dotSourceMark?: string;
   dotTickIndex?: number;

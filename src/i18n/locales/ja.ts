@@ -2128,6 +2128,86 @@ export const jaMessages = {
   'sameFrameConflict.resolveAllTipBody':
     '全 {count} 箇所の同フレーム重複を空きフレームへ順次押し出して解消します（Undo 1回で復元可）。',
   'sameFrameConflict.swapSummary': '{actorA}⇄{actorB} スワップ',
+  // ステージ移動回数・回復・移動範囲制限
+  'safety.duplicateMoveRecoveryId':
+    'ステージ {stageId} 内で移動回数回復イベント ID "{eventId}" が重複しています。',
+  'safety.undefinedMoveRecoveryWave':
+    'ステージ {stageId} の移動回数回復イベント "{eventId}" が未定義の Wave ID "{waveId}" を参照しています。',
+  'safety.undefinedMoveRecoveryBuff':
+    'ステージ {stageId} の移動回数回復イベント "{eventId}" が未定義のステージバフ ID "{buffId}" を参照しています。',
+  'engine.lint.insufficientMoveCount':
+    '{actor} の ({fromX},{fromY}) → ({toX},{toY}) 移動は残移動回数不足（残 {available} / 必要 1）のため不発になりました（座標不変・回数非消費）。',
+  'engine.lint.insufficientMoveCountSwap':
+    '{actor}⇄{partner} の位置交換スワップ（({fromX},{fromY}) → ({toX},{toY})）は残移動回数不足（残 {available} / 必要 1）のためペア同時に不発になりました（座標不変・回数非消費）。',
+  'engine.lint.moveOutOfRestrictedRange':
+    '{actor} の ({fromX},{fromY}) → ({toX},{toY}) 移動はステージ移動範囲制限（{area} / {anchor}）外のため不発になりました（座標不変・回数非消費）。',
+  'engine.lint.moveOutOfRestrictedRangeSwap':
+    '{actor}⇄{partner} の位置交換スワップ（({fromX},{fromY}) → ({toX},{toY})）はステージ移動範囲制限（{area} / {anchor}）外のためペア同時に不発になりました（座標不変・回数非消費）。',
+  'moveRestrict.preset.none': 'なし（無制限）',
+  'moveRestrict.preset.diamond_5': '十字1マス (diamond_5)',
+  'moveRestrict.preset.diamond': '菱形2マス (diamond)',
+  'moveRestrict.preset.grid_3x3': '周囲3×3 (grid_3x3)',
+  'moveRestrict.preset.custom': 'カスタム ({label})',
+  'moveRestrict.short.diamond_5': '十字1マス',
+  'moveRestrict.short.diamond': '菱形2マス',
+  'moveRestrict.short.grid_3x3': '周囲3×3',
+  'moveRestrict.short.single': '1マス固定',
+  'moveRestrict.short.front_3x4': '前方3×4',
+  'moveRestrict.short.row_col': '同行・同列',
+  'moveRestrict.anchor.unit': 'キャラ中心',
+  'moveRestrict.anchor.board': '盤面固定',
+  'transientWarn.moveCountHeadlineSingle':
+    '残 {clock} ({frame}F) {actor}の移動は残移動回数不足のため不発',
+  'transientWarn.moveCountHeadlineMulti':
+    '残 {clock} ({frame}F) {actor}の移動ほか計{extra}件が不発（残移動回数不足）',
+  'transientWarn.moveCountDetail':
+    '残移動 {available} / 必要 1（座標不変・移動回数非消費）',
+  'transientWarn.moveRestrictHeadlineSingle':
+    '残 {clock} ({frame}F) {actor}の移動は移動範囲制限外のため不発',
+  'transientWarn.moveRestrictHeadlineMulti':
+    '残 {clock} ({frame}F) {actor}の移動ほか計{extra}件が不発（移動範囲制限外）',
+  'transientWarn.moveRestrictDetail':
+    '({fromX},{fromY}) → ({toX},{toY}) は制限範囲（{area} / {anchor}）外（座標不変・移動回数非消費）',
+  'transientWarn.moveSwapActor': '{actor}⇄{partner}スワップ',
+  'timeline.pinRejectedMoveCount':
+    '残 {clock} ({frame}F) 残移動回数不足のため不発（残 {available} / 必要 1・座標不変）',
+  'timeline.pinRejectedMoveRestrict':
+    '残 {clock} ({frame}F) 移動範囲制限外のため不発（({fromX},{fromY})→({toX},{toY}) / {area}）',
+  'board.moveBadgeTipTitle': 'ステージ残移動回数',
+  'board.moveBadgeRemaining': '残移動回数: {remaining} / {max}',
+  'board.moveBadgeUsed': '消費済み: {used} 回（2人スワップ＝1消費 / スキル自己移動＝0消費）',
+  'board.moveBadgeRecovered': '回復累計: +{recovered} 回',
+  'board.moveBadgeExhausted': '移動回数が枯渇しています（以降の移動コマンドは不発）',
+  'board.moveBadgeRecoveryEvent': '{frame}F: +{applied} 回回復（{source}）',
+  'board.moveRestrictBadge': '制限: {label}',
+  'board.moveRestrictTipTitle': 'ステージ移動範囲制限',
+  'board.moveRestrictTipArea': '許可範囲: {area}',
+  'board.moveRestrictTipAnchor': '基準: {anchor}',
+  'board.moveRestrictTipDesc':
+    '許可範囲外への移動およびスワップは不発となり、移動回数は消費されません。編集モードでユニットを選択・ドラッグすると許可マスが盤面に表示されます。',
+  'board.dragMoveExhaustedBadge': '残移動0・不発',
+  'board.dragMoveOutOfRangeBadge': '移動制限外・不発',
+  'resourceHud.movesLabel': '残移動回数',
+  'resourceHud.movesUnlimited': '無制限 (∞)',
+  'resourceHud.movesSummaryChip': '移動 {remaining}/{max}',
+  'resourceHud.moveRestrictSummaryChip': '範囲: {label}',
+  'resourceHud.moveRecoveryHistoryTitle': '移動回数回復履歴',
+  'stageEditor.moveSectionTitle': '移動回数上限 ＆ 移動範囲制限',
+  'stageEditor.moveLimitLabel': '移動回数上限（空欄＝無制限）',
+  'stageEditor.moveLimitPlaceholder': '無制限',
+  'stageEditor.movePresetUnlimited': '無制限',
+  'stageEditor.movePresetAbyss35': '暗域 35',
+  'stageEditor.movePresetShadow50': '暗影 50',
+  'stageEditor.moveRestrictLabel': '移動範囲制限',
+  'stageEditor.moveRestrictAnchorLabel': '制限基準',
+  'stageEditor.moveRestrictCustomHint':
+    'YAML から読み込まれたカスタム範囲（{label}）を保持しています。プリセットを選ぶと上書きされます。',
+  'logExport.meta.moveLimit': '移動回数上限',
+  'logExport.meta.moveLimitUnlimited': '無制限',
+  'logExport.meta.moveRestriction': '移動範囲制限',
+  'logExport.timeline.rejectedMoveCount': '残移動回数不足により移動不発',
+  'logExport.timeline.rejectedMoveRestrict': '移動範囲制限外により移動不発',
+  'logExport.timeline.moveCountGain': '移動回数回復',
 } as const;
 
 export type MessageKey = keyof typeof jaMessages;

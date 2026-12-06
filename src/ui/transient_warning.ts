@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import {
+  formatAreaSpecLabel,
   formatRemainingTime,
   type RejectedCommandRecord,
   type SimulationTimeline,
@@ -99,15 +100,21 @@ export function resolveRejectedResourceLabel(
 }
 
 export function buildRejectedRecordSignature(rec: RejectedCommandRecord): string {
+  const posPart =
+    rec.fromPos && rec.toPos
+      ? `${rec.fromPos.x},${rec.fromPos.y}->${rec.toPos.x},${rec.toPos.y}`
+      : '';
   return [
     rec.commandId,
     rec.abs_f,
     rec.sub_f,
     rec.actor,
     rec.actionId,
+    rec.reason,
     rec.resource,
     formatTransientResourceAmount(rec.available),
     formatTransientResourceAmount(rec.required),
+    posPart,
   ].join(':');
 }
 
@@ -159,40 +166,100 @@ export function buildTransientResourceWarning(
   locale: Locale = DEFAULT_LOCALE
 ): TransientResourceWarning | null {
   if (records.length === 0) return null;
-  const sorted = [...records].sort(compareRejectedOrder);
+  // 不可分 2 人スワップ同時不発時は先頭側のみを件数カウントし、重複ノイズを抑止する
+  const primaryOnly = records.filter((rec) => !rec.isSwapSecondary);
+  const effectiveList = primaryOnly.length > 0 ? primaryOnly : records;
+  const sorted = [...effectiveList].sort(compareRejectedOrder);
   const primary = sorted[0]!;
   const extraCount = Math.max(0, sorted.length - 1);
   const remainingClock = formatRemainingTime(primary.abs_f, sim.timeLimitF, sim.fps);
-  const actorName = resolveActorName(sim.dataset, primary.actor, locale);
+  const baseActorName = resolveActorName(sim.dataset, primary.actor, locale);
+  const actorName = primary.swapPartnerActor
+    ? translate(locale, 'transientWarn.moveSwapActor', {
+        actor: baseActorName,
+        partner: resolveActorName(sim.dataset, primary.swapPartnerActor, locale),
+      })
+    : baseActorName;
   const actionName = resolveActionLabel(sim.dataset, primary.actor, primary.actionId, locale);
   const resourceName = resolveRejectedResourceLabel(primary.resource, primary.actor, locale);
   const availableText = formatTransientResourceAmount(primary.available);
   const requiredText = formatTransientResourceAmount(primary.required);
   const deficitText = formatTransientResourceAmount(primary.deficit);
 
-  const headline =
-    extraCount > 0
-      ? translate(locale, 'transientWarn.headlineMulti', {
-          clock: remainingClock,
-          frame: primary.abs_f,
-          actor: actorName,
-          action: actionName,
-          resource: resourceName,
-          extra: extraCount,
-        })
-      : translate(locale, 'transientWarn.headlineSingle', {
-          clock: remainingClock,
-          frame: primary.abs_f,
-          actor: actorName,
-          action: actionName,
-          resource: resourceName,
-        });
+  let headline: string;
+  let detail: string;
 
-  const detail = translate(locale, 'transientWarn.detail', {
-    available: availableText,
-    required: requiredText,
-    deficit: deficitText,
-  });
+  if (primary.kind === 'move_count') {
+    headline =
+      extraCount > 0
+        ? translate(locale, 'transientWarn.moveCountHeadlineMulti', {
+            clock: remainingClock,
+            frame: primary.abs_f,
+            actor: actorName,
+            extra: extraCount,
+          })
+        : translate(locale, 'transientWarn.moveCountHeadlineSingle', {
+            clock: remainingClock,
+            frame: primary.abs_f,
+            actor: actorName,
+          });
+    detail = translate(locale, 'transientWarn.moveCountDetail', {
+      available: availableText,
+    });
+  } else if (primary.kind === 'move_restriction') {
+    headline =
+      extraCount > 0
+        ? translate(locale, 'transientWarn.moveRestrictHeadlineMulti', {
+            clock: remainingClock,
+            frame: primary.abs_f,
+            actor: actorName,
+            extra: extraCount,
+          })
+        : translate(locale, 'transientWarn.moveRestrictHeadlineSingle', {
+            clock: remainingClock,
+            frame: primary.abs_f,
+            actor: actorName,
+          });
+    const areaText = primary.moveRestriction
+      ? formatAreaSpecLabel(primary.moveRestriction.area)
+      : '';
+    const anchorText =
+      primary.moveRestriction?.anchor === 'board'
+        ? translate(locale, 'moveRestrict.anchor.board')
+        : translate(locale, 'moveRestrict.anchor.unit');
+    detail = translate(locale, 'transientWarn.moveRestrictDetail', {
+      fromX: primary.fromPos?.x ?? 0,
+      fromY: primary.fromPos?.y ?? 0,
+      toX: primary.toPos?.x ?? 0,
+      toY: primary.toPos?.y ?? 0,
+      area: areaText,
+      anchor: anchorText,
+    });
+  } else {
+    headline =
+      extraCount > 0
+        ? translate(locale, 'transientWarn.headlineMulti', {
+            clock: remainingClock,
+            frame: primary.abs_f,
+            actor: actorName,
+            action: actionName,
+            resource: resourceName,
+            extra: extraCount,
+          })
+        : translate(locale, 'transientWarn.headlineSingle', {
+            clock: remainingClock,
+            frame: primary.abs_f,
+            actor: actorName,
+            action: actionName,
+            resource: resourceName,
+          });
+
+    detail = translate(locale, 'transientWarn.detail', {
+      available: availableText,
+      required: requiredText,
+      deficit: deficitText,
+    });
+  }
 
   const dismissHint = translate(locale, 'transientWarn.dismissHint');
   const signature = `${trigger}|${sorted.map(buildRejectedRecordSignature).join('|')}`;

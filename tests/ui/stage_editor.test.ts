@@ -19,6 +19,7 @@ import {
   clearStageRestrictedTiles,
   commitStageEdit,
   createStageEditorState,
+  detectMoveRestrictionPreset,
   duplicateStageEnemy,
   finalizeStageDragEdit,
   getEnemyMaxCoreCount,
@@ -28,11 +29,14 @@ import {
   removeStageEnemy,
   resetStageEdits,
   serializeStageToYaml,
+  STAGE_MOVE_LIMIT_ABYSS,
+  STAGE_MOVE_LIMIT_SHADOW,
   summarizeStageTiles,
   undoStageEdit,
   updateEnemyExposeEvent,
   updateEnemyLocalizedName,
   updateStageEnemy,
+  updateStageMeta,
 } from '../../src/ui/stage_editor.ts';
 import { loadClonedSampleDataset } from '../engine/fixtures.ts';
 
@@ -358,5 +362,70 @@ describe('Stage Editor Pure Controller — Enemy CRUD, Specs & YAML Round-Trip',
     const diags = lintTimeline(simPainted, 'ja');
     expect(diags.some((d) => d.code === 'ALLY_ON_BLOCKED_TILE')).toBe(true);
     expect(diags.some((d) => d.code === 'ENEMY_ON_BLOCKED_TILE')).toBe(true);
+  });
+
+  it('edits move_limit presets (unlimited / Abyss 35 / Shadow 50), move_restriction presets, custom AreaSpec preservation, and YAML round-trip', () => {
+    const baseStage = loadClonedSampleDataset().stages.black_abyss_yakuzo!;
+    expect(baseStage.move_limit).toBe(STAGE_MOVE_LIMIT_ABYSS);
+
+    // 1. Preset switching: Abyss 35 -> Shadow 50 -> Unlimited -> Abyss 35
+    let res = updateStageMeta(baseStage, { move_limit: STAGE_MOVE_LIMIT_SHADOW });
+    expect(res.changed).toBe(true);
+    expect(res.stage.move_limit).toBe(50);
+
+    res = updateStageMeta(res.stage, { move_limit: null });
+    expect(res.changed).toBe(true);
+    expect(res.stage.move_limit).toBeUndefined();
+    expect(res.stage.initial_moves).toBeUndefined();
+
+    res = updateStageMeta(res.stage, {
+      move_limit: STAGE_MOVE_LIMIT_ABYSS,
+      move_restriction: 'diamond',
+      move_restriction_anchor: 'unit',
+    });
+    expect(res.stage.move_limit).toBe(35);
+    expect(res.stage.move_restriction).toBe('diamond');
+    expect(res.stage.move_restriction_anchor).toBe('unit');
+    expect(detectMoveRestrictionPreset(res.stage.move_restriction)).toBe('diamond');
+
+    // YAML round-trip preserves move_limit, move_restriction, and move_restriction_anchor
+    const yamlText = serializeStageToYaml(res.stage);
+    const parsed = StageSchema.parse(yaml.load(yamlText));
+    expect(parsed.move_limit).toBe(35);
+    expect(parsed.move_restriction).toBe('diamond');
+    expect(parsed.move_restriction_anchor).toBe('unit');
+
+    // 2. Preserves custom AreaSpec (e.g. offsets) loaded from YAML when editing other fields
+    const withCustom = updateStageMeta(res.stage, {
+      move_restriction: { offsets: [[1, 0], [-1, 0], [0, 1], [0, -1]] },
+      move_restriction_anchor: 'unit',
+    }).stage;
+    expect(detectMoveRestrictionPreset(withCustom.move_restriction)).toBe('custom');
+
+    const afterOtherEdit = updateStageMeta(withCustom, {
+      time_limit_f: 1800,
+      move_restriction_anchor: 'board',
+    }).stage;
+    expect(afterOtherEdit.move_restriction).toEqual({
+      offsets: [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ],
+    });
+    expect(afterOtherEdit.move_restriction_anchor).toBe('board');
+
+    const customYaml = serializeStageToYaml(afterOtherEdit);
+    const parsedCustom = StageSchema.parse(yaml.load(customYaml));
+    expect(parsedCustom.move_restriction).toEqual({
+      offsets: [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ],
+    });
+    expect(parsedCustom.move_restriction_anchor).toBe('board');
   });
 });

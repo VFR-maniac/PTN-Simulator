@@ -15,8 +15,10 @@ import {
   getCurrentWaveAt,
   isActionLockedByReforge,
   isAreaSpecSelfAnchored,
+  isMoveTargetAllowedByRestriction,
   resolveAreaTiles,
   resolveSnapshotUnitAttackRangeTiles,
+  resolveStageMoveAllowedTiles,
   resolveWaveDisplayName,
   type BattleSnapshot,
   type DamageSummaryAtTime,
@@ -52,6 +54,7 @@ import {
   resolveAllyBoardHudModel,
   resolveChiefPotestasDockTarget,
   resolveChiefPotestasHudModel,
+  resolveStageMoveHudModel,
   type AllyBoardHudModel,
 } from './board_hud.ts';
 import {
@@ -1462,11 +1465,123 @@ export function TacticalBoard({
     }
   }
 
+  const stageMoveHud = useMemo(
+    () =>
+      resolveStageMoveHudModel({
+        stage: sim.stage,
+        resourceSnapshot,
+        battleSnapshot: snapshot,
+        locale,
+      }),
+    [sim.stage, resourceSnapshot, snapshot, locale]
+  );
+
+  const stageMoveTipLines = useMemo<string[]>(() => {
+    if (!stageMoveHud.hasMoveLimit || stageMoveHud.remainingMoves === null || stageMoveHud.maxMoves === null) {
+      return [];
+    }
+    const lines: string[] = [
+      t('board.moveBadgeRemaining', {
+        remaining: stageMoveHud.remainingMoves,
+        max: stageMoveHud.maxMoves,
+      }),
+      t('board.moveBadgeUsed', { used: stageMoveHud.usedMoves }),
+    ];
+    if (stageMoveHud.recoveredMoves > 0) {
+      lines.push(t('board.moveBadgeRecovered', { recovered: stageMoveHud.recoveredMoves }));
+    }
+    if (stageMoveHud.isExhausted) {
+      lines.push(t('board.moveBadgeExhausted'));
+    }
+    for (const ev of stageMoveHud.recentRecoveryEvents) {
+      const sourceText = ev.label
+        ? resolveText(ev.label, ev.sourceId)
+        : ev.sourceUnitId
+          ? resolveActorName(sim.dataset, ev.sourceUnitId, locale)
+          : ev.sourceId;
+      lines.push(
+        t('board.moveBadgeRecoveryEvent', {
+          frame: ev.abs_f,
+          applied: ev.appliedAmount,
+          source: sourceText,
+        })
+      );
+    }
+    return lines;
+  }, [stageMoveHud, sim.dataset, locale, t, resolveText]);
+
+  // 編集モードで移動対象ユニットを選択・ドラッグ中かつ move_restriction がある場合の許可マス視覚ガイド
+  const moveGuideAnchorPos = useMemo<GridPos | null>(() => {
+    if (!sim.stage.move_restriction || isStageBoardModeActive) {
+      return null;
+    }
+    if (unitDrag) {
+      return unitDrag.fromPos;
+    }
+    if (isPickingTile && pickingIsAllyMove) {
+      const pickAlly =
+        (activeEditorActorId ? snapshot.allies[activeEditorActorId] : undefined) ??
+        (selectedAllyId ? snapshot.allies[selectedAllyId] : undefined);
+      if (pickAlly) {
+        return pickAlly.pos;
+      }
+      if (sim.stage.move_restriction_anchor === 'board') {
+        return { x: 0, y: 0 };
+      }
+    }
+    if (isEditMode && !targetingAction && activeEditorActorId) {
+      const activeAlly = snapshot.allies[activeEditorActorId];
+      if (activeAlly) {
+        return activeAlly.pos;
+      }
+    }
+    return null;
+  }, [
+    sim.stage.move_restriction,
+    sim.stage.move_restriction_anchor,
+    isStageBoardModeActive,
+    unitDrag,
+    isPickingTile,
+    pickingIsAllyMove,
+    isEditMode,
+    targetingAction,
+    activeEditorActorId,
+    selectedAllyId,
+    snapshot.allies,
+  ]);
+
+  const moveGuideAllowedSet = useMemo<Set<string> | null>(() => {
+    if (!sim.stage.move_restriction || !moveGuideAnchorPos) {
+      return null;
+    }
+    const allowed = resolveStageMoveAllowedTiles(sim.stage, moveGuideAnchorPos);
+    if (!allowed) return null;
+    return new Set(allowed.map((p) => `${p.x},${p.y}`));
+  }, [sim.stage, moveGuideAnchorPos]);
+
   // ユニット直接 D&D プレビュー用の相手味方・有効性チェック（moveUnitOnBoard と同一の占有解決ヘルパを共有）
   const unitDragHoveredTile = unitDrag?.hoveredTile ?? null;
   const unitDragIsValid = unitDragHoveredTile
     ? canMoveUnitToTile(sim.stage, unitDragHoveredTile)
     : false;
+  const unitDragIsSameTile =
+    unitDrag !== null &&
+    unitDragHoveredTile !== null &&
+    unitDragHoveredTile.x === unitDrag.fromPos.x &&
+    unitDragHoveredTile.y === unitDrag.fromPos.y;
+  const unitDragOutOfRange =
+    unitDrag !== null &&
+    unitDragHoveredTile !== null &&
+    unitDragIsValid &&
+    !unitDragIsSameTile &&
+    sim.stage.move_restriction !== undefined &&
+    !isMoveTargetAllowedByRestriction(sim.stage, unitDrag.fromPos, unitDragHoveredTile);
+  const unitDragMovesExhausted =
+    unitDrag !== null &&
+    unitDragHoveredTile !== null &&
+    unitDragIsValid &&
+    !unitDragIsSameTile &&
+    stageMoveHud.isExhausted;
   const unitDragSwapAlly = (() => {
     if (!unitDrag || !unitDragHoveredTile || !unitDragIsValid) {
       return null;
@@ -1531,6 +1646,82 @@ export function TacticalBoard({
               </span>
             </span>
           )}
+          {stageMoveHud.hasMoveLimit &&
+            stageMoveHud.remainingMoves !== null &&
+            stageMoveHud.maxMoves !== null && (
+              <span
+                className={`badge board-move-badge${
+                  stageMoveHud.isExhausted
+                    ? ' is-exhausted'
+                    : stageMoveHud.isLow
+                      ? ' is-low'
+                      : ' is-normal'
+                }`}
+                {...tooltip.bind(
+                  {
+                    title: t('board.moveBadgeTipTitle'),
+                    badge: `${stageMoveHud.remainingMoves} / ${stageMoveHud.maxMoves}`,
+                    lines: stageMoveTipLines,
+                    accent: stageMoveHud.isExhausted
+                      ? 'dmg'
+                      : stageMoveHud.isLow
+                        ? 'amber'
+                        : 'cyan',
+                  },
+                  { includeFocus: false }
+                )}
+              >
+                <svg
+                  className="board-move-icon"
+                  viewBox="0 0 16 16"
+                  width="12"
+                  height="12"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M3 5h8.5M9.5 2.5L12 5l-2.5 2.5M13 11H4.5M6.5 8.5L4 11l2.5 2.5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                <span>
+                  {stageMoveHud.remainingMoves}/{stageMoveHud.maxMoves}
+                </span>
+              </span>
+            )}
+          {stageMoveHud.hasRestriction &&
+            stageMoveHud.restrictionShortLabel &&
+            stageMoveHud.restrictionAnchorLabel && (
+              <span
+                className="badge board-move-restrict-badge"
+                {...tooltip.bind(
+                  {
+                    title: t('board.moveRestrictTipTitle'),
+                    badge: stageMoveHud.restrictionShortLabel,
+                    lines: [
+                      t('board.moveRestrictTipArea', {
+                        area:
+                          stageMoveHud.restrictionAreaLabel ?? stageMoveHud.restrictionShortLabel,
+                      }),
+                      t('board.moveRestrictTipAnchor', {
+                        anchor: stageMoveHud.restrictionAnchorLabel,
+                      }),
+                      t('board.moveRestrictTipDesc'),
+                    ],
+                    accent: 'amber',
+                  },
+                  { includeFocus: false }
+                )}
+              >
+                <span aria-hidden="true">◇</span>
+                <span>
+                  {t('board.moveRestrictBadge', { label: stageMoveHud.restrictionShortLabel })}
+                </span>
+              </span>
+            )}
         </div>
         <div className="header-group board-header-status">
           <span className="pane-subtitle board-selected-label">{selectedLabel}</span>
@@ -1885,6 +2076,47 @@ export function TacticalBoard({
                 </g>
               );
             })
+          )}
+
+          {/* 1.25. 移動範囲制限の視覚ガイド（編集モードで対象ユニット選択・ドラッグ・移動先ピックアップ中のみ表示・pointer-events: none） */}
+          {moveGuideAllowedSet && (
+            <g className="board-move-restriction-guide" style={{ pointerEvents: 'none' }}>
+              {Array.from({ length: rows }).map((_, y) =>
+                Array.from({ length: cols }).map((__, x) => {
+                  const key = `${x},${y}`;
+                  const rx = PAD_X + x * CELL_SIZE;
+                  const ry = PAD_TOP + y * CELL_SIZE;
+                  const isAllowed =
+                    moveGuideAllowedSet.has(key) && canMoveUnitToTile(sim.stage, { x, y });
+                  return isAllowed ? (
+                    <rect
+                      key={`mv-guide-${key}`}
+                      x={rx + 3}
+                      y={ry + 3}
+                      width={CELL_SIZE - 6}
+                      height={CELL_SIZE - 6}
+                      rx={5}
+                      fill="rgba(56, 189, 248, 0.13)"
+                      stroke="rgba(56, 189, 248, 0.72)"
+                      strokeWidth={1.6}
+                      strokeDasharray="4 2.5"
+                    />
+                  ) : (
+                    <rect
+                      key={`mv-guide-${key}`}
+                      x={rx + 2}
+                      y={ry + 2}
+                      width={CELL_SIZE - 4}
+                      height={CELL_SIZE - 4}
+                      rx={5}
+                      fill="rgba(8, 12, 22, 0.48)"
+                      stroke="rgba(244, 63, 94, 0.22)"
+                      strokeWidth={1}
+                    />
+                  );
+                })
+              )}
+            </g>
           )}
 
           {/* 1.5. 巨大ボス下層（allow_ally_overlap: true のダメージ判定床レイヤー・pointer-events: none で味方操作非干渉） */}
@@ -3792,16 +4024,17 @@ export function TacticalBoard({
                   toTile !== null &&
                   toTile.x === unitDrag.fromPos.x &&
                   toTile.y === unitDrag.fromPos.y;
+                const dragWillFizzle = unitDragMovesExhausted || unitDragOutOfRange;
                 const accentStroke = !toTile
                   ? '#94a3b8'
-                  : !unitDragIsValid
+                  : !unitDragIsValid || dragWillFizzle
                     ? '#fb7185'
                     : unitDragSwapAlly
                       ? '#fbbf24'
                       : '#34d399';
                 const accentFill = !toTile
                   ? 'transparent'
-                  : !unitDragIsValid
+                  : !unitDragIsValid || dragWillFizzle
                     ? 'rgba(251, 113, 133, 0.24)'
                     : unitDragSwapAlly
                       ? 'rgba(251, 191, 36, 0.26)'
@@ -3887,9 +4120,13 @@ export function TacticalBoard({
                         {(() => {
                           const badgeText = !unitDragIsValid
                             ? t('board.dragBlockedBadge')
-                            : unitDragSwapAlly
-                              ? `${t('board.dragSwapBadge')} ${unitDragSwapAlly.name}`
-                              : `${toTile.x},${toTile.y}`;
+                            : unitDragMovesExhausted
+                              ? t('board.dragMoveExhaustedBadge')
+                              : unitDragOutOfRange
+                                ? t('board.dragMoveOutOfRangeBadge')
+                                : unitDragSwapAlly
+                                  ? `${t('board.dragSwapBadge')} ${unitDragSwapAlly.name}`
+                                  : `${toTile.x},${toTile.y}`;
                           const isAsciiBadge = /^[\x20-\x7e]+$/.test(badgeText);
                           const badgeW = Math.max(
                             52,
@@ -5171,6 +5408,86 @@ export function TacticalBoard({
               </div>
             </div>
           )}
+
+        {/* オーバーレイ層 2.5: モバイル専用・残移動回数＆移動制限コンパクトピル（ヘッダ非表示環境でも 0px シフトで常時視認） */}
+        {isMobileViewport && (stageMoveHud.hasMoveLimit || stageMoveHud.hasRestriction) && (
+          <div className="board-mobile-move-hud">
+            {stageMoveHud.hasMoveLimit &&
+              stageMoveHud.remainingMoves !== null &&
+              stageMoveHud.maxMoves !== null && (
+                <span
+                  className={`badge board-move-badge${
+                    stageMoveHud.isExhausted
+                      ? ' is-exhausted'
+                      : stageMoveHud.isLow
+                        ? ' is-low'
+                        : ' is-normal'
+                  }`}
+                  {...tooltip.bind(
+                    {
+                      title: t('board.moveBadgeTipTitle'),
+                      badge: `${stageMoveHud.remainingMoves} / ${stageMoveHud.maxMoves}`,
+                      lines: stageMoveTipLines,
+                      accent: stageMoveHud.isExhausted
+                        ? 'dmg'
+                        : stageMoveHud.isLow
+                          ? 'amber'
+                          : 'cyan',
+                    },
+                    { includeFocus: false }
+                  )}
+                >
+                  <svg
+                    className="board-move-icon"
+                    viewBox="0 0 16 16"
+                    width="11"
+                    height="11"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M3 5h8.5M9.5 2.5L12 5l-2.5 2.5M13 11H4.5M6.5 8.5L4 11l2.5 2.5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                  <span>
+                    {stageMoveHud.remainingMoves}/{stageMoveHud.maxMoves}
+                  </span>
+                </span>
+              )}
+            {stageMoveHud.hasRestriction &&
+              stageMoveHud.restrictionShortLabel &&
+              stageMoveHud.restrictionAnchorLabel && (
+                <span
+                  className="badge board-move-restrict-badge"
+                  {...tooltip.bind(
+                    {
+                      title: t('board.moveRestrictTipTitle'),
+                      badge: stageMoveHud.restrictionShortLabel,
+                      lines: [
+                        t('board.moveRestrictTipArea', {
+                          area:
+                            stageMoveHud.restrictionAreaLabel ?? stageMoveHud.restrictionShortLabel,
+                        }),
+                        t('board.moveRestrictTipAnchor', {
+                          anchor: stageMoveHud.restrictionAnchorLabel,
+                        }),
+                        t('board.moveRestrictTipDesc'),
+                      ],
+                      accent: 'amber',
+                    },
+                    { includeFocus: false }
+                  )}
+                >
+                  <span aria-hidden="true">◇</span>
+                  <span>{stageMoveHud.restrictionShortLabel}</span>
+                </span>
+              )}
+          </div>
+        )}
 
         {/* オーバーレイ層 3: 盤面右下寄り・大型丸型局長権能 HUD（閲覧・編集モード共通常時表示／0px シフト・通常＆限界突破の 2 モード自動切替） */}
         {showPotestasOrb && activePotestas && chiefPotestasHud && (

@@ -69,6 +69,8 @@ export const CrimebrandTriggerSpecSchema = z.object({
   target_scope: CrimebrandTriggerTargetScopeSchema.default('self'),
   modifiers: z.array(ModifierSpecSchema).default([]),
   energy_gain: z.number().optional(),
+  move_count_gain: z.number().int().min(1).optional(),
+  allow_move_overflow: z.boolean().optional(),
   condition: z.string().optional(),
   requires: RequiresSchema,
 });
@@ -116,6 +118,10 @@ export const CrimebrandSchema = z.object({
   slot_stats: CrimebrandSlotStatsSchema.optional(),
   // 戦闘開始時の開幕エネルギー加算値（通常 EG 消費キャラ usesStandardEnergy のみ適用）
   opening_energy_gain: z.number().min(0).optional(),
+  // 戦闘開始時の開幕移動回数回復加算値（move_limit 設定ステージで適用）
+  opening_move_count_gain: z.number().int().min(1).optional(),
+  // 開幕移動回数回復で move_limit 上限超過を許容するか（既定 false）
+  allow_move_overflow: z.boolean().optional(),
   // セット成立時の常時エネルギー回復速度アップ加算値（部位 slot_stats の energy_regen とは独立に合算）
   energy_recovery_rate_bonus: z.number().optional(),
   // 限界突破値累計トリガーによるエネルギー回復（権能『限界突破』選択時・通常 EG 消費キャラのみ適用）

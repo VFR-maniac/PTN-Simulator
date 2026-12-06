@@ -1,19 +1,27 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import type {
-  ActiveBuffInstance,
-  AllySnapshot,
-  BattleSnapshot,
-  OverlimitBuffSnapshot,
-  ResourceFrameSnapshot,
-  UnitResourceFrameData,
-} from '../engine/index.ts';
-import { DEFAULT_LOCALE, resolveLocalizedText, type Locale } from '../i18n/index.ts';
 import {
+  formatAreaSpecLabel,
+  type ActiveBuffInstance,
+  type AllySnapshot,
+  type BattleSnapshot,
+  type MoveCountGainRecord,
+  type MoveRestrictionInfo,
+  type OverlimitBuffSnapshot,
+  type ResourceFrameSnapshot,
+  type UnitResourceFrameData,
+} from '../engine/index.ts';
+import { DEFAULT_LOCALE, resolveLocalizedText, translate, type Locale } from '../i18n/index.ts';
+import {
+  resolveStageInitialMoves,
+  resolveStageMoveRestriction,
   usesStandardEnergy,
   type ChiefPotestas,
+  type ConcreteAreaSpec,
   type Convict,
   type GameDataset,
+  type MoveRestrictionAnchor,
+  type Stage,
 } from '../schema/index.ts';
 
 export const MAX_BOARD_HUD_TOP_BADGES = 2;
@@ -468,6 +476,29 @@ export interface ResourceStripSummaryModel {
   coreBreakRefundCount: number;
   activeOverflowPoolCount: number;
   cancelledSummonCount: number;
+  remainingMoves: number | null;
+  maxMoves: number | null;
+  usedMoves: number;
+  recoveredMoves: number;
+  moveRestriction: MoveRestrictionInfo | null;
+  hasMoveShortfall: boolean;
+  hasMoveRestrictionViolation: boolean;
+}
+
+export interface StageMoveHudModel {
+  hasMoveLimit: boolean;
+  remainingMoves: number | null;
+  maxMoves: number | null;
+  usedMoves: number;
+  recoveredMoves: number;
+  isExhausted: boolean;
+  isLow: boolean;
+  hasRestriction: boolean;
+  moveRestriction: MoveRestrictionInfo | null;
+  restrictionShortLabel: string | null;
+  restrictionAreaLabel: string | null;
+  restrictionAnchorLabel: string | null;
+  recentRecoveryEvents: MoveCountGainRecord[];
 }
 
 function clamp01(value: number): number {
@@ -1584,5 +1615,124 @@ export function resolveResourceStripSummary(
     coreBreakRefundCount,
     activeOverflowPoolCount,
     cancelledSummonCount,
+    remainingMoves: snapshot.remainingMoves,
+    maxMoves: snapshot.maxMoves,
+    usedMoves: snapshot.usedMoves,
+    recoveredMoves: snapshot.recoveredMoves,
+    moveRestriction: snapshot.moveRestriction,
+    hasMoveShortfall: snapshot.hasMoveShortfallUpToFrame,
+    hasMoveRestrictionViolation: snapshot.hasMoveRestrictionViolationUpToFrame,
+  };
+}
+
+/**
+ * 移動範囲制限エリアの短縮表示ラベルを多言語整形する純粋ヘルパ。
+ */
+export function formatMoveRestrictionShortLabel(
+  area: ConcreteAreaSpec,
+  locale: Locale = DEFAULT_LOCALE
+): string {
+  if (typeof area === 'string') {
+    switch (area) {
+      case 'diamond_5':
+      case 'cross':
+        return translate(locale, 'moveRestrict.short.diamond_5');
+      case 'diamond':
+        return translate(locale, 'moveRestrict.short.diamond');
+      case 'grid_3x3':
+        return translate(locale, 'moveRestrict.short.grid_3x3');
+      case 'single':
+      case 'tile':
+      case 'self':
+      case 'target_unit':
+        return translate(locale, 'moveRestrict.short.single');
+      case 'front_3x4':
+        return translate(locale, 'moveRestrict.short.front_3x4');
+      case 'row_col':
+        return translate(locale, 'moveRestrict.short.row_col');
+      default:
+        return formatAreaSpecLabel(area);
+    }
+  }
+  return formatAreaSpecLabel(area);
+}
+
+/**
+ * 移動範囲制限の基準点（unit / board）の表示ラベルを多言語整形する純粋ヘルパ。
+ */
+export function formatMoveRestrictionAnchorLabel(
+  anchor: MoveRestrictionAnchor,
+  locale: Locale = DEFAULT_LOCALE
+): string {
+  return anchor === 'board'
+    ? translate(locale, 'moveRestrict.anchor.board')
+    : translate(locale, 'moveRestrict.anchor.unit');
+}
+
+/**
+ * 盤面ヘッダ・モバイル HUD・リソースストリップ向けのステージ移動回数＆移動制限表示モデルを純粋算出する。
+ */
+export function resolveStageMoveHudModel(input: {
+  stage: Pick<Stage, 'move_limit' | 'initial_moves' | 'move_restriction' | 'move_restriction_anchor'>;
+  resourceSnapshot?: ResourceFrameSnapshot | null;
+  battleSnapshot?: Pick<
+    BattleSnapshot,
+    'remainingMoves' | 'maxMoves' | 'usedMoves' | 'moveRestriction'
+  > | null;
+  locale?: Locale;
+}): StageMoveHudModel {
+  const locale = input.locale ?? DEFAULT_LOCALE;
+  const maxMoves =
+    input.resourceSnapshot?.maxMoves ??
+    input.battleSnapshot?.maxMoves ??
+    (input.stage.move_limit !== undefined ? Math.max(0, Math.floor(input.stage.move_limit)) : null);
+  const hasMoveLimit = maxMoves !== null;
+  const remainingMoves = hasMoveLimit
+    ? (input.battleSnapshot?.remainingMoves ??
+      input.resourceSnapshot?.remainingMoves ??
+      resolveStageInitialMoves(input.stage))
+    : null;
+  const usedMoves = input.battleSnapshot?.usedMoves ?? input.resourceSnapshot?.usedMoves ?? 0;
+  const recoveredMoves = input.resourceSnapshot?.recoveredMoves ?? 0;
+  const isExhausted = hasMoveLimit && remainingMoves !== null && remainingMoves <= 0;
+  const lowThreshold =
+    maxMoves !== null && maxMoves > 0 ? Math.min(5, Math.max(1, Math.floor(maxMoves * 0.2))) : 0;
+  const isLow =
+    hasMoveLimit &&
+    !isExhausted &&
+    remainingMoves !== null &&
+    lowThreshold > 0 &&
+    remainingMoves <= lowThreshold;
+
+  const moveRestriction =
+    input.resourceSnapshot?.moveRestriction ??
+    input.battleSnapshot?.moveRestriction ??
+    resolveStageMoveRestriction(input.stage);
+  const hasRestriction = moveRestriction !== null;
+  const restrictionShortLabel = moveRestriction
+    ? formatMoveRestrictionShortLabel(moveRestriction.area, locale)
+    : null;
+  const restrictionAreaLabel = moveRestriction ? formatAreaSpecLabel(moveRestriction.area) : null;
+  const restrictionAnchorLabel = moveRestriction
+    ? formatMoveRestrictionAnchorLabel(moveRestriction.anchor, locale)
+    : null;
+  const recentRecoveryEvents = input.resourceSnapshot
+    ? input.resourceSnapshot.moveGainEventsUpToFrame.slice(-5)
+    : [];
+
+  return {
+    hasMoveLimit,
+    remainingMoves,
+    maxMoves,
+    usedMoves,
+    recoveredMoves,
+    isExhausted,
+    isLow,
+    hasRestriction,
+    moveRestriction,
+    restrictionShortLabel,
+    restrictionAreaLabel,
+    restrictionAnchorLabel,
+    recentRecoveryEvents,
   };
 }

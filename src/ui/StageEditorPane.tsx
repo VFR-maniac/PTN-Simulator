@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
+  formatAreaSpecLabel,
   formatRemainingTime,
   resolveWaveDisplayName,
   type SimulationTimeline,
@@ -16,7 +17,10 @@ import {
   type Stage,
 } from '../schema/index.ts';
 import {
+  detectMoveRestrictionPreset,
   getEnemyMaxCoreCount,
+  STAGE_MOVE_LIMIT_ABYSS,
+  STAGE_MOVE_LIMIT_SHADOW,
   summarizeStageTiles,
   updateEnemyLocalizedName,
   updateLocalizedOptionalText,
@@ -25,6 +29,7 @@ import {
   type EnemyPathPointPatch,
   type EnemyUpdatePatch,
   type StageMetaUpdatePatch,
+  type StageMoveRestrictionPresetKey,
   type StagePaintTool,
   type StageWaveAddOptions,
   type StageWaveUpdatePatch,
@@ -404,6 +409,144 @@ export function StageEditorPane({
             <span>{t('stageEditor.chiefEnabledLabel')}</span>
           </label>
         </div>
+
+        {/* 移動回数上限（暗域35 / 暗影50 / 無制限）＆ 汎用移動範囲制限 */}
+        {(() => {
+          const moveLimit = draftStage.move_limit;
+          const restrictPreset = detectMoveRestrictionPreset(draftStage.move_restriction);
+          const restrictAnchor = draftStage.move_restriction_anchor ?? 'unit';
+          const customAreaLabel =
+            restrictPreset === 'custom' && draftStage.move_restriction
+              ? formatAreaSpecLabel(draftStage.move_restriction)
+              : '';
+          return (
+            <div className="stage-move-config">
+              <div className="stage-section-head">
+                <strong className="stage-section-title">{t('stageEditor.moveSectionTitle')}</strong>
+              </div>
+              <div className="stage-move-limit-row">
+                <label className="stage-field stage-move-limit-field">
+                  <span className="stage-field-label">{t('stageEditor.moveLimitLabel')}</span>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={999}
+                    step={1}
+                    className="stage-input"
+                    placeholder={t('stageEditor.moveLimitPlaceholder')}
+                    value={moveLimit ?? ''}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      if (raw === '') {
+                        onUpdateStageMeta({ move_limit: null });
+                        return;
+                      }
+                      const parsed = Number(raw);
+                      if (Number.isFinite(parsed)) {
+                        onUpdateStageMeta({ move_limit: parsed });
+                      }
+                    }}
+                  />
+                </label>
+                <div
+                  className="stage-move-preset-row"
+                  role="group"
+                  aria-label={t('stageEditor.moveLimitLabel')}
+                >
+                  <button
+                    type="button"
+                    className={`btn btn-sm${moveLimit === undefined ? ' btn-primary' : ''}`}
+                    aria-pressed={moveLimit === undefined}
+                    onClick={() => onUpdateStageMeta({ move_limit: null })}
+                  >
+                    {t('stageEditor.movePresetUnlimited')}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm${moveLimit === STAGE_MOVE_LIMIT_ABYSS ? ' btn-primary' : ''}`}
+                    aria-pressed={moveLimit === STAGE_MOVE_LIMIT_ABYSS}
+                    onClick={() => onUpdateStageMeta({ move_limit: STAGE_MOVE_LIMIT_ABYSS })}
+                  >
+                    {t('stageEditor.movePresetAbyss35')}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm${moveLimit === STAGE_MOVE_LIMIT_SHADOW ? ' btn-primary' : ''}`}
+                    aria-pressed={moveLimit === STAGE_MOVE_LIMIT_SHADOW}
+                    onClick={() => onUpdateStageMeta({ move_limit: STAGE_MOVE_LIMIT_SHADOW })}
+                  >
+                    {t('stageEditor.movePresetShadow50')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="stage-move-restrict-grid">
+                <label className="stage-field">
+                  <span className="stage-field-label">{t('stageEditor.moveRestrictLabel')}</span>
+                  <select
+                    className="stage-select"
+                    value={restrictPreset}
+                    onChange={(e) => {
+                      const val = e.target.value as StageMoveRestrictionPresetKey;
+                      if (val === 'none') {
+                        onUpdateStageMeta({ move_restriction: null });
+                      } else if (val === 'diamond_5' || val === 'diamond' || val === 'grid_3x3') {
+                        onUpdateStageMeta({ move_restriction: val });
+                      }
+                    }}
+                  >
+                    <option value="none">{t('moveRestrict.preset.none')}</option>
+                    <option value="diamond_5">{t('moveRestrict.preset.diamond_5')}</option>
+                    <option value="diamond">{t('moveRestrict.preset.diamond')}</option>
+                    <option value="grid_3x3">{t('moveRestrict.preset.grid_3x3')}</option>
+                    {restrictPreset === 'custom' && (
+                      <option value="custom">
+                        {t('moveRestrict.preset.custom', { label: customAreaLabel })}
+                      </option>
+                    )}
+                  </select>
+                </label>
+
+                {draftStage.move_restriction !== undefined && (
+                  <div className="stage-field">
+                    <span className="stage-field-label">
+                      {t('stageEditor.moveRestrictAnchorLabel')}
+                    </span>
+                    <div
+                      className="stage-move-anchor-group"
+                      role="group"
+                      aria-label={t('stageEditor.moveRestrictAnchorLabel')}
+                    >
+                      <button
+                        type="button"
+                        className={`btn btn-sm${restrictAnchor === 'unit' ? ' btn-primary' : ''}`}
+                        aria-pressed={restrictAnchor === 'unit'}
+                        onClick={() => onUpdateStageMeta({ move_restriction_anchor: 'unit' })}
+                      >
+                        {t('moveRestrict.anchor.unit')}
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-sm${restrictAnchor === 'board' ? ' btn-primary' : ''}`}
+                        aria-pressed={restrictAnchor === 'board'}
+                        onClick={() => onUpdateStageMeta({ move_restriction_anchor: 'board' })}
+                      >
+                        {t('moveRestrict.anchor.board')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {restrictPreset === 'custom' && (
+                <p className="stage-move-custom-hint">
+                  {t('stageEditor.moveRestrictCustomHint', { label: customAreaLabel })}
+                </p>
+              )}
+            </div>
+          );
+        })()}
 
         <p className="stage-live-hint">{t('stageEditor.liveHint')}</p>
         <div className="stage-action-bar">

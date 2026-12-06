@@ -484,6 +484,27 @@ export function buildBattleLogExportText(options: BattleLogExportOptions): strin
   lines.push(
     `${translate(locale, 'logExport.meta.simFrames')}: ${maxFrame}F (timeLimit=${sim.timeLimitF}F, ${sim.fps}fps)`
   );
+  if (resourceAnalysis.maxMoves !== null) {
+    const initialPart =
+      resourceAnalysis.initialMoves !== null &&
+      resourceAnalysis.initialMoves !== resourceAnalysis.maxMoves
+        ? `, initial=${resourceAnalysis.initialMoves}`
+        : '';
+    const recoveredPart =
+      resourceAnalysis.totalRecoveredMoves > 0
+        ? `, recovered=+${resourceAnalysis.totalRecoveredMoves}`
+        : '';
+    lines.push(
+      `${translate(locale, 'logExport.meta.moveLimit')}: ${resourceAnalysis.maxMoves} (used=${resourceAnalysis.totalUsedMoves}${initialPart}${recoveredPart})`
+    );
+  }
+  if (resourceAnalysis.moveRestriction) {
+    lines.push(
+      `${translate(locale, 'logExport.meta.moveRestriction')}: ${formatAreaSpecLabel(
+        resourceAnalysis.moveRestriction.area
+      )} (anchor=${resourceAnalysis.moveRestriction.anchor})`
+    );
+  }
   lines.push(`${translate(locale, 'logExport.meta.totalScore')}: ${totalScoreLine}`);
   if (sim.rejectedCommands.length > 0) {
     lines.push(
@@ -790,12 +811,29 @@ export function buildBattleLogExportText(options: BattleLogExportOptions): strin
       const r = entry.rejected;
       const actorName = resolveActorName(sim.dataset, r.actor, locale);
       const actionLabel = resolveActionLabel(sim.dataset, r.actor, r.actionId, locale);
-      lines.push(
-        `${ts(r.abs_f, r.sub_f)} [REJECT] ${actorName} | ${actionLabel} | ${translate(
-          locale,
-          'logExport.timeline.rejected'
-        )} (${r.resource}: need ${formatNumCompact(r.required, 1)}, have ${formatNumCompact(r.available, 1)}, cmd=${r.commandId})`
-      );
+      if (r.kind === 'move_count') {
+        lines.push(
+          `${ts(r.abs_f, r.sub_f)} [REJECT] ${actorName} | ${actionLabel} | ${translate(
+            locale,
+            'logExport.timeline.rejectedMoveCount'
+          )} (remaining=${formatNumCompact(r.available, 1)}, need=1, cmd=${r.commandId})`
+        );
+      } else if (r.kind === 'move_restriction') {
+        const areaText = r.moveRestriction ? formatAreaSpecLabel(r.moveRestriction.area) : '';
+        lines.push(
+          `${ts(r.abs_f, r.sub_f)} [REJECT] ${actorName} | ${actionLabel} | ${translate(
+            locale,
+            'logExport.timeline.rejectedMoveRestrict'
+          )} (${r.fromPos?.x ?? 0},${r.fromPos?.y ?? 0}->${r.toPos?.x ?? 0},${r.toPos?.y ?? 0}, area=${areaText}, cmd=${r.commandId})`
+        );
+      } else {
+        lines.push(
+          `${ts(r.abs_f, r.sub_f)} [REJECT] ${actorName} | ${actionLabel} | ${translate(
+            locale,
+            'logExport.timeline.rejected'
+          )} (${r.resource}: need ${formatNumCompact(r.required, 1)}, have ${formatNumCompact(r.available, 1)}, cmd=${r.commandId})`
+        );
+      }
       continue;
     }
 
@@ -1198,6 +1236,23 @@ export function buildBattleLogExportText(options: BattleLogExportOptions): strin
             : srcName;
         lines.push(
           `${ts(ev.abs_f, ev.sub_f)} [EG] ${srcName} | ${label} | -> ${targets} (+${formatNumCompact(ev.amount, 1)})`
+        );
+        break;
+      }
+
+      case 'move_count_gain': {
+        const srcName = ev.sourceUnitId
+          ? resolveActorName(sim.dataset, ev.sourceUnitId, locale)
+          : resolveLocalizedText(sim.stage.name, locale, undefined, sim.stage.id);
+        const label = ev.label
+          ? resolveLocalizedText(ev.label, locale)
+          : ev.crimebrandId
+            ? resolveCrimebrandLabel(sim.dataset, ev.crimebrandId, locale)
+            : translate(locale, 'logExport.timeline.moveCountGain');
+        lines.push(
+          `${ts(ev.abs_f, ev.sub_f)} [MOVE] ${srcName} | ${label} | +${ev.amount}${
+            ev.allowOverflow ? ' (overflow)' : ''
+          }`
         );
         break;
       }

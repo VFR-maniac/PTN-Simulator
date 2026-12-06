@@ -482,6 +482,10 @@ export const ModifierSpecSchema = z.object({
   overflow_heal_skill_slot: SkillSlotSchema.optional(),
   // 指定枷以上で親昇格バフ終了後もマーカー消去まで溢れ回復変換ATKを永続維持する（例: イェレナ3枷）
   overflow_heal_persist_min_shackle: z.number().int().min(0).max(5).optional(),
+  // 移動回数回復フック（バフ適用時／ステージ選択バフ発動時の移動回数回復・周期回復・上限超過許可）
+  move_count_gain: z.number().int().min(1).optional(),
+  move_count_gain_interval_f: z.number().int().min(1).optional(),
+  allow_move_overflow: z.boolean().optional(),
   // 状態フラグ専用バフ（ダメージ乗区ブレイクダウンへ+0%ノイズとして計上しない）
   is_state_flag_only: z.boolean().optional(),
   // MAX 参照比較グループ（同一グループ内で最大値のみ採用し他を破棄記録）
@@ -634,6 +638,24 @@ export const EffectAtomSchema = z.discriminatedUnion('type', [
     interval_f: z.number().int().min(1).optional(),
     ticks: z.number().int().min(1).optional(),
     scales_with_regen: z.boolean().default(false),
+  }),
+  z.object({
+    type: z.literal('move_count'),
+    pri: z.number().int().default(50),
+    amount: z.number().int().min(1),
+    skill_slot: SkillSlotSchema.optional(),
+    amounts_by_level: z.array(z.number().int().min(0)).min(1).max(10).optional(),
+    shackle_bonuses: z
+      .array(
+        z.object({
+          min_shackle: z.number().int().min(1).max(5),
+          bonus: z.number().int(),
+        })
+      )
+      .optional(),
+    // true の場合のみステージの move_limit 上限超過を許容（既定 false: move_limit でクランプ）
+    allow_move_overflow: z.boolean().default(false),
+    note: LocalizedTextSchema.optional(),
   }),
   z.object({
     type: z.literal('time_stop'),

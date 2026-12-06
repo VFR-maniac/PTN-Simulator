@@ -9667,6 +9667,162 @@ input {
   min-width: 2.4rem;
 }
 
+/* ==========================================================================
+   ステージ移動回数 HUD ＆ 移動範囲制限インジケータ ＆ ステージエディタ設定
+   ========================================================================== */
+.board-move-badge,
+.board-move-restrict-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+}
+
+.board-move-icon {
+  flex-shrink: 0;
+  display: block;
+}
+
+.board-move-badge.is-normal {
+  background: rgba(14, 116, 144, 0.24);
+  border-color: rgba(56, 189, 248, 0.6);
+  color: #bae6fd;
+}
+
+.board-move-badge.is-low {
+  background: rgba(180, 83, 9, 0.28);
+  border-color: rgba(251, 191, 36, 0.72);
+  color: #fde68a;
+}
+
+.board-move-badge.is-exhausted {
+  background: rgba(159, 18, 57, 0.36);
+  border-color: rgba(251, 113, 133, 0.85);
+  color: #ffe4e6;
+}
+
+.board-move-restrict-badge {
+  background: rgba(120, 53, 15, 0.28);
+  border-color: rgba(245, 158, 11, 0.65);
+  color: #fde68a;
+}
+
+.board-mobile-move-hud {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: calc(100% - 12px);
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.board-mobile-move-hud > .badge {
+  pointer-events: auto;
+  font-size: 0.74rem;
+  padding: 0.08rem 0.42rem;
+  background-color: rgba(11, 15, 25, 0.88);
+  backdrop-filter: blur(4px);
+}
+
+.resource-hud-summary-chip.is-move {
+  background: rgba(14, 116, 144, 0.24);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
+}
+
+.resource-hud-summary-chip.is-move-restrict {
+  background: rgba(120, 53, 15, 0.26);
+  border: 1px solid rgba(245, 158, 11, 0.6);
+  color: #fde68a;
+}
+
+.resource-hud-move-pill.is-low {
+  border-color: rgba(251, 191, 36, 0.68);
+}
+
+.resource-hud-move-pill.is-exhausted {
+  border-color: rgba(251, 113, 133, 0.82);
+  background: rgba(159, 18, 57, 0.28);
+}
+
+.resource-hud-move-restrict-tag {
+  margin-left: 0.24rem;
+  padding: 0.04rem 0.34rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(251, 191, 36, 0.52);
+  color: #fde68a;
+}
+
+.stage-move-config {
+  display: flex;
+  flex-direction: column;
+  gap: 0.44rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.stage-move-limit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.42rem 0.55rem;
+}
+
+.stage-move-limit-field {
+  flex: 1 1 130px;
+  min-width: 110px;
+}
+
+.stage-move-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.32rem;
+  align-items: center;
+}
+
+.stage-move-restrict-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.42rem 0.55rem;
+}
+
+.stage-move-anchor-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.32rem;
+}
+
+.stage-move-custom-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  line-height: 1.38;
+}
+
+.app-shell.is-mobile-viewport .stage-move-restrict-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.app-shell.is-mobile-viewport .stage-move-preset-row .btn,
+.app-shell.is-mobile-viewport .stage-move-anchor-group .btn {
+  min-height: 34px;
+  touch-action: manipulation;
+}
+
 
 
 

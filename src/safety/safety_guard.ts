@@ -868,6 +868,50 @@ export function validateDatasetIntegrity(
       }
     });
 
+    const moveRecoveryIds = new Set<string>();
+    (stage.move_recovery_events ?? []).forEach((mrEv, mrIdx) => {
+      if (moveRecoveryIds.has(mrEv.id)) {
+        issues.push({
+          code: 'DUPLICATE_ID',
+          source,
+          path: `move_recovery_events[${mrIdx}].id`,
+          message: translate(locale, 'safety.duplicateMoveRecoveryId', {
+            eventId: mrEv.id,
+            stageId: stage.id,
+          }),
+        });
+      } else {
+        moveRecoveryIds.add(mrEv.id);
+      }
+      if (mrEv.wave_id !== undefined && !waveIds.has(mrEv.wave_id)) {
+        issues.push({
+          code: 'MISSING_REFERENCE',
+          source,
+          path: `move_recovery_events[${mrIdx}].wave_id`,
+          message: translate(locale, 'safety.undefinedMoveRecoveryWave', {
+            eventId: mrEv.id,
+            stageId: stage.id,
+            waveId: mrEv.wave_id,
+          }),
+        });
+      }
+      if (
+        mrEv.requires_stage_buff_id !== undefined &&
+        !stageModifierIds.has(mrEv.requires_stage_buff_id)
+      ) {
+        issues.push({
+          code: 'MISSING_REFERENCE',
+          source,
+          path: `move_recovery_events[${mrIdx}].requires_stage_buff_id`,
+          message: translate(locale, 'safety.undefinedMoveRecoveryBuff', {
+            eventId: mrEv.id,
+            stageId: stage.id,
+            buffId: mrEv.requires_stage_buff_id,
+          }),
+        });
+      }
+    });
+
     const enemyIds = new Set<string>();
     stage.enemies.forEach((enemy, eIdx) => {
       if (enemyIds.has(enemy.instance_id)) {

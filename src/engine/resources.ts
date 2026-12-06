@@ -5,8 +5,11 @@ import {
   resolveEffectiveMaxCharges,
   resolveEffectiveUltCost,
   resolvePassiveEnergyRegenPerSec,
+  resolveStageInitialMoves,
+  resolveStageMoveRestriction,
   usesStandardEnergy,
   type ActionSpec,
+  type ChartCommand,
   type ChartFile,
   type Convict,
   type CoreBreakEnergyRefundSpec,
@@ -15,6 +18,7 @@ import {
   type EffectAtom,
   type EnergyRecoveryBonusSpec,
   type GameDataset,
+  type GridPos,
   type LocalizedText,
   type OverflowEnergyCollectorSpec,
   type Requires,
@@ -22,8 +26,10 @@ import {
   type RosterFile,
   type SkillSlot,
   type Stage,
+  type StageMoveRestrictionSpec,
   type UltEnergyRefundSpec,
 } from '../schema/index.ts';
+import { isMoveTargetAllowedByRestriction } from './area.ts';
 import {
   allowsPassiveEnergyRegenDuringBuff,
   resolveUnitReforge,
@@ -67,6 +73,8 @@ export interface ActionResourceViolation {
   previousUseF?: number;
 }
 
+export type MoveRestrictionInfo = StageMoveRestrictionSpec;
+
 export interface ResourceShortfallRecord {
   kind: 'chief_energy' | 'unit_resource';
   commandId: string;
@@ -80,8 +88,58 @@ export interface ResourceShortfallRecord {
   deficit: number;
 }
 
-export interface RejectedCommandRecord extends ResourceShortfallRecord {
-  reason: 'insufficient_resource';
+export type RejectedCommandKind =
+  | 'chief_energy'
+  | 'unit_resource'
+  | 'move_count'
+  | 'move_restriction';
+
+export type RejectedCommandReason =
+  | 'insufficient_resource'
+  | 'insufficient_move_count'
+  | 'move_out_of_restricted_range';
+
+export interface RejectedCommandRecord {
+  kind: RejectedCommandKind;
+  commandId: string;
+  actor: string;
+  actionId: string;
+  abs_f: number;
+  sub_f: number;
+  resource: CostResource;
+  required: number;
+  available: number;
+  deficit: number;
+  reason: RejectedCommandReason;
+  /** 移動不発時の移動元・移動先座標 */
+  fromPos?: GridPos;
+  toPos?: GridPos;
+  /** 移動範囲制限違反時の制限定義 */
+  moveRestriction?: MoveRestrictionInfo;
+  /** 不可分 2 人スワップ同時不発時の相方コマンド ID・アクター */
+  swapPartnerCommandId?: string;
+  swapPartnerActor?: string;
+  /** 不可分 2 人スワップの副次側（押し出し相手）レコードかどうか */
+  isSwapSecondary?: boolean;
+}
+
+export interface MoveCountGainRecord {
+  id: string;
+  sourceType: 'stage' | 'stage_buff' | 'convict' | 'buff' | 'crimebrand' | 'chief';
+  sourceId: string;
+  sourceUnitId?: string;
+  crimebrandId?: string;
+  commandId?: string;
+  actionId?: string;
+  abs_f: number;
+  sub_f: number;
+  priority: number;
+  /** クランプ前の理論回復量 */
+  amount: number;
+  /** 上限クランプ後の実加算量 */
+  appliedAmount: number;
+  allowOverflow: boolean;
+  label?: LocalizedText;
 }
 
 export type ResourceGainEventKind =
@@ -265,6 +323,22 @@ export interface ResourceFrameSnapshot {
   gainEventsUpToFrame: ResourceGainEvent[];
   gainEventsAtFrame: ResourceGainEvent[];
   activeUltRefundCharges: ActiveUltRefundChargeSnapshot[];
+  /** 現在フレームの残移動回数（無制限ステージでは null） */
+  remainingMoves: number | null;
+  /** ステージの移動回数上限（無制限ステージでは null） */
+  maxMoves: number | null;
+  /** ステージの初期移動回数（無制限ステージでは null） */
+  initialMoves: number | null;
+  /** 現在フレームまでに消費した移動回数（2人スワップは1消費・moves_to_targetは0消費） */
+  usedMoves: number;
+  /** 現在フレームまでに実回復した移動回数累計 */
+  recoveredMoves: number;
+  /** ステージの移動範囲制限設定（未設定時は null） */
+  moveRestriction: MoveRestrictionInfo | null;
+  moveGainEventsUpToFrame: MoveCountGainRecord[];
+  moveGainEventsAtFrame: MoveCountGainRecord[];
+  hasMoveShortfallUpToFrame: boolean;
+  hasMoveRestrictionViolationUpToFrame: boolean;
 }
 
 interface CompactResourceFrame {
@@ -277,6 +351,9 @@ interface CompactResourceFrame {
   perUnitOverlimitGained: Record<string, number>;
   unitValues: Record<string, number>;
   unitRegenBonuses: Record<string, number>;
+  remainingMoves: number | null;
+  usedMoves: number;
+  recoveredMoves: number;
   overlimitTriggersByUnit?: Record<string, OverlimitTriggerStatusSnapshot[]>;
   overflowCollectorsByUnit?: Record<string, OverflowCollectorSnapshot>;
   activeUltRefundCharges?: ActiveUltRefundChargeSnapshot[];
@@ -307,9 +384,21 @@ export interface ResourceAnalysisResult {
   chiefMaxEnergy: number;
   actionViolations: ActionResourceViolation[];
   resourceShortfalls: ResourceShortfallRecord[];
-  /** リソース不足により不発（非消費・効果ゼロ）となったコマンド一覧 */
+  /** リソース不足・移動回数枯渇・移動範囲制限外により不発（非消費・効果ゼロ）となったコマンド一覧 */
   rejectedCommands: RejectedCommandRecord[];
   gainEvents: ResourceGainEvent[];
+  /** ステージの移動回数上限（無制限ステージでは null） */
+  maxMoves: number | null;
+  /** ステージの初期移動回数（無制限ステージでは null） */
+  initialMoves: number | null;
+  /** ステージの移動範囲制限設定（未設定時は null） */
+  moveRestriction: MoveRestrictionInfo | null;
+  /** ステージ・バフ・スキル・刻印由来の移動回数回復イベント履歴 */
+  moveGainEvents: MoveCountGainRecord[];
+  /** 戦闘全体で消費した総移動回数 */
+  totalUsedMoves: number;
+  /** 戦闘全体で実回復した総移動回数 */
+  totalRecoveredMoves: number;
   perUnitOverlimitGained: Record<string, number>;
   overflowCollectors: Record<string, OverflowCollectorSnapshot>;
   triggeredTimedRegen: TriggeredTimedRegenRecord[];
@@ -1221,25 +1310,27 @@ export function computeBattleResources(
   for (let i = 0; i < sortedChartCommands.length; i += 1) {
     const cmd = sortedChartCommands[i]!.cmd;
     commandOrderMap.set(cmd.id, i);
-    if (cmd.input_f < 0 || cmd.action_id === 'move') continue;
+    if (cmd.input_f < 0) continue;
     if (emittedCommandIds.has(cmd.id) || skippedCommandIds.has(cmd.id)) continue;
     let list = eventsByFrame.get(cmd.input_f);
     if (!list) {
       list = [];
       eventsByFrame.set(cmd.input_f, list);
     }
-    const actionSpec =
-      cmd.actor === 'chief'
+    const isMoveCmd = cmd.action_id === 'move';
+    const actionSpec = isMoveCmd
+      ? undefined
+      : cmd.actor === 'chief'
         ? master.chiefPotestas[cmd.action_id]?.action
         : master.convicts[cmd.actor]?.actions.find((a) => a.id === cmd.action_id);
     list.push({
       id: `__rejected_probe_${cmd.id}`,
       kind: 'command_input',
       command: cmd,
-      actionCategory: actionSpec?.category ?? 'ult',
-      inputLockF: actionSpec?.input_lock_f ?? 0,
-      cancelGuardF: actionSpec?.cancel_guard_f ?? 0,
-      cancelMode: actionSpec?.cancel_mode ?? 'after_lock',
+      actionCategory: isMoveCmd ? 'move' : (actionSpec?.category ?? 'ult'),
+      inputLockF: isMoveCmd ? 0 : (actionSpec?.input_lock_f ?? 0),
+      cancelGuardF: isMoveCmd ? 0 : (actionSpec?.cancel_guard_f ?? 0),
+      cancelMode: isMoveCmd ? 'full_offhand' : (actionSpec?.cancel_mode ?? 'after_lock'),
       abs_f: cmd.input_f,
       sub_f: cmd.sub_f,
       priority: 10,
@@ -1342,7 +1433,24 @@ export function computeBattleResources(
   const actionViolations: ActionResourceViolation[] = [];
   const resourceShortfalls: ResourceShortfallRecord[] = [];
   const rejectedCommands: RejectedCommandRecord[] = [];
+  const moveGainEvents: MoveCountGainRecord[] = [];
   const frames: CompactResourceFrame[] = new Array(maxFrame + 1);
+
+  const maxMoves: number | null =
+    stage.move_limit !== undefined ? Math.max(0, Math.floor(stage.move_limit)) : null;
+  const initialMoves: number | null = resolveStageInitialMoves(stage);
+  const moveRestriction: MoveRestrictionInfo | null = resolveStageMoveRestriction(stage);
+  let remainingMoves: number | null = initialMoves;
+  let usedMoves = 0;
+  let recoveredMoves = 0;
+
+  // 移動範囲制限＆不可分 2 人スワップ判定のためのリアルタイム味方座標マップ（不発移動では更新しない）
+  const liveUnitPositions = new Map<string, GridPos>();
+  for (const [uid, pos] of Object.entries(chart.initial_positions)) {
+    liveUnitPositions.set(uid, { x: pos.x, y: pos.y });
+  }
+  const samePos = (a: GridPos | undefined, b: GridPos | undefined): boolean =>
+    Boolean(a && b && a.x === b.x && a.y === b.y);
 
   let chiefEnergy = chiefInitialEnergy;
   let chiefOverlimitGauge = 0;
@@ -1613,10 +1721,202 @@ export function computeBattleResources(
     // 3. このフレームのタイムラインイベントを厳密ソート順 (abs_f, sub_f, priority) に処理
     const frameEvents = eventsByFrame.get(f);
     if (frameEvents) {
-      for (const ev of frameEvents) {
+      let handledSwapMoveIds: Set<string> | null = null;
+      for (let evIdx = 0; evIdx < frameEvents.length; evIdx += 1) {
+        const ev = frameEvents[evIdx]!;
+
+        if (ev.kind === 'move_count_gain') {
+          if (maxMoves !== null && remainingMoves !== null) {
+            const before = remainingMoves;
+            const next = before + ev.amount;
+            const after = ev.allowOverflow
+              ? Math.max(0, next)
+              : Math.min(maxMoves, Math.max(0, next));
+            const applied = Math.max(0, after - before);
+            remainingMoves = after;
+            recoveredMoves += applied;
+            moveGainEvents.push({
+              id: ev.id,
+              sourceType: ev.sourceType,
+              sourceId: ev.sourceId,
+              sourceUnitId: ev.sourceUnitId,
+              crimebrandId: ev.crimebrandId,
+              commandId: ev.commandId,
+              actionId: ev.actionId,
+              abs_f: ev.abs_f,
+              sub_f: ev.sub_f,
+              priority: ev.priority,
+              amount: ev.amount,
+              appliedAmount: applied,
+              allowOverflow: ev.allowOverflow,
+              label: ev.label,
+            });
+          }
+          continue;
+        }
+
         if (ev.kind === 'command_input') {
           const cmd = ev.command;
-          if (cmd.action_id === 'move' || skippedCommandIds.has(cmd.id)) {
+          if (skippedCommandIds.has(cmd.id)) {
+            continue;
+          }
+
+          if (cmd.action_id === 'move') {
+            if (handledSwapMoveIds?.has(cmd.id)) {
+              continue;
+            }
+            const fromA = liveUnitPositions.get(cmd.actor) ?? { x: 0, y: 0 };
+            const toA = cmd.target_pos ?? fromA;
+
+            // 同一フレーム・|sub_f_A - sub_f_B| <= 1 かつ 2 味方座標交換となる不可分 2 人スワップ相方を検出
+            let swapPartner: ChartCommand | null = null;
+            if (cmd.target_pos) {
+              for (let j = evIdx + 1; j < frameEvents.length; j += 1) {
+                const cand = frameEvents[j];
+                if (!cand || cand.kind !== 'command_input') continue;
+                const cmdB = cand.command;
+                if (
+                  cmdB.action_id !== 'move' ||
+                  cmdB.actor === cmd.actor ||
+                  !cmdB.target_pos ||
+                  skippedCommandIds.has(cmdB.id) ||
+                  handledSwapMoveIds?.has(cmdB.id) ||
+                  Math.abs(cmdB.sub_f - cmd.sub_f) > 1
+                ) {
+                  continue;
+                }
+                const fromB = liveUnitPositions.get(cmdB.actor);
+                if (!fromB) continue;
+                const isStandardSwap =
+                  !samePos(fromA, fromB) &&
+                  samePos(cmd.target_pos, fromB) &&
+                  samePos(cmdB.target_pos, fromA);
+                const isReturnSwap =
+                  !samePos(fromA, fromB) &&
+                  cmdB.sub_f === cmd.sub_f + 1 &&
+                  samePos(cmd.target_pos, fromA) &&
+                  samePos(cmdB.target_pos, fromB);
+                if (isStandardSwap || isReturnSwap) {
+                  swapPartner = cmdB;
+                  break;
+                }
+              }
+            }
+
+            // (1) 移動回数上限チェック（残 0 時は消費せず完全不発・2人スワップ時はペア同時不発）
+            if (maxMoves !== null && remainingMoves !== null && remainingMoves < 1) {
+              rejectedCommands.push({
+                kind: 'move_count',
+                commandId: cmd.id,
+                actor: cmd.actor,
+                actionId: cmd.action_id,
+                abs_f: cmd.input_f,
+                sub_f: cmd.sub_f,
+                resource: 'none',
+                required: 1,
+                available: remainingMoves,
+                deficit: 1,
+                reason: 'insufficient_move_count',
+                fromPos: { ...fromA },
+                toPos: { ...toA },
+                ...(swapPartner
+                  ? {
+                      swapPartnerCommandId: swapPartner.id,
+                      swapPartnerActor: swapPartner.actor,
+                    }
+                  : {}),
+              });
+              if (swapPartner) {
+                if (!handledSwapMoveIds) handledSwapMoveIds = new Set<string>();
+                handledSwapMoveIds.add(swapPartner.id);
+                const fromB = liveUnitPositions.get(swapPartner.actor) ?? { x: 0, y: 0 };
+                const toB = swapPartner.target_pos ?? fromB;
+                rejectedCommands.push({
+                  kind: 'move_count',
+                  commandId: swapPartner.id,
+                  actor: swapPartner.actor,
+                  actionId: swapPartner.action_id,
+                  abs_f: swapPartner.input_f,
+                  sub_f: swapPartner.sub_f,
+                  resource: 'none',
+                  required: 1,
+                  available: remainingMoves,
+                  deficit: 1,
+                  reason: 'insufficient_move_count',
+                  fromPos: { ...fromB },
+                  toPos: { ...toB },
+                  swapPartnerCommandId: cmd.id,
+                  swapPartnerActor: cmd.actor,
+                  isSwapSecondary: true,
+                });
+              }
+              continue;
+            }
+
+            // (2) 移動範囲制限チェック（操作主体先頭側の fromA -> toA が制限外ならペアごと完全不発・回数非消費）
+            if (moveRestriction && !isMoveTargetAllowedByRestriction(stage, fromA, toA)) {
+              rejectedCommands.push({
+                kind: 'move_restriction',
+                commandId: cmd.id,
+                actor: cmd.actor,
+                actionId: cmd.action_id,
+                abs_f: cmd.input_f,
+                sub_f: cmd.sub_f,
+                resource: 'none',
+                required: 0,
+                available: remainingMoves ?? 0,
+                deficit: 0,
+                reason: 'move_out_of_restricted_range',
+                fromPos: { ...fromA },
+                toPos: { ...toA },
+                moveRestriction,
+                ...(swapPartner
+                  ? {
+                      swapPartnerCommandId: swapPartner.id,
+                      swapPartnerActor: swapPartner.actor,
+                    }
+                  : {}),
+              });
+              if (swapPartner) {
+                if (!handledSwapMoveIds) handledSwapMoveIds = new Set<string>();
+                handledSwapMoveIds.add(swapPartner.id);
+                const fromB = liveUnitPositions.get(swapPartner.actor) ?? { x: 0, y: 0 };
+                const toB = swapPartner.target_pos ?? fromB;
+                rejectedCommands.push({
+                  kind: 'move_restriction',
+                  commandId: swapPartner.id,
+                  actor: swapPartner.actor,
+                  actionId: swapPartner.action_id,
+                  abs_f: swapPartner.input_f,
+                  sub_f: swapPartner.sub_f,
+                  resource: 'none',
+                  required: 0,
+                  available: remainingMoves ?? 0,
+                  deficit: 0,
+                  reason: 'move_out_of_restricted_range',
+                  fromPos: { ...fromB },
+                  toPos: { ...toB },
+                  moveRestriction,
+                  swapPartnerCommandId: cmd.id,
+                  swapPartnerActor: cmd.actor,
+                  isSwapSecondary: true,
+                });
+              }
+              continue;
+            }
+
+            // (3) 移動／不可分 2 人スワップ成立：ペア全体で 1 消費し、現在座標を更新
+            usedMoves += 1;
+            if (maxMoves !== null && remainingMoves !== null) {
+              remainingMoves = Math.max(0, remainingMoves - 1);
+            }
+            liveUnitPositions.set(cmd.actor, { x: toA.x, y: toA.y });
+            if (swapPartner) {
+              if (!handledSwapMoveIds) handledSwapMoveIds = new Set<string>();
+              handledSwapMoveIds.add(swapPartner.id);
+              const toB = swapPartner.target_pos ?? fromA;
+              liveUnitPositions.set(swapPartner.actor, { x: toB.x, y: toB.y });
+            }
             continue;
           }
 
@@ -1640,7 +1940,7 @@ export function computeBattleResources(
                 : (chiefPot?.energy_cost ?? action?.energy_cost ?? 0);
 
             if (spendEg > 0 && chiefEnergy + 1e-6 < spendEg) {
-              const record: RejectedCommandRecord = {
+              const shortfall: ResourceShortfallRecord = {
                 kind: 'chief_energy',
                 commandId: cmd.id,
                 actor: 'chief',
@@ -1651,10 +1951,12 @@ export function computeBattleResources(
                 required: spendEg,
                 available: roundResource(chiefEnergy),
                 deficit: roundResource(spendEg - chiefEnergy),
-                reason: 'insufficient_resource',
               };
-              resourceShortfalls.push(record);
-              rejectedCommands.push(record);
+              resourceShortfalls.push(shortfall);
+              rejectedCommands.push({
+                ...shortfall,
+                reason: 'insufficient_resource',
+              });
               continue;
             }
 
@@ -1759,7 +2061,7 @@ export function computeBattleResources(
           if (cost > 0 && costResource !== 'none') {
             if (costResource === 'chief_energy') {
               if (chiefEnergy + 1e-6 < cost) {
-                const record: RejectedCommandRecord = {
+                const shortfall: ResourceShortfallRecord = {
                   kind: 'chief_energy',
                   commandId: cmd.id,
                   actor: cmd.actor,
@@ -1770,17 +2072,19 @@ export function computeBattleResources(
                   required: cost,
                   available: roundResource(chiefEnergy),
                   deficit: roundResource(cost - chiefEnergy),
-                  reason: 'insufficient_resource',
                 };
-                resourceShortfalls.push(record);
-                rejectedCommands.push(record);
+                resourceShortfalls.push(shortfall);
+                rejectedCommands.push({
+                  ...shortfall,
+                  reason: 'insufficient_resource',
+                });
                 continue;
               }
               chiefEnergy = Math.max(0, chiefEnergy - cost);
             } else {
               const avail = unitValues[cmd.actor] ?? 0;
               if (avail + 1e-6 < cost) {
-                const record: RejectedCommandRecord = {
+                const shortfall: ResourceShortfallRecord = {
                   kind: 'unit_resource',
                   commandId: cmd.id,
                   actor: cmd.actor,
@@ -1791,13 +2095,35 @@ export function computeBattleResources(
                   required: cost,
                   available: roundResource(avail),
                   deficit: roundResource(cost - avail),
-                  reason: 'insufficient_resource',
                 };
-                resourceShortfalls.push(record);
-                rejectedCommands.push(record);
+                resourceShortfalls.push(shortfall);
+                rejectedCommands.push({
+                  ...shortfall,
+                  reason: 'insufficient_resource',
+                });
                 continue;
               }
               unitValues[cmd.actor] = Math.max(0, avail - cost);
+            }
+          }
+
+          // スキル効果による自己移動（moves_to_target: true）は移動回数 0 消費かつ移動制限対象外だが、
+          // 後続の通常移動の現在座標起点・スワップ判定と整合させるためリアルタイム座標マップへ反映する
+          if (action.moves_to_target && cmd.target_pos) {
+            const fromPos = liveUnitPositions.get(cmd.actor) ?? { x: 0, y: 0 };
+            const toPos = { x: cmd.target_pos.x, y: cmd.target_pos.y };
+            if (!samePos(fromPos, toPos)) {
+              let displacedAllyId: string | null = null;
+              for (const [otherId, pos] of liveUnitPositions.entries()) {
+                if (otherId !== cmd.actor && samePos(pos, toPos)) {
+                  displacedAllyId = otherId;
+                  break;
+                }
+              }
+              liveUnitPositions.set(cmd.actor, { ...toPos });
+              if (displacedAllyId) {
+                liveUnitPositions.set(displacedAllyId, { ...fromPos });
+              }
             }
           }
 
@@ -2278,6 +2604,9 @@ export function computeBattleResources(
       perUnitOverlimitGained: overlimitSnap,
       unitValues: unitValuesSnap,
       unitRegenBonuses: unitRegenBonusesSnap,
+      remainingMoves,
+      usedMoves,
+      recoveredMoves,
       ...(overlimitTriggersSnap ? { overlimitTriggersByUnit: overlimitTriggersSnap } : {}),
       ...(overflowCollectorsSnap ? { overflowCollectorsByUnit: overflowCollectorsSnap } : {}),
       ...(activeRefundSnap ? { activeUltRefundCharges: activeRefundSnap } : {}),
@@ -2314,6 +2643,12 @@ export function computeBattleResources(
     resourceShortfalls,
     rejectedCommands,
     gainEvents,
+    maxMoves,
+    initialMoves,
+    moveRestriction,
+    moveGainEvents,
+    totalUsedMoves: usedMoves,
+    totalRecoveredMoves: recoveredMoves,
     perUnitOverlimitGained: finalOverlimitGained,
     overflowCollectors: finalOverflowCollectors,
     triggeredTimedRegen: Array.from(triggeredTimedRegenMap.values()),
@@ -2422,6 +2757,14 @@ export function getResourceSnapshotAt(
 
   const gainEventsUpToFrame = analysis.gainEvents.filter((ev) => ev.abs_f <= safeFrame);
   const gainEventsAtFrame = gainEventsUpToFrame.filter((ev) => ev.abs_f === safeFrame);
+  const moveGainEventsUpToFrame = analysis.moveGainEvents.filter((ev) => ev.abs_f <= safeFrame);
+  const moveGainEventsAtFrame = moveGainEventsUpToFrame.filter((ev) => ev.abs_f === safeFrame);
+  const hasMoveShortfallUpToFrame = analysis.rejectedCommands.some(
+    (r) => r.kind === 'move_count' && r.abs_f <= safeFrame
+  );
+  const hasMoveRestrictionViolationUpToFrame = analysis.rejectedCommands.some(
+    (r) => r.kind === 'move_restriction' && r.abs_f <= safeFrame
+  );
 
   return {
     frame: safeFrame,
@@ -2440,5 +2783,15 @@ export function getResourceSnapshotAt(
     gainEventsUpToFrame,
     gainEventsAtFrame,
     activeUltRefundCharges: compact?.activeUltRefundCharges ?? [],
+    remainingMoves: compact ? compact.remainingMoves : analysis.initialMoves,
+    maxMoves: analysis.maxMoves,
+    initialMoves: analysis.initialMoves,
+    usedMoves: compact?.usedMoves ?? 0,
+    recoveredMoves: compact?.recoveredMoves ?? 0,
+    moveRestriction: analysis.moveRestriction,
+    moveGainEventsUpToFrame,
+    moveGainEventsAtFrame,
+    hasMoveShortfallUpToFrame,
+    hasMoveRestrictionViolationUpToFrame,
   };
 }

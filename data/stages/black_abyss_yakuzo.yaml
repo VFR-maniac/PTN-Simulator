@@ -9,6 +9,7 @@ grid:
   chief_pos: { x: 0, y: 2 }
 time_limit_f: 2250 # 02:30.00 (150.00s)
 chief_enabled: true
+move_limit: 35
 enemies:
   - instance_id: boss_yakuzo
     name:

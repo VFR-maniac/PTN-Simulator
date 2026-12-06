@@ -31,6 +31,7 @@ import {
   resolveChiefPotestasDockTarget,
   resolveChiefPotestasHudModel,
   resolveResourceStripSummary,
+  resolveStageMoveHudModel,
 } from '../../src/ui/board_hud.ts';
 import {
   BOARD_CELL_SIZE,
@@ -635,6 +636,16 @@ describe('Chief Potestas HUD dual-mode model (standard vs overlimit)', () => {
       gainEventsUpToFrame: [],
       gainEventsAtFrame: [],
       activeUltRefundCharges: [],
+      remainingMoves: null,
+      maxMoves: null,
+      initialMoves: null,
+      usedMoves: 0,
+      recoveredMoves: 0,
+      moveRestriction: null,
+      moveGainEventsUpToFrame: [],
+      moveGainEventsAtFrame: [],
+      hasMoveShortfallUpToFrame: false,
+      hasMoveRestrictionViolationUpToFrame: false,
     };
 
     for (const id of standardIds) {
@@ -1077,5 +1088,47 @@ describe('Chief Potestas HUD dual-mode model (standard vs overlimit)', () => {
     expect(dockGeo.egBarTopRelativeToOrbBottomPx).toBeGreaterThan(
       dockGeo.badgeBottomRelativeToOrbBottomPx
     );
+  });
+
+  it('computes stage move HUD model for limited, exhausted, unlimited, and restricted stages', () => {
+    const loaded = loadBundledDataset();
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+
+    // Abyss stage (move_limit: 35)
+    const abyssHud = resolveStageMoveHudModel({
+      stage: loaded.data.stages.black_abyss_yakuzo!,
+      locale: 'ja',
+    });
+    expect(abyssHud.hasMoveLimit).toBe(true);
+    expect(abyssHud.remainingMoves).toBe(35);
+    expect(abyssHud.maxMoves).toBe(35);
+    expect(abyssHud.isExhausted).toBe(false);
+    expect(abyssHud.hasRestriction).toBe(false);
+
+    // Exhausted + diamond restriction
+    const exhaustedHud = resolveStageMoveHudModel({
+      stage: {
+        move_limit: 10,
+        initial_moves: 0,
+        move_restriction: 'diamond',
+        move_restriction_anchor: 'unit',
+      },
+      locale: 'en',
+    });
+    expect(exhaustedHud.isExhausted).toBe(true);
+    expect(exhaustedHud.hasRestriction).toBe(true);
+    expect(exhaustedHud.restrictionShortLabel).toBe('Diamond 2');
+    expect(exhaustedHud.restrictionAnchorLabel).toBe('Unit-centered');
+
+    // Unlimited stage
+    const unlimitedHud = resolveStageMoveHudModel({
+      stage: {},
+      locale: 'ja',
+    });
+    expect(unlimitedHud.hasMoveLimit).toBe(false);
+    expect(unlimitedHud.remainingMoves).toBeNull();
+    expect(unlimitedHud.maxMoves).toBeNull();
+    expect(unlimitedHud.hasRestriction).toBe(false);
   });
 });

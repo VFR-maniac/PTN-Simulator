@@ -8,7 +8,12 @@ import type {
   UnitResourceFrameData,
 } from '../engine/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
-import { resolveResourceStripSummary } from './board_hud.ts';
+import {
+  formatMoveRestrictionAnchorLabel,
+  formatMoveRestrictionShortLabel,
+  resolveResourceStripSummary,
+  resolveStageMoveHudModel,
+} from './board_hud.ts';
 import { useTooltip } from './TooltipLayer.tsx';
 import { resolveActionLabel, resolveActorName } from './view_helpers.ts';
 
@@ -179,6 +184,41 @@ export function ResourceHudStrip({
   }
 
   const primaryMistSummary = stripSummary.mistTriggers[0] ?? null;
+  const moveHud = resolveStageMoveHudModel({
+    stage: sim.stage,
+    resourceSnapshot: snapshot,
+    locale,
+  });
+  const moveTipLines: string[] = [];
+  if (moveHud.hasMoveLimit && moveHud.remainingMoves !== null && moveHud.maxMoves !== null) {
+    moveTipLines.push(
+      t('board.moveBadgeRemaining', {
+        remaining: moveHud.remainingMoves,
+        max: moveHud.maxMoves,
+      })
+    );
+    moveTipLines.push(t('board.moveBadgeUsed', { used: moveHud.usedMoves }));
+    if (moveHud.recoveredMoves > 0) {
+      moveTipLines.push(t('board.moveBadgeRecovered', { recovered: moveHud.recoveredMoves }));
+    }
+    if (moveHud.isExhausted) {
+      moveTipLines.push(t('board.moveBadgeExhausted'));
+    }
+    for (const ev of moveHud.recentRecoveryEvents) {
+      const sourceText = ev.label
+        ? resolveText(ev.label, ev.sourceId)
+        : ev.sourceUnitId
+          ? resolveActorName(sim.dataset, ev.sourceUnitId, locale)
+          : ev.sourceId;
+      moveTipLines.push(
+        t('board.moveBadgeRecoveryEvent', {
+          frame: ev.abs_f,
+          applied: ev.appliedAmount,
+          source: sourceText,
+        })
+      );
+    }
+  }
 
   return (
     <div
@@ -201,7 +241,51 @@ export function ResourceHudStrip({
           <span className="resource-hud-title">{t('resourceHud.detailTitle')}</span>
         </button>
 
-        {/* 1行サマリ要約バッジ（『晴れ空の霧』・返還・召喚消滅・警告のみ控えめに常時表示） */}
+        {/* 1行サマリ要約バッジ（残移動回数・移動制限・『晴れ空の霧』・返還・召喚消滅・警告のみ控えめに常時表示） */}
+        {moveHud.hasMoveLimit && moveHud.remainingMoves !== null && moveHud.maxMoves !== null && (
+          <span
+            className={`resource-hud-summary-chip ${
+              moveHud.isExhausted ? 'is-violation' : moveHud.isLow ? 'is-shortfall' : 'is-move'
+            }`}
+            {...tooltip.bind({
+              title: t('board.moveBadgeTipTitle'),
+              lines: moveTipLines,
+              badge: `${moveHud.remainingMoves}/${moveHud.maxMoves}`,
+              accent: moveHud.isExhausted ? 'dmg' : moveHud.isLow ? 'amber' : 'cyan',
+            })}
+          >
+            {t('resourceHud.movesSummaryChip', {
+              remaining: moveHud.remainingMoves,
+              max: moveHud.maxMoves,
+            })}
+          </span>
+        )}
+
+        {moveHud.hasRestriction && moveHud.restrictionShortLabel && moveHud.moveRestriction && (
+          <span
+            className={`resource-hud-summary-chip ${
+              stripSummary.hasMoveRestrictionViolation ? 'is-violation' : 'is-move-restrict'
+            }`}
+            {...tooltip.bind({
+              title: t('board.moveRestrictTipTitle'),
+              lines: [
+                t('board.moveRestrictTipArea', {
+                  area: moveHud.restrictionAreaLabel ?? moveHud.restrictionShortLabel,
+                }),
+                t('board.moveRestrictTipAnchor', {
+                  anchor: formatMoveRestrictionAnchorLabel(moveHud.moveRestriction.anchor, locale),
+                }),
+                t('board.moveRestrictTipDesc'),
+              ],
+              accent: 'amber',
+            })}
+          >
+            {t('resourceHud.moveRestrictSummaryChip', {
+              label: moveHud.restrictionShortLabel,
+            })}
+          </span>
+        )}
+
         {primaryMistSummary && (
           <span
             className="resource-hud-summary-chip is-mist"
@@ -301,6 +385,8 @@ export function ResourceHudStrip({
         )}
 
         {!expanded &&
+          !moveHud.hasMoveLimit &&
+          !moveHud.hasRestriction &&
           !primaryMistSummary &&
           stripSummary.activeRefundChargeCount === 0 &&
           stripSummary.refundEventCount === 0 &&
@@ -329,6 +415,37 @@ export function ResourceHudStrip({
                 {formatNum(snapshot.chiefEnergy)}/{snapshot.chiefMaxEnergy}
               </strong>
             </span>
+
+            {/* ステージ残移動回数・制限詳細（設定ステージのみ展開表示） */}
+            {(moveHud.hasMoveLimit || moveHud.hasRestriction) && (
+              <span
+                className={`resource-hud-chief-pill resource-hud-move-pill${
+                  moveHud.isExhausted ? ' is-exhausted' : moveHud.isLow ? ' is-low' : ''
+                }`}
+                {...tooltip.bind({
+                  title: t('board.moveBadgeTipTitle'),
+                  lines:
+                    moveTipLines.length > 0
+                      ? moveTipLines
+                      : [t('resourceHud.movesUnlimited')],
+                  accent: moveHud.isExhausted ? 'dmg' : moveHud.isLow ? 'amber' : 'cyan',
+                })}
+              >
+                <span className="resource-hud-chief-label">{t('resourceHud.movesLabel')}</span>
+                <strong className="resource-hud-chief-val">
+                  {moveHud.hasMoveLimit &&
+                  moveHud.remainingMoves !== null &&
+                  moveHud.maxMoves !== null
+                    ? `${moveHud.remainingMoves}/${moveHud.maxMoves}`
+                    : '∞'}
+                </strong>
+                {moveHud.hasRestriction && moveHud.moveRestriction && (
+                  <span className="resource-hud-move-restrict-tag">
+                    {formatMoveRestrictionShortLabel(moveHud.moveRestriction.area, locale)}
+                  </span>
+                )}
+              </span>
+            )}
 
             {/* 限界突破共有プール・プログレスバー（overlimit 装備時のみ） */}
             {snapshot.isOverlimitEquipped && (

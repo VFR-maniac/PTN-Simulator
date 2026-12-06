@@ -4,6 +4,7 @@ import {
   checkRequires,
   compareTimePoint,
   DEFAULT_FPS,
+  formatAreaSpecLabel,
   formatElapsedTime,
   formatFrameLabel,
   formatRemainingTime,
@@ -3282,23 +3283,48 @@ export function buildTimelineLanes(
       }
     }
 
-    // リソース不足で不発となった味方コマンドを控えめな不発ピンとして配置（戦闘ログ非残存・ホバーで不足内訳表示・ドラッグ修正可）
+    // リソース不足・移動回数枯渇・移動制限外で不発となった味方コマンドを控えめな不発ピンとして配置（戦闘ログ非残存・ホバーで詳細表示・ドラッグ修正可）
     for (const rej of sim.rejectedCommands ?? []) {
       if (rej.actor !== entry.convict_id) continue;
       const lbl = resolveActionLabel(sim.dataset, entry.convict_id, rej.actionId, locale);
       const remClock = formatRemainingTime(rej.abs_f, sim.timeLimitF, sim.fps);
-      const resName = resolveShortfallResourceName(rej.resource, entry.convict_id);
-      const tipLines = [
-        `${convictName}「${lbl}」`,
-        translate(locale, 'timeline.pinRejectedTip', {
-          clock: remClock,
-          frame: rej.abs_f,
-          available: formatShortfallNum(rej.available),
-          required: formatShortfallNum(rej.required),
-          deficit: formatShortfallNum(rej.deficit),
-        }),
-        translate(locale, 'timeline.pinRejectedResource', { resource: resName }),
-      ];
+      let tipLines: string[];
+      if (rej.kind === 'move_count') {
+        tipLines = [
+          `${convictName}「${lbl}」`,
+          translate(locale, 'timeline.pinRejectedMoveCount', {
+            clock: remClock,
+            frame: rej.abs_f,
+            available: formatShortfallNum(rej.available),
+          }),
+        ];
+      } else if (rej.kind === 'move_restriction') {
+        tipLines = [
+          `${convictName}「${lbl}」`,
+          translate(locale, 'timeline.pinRejectedMoveRestrict', {
+            clock: remClock,
+            frame: rej.abs_f,
+            fromX: rej.fromPos?.x ?? 0,
+            fromY: rej.fromPos?.y ?? 0,
+            toX: rej.toPos?.x ?? 0,
+            toY: rej.toPos?.y ?? 0,
+            area: rej.moveRestriction ? formatAreaSpecLabel(rej.moveRestriction.area) : '',
+          }),
+        ];
+      } else {
+        const resName = resolveShortfallResourceName(rej.resource, entry.convict_id);
+        tipLines = [
+          `${convictName}「${lbl}」`,
+          translate(locale, 'timeline.pinRejectedTip', {
+            clock: remClock,
+            frame: rej.abs_f,
+            available: formatShortfallNum(rej.available),
+            required: formatShortfallNum(rej.required),
+            deficit: formatShortfallNum(rej.deficit),
+          }),
+          translate(locale, 'timeline.pinRejectedResource', { resource: resName }),
+        ];
+      }
       pins.push({
         id: `rejected_${rej.commandId}`,
         abs_f: rej.abs_f,

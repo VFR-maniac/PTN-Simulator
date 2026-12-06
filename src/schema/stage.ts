@@ -2,6 +2,7 @@
 
 import { z } from 'zod';
 import {
+  ConcreteAreaSpecSchema,
   FootprintDimsSchema,
   GridPosSchema,
   GridSizeSchema,
@@ -9,6 +10,7 @@ import {
   ModifierSpecSchema,
   PendingVerificationListSchema,
   StatGradeSchema,
+  type ConcreteAreaSpec,
   type FootprintDims,
   type GridPos,
   type GridSize,
@@ -208,19 +210,92 @@ export const StageGridSchema = z
     }
   });
 
-export const StageSchema = z.object({
-  id: z.string().min(1),
-  name: LocalizedTextSchema,
-  description: LocalizedTextSchema.optional(),
-  grid: StageGridSchema,
-  time_limit_f: z.number().int().min(1).default(2250), // 既定 150s = 2250F
-  chief_enabled: z.boolean().default(true),
-  initial_chief_energy: z.number().min(0).optional(),
-  waves: z.array(StageWaveSchema).optional(),
-  stage_modifiers: z.array(ModifierSpecSchema).default([]),
-  enemies: z.array(EnemyInstanceSchema),
-  pending_verifications: PendingVerificationListSchema.optional(),
-});
+// 移動範囲制限の基準点（既定 'unit': 移動元ユニットの現在マスを (0,0) とする相対範囲 / 'board': 盤面絶対座標範囲）
+export const MoveRestrictionAnchorSchema = z.enum(['unit', 'board']);
+export type MoveRestrictionAnchor = z.infer<typeof MoveRestrictionAnchorSchema>;
+
+// ステージ効果による移動回数回復イベントトリガー種別
+export const StageMoveRecoveryTriggerSchema = z.enum([
+  'at_frame',
+  'periodic',
+  'on_wave_start',
+  'on_core_break',
+  'on_enemy_defeat',
+]);
+export type StageMoveRecoveryTrigger = z.infer<typeof StageMoveRecoveryTriggerSchema>;
+
+// ステージ効果による移動回数回復定義（固定フレーム・周期・Wave 開始・破核・撃破連動）
+export const StageMoveRecoveryEventSchema = z
+  .object({
+    id: z.string().min(1),
+    label: LocalizedTextSchema.optional(),
+    trigger: StageMoveRecoveryTriggerSchema,
+    amount: z.number().int().min(1),
+    allow_move_overflow: z.boolean().default(false),
+    at_f: z.number().int().min(0).optional(),
+    interval_f: z.number().int().min(1).optional(),
+    start_f: z.number().int().min(0).optional(),
+    wave_id: z.string().min(1).optional(),
+    delay_f: z.number().int().min(0).default(0),
+    cooldown_f: z.number().int().min(0).default(0),
+    max_triggers: z.number().int().min(1).optional(),
+    requires_stage_buff_id: z.string().min(1).optional(),
+  })
+  .superRefine((ev, ctx) => {
+    if (ev.trigger === 'at_frame' && ev.at_f === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['at_f'],
+        message: "Stage move recovery trigger 'at_frame' requires 'at_f'.",
+      });
+    }
+    if (ev.trigger === 'periodic' && ev.interval_f === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['interval_f'],
+        message: "Stage move recovery trigger 'periodic' requires 'interval_f'.",
+      });
+    }
+  });
+export type StageMoveRecoveryEvent = z.infer<typeof StageMoveRecoveryEventSchema>;
+
+export const StageSchema = z
+  .object({
+    id: z.string().min(1),
+    name: LocalizedTextSchema,
+    description: LocalizedTextSchema.optional(),
+    grid: StageGridSchema,
+    time_limit_f: z.number().int().min(1).default(2250), // 既定 150s = 2250F
+    chief_enabled: z.boolean().default(true),
+    initial_chief_energy: z.number().min(0).optional(),
+    // 移動回数上限（未指定時は無制限。暗域: 35 / 暗影: 50 等）
+    move_limit: z.number().int().min(0).optional(),
+    // 開幕初期移動回数（未指定時は move_limit と同値。move_limit 指定時は move_limit 以下を強制）
+    initial_moves: z.number().int().min(0).optional(),
+    // 汎用レンジ（ConcreteAreaSpec）による移動範囲制限（未指定時は制限なし）
+    move_restriction: ConcreteAreaSpecSchema.optional(),
+    // 移動範囲制限の基準点（既定 'unit': 移動元キャラ現在マス起点 / 'board': 盤面固定）
+    move_restriction_anchor: MoveRestrictionAnchorSchema.optional(),
+    // ステージ効果による移動回数回復イベント（任意）
+    move_recovery_events: z.array(StageMoveRecoveryEventSchema).optional(),
+    waves: z.array(StageWaveSchema).optional(),
+    stage_modifiers: z.array(ModifierSpecSchema).default([]),
+    enemies: z.array(EnemyInstanceSchema),
+    pending_verifications: PendingVerificationListSchema.optional(),
+  })
+  .superRefine((stage, ctx) => {
+    if (
+      stage.move_limit !== undefined &&
+      stage.initial_moves !== undefined &&
+      stage.initial_moves > stage.move_limit
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['initial_moves'],
+        message: `initial_moves (${stage.initial_moves}) cannot exceed move_limit (${stage.move_limit})`,
+      });
+    }
+  });
 
 export type StageWave = z.infer<typeof StageWaveSchema>;
 export type EnemyExposeEvent = z.infer<typeof EnemyExposeEventSchema>;
@@ -291,6 +366,45 @@ export function canAllyOccupyTile(
     return false;
   }
   return getBoardTileType(stage, x, y) === 'normal';
+}
+
+// 単一ソース: ステージの初期移動回数を安全に解決する（move_limit 未指定時は null＝無制限、上限超過時はクランプ）
+export function resolveStageInitialMoves(
+  stage: Pick<Stage, 'move_limit' | 'initial_moves'>
+): number | null {
+  if (stage.move_limit === undefined) {
+    return null;
+  }
+  const maxMoves = Math.max(0, Math.floor(stage.move_limit));
+  if (stage.initial_moves === undefined) {
+    return maxMoves;
+  }
+  return Math.max(0, Math.min(maxMoves, Math.floor(stage.initial_moves)));
+}
+
+// 単一ソース: ステージの移動範囲制限基準点を解決する（未指定時は 'unit'）
+export function resolveStageMoveRestrictionAnchor(
+  stage: Pick<Stage, 'move_restriction_anchor'>
+): MoveRestrictionAnchor {
+  return stage.move_restriction_anchor ?? 'unit';
+}
+
+export type StageMoveRestrictionSpec = {
+  area: ConcreteAreaSpec;
+  anchor: MoveRestrictionAnchor;
+};
+
+// 単一ソース: ステージの移動範囲制限設定を解決する（未設定時は null）
+export function resolveStageMoveRestriction(
+  stage: Pick<Stage, 'move_restriction' | 'move_restriction_anchor'>
+): StageMoveRestrictionSpec | null {
+  if (!stage.move_restriction) {
+    return null;
+  }
+  return {
+    area: stage.move_restriction,
+    anchor: resolveStageMoveRestrictionAnchor(stage),
+  };
 }
 
 // 単一ソース: 敵ユニットが座標 (x, y) に出現・占有・通過可能か判定する

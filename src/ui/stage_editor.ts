@@ -7,12 +7,14 @@ import {
   isStageTileInBounds,
   resolveEnemyFootprintDims,
   type ChartFile,
+  type ConcreteAreaSpec,
   type EnemyCoreSpec,
   type EnemyExposeEvent,
   type EnemyInstance,
   type FootprintDims,
   type GridPos,
   type LocalizedText,
+  type MoveRestrictionAnchor,
   type Stage,
   type StageWave,
 } from '../schema/index.ts';
@@ -31,6 +33,27 @@ export const DEFAULT_BLANK_STAGE_ROWS = 5;
 export const DEFAULT_BLANK_STAGE_TIME_LIMIT_F = 2250;
 export const DEFAULT_WAVE_TIMEOUT_F = 180;
 export const DEFAULT_WAVE_NEXT_DELAY_F = 15;
+export const STAGE_MOVE_LIMIT_ABYSS = 35;
+export const STAGE_MOVE_LIMIT_SHADOW = 50;
+
+export type StageMoveRestrictionPresetKey =
+  | 'none'
+  | 'diamond_5'
+  | 'diamond'
+  | 'grid_3x3'
+  | 'custom';
+
+export function detectMoveRestrictionPreset(
+  area: ConcreteAreaSpec | undefined
+): StageMoveRestrictionPresetKey {
+  if (area === undefined) {
+    return 'none';
+  }
+  if (area === 'diamond_5' || area === 'diamond' || area === 'grid_3x3') {
+    return area;
+  }
+  return 'custom';
+}
 
 export type StagePaintTool = 'none' | 'normal' | 'blocked' | 'ally_blocked' | 'spawn' | 'chief';
 
@@ -151,6 +174,10 @@ export interface StageMetaUpdatePatch {
   time_limit_f?: number;
   chief_enabled?: boolean;
   initial_chief_energy?: number | null;
+  move_limit?: number | null;
+  initial_moves?: number | null;
+  move_restriction?: ConcreteAreaSpec | null;
+  move_restriction_anchor?: MoveRestrictionAnchor | null;
 }
 
 export interface CreateBlankStageOptions {
@@ -164,6 +191,9 @@ export interface CreateBlankStageOptions {
   timeLimitF?: number;
   chiefEnabled?: boolean;
   initialChiefEnergy?: number;
+  moveLimit?: number;
+  moveRestriction?: ConcreteAreaSpec;
+  moveRestrictionAnchor?: MoveRestrictionAnchor;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -1581,6 +1611,17 @@ export function createBlankStage(
     ...(options.initialChiefEnergy !== undefined
       ? { initial_chief_energy: Math.max(0, Math.min(10, options.initialChiefEnergy)) }
       : {}),
+    ...(options.moveLimit !== undefined
+      ? { move_limit: clampInt(options.moveLimit, 0, 999, 35) }
+      : {}),
+    ...(options.moveRestriction !== undefined
+      ? {
+          move_restriction: options.moveRestriction,
+          ...(options.moveRestrictionAnchor !== undefined
+            ? { move_restriction_anchor: options.moveRestrictionAnchor }
+            : {}),
+        }
+      : {}),
     stage_modifiers: [],
     enemies: [],
   };
@@ -1652,6 +1693,44 @@ export function updateStageMeta(
       delete next.initial_chief_energy;
     } else if (Number.isFinite(patch.initial_chief_energy)) {
       next.initial_chief_energy = Math.max(0, Math.min(10, Math.round(patch.initial_chief_energy * 100) / 100));
+    }
+  }
+  if (patch.move_limit !== undefined) {
+    if (patch.move_limit === null) {
+      delete next.move_limit;
+      delete next.initial_moves;
+    } else if (Number.isFinite(patch.move_limit)) {
+      const clampedLimit = clampInt(patch.move_limit, 0, 999, 35);
+      next.move_limit = clampedLimit;
+      if (next.initial_moves !== undefined && next.initial_moves > clampedLimit) {
+        next.initial_moves = clampedLimit;
+      }
+    }
+  }
+  if (patch.initial_moves !== undefined) {
+    if (patch.initial_moves === null) {
+      delete next.initial_moves;
+    } else if (Number.isFinite(patch.initial_moves)) {
+      const upper = next.move_limit !== undefined ? next.move_limit : 999;
+      next.initial_moves = clampInt(patch.initial_moves, 0, upper, upper);
+    }
+  }
+  if (patch.move_restriction !== undefined) {
+    if (patch.move_restriction === null) {
+      delete next.move_restriction;
+      delete next.move_restriction_anchor;
+    } else {
+      next.move_restriction = patch.move_restriction;
+      if (next.move_restriction_anchor === undefined) {
+        next.move_restriction_anchor = 'unit';
+      }
+    }
+  }
+  if (patch.move_restriction_anchor !== undefined) {
+    if (patch.move_restriction_anchor === null) {
+      delete next.move_restriction_anchor;
+    } else if (next.move_restriction !== undefined) {
+      next.move_restriction_anchor = patch.move_restriction_anchor;
     }
   }
 
@@ -1820,6 +1899,21 @@ export function serializeStageToYaml(stage: Stage): string {
   payload.chief_enabled = stage.chief_enabled;
   if (stage.initial_chief_energy !== undefined) {
     payload.initial_chief_energy = stage.initial_chief_energy;
+  }
+  if (stage.move_limit !== undefined) {
+    payload.move_limit = stage.move_limit;
+  }
+  if (stage.initial_moves !== undefined) {
+    payload.initial_moves = stage.initial_moves;
+  }
+  if (stage.move_restriction !== undefined) {
+    payload.move_restriction = stage.move_restriction;
+    if (stage.move_restriction_anchor !== undefined) {
+      payload.move_restriction_anchor = stage.move_restriction_anchor;
+    }
+  }
+  if (stage.move_recovery_events && stage.move_recovery_events.length > 0) {
+    payload.move_recovery_events = stage.move_recovery_events;
   }
   const normalizedWaves = normalizeStageWaves(stage.waves);
   if (normalizedWaves && normalizedWaves.length > 0) {

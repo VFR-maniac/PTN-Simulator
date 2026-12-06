@@ -22,7 +22,7 @@ import {
   type GridPos,
   type ModifierSpec,
 } from '../schema/index.ts';
-import { isAreaSpecBoardWide, tilesOverlap } from './area.ts';
+import { formatAreaSpecLabel, isAreaSpecBoardWide, tilesOverlap } from './area.ts';
 import { evaluateCondition, extractReferencedTargetMarks } from './expr.ts';
 import { buildBattleExprContext, buildUnitExprContext } from './breakdown.ts';
 import {
@@ -69,7 +69,9 @@ export type LintCode =
   | 'REFORGE_EX_TENDENCY_MISMATCH'
   | 'REFORGE_COST_EXCEEDED'
   | 'REFORGE_ACTION_LOCKED'
-  | 'SAME_FRAME_ACTIVE_COMMAND_CONFLICT';
+  | 'SAME_FRAME_ACTIVE_COMMAND_CONFLICT'
+  | 'INSUFFICIENT_MOVE_COUNT'
+  | 'MOVE_OUT_OF_RESTRICTED_RANGE';
 
 export interface LintDiagnostic {
   abs_f: number;
@@ -1474,6 +1476,83 @@ export function lintTimeline(
           available: formatResourceAmount(sf.available),
           deficit: formatResourceAmount(sf.deficit),
         }),
+      });
+    }
+  }
+
+  // 3.5. 移動回数枯渇・移動範囲制限外による不発リント（2人スワップは先頭側 1 件に集約）
+  for (const rej of resourceAnalysis.rejectedCommands) {
+    if (rej.isSwapSecondary) continue;
+    if (rej.kind !== 'move_count' && rej.kind !== 'move_restriction') continue;
+    const actorLabel = resolveActorLabel(rej.actor);
+    const partnerLabel = rej.swapPartnerActor ? resolveActorLabel(rej.swapPartnerActor) : '';
+    const fromX = rej.fromPos?.x ?? 0;
+    const fromY = rej.fromPos?.y ?? 0;
+    const toX = rej.toPos?.x ?? 0;
+    const toY = rej.toPos?.y ?? 0;
+
+    if (rej.kind === 'move_count') {
+      diagnostics.push({
+        abs_f: rej.abs_f,
+        sub_f: rej.sub_f,
+        severity: 'warning',
+        code: 'INSUFFICIENT_MOVE_COUNT',
+        commandId: rej.commandId,
+        actor: rej.actor,
+        actionId: rej.actionId,
+        message: rej.swapPartnerActor
+          ? translate(locale, 'engine.lint.insufficientMoveCountSwap', {
+              actor: actorLabel,
+              partner: partnerLabel,
+              fromX,
+              fromY,
+              toX,
+              toY,
+              available: formatResourceAmount(rej.available),
+            })
+          : translate(locale, 'engine.lint.insufficientMoveCount', {
+              actor: actorLabel,
+              fromX,
+              fromY,
+              toX,
+              toY,
+              available: formatResourceAmount(rej.available),
+            }),
+      });
+    } else {
+      const areaText = rej.moveRestriction ? formatAreaSpecLabel(rej.moveRestriction.area) : '';
+      const anchorText =
+        rej.moveRestriction?.anchor === 'board'
+          ? translate(locale, 'moveRestrict.anchor.board')
+          : translate(locale, 'moveRestrict.anchor.unit');
+      diagnostics.push({
+        abs_f: rej.abs_f,
+        sub_f: rej.sub_f,
+        severity: 'warning',
+        code: 'MOVE_OUT_OF_RESTRICTED_RANGE',
+        commandId: rej.commandId,
+        actor: rej.actor,
+        actionId: rej.actionId,
+        message: rej.swapPartnerActor
+          ? translate(locale, 'engine.lint.moveOutOfRestrictedRangeSwap', {
+              actor: actorLabel,
+              partner: partnerLabel,
+              fromX,
+              fromY,
+              toX,
+              toY,
+              area: areaText,
+              anchor: anchorText,
+            })
+          : translate(locale, 'engine.lint.moveOutOfRestrictedRange', {
+              actor: actorLabel,
+              fromX,
+              fromY,
+              toX,
+              toY,
+              area: areaText,
+              anchor: anchorText,
+            }),
       });
     }
   }

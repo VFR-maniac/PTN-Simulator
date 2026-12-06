@@ -16,6 +16,7 @@ import type {
   GridOffsetTuple,
   GridPos,
   ModifierSpec,
+  Stage,
 } from '../schema/index.ts';
 import type { ResolvedUnitReforge } from './reforge.ts';
 
@@ -929,4 +930,44 @@ export function isFootprintInArea(
 
   const areaTiles = resolveAreaTiles(spec, options);
   return tilesOverlap(areaTiles, footprint);
+}
+
+/**
+ * ステージの移動範囲制限（move_restriction / move_restriction_anchor）を
+ * 単一真実の resolveAreaTiles で解決し、移動元座標から移動可能な盤面マス集合を返す純粋関数。
+ * 移動範囲制限が未設定のステージでは null（制限なし）を返す。
+ */
+export function resolveStageMoveAllowedTiles(
+  stage: Pick<Stage, 'grid' | 'move_restriction' | 'move_restriction_anchor'>,
+  fromPos: GridPos
+): GridPos[] | null {
+  if (!stage.move_restriction) {
+    return null;
+  }
+  const anchorMode = stage.move_restriction_anchor ?? 'unit';
+  const anchor: GridPos = anchorMode === 'board' ? { x: 0, y: 0 } : fromPos;
+  return resolveAreaTiles(stage.move_restriction, {
+    anchor,
+    board: stage.grid,
+  });
+}
+
+/**
+ * ステージの移動範囲制限のもとで、fromPos -> toPos の移動が許可されるかを判定する純粋関数。
+ * 移動範囲制限が未設定のステージでは常に true を返す。
+ */
+export function isMoveTargetAllowedByRestriction(
+  stage: Pick<Stage, 'grid' | 'move_restriction' | 'move_restriction_anchor'>,
+  fromPos: GridPos,
+  toPos: GridPos
+): boolean {
+  if (!stage.move_restriction) {
+    return true;
+  }
+  const anchorMode = stage.move_restriction_anchor ?? 'unit';
+  const anchor: GridPos = anchorMode === 'board' ? { x: 0, y: 0 } : fromPos;
+  return isPosInArea(toPos, stage.move_restriction, {
+    anchor,
+    board: stage.grid,
+  });
 }

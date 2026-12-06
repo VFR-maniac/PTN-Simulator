@@ -270,6 +270,8 @@ export type TimelineEvent =
       fromPos: GridPos;
       toPos: GridPos;
       purpose: ChartCommand['purpose'];
+      /** スキル効果による自己移動（moves_to_target 等）は true（移動回数 0 消費） */
+      isSkillMove?: boolean;
     })
   | (EventOrderKey & {
       id: string;
@@ -361,6 +363,19 @@ export type TimelineEvent =
       castSubF?: number;
       targetUnitIds: string[];
       amount: number;
+      label?: LocalizedText;
+    })
+  | (EventOrderKey & {
+      id: string;
+      kind: 'move_count_gain';
+      sourceType: 'stage' | 'stage_buff' | 'convict' | 'buff' | 'crimebrand' | 'chief';
+      sourceId: string;
+      sourceUnitId?: string;
+      crimebrandId?: string;
+      commandId?: string;
+      actionId?: string;
+      amount: number;
+      allowOverflow: boolean;
       label?: LocalizedText;
     })
   | (EventOrderKey & {
@@ -1030,6 +1045,157 @@ function buildTimelineSinglePass(
     }
   }
 
+  // 0.5. ステージ効果・選択バフ・刻印開幕／静的効果・味方パッシブによる移動回数回復イベントをスケジュール
+  const selectedStageBuffSet = new Set<string>(chart.selected_buffs);
+  const MAX_STAGE_PERIODIC_MOVE_TICKS = 500;
+
+  const scheduleModifierMoveRecovery = (
+    mod: ModifierSpec,
+    sourceType: 'stage_buff' | 'convict' | 'buff' | 'crimebrand' | 'chief',
+    startF: number,
+    startSubF: number,
+    endF: number | null,
+    priority: number,
+    meta: {
+      sourceUnitId?: string;
+      crimebrandId?: string;
+      commandId?: string;
+      actionId?: string;
+      enqueueFn: (ev: TimelineEvent) => void;
+    }
+  ): void => {
+    const gain = mod.move_count_gain;
+    if (gain === undefined || gain <= 0) {
+      return;
+    }
+    const allowOverflow = Boolean(mod.allow_move_overflow);
+    const intervalF = mod.move_count_gain_interval_f;
+    if (intervalF !== undefined && intervalF > 0) {
+      const limitF = Math.min(stage.time_limit_f, endF ?? stage.time_limit_f);
+      let tickCount = 0;
+      for (
+        let t = startF + intervalF;
+        t <= limitF && tickCount < MAX_STAGE_PERIODIC_MOVE_TICKS;
+        t += intervalF
+      ) {
+        tickCount += 1;
+        meta.enqueueFn({
+          id: allocId('mv_gain'),
+          kind: 'move_count_gain',
+          sourceType,
+          sourceId: mod.id,
+          sourceUnitId: meta.sourceUnitId,
+          crimebrandId: meta.crimebrandId,
+          commandId: meta.commandId,
+          actionId: meta.actionId,
+          amount: gain,
+          allowOverflow,
+          label: mod.label,
+          abs_f: t,
+          sub_f: 0,
+          priority: 5,
+          seqOrder: allocSeq(),
+        });
+      }
+      return;
+    }
+    meta.enqueueFn({
+      id: allocId('mv_gain'),
+      kind: 'move_count_gain',
+      sourceType,
+      sourceId: mod.id,
+      sourceUnitId: meta.sourceUnitId,
+      crimebrandId: meta.crimebrandId,
+      commandId: meta.commandId,
+      actionId: meta.actionId,
+      amount: gain,
+      allowOverflow,
+      label: mod.label,
+      abs_f: startF,
+      sub_f: startSubF,
+      priority,
+      seqOrder: allocSeq(),
+    });
+  };
+
+  const activeStageMoveRecoverySpecs = (stage.move_recovery_events ?? []).filter(
+    (spec) => !spec.requires_stage_buff_id || selectedStageBuffSet.has(spec.requires_stage_buff_id)
+  );
+  for (const spec of activeStageMoveRecoverySpecs) {
+    if (spec.trigger === 'at_frame' && spec.at_f !== undefined) {
+      pendingQueue.push({
+        id: allocId('mv_gain'),
+        kind: 'move_count_gain',
+        sourceType: 'stage',
+        sourceId: spec.id,
+        amount: spec.amount,
+        allowOverflow: spec.allow_move_overflow,
+        label: spec.label,
+        abs_f: spec.at_f + spec.delay_f,
+        sub_f: 0,
+        priority: 5,
+        seqOrder: allocSeq(),
+      });
+    } else if (spec.trigger === 'periodic' && spec.interval_f !== undefined && spec.interval_f > 0) {
+      const firstF = spec.start_f ?? spec.interval_f;
+      const cap = spec.max_triggers ?? MAX_STAGE_PERIODIC_MOVE_TICKS;
+      let count = 0;
+      for (
+        let t = firstF;
+        t <= stage.time_limit_f && count < cap && count < MAX_STAGE_PERIODIC_MOVE_TICKS;
+        t += spec.interval_f
+      ) {
+        count += 1;
+        pendingQueue.push({
+          id: allocId('mv_gain'),
+          kind: 'move_count_gain',
+          sourceType: 'stage',
+          sourceId: spec.id,
+          amount: spec.amount,
+          allowOverflow: spec.allow_move_overflow,
+          label: spec.label,
+          abs_f: t + spec.delay_f,
+          sub_f: 0,
+          priority: 5,
+          seqOrder: allocSeq(),
+        });
+      }
+    } else if (spec.trigger === 'on_wave_start') {
+      let triggered = 0;
+      let lastTriggerF = -Infinity;
+      const cap = spec.max_triggers ?? MAX_STAGE_PERIODIC_MOVE_TICKS;
+      for (const wave of waveResolution.waves) {
+        if (wave.startF === null) continue;
+        if (spec.wave_id !== undefined && wave.id !== spec.wave_id) continue;
+        if (triggered >= cap) break;
+        if (spec.cooldown_f > 0 && wave.startF - lastTriggerF < spec.cooldown_f) continue;
+        triggered += 1;
+        lastTriggerF = wave.startF;
+        pendingQueue.push({
+          id: allocId('mv_gain'),
+          kind: 'move_count_gain',
+          sourceType: 'stage',
+          sourceId: spec.id,
+          amount: spec.amount,
+          allowOverflow: spec.allow_move_overflow,
+          label: spec.label,
+          abs_f: wave.startF + spec.delay_f,
+          sub_f: 0,
+          priority: 5,
+          seqOrder: allocSeq(),
+        });
+      }
+    }
+  }
+
+  for (const buffId of chart.selected_buffs) {
+    const stageMod = stage.stage_modifiers.find((m) => m.id === buffId);
+    if (!stageMod || !stageMod.move_count_gain) continue;
+    scheduleModifierMoveRecovery(stageMod, 'stage_buff', 0, 0, null, 5, {
+      enqueueFn: (ev) => pendingQueue.push(ev),
+    });
+  }
+
   // 1. 敵の出現・索敵解禁・コア露出・撃破退場イベントをスケジュール（未到達 Wave の敵は出現させない）
   for (const resolvedEnemy of waveResolution.enemies) {
     if (!resolvedEnemy.reachable) {
@@ -1105,7 +1271,8 @@ function buildTimelineSinglePass(
       (cmd) =>
         cmd.actor === uid &&
         cmd.action_id === 'move' &&
-        cmd.input_f <= guard.cancel_until_f
+        cmd.input_f <= guard.cancel_until_f &&
+        !blockedCommandIds.has(cmd.id)
     );
     if (!cancelMove) continue;
     const suppressedTokens = new Set<string>(guard.suppressed_token_ids ?? []);
@@ -1584,6 +1751,58 @@ function buildTimelineSinglePass(
       )
     );
   }
+  const appliedUniqueOpeningMoveCbIds = new Set<string>();
+  for (const rEntry of roster.entries) {
+    const convict = dataset.convicts[rEntry.convict_id];
+    if (convict) {
+      const reforgeMods = resolvedReforgeByUnit.get(rEntry.convict_id)?.modifiers ?? [];
+      for (const passive of [...convict.passives, ...reforgeMods]) {
+        if (!passive.move_count_gain) continue;
+        if (passive.source_type === 'ecb' && rEntry.ecb_level <= 0) continue;
+        if (!checkRequires(passive.requires, rEntry).satisfied) continue;
+        scheduleModifierMoveRecovery(passive, 'convict', 0, 0, null, 5, {
+          sourceUnitId: rEntry.convict_id,
+          enqueueFn: (ev) => pendingQueue.push(ev),
+        });
+      }
+    }
+    for (const cbId of rEntry.crimebrands) {
+      const cb = dataset.crimebrands[cbId];
+      if (!cb) continue;
+      if (cb.opening_move_count_gain && cb.opening_move_count_gain > 0) {
+        if (!cb.unique_in_team || !appliedUniqueOpeningMoveCbIds.has(cb.id)) {
+          if (cb.unique_in_team) appliedUniqueOpeningMoveCbIds.add(cb.id);
+          pendingQueue.push({
+            id: allocId('mv_gain'),
+            kind: 'move_count_gain',
+            sourceType: 'crimebrand',
+            sourceId: `${cb.id}:opening`,
+            sourceUnitId: rEntry.convict_id,
+            crimebrandId: cb.id,
+            amount: cb.opening_move_count_gain,
+            allowOverflow: Boolean(cb.allow_move_overflow),
+            label: cb.name,
+            abs_f: 0,
+            sub_f: 0,
+            priority: 5,
+            seqOrder: allocSeq(),
+          });
+        }
+      }
+      for (const cbMod of cb.modifiers) {
+        if (!cbMod.move_count_gain) continue;
+        if (!checkRequires(cbMod.requires, rEntry).satisfied) continue;
+        const uniqueKey = `${cb.id}:${cbMod.id}`;
+        if (cb.unique_in_team && appliedUniqueOpeningMoveCbIds.has(uniqueKey)) continue;
+        if (cb.unique_in_team) appliedUniqueOpeningMoveCbIds.add(uniqueKey);
+        scheduleModifierMoveRecovery(cbMod, 'crimebrand', 0, 0, null, 5, {
+          sourceUnitId: rEntry.convict_id,
+          crimebrandId: cb.id,
+          enqueueFn: (ev) => pendingQueue.push(ev),
+        });
+      }
+    }
+  }
   const normalAttackReplaceWindows = new Map<
     string,
     Array<{ startF: number; endF: number; replacementActionId: string }>
@@ -1626,6 +1845,10 @@ function buildTimelineSinglePass(
   for (let cmdIdx = 0; cmdIdx < sortedCommands.length; cmdIdx += 1) {
     const cmd = sortedCommands[cmdIdx]!;
     if (cmd.action_id === 'move') {
+      // 移動回数枯渇または移動範囲制限外により不発と判定された移動コマンドは座標変更・イベント化を行わない
+      if (blockedCommandIds.has(cmd.id)) {
+        continue;
+      }
       const fromPos = allyPosMap.get(cmd.actor) ?? { x: 0, y: 0 };
       const toPos = cmd.target_pos ?? fromPos;
       pendingQueue.push({
@@ -1649,6 +1872,7 @@ function buildTimelineSinglePass(
         fromPos: { ...fromPos },
         toPos: { ...toPos },
         purpose: cmd.purpose,
+        isSkillMove: false,
         abs_f: cmd.input_f,
         sub_f: cmd.sub_f,
         priority: 10,
@@ -1943,6 +2167,7 @@ function buildTimelineSinglePass(
           fromPos: { ...fromPos },
           toPos: { ...toPos },
           purpose: cmd.purpose,
+          isSkillMove: true,
           abs_f: cmd.input_f,
           sub_f: cmd.sub_f,
           priority: 10,
@@ -1958,6 +2183,7 @@ function buildTimelineSinglePass(
             fromPos: { ...toPos },
             toPos: { ...fromPos },
             purpose: cmd.purpose,
+            isSkillMove: true,
             abs_f: cmd.input_f,
             sub_f: cmd.sub_f + 1,
             priority: 10,
@@ -3742,6 +3968,26 @@ function buildTimelineSinglePass(
             });
           }
 
+          if (trig.move_count_gain !== undefined && trig.move_count_gain > 0) {
+            insertSorted({
+              id: allocId('cb_mv'),
+              kind: 'move_count_gain',
+              sourceType: 'crimebrand',
+              sourceId: trig.id ?? `${cb.id}:trig_${tIdx}`,
+              sourceUnitId: bearerId,
+              crimebrandId: cb.id,
+              commandId: triggerCommandId,
+              actionId: triggerActionId,
+              amount: trig.move_count_gain,
+              allowOverflow: Boolean(trig.allow_move_overflow ?? cb.allow_move_overflow),
+              label: cb.name,
+              abs_f: applyF,
+              sub_f: applySubF,
+              priority: 50,
+              seqOrder: allocSeq(),
+            });
+          }
+
           const buffPriority =
             (triggerEvent === 'on_core_break' ||
               triggerEvent === 'on_damage_dealt' ||
@@ -3893,6 +4139,41 @@ function buildTimelineSinglePass(
           seqOrder: allocSeq(),
         });
       }
+    }
+  };
+
+  const stageReactiveMoveRecoveryState = new Map<string, { count: number; lastF: number }>();
+  const fireStageMoveRecoveryTriggers = (
+    trigger: 'on_core_break' | 'on_enemy_defeat',
+    evAbsF: number,
+    evSubF: number
+  ): void => {
+    for (const spec of activeStageMoveRecoverySpecs) {
+      if (spec.trigger !== trigger) continue;
+      const st = stageReactiveMoveRecoveryState.get(spec.id) ?? {
+        count: 0,
+        lastF: Number.NEGATIVE_INFINITY,
+      };
+      if (spec.max_triggers !== undefined && st.count >= spec.max_triggers) continue;
+      if (spec.cooldown_f > 0 && evAbsF - st.lastF < spec.cooldown_f) continue;
+      st.count += 1;
+      st.lastF = evAbsF;
+      stageReactiveMoveRecoveryState.set(spec.id, st);
+      const applyF = evAbsF + spec.delay_f;
+      const applySubF = spec.delay_f === 0 ? evSubF : 0;
+      insertSorted({
+        id: allocId('mv_gain'),
+        kind: 'move_count_gain',
+        sourceType: 'stage',
+        sourceId: spec.id,
+        amount: spec.amount,
+        allowOverflow: spec.allow_move_overflow,
+        label: spec.label,
+        abs_f: applyF,
+        sub_f: applySubF,
+        priority: 50,
+        seqOrder: allocSeq(),
+      });
     }
   };
 
@@ -4460,6 +4741,7 @@ function buildTimelineSinglePass(
         'enemy_defeat',
         ev.enemyId
       );
+      fireStageMoveRecoveryTriggers('on_enemy_defeat', ev.abs_f, ev.sub_f);
       continue;
     }
 
@@ -4485,6 +4767,7 @@ function buildTimelineSinglePass(
         ev.sourceActionId,
         ev.enemyId
       );
+      fireStageMoveRecoveryTriggers('on_core_break', ev.abs_f, ev.sub_f);
       continue;
     }
 
@@ -4527,6 +4810,23 @@ function buildTimelineSinglePass(
         continue;
       }
       finalEvents.push(ev);
+      if (ev.modifier.move_count_gain && ev.modifier.move_count_gain > 0) {
+        scheduleModifierMoveRecovery(
+          ev.modifier,
+          ev.crimebrandId ? 'crimebrand' : 'buff',
+          ev.abs_f,
+          ev.sub_f,
+          ev.expiresAtF,
+          ev.priority + 1,
+          {
+            sourceUnitId: ev.sourceUnitId,
+            crimebrandId: ev.crimebrandId,
+            commandId: ev.commandId,
+            actionId: ev.actionId,
+            enqueueFn: (mvEv) => insertSorted(mvEv),
+          }
+        );
+      }
       const stateKey = makeBuffStateKey(ev.sourceUnitId, ev.modifier.id, ev.uniqueGroupKey);
       if (!isEnemyDebuff) {
         for (const targetId of ev.targetUnitIds) {
@@ -4904,6 +5204,22 @@ function buildTimelineSinglePass(
             schedulePeriodicMarkConsumerTick(pcRt, 1);
           }
         }
+        if (mod.move_count_gain && mod.move_count_gain > 0) {
+          scheduleModifierMoveRecovery(
+            mod,
+            ev.actor === 'chief' ? 'chief' : 'buff',
+            ev.abs_f,
+            ev.sub_f,
+            expiresAtF,
+            ev.priority + 1,
+            {
+              sourceUnitId: ev.actor,
+              commandId: ev.commandId,
+              actionId: ev.actionId,
+              enqueueFn: (mvEv) => insertSorted(mvEv),
+            }
+          );
+        }
         if (expiresAtF !== null) {
           const stateKey = makeBuffStateKey(ev.actor, mod.id);
           for (const targetId of targets) {
@@ -4922,6 +5238,50 @@ function buildTimelineSinglePass(
               seqOrder: allocSeq(),
             });
           }
+        }
+      } else if (eff.type === 'move_count') {
+        const casterEntry = ev.actor === 'chief' ? undefined : rosterMap.get(ev.actor);
+        let resolvedAmount = eff.amount;
+        if (eff.amounts_by_level && eff.amounts_by_level.length > 0) {
+          const slotIdx =
+            eff.skill_slot === 'normal'
+              ? 0
+              : eff.skill_slot === 'ult'
+                ? 1
+                : eff.skill_slot === 'passive1'
+                  ? 2
+                  : eff.skill_slot === 'passive2'
+                    ? 3
+                    : 1;
+          const skillLv = casterEntry?.skills[slotIdx] ?? 10;
+          const idx = Math.max(0, Math.min(eff.amounts_by_level.length - 1, skillLv - 1));
+          resolvedAmount = eff.amounts_by_level[idx] ?? eff.amount;
+        }
+        if (eff.shackle_bonuses && casterEntry) {
+          for (const sb of eff.shackle_bonuses) {
+            if (casterEntry.shackle >= sb.min_shackle) {
+              resolvedAmount += sb.bonus;
+            }
+          }
+        }
+        resolvedAmount = Math.max(0, Math.floor(resolvedAmount));
+        if (resolvedAmount > 0) {
+          insertSorted({
+            id: allocId('mv_gain'),
+            kind: 'move_count_gain',
+            sourceType: ev.actor === 'chief' ? 'chief' : 'convict',
+            sourceId: `${ev.actionId}:move_count`,
+            sourceUnitId: ev.actor,
+            commandId: ev.commandId,
+            actionId: ev.actionId,
+            amount: resolvedAmount,
+            allowOverflow: Boolean(eff.allow_move_overflow),
+            label: eff.note,
+            abs_f: ev.abs_f,
+            sub_f: ev.sub_f,
+            priority: ev.priority,
+            seqOrder: allocSeq(),
+          });
         }
       } else if (eff.type === 'summon' && eff.faction === 'enemy_targetable') {
         // 味方占有マス不可チェック（cannot_summon_on_ally_tile）

@@ -10,6 +10,8 @@ import { getFootprintTiles } from '../safety/safety_guard.ts';
 import {
   resolveEffectiveStackMax,
   resolveEnemyFootprintDims,
+  resolveStageInitialMoves,
+  resolveStageMoveRestriction,
   type ActionSpec,
   type AreaFacing,
   type AreaSpec,
@@ -23,6 +25,7 @@ import {
   type ModifierSourceType,
   type ModifierSpec,
   type RosterFile,
+  type StageMoveRestrictionSpec,
 } from '../schema/index.ts';
 import {
   resolveAreaTiles,
@@ -290,6 +293,14 @@ export interface BattleSnapshot {
   stateMarkerPromotedBearers: Record<string, Record<string, number | null>>;
   /** 局長権能【限界突破】消費バフ（深層狂瞳等）の現在スタック数・残り持続フレームスナップショット */
   overlimitBuff: OverlimitBuffSnapshot | null;
+  /** 現在時刻における残移動回数（無制限ステージでは null） */
+  remainingMoves: number | null;
+  /** ステージの移動回数上限（無制限ステージでは null） */
+  maxMoves: number | null;
+  /** 現在時刻までに消費した移動回数（2人スワップは1消費・moves_to_targetは0消費） */
+  usedMoves: number;
+  /** ステージの移動範囲制限設定（未設定時は null） */
+  moveRestriction: StageMoveRestrictionSpec | null;
 }
 
 export interface GetStateOptions {
@@ -450,13 +461,19 @@ function findAtomicSwapPartnerMove(
     }
     if (
       cand.kind === 'unit_move' &&
-      cand.sub_f === primaryMove.sub_f + 1 &&
+      !cand.isSkillMove &&
+      cand.sub_f >= primaryMove.sub_f &&
+      cand.sub_f <= primaryMove.sub_f + 1 &&
       cand.actor !== primaryMove.actor
     ) {
       // 通常スワップ（相方が操作主体の移動元へ入る）および同フレーム再スワップ戻し（双方元座標へ戻る）を不可分ペア扱い
       if (
-        (!primaryStationary && sameGridPos(cand.toPos, primaryMove.fromPos)) ||
-        (primaryStationary && sameGridPos(cand.fromPos, cand.toPos))
+        (!primaryStationary &&
+          sameGridPos(cand.toPos, primaryMove.fromPos) &&
+          sameGridPos(primaryMove.toPos, cand.fromPos)) ||
+        (primaryStationary &&
+          cand.sub_f === primaryMove.sub_f + 1 &&
+          sameGridPos(cand.fromPos, cand.toPos))
       ) {
         return cand;
       }
@@ -485,6 +502,14 @@ export function getStateAt(
     }
     suppressedModsByUnit.set(cancel.unitId, set);
   }
+
+  const maxMoves: number | null =
+    sim.stage.move_limit !== undefined ? Math.max(0, Math.floor(sim.stage.move_limit)) : null;
+  let remainingMoves: number | null = resolveStageInitialMoves(sim.stage);
+  let usedMoves = 0;
+  const moveRestriction = resolveStageMoveRestriction(sim.stage);
+  let countedSwapPartnerMoveIds: Set<string> | null = null;
+  let appliedMoveEventIds: Set<string> | null = null;
 
   const allyStates = new Map<string, MutableAllyState>();
   const rosterShackleById = new Map<string, number>();
@@ -741,6 +766,16 @@ export function getStateAt(
       case 'energy_gain':
         break;
 
+      case 'move_count_gain': {
+        if (maxMoves !== null && remainingMoves !== null) {
+          const next = remainingMoves + ev.amount;
+          remainingMoves = ev.allowOverflow
+            ? Math.max(0, next)
+            : Math.min(maxMoves, Math.max(0, next));
+        }
+        break;
+      }
+
       case 'enemy_defeat': {
         defeatedEnemyCount += 1;
         const killerUnitId =
@@ -857,32 +892,47 @@ export function getStateAt(
       }
 
       case 'unit_move': {
+        if (appliedMoveEventIds?.has(ev.id)) {
+          break;
+        }
         applyUnitMove(ev);
-        // 現在時刻 (absF, subF) と一致する操作主体の移動に、直後 sub_f + 1 のスワップ押し出し移動が
+        const swapPartner = !ev.isSkillMove
+          ? findAtomicSwapPartnerMove(sim.events, evIdx, ev)
+          : null;
+        if (!ev.isSkillMove && !countedSwapPartnerMoveIds?.has(ev.id)) {
+          usedMoves += 1;
+          if (maxMoves !== null && remainingMoves !== null) {
+            remainingMoves = Math.max(0, remainingMoves - 1);
+          }
+          if (swapPartner) {
+            if (!countedSwapPartnerMoveIds) countedSwapPartnerMoveIds = new Set<string>();
+            countedSwapPartnerMoveIds.add(swapPartner.id);
+          }
+        }
+        // 現在時刻 (absF, subF) と一致する操作主体の移動に、直後 sub_f <= +1 のスワップ押し出し移動が
         // ペア存在する場合は不可分に解決し、同フレームでの同マス重複および lastMovedAllyId 不整合を防止する
-        if (cmp === 0) {
-          const swapPartner = findAtomicSwapPartnerMove(sim.events, evIdx, ev);
-          if (swapPartner && swapPartner.priority <= maxPriority) {
-            applyUnitMove(swapPartner);
-            activeEvents.push(swapPartner);
-            for (let j = evIdx + 1; j < sim.events.length; j += 1) {
-              const follow = sim.events[j];
-              if (
-                !follow ||
-                follow.abs_f !== swapPartner.abs_f ||
-                follow.sub_f > swapPartner.sub_f
-              ) {
-                break;
-              }
-              if (
-                follow.kind === 'buff_apply' &&
-                follow.sub_f === swapPartner.sub_f &&
-                follow.commandId === swapPartner.commandId &&
-                follow.priority <= maxPriority
-              ) {
-                applyBuffEvent(follow);
-                activeEvents.push(follow);
-              }
+        if (cmp === 0 && swapPartner && swapPartner.priority <= maxPriority) {
+          if (!appliedMoveEventIds) appliedMoveEventIds = new Set<string>();
+          appliedMoveEventIds.add(swapPartner.id);
+          applyUnitMove(swapPartner);
+          activeEvents.push(swapPartner);
+          for (let j = evIdx + 1; j < sim.events.length; j += 1) {
+            const follow = sim.events[j];
+            if (
+              !follow ||
+              follow.abs_f !== swapPartner.abs_f ||
+              follow.sub_f > swapPartner.sub_f
+            ) {
+              break;
+            }
+            if (
+              follow.kind === 'buff_apply' &&
+              follow.sub_f === swapPartner.sub_f &&
+              follow.commandId === swapPartner.commandId &&
+              follow.priority <= maxPriority
+            ) {
+              applyBuffEvent(follow);
+              activeEvents.push(follow);
             }
           }
         }
@@ -1641,6 +1691,10 @@ export function getStateAt(
     stateMarkerBearers,
     stateMarkerPromotedBearers,
     overlimitBuff,
+    remainingMoves,
+    maxMoves,
+    usedMoves,
+    moveRestriction,
   };
 }
 

@@ -2131,4 +2131,84 @@ export const enMessages: Record<MessageKey, string> = {
   'sameFrameConflict.resolveAllTipBody':
     'Shifts all {count} conflicting frames into available frames in one Undo step.',
   'sameFrameConflict.swapSummary': '{actorA}⇄{actorB} Swap',
+  // Stage move limit, recovery & move restriction
+  'safety.duplicateMoveRecoveryId':
+    'Duplicate move recovery event id "{eventId}" in stage {stageId}.',
+  'safety.undefinedMoveRecoveryWave':
+    'Move recovery event "{eventId}" in stage {stageId} references undefined wave "{waveId}".',
+  'safety.undefinedMoveRecoveryBuff':
+    'Move recovery event "{eventId}" in stage {stageId} references undefined stage buff "{buffId}".',
+  'engine.lint.insufficientMoveCount':
+    '{actor} move ({fromX},{fromY}) -> ({toX},{toY}) fizzled due to insufficient remaining moves ({available} left / 1 required; position unchanged, 0 consumed).',
+  'engine.lint.insufficientMoveCountSwap':
+    '{actor}⇄{partner} swap (({fromX},{fromY}) -> ({toX},{toY})) fizzled together due to insufficient remaining moves ({available} left / 1 required; positions unchanged, 0 consumed).',
+  'engine.lint.moveOutOfRestrictedRange':
+    '{actor} move ({fromX},{fromY}) -> ({toX},{toY}) fizzled because destination is outside stage move restriction ({area} / {anchor}; position unchanged, 0 consumed).',
+  'engine.lint.moveOutOfRestrictedRangeSwap':
+    '{actor}⇄{partner} swap (({fromX},{fromY}) -> ({toX},{toY})) fizzled together because destination is outside stage move restriction ({area} / {anchor}; positions unchanged, 0 consumed).',
+  'moveRestrict.preset.none': 'None (Unlimited)',
+  'moveRestrict.preset.diamond_5': 'Cross 1-tile (diamond_5)',
+  'moveRestrict.preset.diamond': 'Diamond 2-tile (diamond)',
+  'moveRestrict.preset.grid_3x3': '3x3 Grid (grid_3x3)',
+  'moveRestrict.preset.custom': 'Custom ({label})',
+  'moveRestrict.short.diamond_5': 'Cross 1',
+  'moveRestrict.short.diamond': 'Diamond 2',
+  'moveRestrict.short.grid_3x3': '3x3 Grid',
+  'moveRestrict.short.single': 'Locked 1-tile',
+  'moveRestrict.short.front_3x4': 'Front 3x4',
+  'moveRestrict.short.row_col': 'Row & Col',
+  'moveRestrict.anchor.unit': 'Unit-centered',
+  'moveRestrict.anchor.board': 'Board-fixed',
+  'transientWarn.moveCountHeadlineSingle':
+    'Rem {clock} ({frame}F) {actor} move fizzled (0 moves left)',
+  'transientWarn.moveCountHeadlineMulti':
+    'Rem {clock} ({frame}F) {actor} move +{extra} more fizzled (0 moves left)',
+  'transientWarn.moveCountDetail':
+    'Remaining moves {available} / required 1 (position unchanged, 0 consumed)',
+  'transientWarn.moveRestrictHeadlineSingle':
+    'Rem {clock} ({frame}F) {actor} move fizzled (outside restricted range)',
+  'transientWarn.moveRestrictHeadlineMulti':
+    'Rem {clock} ({frame}F) {actor} move +{extra} more fizzled (outside restricted range)',
+  'transientWarn.moveRestrictDetail':
+    '({fromX},{fromY}) -> ({toX},{toY}) is outside {area} ({anchor}) (position unchanged, 0 consumed)',
+  'transientWarn.moveSwapActor': '{actor}⇄{partner} swap',
+  'timeline.pinRejectedMoveCount':
+    'Rem {clock} ({frame}F) Fizzled: 0 moves remaining ({available} / 1 required; unchanged)',
+  'timeline.pinRejectedMoveRestrict':
+    'Rem {clock} ({frame}F) Fizzled: outside restricted range (({fromX},{fromY})->({toX},{toY}) / {area})',
+  'board.moveBadgeTipTitle': 'Stage Remaining Moves',
+  'board.moveBadgeRemaining': 'Remaining moves: {remaining} / {max}',
+  'board.moveBadgeUsed': 'Used: {used} (2-unit swap = 1 move / skill self-move = 0)',
+  'board.moveBadgeRecovered': 'Total recovered: +{recovered}',
+  'board.moveBadgeExhausted': 'Move count exhausted (subsequent move commands will fizzle)',
+  'board.moveBadgeRecoveryEvent': '{frame}F: +{applied} move(s) ({source})',
+  'board.moveRestrictBadge': 'Range: {label}',
+  'board.moveRestrictTipTitle': 'Stage Move Range Restriction',
+  'board.moveRestrictTipArea': 'Allowed area: {area}',
+  'board.moveRestrictTipAnchor': 'Anchor: {anchor}',
+  'board.moveRestrictTipDesc':
+    'Moves or swaps outside the allowed area fizzle without consuming move count. Select or drag a unit in Edit Mode to preview allowed tiles on the board.',
+  'board.dragMoveExhaustedBadge': '0 Moves (Fizzle)',
+  'board.dragMoveOutOfRangeBadge': 'Out of Range (Fizzle)',
+  'resourceHud.movesLabel': 'Remaining Moves',
+  'resourceHud.movesUnlimited': 'Unlimited (∞)',
+  'resourceHud.movesSummaryChip': 'Moves {remaining}/{max}',
+  'resourceHud.moveRestrictSummaryChip': 'Range: {label}',
+  'resourceHud.moveRecoveryHistoryTitle': 'Move Recovery History',
+  'stageEditor.moveSectionTitle': 'Move Limit & Move Range Restriction',
+  'stageEditor.moveLimitLabel': 'Move Limit (blank = unlimited)',
+  'stageEditor.moveLimitPlaceholder': 'Unlimited',
+  'stageEditor.movePresetUnlimited': 'Unlimited',
+  'stageEditor.movePresetAbyss35': 'Black Abyss 35',
+  'stageEditor.movePresetShadow50': 'Dark Area 50',
+  'stageEditor.moveRestrictLabel': 'Move Range Restriction',
+  'stageEditor.moveRestrictAnchorLabel': 'Restriction Anchor',
+  'stageEditor.moveRestrictCustomHint':
+    'Preserving custom YAML area ({label}). Selecting a preset will replace it.',
+  'logExport.meta.moveLimit': 'Move Limit',
+  'logExport.meta.moveLimitUnlimited': 'Unlimited',
+  'logExport.meta.moveRestriction': 'Move Restriction',
+  'logExport.timeline.rejectedMoveCount': 'move fizzled (insufficient move count)',
+  'logExport.timeline.rejectedMoveRestrict': 'move fizzled (outside restricted range)',
+  'logExport.timeline.moveCountGain': 'move count recovered',
 };

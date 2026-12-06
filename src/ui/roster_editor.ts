@@ -6,9 +6,14 @@ import {
   canConvictEquipReforgeExAnchor,
   resolveReforgeCostCap,
   resolveReforgeJumpNodes,
+  resolveReforgeStageJumpCostBonus,
+  resolveReforgeStageJumpRequiredNodes,
+  resolveReforgeStageStatNodeId,
+  resolveReforgeStageStatRequiredNodes,
   resolveReforgeStatNodes,
   resolveUnitReforge,
   type ReforgeExAnchorCatalog,
+  type ReforgeStatQuad,
   type ResolvedUnitReforge,
 } from '../engine/reforge.ts';
 import type { StatQuad } from '../engine/stats.ts';
@@ -27,6 +32,7 @@ import {
   type LocalizedText,
   type Rarity,
   type ReforgeExAnchorSpec,
+  type ReforgeSpec,
   type ReforgeStageNumber,
   type RosterEntry,
   type RosterFile,
@@ -178,6 +184,28 @@ export interface ReforgeExAnchorOption {
   effectiveAddedCost: number;
   requiredStage?: ReforgeStageNumber;
   allowedTendencies?: Tendency[];
+}
+
+export type ReforgeStageUnlockBadgeStatus = 'enabled' | 'disabled' | 'locked_stage';
+
+export interface ReforgeStageUnlockBadge {
+  key: string;
+  kind: 'jump' | 'stat';
+  stage: ReforgeStageNumber;
+  statNodeId?: string;
+  statBonuses?: ReforgeStatQuad;
+  jumpIndex?: number;
+  costBonus?: number;
+  requiredUnlockedNodes: number;
+  status: ReforgeStageUnlockBadgeStatus;
+  interactiveInEditMode: boolean;
+}
+
+export interface ReforgeStageUnlockSummary {
+  badgesByStage: Record<ReforgeStageNumber, ReforgeStageUnlockBadge[]>;
+  allBadges: ReforgeStageUnlockBadge[];
+  reachedCount: number;
+  disabledCount: number;
 }
 
 export interface ComplianceSelectOption {
@@ -1895,6 +1923,116 @@ export function shouldShowLegacyReforgeAtkInput(
   convict: Pick<Convict, 'reforge'> | undefined
 ): boolean {
   return !convict?.reforge;
+}
+
+/**
+ * 各段階（Ⅰ〜Ⅳ）の右端インライン領域に表示する深化・ジャンプバッジ一覧をデータ駆動で構築する純粋ヘルパ。
+ * 到達段階（1..resolvedReforge.stage）は enabled / disabled を解決し、未到達段階（> stage）は
+ * locked_stage（グレーアウト・非活性）として全段階ぶんを分類返却する。
+ * 各段階内は実機の累計鋲条件順（ジャンプ → 深化）に整列する。
+ */
+export function getReforgeStageUnlockBadges(
+  reforgeSpec: ReforgeSpec | undefined,
+  resolvedReforge: ResolvedUnitReforge
+): ReforgeStageUnlockSummary {
+  const badgesByStage: Record<ReforgeStageNumber, ReforgeStageUnlockBadge[]> = {
+    1: [],
+    2: [],
+    3: [],
+    4: [],
+  };
+  const allBadges: ReforgeStageUnlockBadge[] = [];
+  if (!reforgeSpec) {
+    return { badgesByStage, allBadges, reachedCount: 0, disabledCount: 0 };
+  }
+
+  const statNodeByStage = new Map(resolvedReforge.statNodes.map((n) => [n.stage, n]));
+  const jumpNodeByStage = new Map(resolvedReforge.jumpNodes.map((n) => [n.stage, n]));
+  const sortedStages = [...reforgeSpec.stages].sort((a, b) => a.stage - b.stage);
+
+  let jumpSeq = 0;
+  let reachedCount = 0;
+  let disabledCount = 0;
+
+  for (const stageSpec of sortedStages) {
+    const stageNum = stageSpec.stage;
+    const isReached = resolvedReforge.stage > 0 && stageNum <= resolvedReforge.stage;
+    const stageList = badgesByStage[stageNum];
+
+    const jumpCostBonus = resolveReforgeStageJumpCostBonus(stageSpec);
+    if (jumpCostBonus > 0) {
+      jumpSeq += 1;
+      const resolvedJump = jumpNodeByStage.get(stageNum);
+      const status: ReforgeStageUnlockBadgeStatus = !isReached
+        ? 'locked_stage'
+        : resolvedJump?.enabled !== false
+          ? 'enabled'
+          : 'disabled';
+      if (isReached) {
+        reachedCount += 1;
+        if (status === 'disabled') disabledCount += 1;
+      }
+      const badge: ReforgeStageUnlockBadge = {
+        key: `jump:${stageNum}`,
+        kind: 'jump',
+        stage: stageNum,
+        jumpIndex: resolvedJump?.jumpIndex ?? jumpSeq,
+        costBonus: resolvedJump?.costBonus ?? jumpCostBonus,
+        requiredUnlockedNodes:
+          resolvedJump?.requiredUnlockedNodes ?? resolveReforgeStageJumpRequiredNodes(stageSpec),
+        status,
+        interactiveInEditMode: isReached,
+      };
+      stageList.push(badge);
+      allBadges.push(badge);
+    }
+
+    const rawStats = stageSpec.stat_node?.stat_bonuses ?? stageSpec.stat_bonuses;
+    const statBonuses: ReforgeStatQuad = {
+      hp: rawStats.hp ?? 0,
+      atk: rawStats.atk ?? 0,
+      def: rawStats.def ?? 0,
+      mdf: rawStats.mdf ?? 0,
+    };
+    const hasStatNode =
+      Boolean(stageSpec.stat_node) ||
+      statBonuses.hp > 0 ||
+      statBonuses.atk > 0 ||
+      statBonuses.def > 0 ||
+      statBonuses.mdf > 0;
+    if (hasStatNode) {
+      const resolvedStat = statNodeByStage.get(stageNum);
+      const status: ReforgeStageUnlockBadgeStatus = !isReached
+        ? 'locked_stage'
+        : resolvedStat?.enabled !== false
+          ? 'enabled'
+          : 'disabled';
+      if (isReached) {
+        reachedCount += 1;
+        if (status === 'disabled') disabledCount += 1;
+      }
+      const badge: ReforgeStageUnlockBadge = {
+        key: `stat:${resolvedStat?.id ?? resolveReforgeStageStatNodeId(stageSpec)}`,
+        kind: 'stat',
+        stage: stageNum,
+        statNodeId: resolvedStat?.id ?? resolveReforgeStageStatNodeId(stageSpec),
+        statBonuses: resolvedStat?.statBonuses ?? statBonuses,
+        requiredUnlockedNodes:
+          resolvedStat?.requiredUnlockedNodes ?? resolveReforgeStageStatRequiredNodes(stageSpec),
+        status,
+        interactiveInEditMode: isReached,
+      };
+      stageList.push(badge);
+      allBadges.push(badge);
+    }
+  }
+
+  return {
+    badgesByStage,
+    allBadges,
+    reachedCount,
+    disabledCount,
+  };
 }
 
 /**

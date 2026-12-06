@@ -992,6 +992,6 @@ describe('Log filtering, phase flow, and YAML upload safety (src/ui/view_helpers
   });
 
   it('syncs APP_VERSION automatically from package.json', () => {
-    expect(APP_VERSION).toBe('0.39.0');
+    expect(APP_VERSION).toBe('0.39.1');
   });
 });

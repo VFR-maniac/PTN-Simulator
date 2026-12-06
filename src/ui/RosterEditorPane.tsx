@@ -38,6 +38,7 @@ import {
   getConflictingCrimebrandIds,
   getOtherAlliesEquippingCrimebrand,
   getReforgeExAnchorOptions,
+  getReforgeStageUnlockBadges,
   getUnitCrimebrandSlots,
   MAX_ROSTER_UNITS,
   resolveSelectedComplianceOptionValue,
@@ -216,7 +217,7 @@ export function RosterEditorPane({
   const [expandedUnitId, setExpandedUnitId] = useState<string | null>(
     () => draftRoster.entries[0]?.convict_id ?? null
   );
-  const [reforgeUnlockOpenByUnit, setReforgeUnlockOpenByUnit] = useState<
+  const [reforgeUnlockEditByUnit, setReforgeUnlockEditByUnit] = useState<
     Record<string, boolean>
   >({});
   const [pickerOpenUnitId, setPickerOpenUnitId] = useState<string | null>(null);
@@ -938,7 +939,7 @@ export function RosterEditorPane({
               };
               const stageNumbers = [1, 2, 3, 4] as const;
               const anchorById = new Map(reforgeSpec.anchors.map((a) => [a.id, a]));
-              const isUnlockSettingsOpen = Boolean(reforgeUnlockOpenByUnit[entry.convict_id]);
+              const isUnlockEditMode = Boolean(reforgeUnlockEditByUnit[entry.convict_id]);
 
               const formatStatQuadShort = (q: {
                 hp: number;
@@ -969,38 +970,7 @@ export function RosterEditorPane({
               }
               const whiteStatsSummaryText = `${t('roster.reforgeWhiteStatsPrefix')}${whiteSummaryParts.join(' / ')}`;
 
-              type UnlockOptionItem =
-                | {
-                    kind: 'stat';
-                    sortOrder: number;
-                    stage: 1 | 2 | 3 | 4;
-                    node: (typeof resolvedReforge.statNodes)[number];
-                  }
-                | {
-                    kind: 'jump';
-                    sortOrder: number;
-                    stage: 1 | 2 | 3 | 4;
-                    node: (typeof resolvedReforge.jumpNodes)[number];
-                  };
-
-              const unlockOptionItems: UnlockOptionItem[] = [
-                ...resolvedReforge.statNodes.map((node) => ({
-                  kind: 'stat' as const,
-                  sortOrder: node.requiredUnlockedNodes,
-                  stage: node.stage,
-                  node,
-                })),
-                ...resolvedReforge.jumpNodes.map((node) => ({
-                  kind: 'jump' as const,
-                  sortOrder: node.requiredUnlockedNodes,
-                  stage: node.stage,
-                  node,
-                })),
-              ].sort((a, b) => {
-                if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
-                if (a.stage !== b.stage) return a.stage - b.stage;
-                return a.kind === b.kind ? 0 : a.kind === 'jump' ? -1 : 1;
-              });
+              const stageUnlockSummary = getReforgeStageUnlockBadges(reforgeSpec, resolvedReforge);
 
               const exOptions =
                 resolvedReforge.stage > 0
@@ -1060,6 +1030,12 @@ export function RosterEditorPane({
                               className={`btn btn-sm roster-pill-btn${isActive ? ' btn-active' : ''}`}
                               aria-pressed={isActive}
                               onClick={() => {
+                                if (st === 0 && isUnlockEditMode) {
+                                  setReforgeUnlockEditByUnit((prev) => ({
+                                    ...prev,
+                                    [entry.convict_id]: false,
+                                  }));
+                                }
                                 const nextRoster = setRosterUnitReforgeStage(
                                   draftRoster,
                                   entry.convict_id,
@@ -1082,159 +1058,47 @@ export function RosterEditorPane({
                       </div>
                     </div>
 
-                    {resolvedReforge.stage > 0 && unlockOptionItems.length > 0 && (
+                    {resolvedReforge.stage > 0 && stageUnlockSummary.reachedCount > 0 && (
                       <button
                         type="button"
                         className={`btn btn-sm roster-reforge-unlock-toggle${
-                          isUnlockSettingsOpen ? ' is-open' : ''
+                          isUnlockEditMode ? ' is-editing' : ''
                         }`}
-                        aria-expanded={isUnlockSettingsOpen}
+                        aria-pressed={isUnlockEditMode}
                         onClick={() => {
-                          setReforgeUnlockOpenByUnit((prev) => ({
+                          setReforgeUnlockEditByUnit((prev) => ({
                             ...prev,
                             [entry.convict_id]: !prev[entry.convict_id],
                           }));
                         }}
                         {...tooltip.bind(
                           {
-                            title: t('roster.reforgeUnlockSettingsTipTitle'),
-                            lines: [t('roster.reforgeUnlockSettingsTipLine')],
-                            accent: 'cyan',
+                            title: t('roster.reforgeUnlockAdjustTipTitle'),
+                            lines: [
+                              isUnlockEditMode
+                                ? t('roster.reforgeUnlockAdjustTipLineEditing')
+                                : t('roster.reforgeUnlockAdjustTipLineLocked'),
+                            ],
+                            accent: isUnlockEditMode ? 'amber' : 'cyan',
                           },
                           { includeFocus: false }
                         )}
                       >
-                        <span>{t('roster.reforgeUnlockSettingsTitle')}</span>
-                        <span
-                          className={`roster-reforge-unlock-badge${
-                            resolvedReforge.disabledNodeCount > 0 ? ' is-partial' : ''
-                          }`}
-                        >
-                          {resolvedReforge.disabledNodeCount === 0
-                            ? t('roster.reforgeUnlockAllBadge')
-                            : t('roster.reforgeUnlockDisabledBadge', {
-                                count: resolvedReforge.disabledNodeCount,
-                              })}
+                        <span>
+                          {isUnlockEditMode
+                            ? t('roster.reforgeUnlockAdjustDoneBtn')
+                            : t('roster.reforgeUnlockAdjustBtn')}
                         </span>
-                        <span className="roster-reforge-caret" aria-hidden="true">
-                          {isUnlockSettingsOpen ? '▲' : '▼'}
-                        </span>
+                        {stageUnlockSummary.disabledCount > 0 && (
+                          <span className="roster-reforge-unlock-badge is-partial">
+                            {t('roster.reforgeUnlockDisabledBadge', {
+                              count: stageUnlockSummary.disabledCount,
+                            })}
+                          </span>
+                        )}
                       </button>
                     )}
                   </div>
-
-                  {resolvedReforge.stage > 0 &&
-                    isUnlockSettingsOpen &&
-                    unlockOptionItems.length > 0 && (
-                      <div className="roster-reforge-unlock-panel">
-                        {unlockOptionItems.map((item) => {
-                          const roman = stageLabels[item.stage];
-                          if (item.kind === 'stat') {
-                            const { node } = item;
-                            const labelText = t('roster.reforgeStatNodeLabel', {
-                              stage: node.stage,
-                              roman,
-                              nodes: node.requiredUnlockedNodes,
-                              stats: formatStatQuadShort(node.statBonuses),
-                            });
-                            return (
-                              <label
-                                key={`stat:${node.id}`}
-                                className={`roster-reforge-unlock-chip${
-                                  node.enabled ? ' is-enabled' : ' is-off'
-                                }`}
-                                {...tooltip.bind(
-                                  {
-                                    title: labelText,
-                                    lines: [
-                                      t('roster.reforgeNodeTipRequired', {
-                                        roman,
-                                        nodes: node.requiredUnlockedNodes,
-                                      }),
-                                    ],
-                                    accent: node.enabled ? 'emerald' : 'amber',
-                                  },
-                                  { includeFocus: false }
-                                )}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={node.enabled}
-                                  onChange={(e) => {
-                                    const nextRoster = toggleRosterReforgeStatNode(
-                                      draftRoster,
-                                      entry.convict_id,
-                                      node.id,
-                                      e.target.checked,
-                                      sim.dataset.convicts,
-                                      reforgeExAnchors
-                                    );
-                                    const nextEntry = nextRoster.entries.find(
-                                      (u) => u.convict_id === entry.convict_id
-                                    );
-                                    onUpdateUnitParams(entry.convict_id, {
-                                      reforge: nextEntry?.reforge ?? null,
-                                    });
-                                  }}
-                                />
-                                <span>{labelText}</span>
-                              </label>
-                            );
-                          }
-
-                          const { node } = item;
-                          const labelText = t('roster.reforgeJumpNodeLabel', {
-                            index: node.jumpIndex,
-                            roman,
-                            nodes: node.requiredUnlockedNodes,
-                            bonus: node.costBonus,
-                          });
-                          return (
-                            <label
-                              key={`jump:${node.stage}`}
-                              className={`roster-reforge-unlock-chip is-jump${
-                                node.enabled ? ' is-enabled' : ' is-off'
-                              }`}
-                              {...tooltip.bind(
-                                {
-                                  title: labelText,
-                                  lines: [
-                                    t('roster.reforgeNodeTipRequired', {
-                                      roman,
-                                      nodes: node.requiredUnlockedNodes,
-                                    }),
-                                  ],
-                                  accent: node.enabled ? 'cyan' : 'amber',
-                                },
-                                { includeFocus: false }
-                              )}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={node.enabled}
-                                onChange={(e) => {
-                                  const nextRoster = toggleRosterReforgeJumpStage(
-                                    draftRoster,
-                                    entry.convict_id,
-                                    node.stage,
-                                    e.target.checked,
-                                    sim.dataset.convicts,
-                                    reforgeExAnchors
-                                  );
-                                  const nextEntry = nextRoster.entries.find(
-                                    (u) => u.convict_id === entry.convict_id
-                                  );
-                                  onUpdateUnitParams(entry.convict_id, {
-                                    reforge: nextEntry?.reforge ?? null,
-                                  });
-                                }}
-                              />
-                              <span>{labelText}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    )}
 
                   {resolvedReforge.stage > 0 && (
                     <div className="roster-reforge-stages-list">
@@ -1242,17 +1106,152 @@ export function RosterEditorPane({
                         const stageAnchors = reforgeSpec.anchors.filter(
                           (a) => a.min_stage === stageNum
                         );
-                        if (stageAnchors.length === 0) return null;
+                        const stageBadges = stageUnlockSummary.badgesByStage[stageNum];
+                        if (stageAnchors.length === 0 && stageBadges.length === 0) return null;
                         const stageLocked = stageNum > resolvedReforge.stage;
                         return (
                           <div
                             key={stageNum}
                             className={`roster-reforge-stage-block${stageLocked ? ' is-locked' : ''}`}
                           >
-                            <div className="roster-reforge-stage-heading">
-                              {t('roster.reforgeStageGroupTitle', {
-                                stage: stageLabels[stageNum],
-                              })}
+                            <div className="roster-reforge-stage-head">
+                              <div className="roster-reforge-stage-heading">
+                                {t('roster.reforgeStageGroupTitle', {
+                                  stage: stageLabels[stageNum],
+                                })}
+                              </div>
+                              {stageBadges.length > 0 && (
+                                <div className="roster-reforge-stage-badges">
+                                  {stageBadges.map((badge) => {
+                                    const roman = stageLabels[badge.stage];
+                                    const shortText =
+                                      badge.kind === 'stat'
+                                        ? t('roster.reforgeStatBadgeShort', { stage: badge.stage })
+                                        : t('roster.reforgeJumpBadgeShort', {
+                                            index: badge.jumpIndex ?? 1,
+                                            bonus: badge.costBonus ?? 0,
+                                          });
+                                    const effectLine =
+                                      badge.kind === 'stat'
+                                        ? t('roster.reforgeNodeTipEffectStat', {
+                                            stats: formatStatQuadShort(
+                                              badge.statBonuses ?? { hp: 0, atk: 0, def: 0, mdf: 0 }
+                                            ),
+                                          })
+                                        : t('roster.reforgeNodeTipEffectJump', {
+                                            bonus: badge.costBonus ?? 0,
+                                          });
+                                    const statusLine =
+                                      badge.status === 'locked_stage'
+                                        ? t('roster.reforgeNodeTipStatusStageLocked', { roman })
+                                        : badge.status === 'enabled'
+                                          ? t('roster.reforgeNodeTipStatusEnabled')
+                                          : t('roster.reforgeNodeTipStatusDisabled');
+                                    const canToggleNow =
+                                      isUnlockEditMode && badge.interactiveInEditMode;
+                                    const tipLines: string[] = [
+                                      t('roster.reforgeNodeTipRequired', {
+                                        roman,
+                                        nodes: badge.requiredUnlockedNodes,
+                                      }),
+                                      effectLine,
+                                      statusLine,
+                                    ];
+                                    if (badge.interactiveInEditMode) {
+                                      tipLines.push(
+                                        canToggleNow
+                                          ? t('roster.reforgeNodeTipEditHint')
+                                          : t('roster.reforgeNodeTipLockedHint')
+                                      );
+                                    }
+                                    const tipContent = {
+                                      title: shortText,
+                                      lines: tipLines,
+                                      accent:
+                                        badge.status === 'disabled'
+                                          ? ('amber' as const)
+                                          : badge.kind === 'jump'
+                                            ? ('cyan' as const)
+                                            : ('emerald' as const),
+                                    };
+                                    const pillClass = `roster-reforge-node-pill${
+                                      badge.kind === 'jump' ? ' is-jump' : ' is-stat'
+                                    }${
+                                      badge.status === 'enabled'
+                                        ? ' is-enabled'
+                                        : badge.status === 'disabled'
+                                          ? ' is-off'
+                                          : ' is-stage-locked'
+                                    }${canToggleNow ? ' is-editable' : ' is-readonly'}`;
+
+                                    if (canToggleNow) {
+                                      const isEnabled = badge.status === 'enabled';
+                                      return (
+                                        <button
+                                          key={badge.key}
+                                          type="button"
+                                          aria-pressed={isEnabled}
+                                          className={pillClass}
+                                          onClick={() => {
+                                            const nextRoster =
+                                              badge.kind === 'stat' && badge.statNodeId
+                                                ? toggleRosterReforgeStatNode(
+                                                    draftRoster,
+                                                    entry.convict_id,
+                                                    badge.statNodeId,
+                                                    !isEnabled,
+                                                    sim.dataset.convicts,
+                                                    reforgeExAnchors
+                                                  )
+                                                : toggleRosterReforgeJumpStage(
+                                                    draftRoster,
+                                                    entry.convict_id,
+                                                    badge.stage,
+                                                    !isEnabled,
+                                                    sim.dataset.convicts,
+                                                    reforgeExAnchors
+                                                  );
+                                            const nextEntry = nextRoster.entries.find(
+                                              (u) => u.convict_id === entry.convict_id
+                                            );
+                                            onUpdateUnitParams(entry.convict_id, {
+                                              reforge: nextEntry?.reforge ?? null,
+                                            });
+                                          }}
+                                          {...tooltip.bind(tipContent, { includeFocus: false })}
+                                        >
+                                          <span
+                                            className="roster-reforge-node-mark"
+                                            aria-hidden="true"
+                                          >
+                                            {isEnabled ? '✓' : '×'}
+                                          </span>
+                                          <span>{shortText}</span>
+                                        </button>
+                                      );
+                                    }
+
+                                    return (
+                                      <span
+                                        key={badge.key}
+                                        className={pillClass}
+                                        aria-disabled="true"
+                                        {...tooltip.bind(tipContent, { includeFocus: false })}
+                                      >
+                                        {badge.status === 'disabled' && (
+                                          <span
+                                            className="roster-reforge-node-mark"
+                                            aria-hidden="true"
+                                          >
+                                            ×
+                                          </span>
+                                        )}
+                                        <span>{shortText}</span>
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              )}
                             </div>
                             <div className="roster-reforge-anchor-grid">
                               {stageAnchors.map((anchor) => {

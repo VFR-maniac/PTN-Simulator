@@ -10,6 +10,7 @@ import {
   evaluateDamageBreakdown,
   getStateAt,
   lintTimeline,
+  resolveUnitReforge,
 } from '../../src/engine/index.ts';
 import { parseAndValidateYaml, validateDatasetIntegrity } from '../../src/safety/safety_guard.ts';
 import {
@@ -34,6 +35,7 @@ import {
   getConflictingCrimebrandIds,
   getOtherAlliesEquippingCrimebrand,
   getReforgeExAnchorOptions,
+  getReforgeStageUnlockBadges,
   getUnitCrimebrandSlots,
   resolveSelectedComplianceOptionValue,
   MAX_ROSTER_UNITS,
@@ -1337,5 +1339,97 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
       exMap
     );
     expect(optsNonReforge).toEqual([]);
+  });
+
+  it('classifies Reforge deepen/jump badges per stage (I-IV) with unreached locks and individual toggle sync', () => {
+    const dataset = loadClonedSampleDataset();
+    const bianca = dataset.convicts.bianca!;
+    const baseRoster = {
+      id: 'reforge_inline_badge_roster',
+      name: { ja: '再構築インラインバッジ検証', en: 'Reforge Inline Badge Test' },
+      entries: [
+        {
+          convict_id: 'bianca',
+          level: 90,
+          shackle: 0,
+          ecb_level: 1,
+          skills: [10, 10, 10, 10] as [number, number, number, number],
+          crimebrands: [],
+          reconstructions: [],
+        },
+      ],
+    };
+
+    // 1. 段階Ⅳ（既定全解放）：各段階の深化・ジャンプ帰属と順序（ジャンプ→深化）を確認
+    const stage4Roster = setRosterUnitReforgeStage(baseRoster, 'bianca', 4, dataset.convicts);
+    const stage4Entry = stage4Roster.entries[0]!;
+    const resolvedS4 = resolveUnitReforge(bianca, stage4Entry, dataset.reforgeExAnchors);
+    const summaryS4 = getReforgeStageUnlockBadges(bianca.reforge, resolvedS4);
+
+    expect(summaryS4.badgesByStage[1].map((b) => b.kind)).toEqual(['stat']);
+    expect(summaryS4.badgesByStage[2].map((b) => b.kind)).toEqual(['stat']);
+    expect(summaryS4.badgesByStage[3].map((b) => b.kind)).toEqual(['jump', 'stat']);
+    expect(summaryS4.badgesByStage[4].map((b) => b.kind)).toEqual(['jump', 'stat']);
+    expect(summaryS4.badgesByStage[3][0]).toMatchObject({
+      kind: 'jump',
+      jumpIndex: 1,
+      costBonus: 2,
+      requiredUnlockedNodes: 8,
+      status: 'enabled',
+      interactiveInEditMode: true,
+    });
+    expect(summaryS4.badgesByStage[4][0]).toMatchObject({
+      kind: 'jump',
+      jumpIndex: 2,
+      costBonus: 3,
+      requiredUnlockedNodes: 12,
+      status: 'enabled',
+      interactiveInEditMode: true,
+    });
+    expect(summaryS4.reachedCount).toBe(6);
+    expect(summaryS4.disabledCount).toBe(0);
+
+    // 2. 段階Ⅱ：段階Ⅰ・Ⅱは到達＆解放、段階Ⅲ・Ⅳは未到達（locked_stage・調整モード時も操作不可）
+    const stage2Roster = setRosterUnitReforgeStage(baseRoster, 'bianca', 2, dataset.convicts);
+    const resolvedS2 = resolveUnitReforge(bianca, stage2Roster.entries[0]!, dataset.reforgeExAnchors);
+    const summaryS2 = getReforgeStageUnlockBadges(bianca.reforge, resolvedS2);
+    expect(summaryS2.reachedCount).toBe(2);
+    expect(summaryS2.disabledCount).toBe(0);
+    expect(summaryS2.badgesByStage[1][0]?.status).toBe('enabled');
+    expect(summaryS2.badgesByStage[2][0]?.status).toBe('enabled');
+    expect(summaryS2.badgesByStage[3].every((b) => b.status === 'locked_stage' && !b.interactiveInEditMode)).toBe(true);
+    expect(summaryS2.badgesByStage[4].every((b) => b.status === 'locked_stage' && !b.interactiveInEditMode)).toBe(true);
+
+    // 3. 個別トグル（深化3 OFF ＋ ジャンプ2 OFF）：未解放件数 2件・コスト上限 18・白値 HP+750/ATK+75 へ整合
+    const afterStatOff = toggleRosterReforgeStatNode(
+      stage4Roster,
+      'bianca',
+      'stage_3_stat',
+      false,
+      dataset.convicts
+    );
+    const afterBothOff = toggleRosterReforgeJumpStage(
+      afterStatOff,
+      'bianca',
+      4,
+      false,
+      dataset.convicts
+    );
+    const resolvedPartial = resolveUnitReforge(bianca, afterBothOff.entries[0]!, dataset.reforgeExAnchors);
+    const summaryPartial = getReforgeStageUnlockBadges(bianca.reforge, resolvedPartial);
+    expect(summaryPartial.disabledCount).toBe(2);
+    expect(resolvedPartial.disabledNodeCount).toBe(2);
+    expect(summaryPartial.badgesByStage[3].find((b) => b.kind === 'stat')?.status).toBe('disabled');
+    expect(summaryPartial.badgesByStage[4].find((b) => b.kind === 'jump')?.status).toBe('disabled');
+    expect(resolvedPartial.maxCost).toBe(18);
+    expect(resolvedPartial.statBonuses).toEqual({ hp: 750, atk: 75, def: 0, mdf: 0 });
+
+    // 4. 段階降格（Ⅳ -> Ⅱ）：上位段階の未解放設定が自動掃除され未解放件数 0 へ戻る
+    const downgraded = setRosterUnitReforgeStage(afterBothOff, 'bianca', 2, dataset.convicts);
+    const resolvedDown = resolveUnitReforge(bianca, downgraded.entries[0]!, dataset.reforgeExAnchors);
+    const summaryDown = getReforgeStageUnlockBadges(bianca.reforge, resolvedDown);
+    expect(summaryDown.disabledCount).toBe(0);
+    expect(downgraded.entries[0]?.reforge?.disabled_stat_node_ids).toBeUndefined();
+    expect(downgraded.entries[0]?.reforge?.disabled_jump_stages).toBeUndefined();
   });
 });

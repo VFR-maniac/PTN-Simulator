@@ -373,6 +373,20 @@ export const ModifierAmplifierSpecSchema = z.object({
   requires: RequiresSchema,
 });
 
+export const SpatialAuraSummonEmitterSchema = z.object({
+  summon_id: z.string().min(1),
+  area: AreaSpecSchema.optional(),
+  requires: RequiresSchema,
+});
+
+export const SpatialAuraSpecSchema = z.object({
+  area: AreaSpecSchema.default('grid_3x3'),
+  emit_from_self: z.boolean().default(true),
+  emit_from_summons: z.array(SpatialAuraSummonEmitterSchema).optional(),
+  max_stacks: z.number().int().min(1).default(1),
+  target_filter: z.enum(['all_allies', 'ally_convicts']).default('all_allies'),
+});
+
 export const StackSpecSchema = z.object({
   max: z.number().int().min(1),
   // 枷段階に応じたスタック上限の増減（例: ビアンカ 1 枷で【ズーム】上限 +5 → 計 15 層）
@@ -406,6 +420,10 @@ export const ModifierSpecSchema = z.object({
   target_has_mark: z.string().min(1).optional(),
   // 攻撃対象が保持者基準の指定エリア（'self_attack_range' 含む）内に存在するときのみ有効となる宣言的空間条件
   target_in_area: AreaSpecSchema.optional(),
+  // 発生源ユニットの指定 summon_id 召喚物が戦場に存在するときのみ有効となる宣言的条件
+  require_active_summon_id: z.string().min(1).optional(),
+  // 常駐空間オーラ仕様（本体・召喚物の範囲解決および重複スタック上限をデータ駆動で制御）
+  spatial_aura: SpatialAuraSpecSchema.optional(),
   // 特定アクション ID 群のダメージ計算時のみ有効となる宣言的フィルタ
   action_ids: z.array(z.string().min(1)).optional(),
   // 攻撃対象が指定デバフ ID を保持しているときのみ有効となる宣言的条件
@@ -557,6 +575,10 @@ export const EffectAtomSchema = z.discriminatedUnion('type', [
     modifier: ModifierSpecSchema,
     // 指定時は scope: 'ally' の付与先を術者の該当 state_marker 現在保持者（例: 'protector'）へ自動解決
     target_state_marker_id: z.string().min(1).optional(),
+    // true の場合、scope: 'team' / 'other_allies' の付与先を affectedTiles 内に存在する味方のみへ限定する
+    area_filter_allies: z.boolean().optional(),
+    // true の場合、scope: 'ally' で術者自身への付与を除外する
+    exclude_self: z.boolean().optional(),
   }),
   z.object({
     type: z.literal('field'),
@@ -669,12 +691,28 @@ export const ActionEventStepSchema = z.object({
   seq: z.number().int().min(1).default(1),
   timing: TimingSchema,
   area: EffectAreaSchema.default('tile'),
+  // 'caster' 指定時は常に術者（連動発火時は召喚物）の現在座標を範囲基準点とする
+  area_anchor: z.enum(['default', 'caster', 'target']).optional(),
   area_shackle_overrides: z.array(AreaShackleOverrideSchema).optional(),
   // 範囲内対象敵の選択方式（既定: 範囲内全敵 / highest_max_hp_in_area: 最大 HP 最高の敵 1 体）
   target_selector: z.enum(['all_in_area', 'highest_max_hp_in_area']).optional(),
   effects: z.array(EffectAtomSchema),
   requires: RequiresSchema,
   confidence: ConfidenceSchema,
+});
+
+// 本体アクション発動時に生存中の指定味方召喚物から同一／連動アクションを同時発火させる汎用定義
+export const SummonCoCastSpecSchema = z.object({
+  summon_id: z.string().min(1),
+  // 本体発動から召喚物連動発動までのフレームズレ受け皿（既定 0）
+  summon_delay_frames: z.number().int().min(0).default(0),
+  // 連動発火させる別アクション ID（未指定時は同一アクションのイベント列を連動発火）
+  co_cast_action_id: z.string().min(1).optional(),
+  // 範囲基準点の扱い（'summon_pos': 召喚物座標基準 / 'inherit_target': 元コマンドの対象味方・座標を継承）
+  anchor_mode: z.enum(['summon_pos', 'inherit_target']).default('summon_pos'),
+  // 連動発火させる最大召喚物数（未指定時は該当 summon_id の生存召喚物すべて）
+  max_summons: z.number().int().min(1).optional(),
+  requires: RequiresSchema,
 });
 
 export const ActionSpecSchema = z.object({
@@ -717,6 +755,8 @@ export const ActionSpecSchema = z.object({
   cooldown_f: z.number().int().min(0).optional(),
   // このアクション由来バフ継続中に自然 EG 回復を停止する（再構築 action_patches で解除可能）
   pause_passive_energy_regen: z.boolean().optional(),
+  // 本体アクション実行時に指定召喚物が戦場に存在すれば連動同時発動する汎用定義
+  summon_co_cast: SummonCoCastSpecSchema.optional(),
   events: z.array(ActionEventStepSchema).default([]),
   requires: RequiresSchema,
   notes: LocalizedTextSchema.optional(),
@@ -855,12 +895,15 @@ export type Requires = z.infer<typeof RequiresSchema>;
 export type ShackleDeltaModifier = z.infer<typeof ShackleDeltaModifierSchema>;
 export type StatTransfer = z.infer<typeof StatTransferSchema>;
 export type ModifierAmplifierSpec = z.infer<typeof ModifierAmplifierSpecSchema>;
+export type SpatialAuraSummonEmitter = z.infer<typeof SpatialAuraSummonEmitterSchema>;
+export type SpatialAuraSpec = z.infer<typeof SpatialAuraSpecSchema>;
 export type ModifierSpec = z.infer<typeof ModifierSpecSchema>;
 export type AreaShackleOverride = z.infer<typeof AreaShackleOverrideSchema>;
 export type FieldAreaShackleOverride = z.infer<typeof FieldAreaShackleOverrideSchema>;
 export type GroundDropSpawnSpec = z.infer<typeof GroundDropSpawnSpecSchema>;
 export type EffectAtom = z.infer<typeof EffectAtomSchema>;
 export type ActionEventStep = z.infer<typeof ActionEventStepSchema>;
+export type SummonCoCastSpec = z.infer<typeof SummonCoCastSpecSchema>;
 export type ActionSpec = z.infer<typeof ActionSpecSchema>;
 export type PeriodicDotTimerRefreshMode = z.infer<typeof PeriodicDotTimerRefreshModeSchema>;
 export type PeriodicDotEvaluationMode = z.infer<typeof PeriodicDotEvaluationModeSchema>;

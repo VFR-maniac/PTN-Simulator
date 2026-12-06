@@ -5,6 +5,7 @@ import {
   ActionCategorySchema,
   ActionSpecSchema,
   AreaShackleOverrideSchema,
+  AreaSpecSchema,
   AttackRangePatchSchema,
   ConcreteAreaSpecSchema,
   CostResourceSchema,
@@ -12,6 +13,7 @@ import {
   EffectAreaSchema,
   ListenerSpecSchema,
   LocalizedTextSchema,
+  ModifierSourceTypeSchema,
   ModifierSpecSchema,
   PendingVerificationListSchema,
   PeriodicDotSpecSchema,
@@ -142,7 +144,29 @@ export const EnergyRecoveryBonusSpecSchema = z.object({
   duration_f: z.number().int().min(1).optional(),
   max_stacks: z.number().int().min(1).optional(),
   refresh_on_add: z.boolean().default(true),
+  // 指定 summon_id の召喚物が戦場に存在する間のみ有効となる条件（例: ガオ『獅魂の加護』）
+  require_active_summon_id: z.string().min(1).optional(),
   verification_id: z.string().min(1).optional(),
+  requires: RequiresSchema,
+});
+
+// 有効な移動コマンド（不可分 2 人スワップ含む・不発移動は除外）を契機に指定マスへ召喚物を自動配置する汎用定義
+export const MoveTriggeredSummonSpecSchema = z.object({
+  id: z.string().min(1),
+  summon_id: z.string().min(1),
+  label: LocalizedTextSchema,
+  faction: z.enum(['ally', 'enemy_targetable']).default('ally'),
+  mover_scope: z.enum(['self', 'any_ally']).default('self'),
+  place_at: z.enum(['from_pos', 'to_pos']).default('from_pos'),
+  cooldown_frames: z.number().int().min(0).default(0),
+  delay_frames: z.number().int().min(0).default(0),
+  duration_frames: z.number().int().min(1).optional(),
+  max_active: z.number().int().min(1).default(1),
+  trigger_on_skill_move: z.boolean().default(false),
+  block: z.number().int().min(0).optional(),
+  hit_shield_count: z.number().int().min(1).optional(),
+  control_immune: z.boolean().optional(),
+  cannot_normal_attack: z.boolean().optional(),
   requires: RequiresSchema,
 });
 
@@ -439,6 +463,30 @@ export const ReforgeActionPatchSchema = z.object({
   allow_passive_energy_regen_during_buff: z.boolean().optional(),
   dmg_bonus: z.number().optional(),
   enable_target_mark_filter: z.string().min(1).optional(),
+  // 対象アクションが生成するバフ（任意で target_modifier_ids 限定）の持続時間増減フレーム
+  buff_duration_delta_f: z.number().int().optional(),
+  target_modifier_ids: z.array(z.string().min(1)).optional(),
+});
+
+// 再構築によるパッシブ／常駐オーラ書き換えパッチ（無効化・範囲拡大・重複スタック上限変更・対象フィルタ変更）
+export const ReforgePassivePatchSchema = z.object({
+  target_modifier_id: z.string().min(1),
+  aura_area_override: AreaSpecSchema.optional(),
+  aura_max_stacks_override: z.number().int().min(1).optional(),
+  aura_target_filter_override: z.enum(['all_allies', 'ally_convicts']).optional(),
+  disable: z.boolean().optional(),
+});
+
+// 再構築による特定ユニット付与バフ／マーク由来バフの乗算スケール定義（対象 ID 群限定または特定マーク所持者限定）
+export const ReforgeBuffMultiplierSpecSchema = z.object({
+  id: z.string().min(1),
+  multiplier: z.number().min(0),
+  target_action_ids: z.array(z.string().min(1)).optional(),
+  target_modifier_ids: z.array(z.string().min(1)).optional(),
+  source_types: z.array(ModifierSourceTypeSchema).optional(),
+  require_target_has_buff_or_tag: z.string().min(1).optional(),
+  ally_buffs_only: z.boolean().default(true),
+  exclude_modifier_ids: z.array(z.string().min(1)).optional(),
 });
 
 export const ReforgeAnchorSpecSchema = z.object({
@@ -450,6 +498,9 @@ export const ReforgeAnchorSpecSchema = z.object({
   exclusive_group: z.string().min(1).optional(),
   modifiers: z.array(ModifierSpecSchema).default([]),
   action_patches: z.array(ReforgeActionPatchSchema).default([]),
+  passive_patches: z.array(ReforgePassivePatchSchema).optional(),
+  buff_multipliers: z.array(ReforgeBuffMultiplierSpecSchema).optional(),
+  energy_recovery_bonuses: z.array(EnergyRecoveryBonusSpecSchema).optional(),
   attack_range_patches: z.array(AttackRangePatchSchema).optional(),
   unlock_action_ids: z.array(z.string().min(1)).default([]),
   on_mark_reactions: z.array(MarkConsumeReactionSpecSchema).optional(),
@@ -466,6 +517,9 @@ export const ReforgeExAnchorSpecSchema = z.object({
   allowed_tendencies: z.array(TendencySchema).optional(),
   modifiers: z.array(ModifierSpecSchema).default([]),
   action_patches: z.array(ReforgeActionPatchSchema).default([]),
+  passive_patches: z.array(ReforgePassivePatchSchema).optional(),
+  buff_multipliers: z.array(ReforgeBuffMultiplierSpecSchema).optional(),
+  energy_recovery_bonuses: z.array(EnergyRecoveryBonusSpecSchema).optional(),
   attack_range_patches: z.array(AttackRangePatchSchema).optional(),
   unlock_action_ids: z.array(z.string().min(1)).default([]),
   on_mark_reactions: z.array(MarkConsumeReactionSpecSchema).optional(),
@@ -613,6 +667,7 @@ export const ConvictSchema = z.object({
   state_markers: z.array(StateMarkerSpecSchema).optional(),
   periodic_mark_consumers: z.array(PeriodicMarkConsumerSpecSchema).optional(),
   on_mark_consumed: z.array(MarkConsumeReactionSpecSchema).optional(),
+  move_triggered_summons: z.array(MoveTriggeredSummonSpecSchema).optional(),
   opening_summon_guard: OpeningSummonGuardSpecSchema.optional(),
   passives: z.array(ModifierSpecSchema).default([]),
   actions: z.array(ActionSpecSchema).default([]),
@@ -677,6 +732,17 @@ export const ConvictSchema = z.object({
     }
     seenReactionIds.add(rx.id);
   });
+  const seenMoveSummonIds = new Set<string>();
+  (convict.move_triggered_summons ?? []).forEach((ms, idx) => {
+    if (seenMoveSummonIds.has(ms.id)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['move_triggered_summons', idx, 'id'],
+        message: `Duplicate move_triggered_summons id '${ms.id}'`,
+      });
+    }
+    seenMoveSummonIds.add(ms.id);
+  });
   if (!convict.compliance_bonuses) return;
   const maxPct = convict.compliance_max_pct ?? DEFAULT_COMPLIANCE_MAX_PCT;
   convict.compliance_bonuses.forEach((step, idx) => {
@@ -702,6 +768,7 @@ export type ConvictResource = UltResource | SecondaryResource;
 export type ConvictCode = z.infer<typeof ConvictCodeSchema>;
 export type ConvictEcb = z.infer<typeof ConvictEcbSchema>;
 export type EnergyRecoveryBonusSpec = z.infer<typeof EnergyRecoveryBonusSpecSchema>;
+export type MoveTriggeredSummonSpec = z.infer<typeof MoveTriggeredSummonSpecSchema>;
 export type OpeningResourceBonusSpec = z.infer<typeof OpeningResourceBonusSpecSchema>;
 export type OverflowEnergyCollectorSpec = z.infer<typeof OverflowEnergyCollectorSpecSchema>;
 export type MobileTokenModifierEntry = z.infer<typeof MobileTokenModifierEntrySchema>;
@@ -724,6 +791,8 @@ export type ReforgeStatNodeSpec = z.infer<typeof ReforgeStatNodeSpecSchema>;
 export type ReforgeJumpNodeSpec = z.infer<typeof ReforgeJumpNodeSpecSchema>;
 export type ReforgeStageSpec = z.infer<typeof ReforgeStageSpecSchema>;
 export type ReforgeActionPatch = z.infer<typeof ReforgeActionPatchSchema>;
+export type ReforgePassivePatch = z.infer<typeof ReforgePassivePatchSchema>;
+export type ReforgeBuffMultiplierSpec = z.infer<typeof ReforgeBuffMultiplierSpecSchema>;
 export type ReforgeAnchorSpec = z.infer<typeof ReforgeAnchorSpecSchema>;
 export type ReforgeExAnchorSpec = z.infer<typeof ReforgeExAnchorSpecSchema>;
 export type ReforgeSpec = z.infer<typeof ReforgeSpecSchema>;

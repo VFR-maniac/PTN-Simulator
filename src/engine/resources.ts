@@ -791,15 +791,43 @@ export function computeBattleResources(
     return `${prefix}_${gainEventSeq}`;
   };
 
-  // 編成ユニットごとのエネルギー回復速度アップ定義（コンビクト固有 + 刻印）をデータ駆動収集
+  // 編成ユニットごとのエネルギー回復速度アップ定義（コンビクト固有 + 再構築 + 刻印）をデータ駆動収集
+  const resolvedReforgeByUnit = new Map<string, ResolvedUnitReforge>();
   const convictRegenBonuses: ConvictEnergyBonusEntry[] = [];
   const arrayBonusActive = new Map<string, boolean>();
   const crimebrandRegenItemsByUnit = new Map<string, EnergyRecoveryBonusBreakdownItem[]>();
   const activeTimedRegenBonuses = new Map<string, TimedRegenBonusState>();
+  const activeSummonCountsByUnit = new Map<string, Map<string, number>>();
+
+  const incrementActiveSummon = (sourceUnitId: string, summonId: string): void => {
+    let byId = activeSummonCountsByUnit.get(sourceUnitId);
+    if (!byId) {
+      byId = new Map<string, number>();
+      activeSummonCountsByUnit.set(sourceUnitId, byId);
+    }
+    byId.set(summonId, (byId.get(summonId) ?? 0) + 1);
+  };
+
+  const decrementActiveSummon = (sourceUnitId: string, summonId: string): void => {
+    const byId = activeSummonCountsByUnit.get(sourceUnitId);
+    if (!byId) return;
+    const next = (byId.get(summonId) ?? 0) - 1;
+    if (next <= 0) {
+      byId.delete(summonId);
+    } else {
+      byId.set(summonId, next);
+    }
+  };
 
   for (const entry of roster.entries) {
     const uid = entry.convict_id;
     const convict = master.convicts[uid];
+    const resolvedReforge = resolveUnitReforge(
+      convict,
+      entry,
+      timeline.dataset.reforgeExAnchors
+    );
+    resolvedReforgeByUnit.set(uid, resolvedReforge);
 
     // 刻印の回能速度ボーナス（slot_stats の energy_regen およびセット効果 energy_recovery_rate_bonus）
     const cbItems: EnergyRecoveryBonusBreakdownItem[] = [];
@@ -838,9 +866,16 @@ export function computeBattleResources(
     }
     crimebrandRegenItemsByUnit.set(uid, cbItems);
 
-    // コンビクト固有のエネルギー回復速度アップ（深化・枷・パッシブ・法陣切替）
-    for (const spec of convict?.energy_recovery_bonuses ?? []) {
-      if (!matchesEntryRequires(spec.requires, entry)) continue;
+    // コンビクト固有＋再構築アンカー由来のエネルギー回復速度アップ（深化・枷・パッシブ・法陣切替・再構築）
+    const allRegenSpecs =
+      (resolvedReforge.energyRecoveryBonuses?.length ?? 0) > 0
+        ? [
+            ...(convict?.energy_recovery_bonuses ?? []),
+            ...(resolvedReforge.energyRecoveryBonuses ?? []),
+          ]
+        : (convict?.energy_recovery_bonuses ?? []);
+    for (const spec of allRegenSpecs) {
+      if (!matchesEntryRequires(spec.requires, entry, resolvedReforge)) continue;
       const resolvedValue = resolveLevelScaledValue(
         spec.value,
         spec.values_by_level,
@@ -885,6 +920,13 @@ export function computeBattleResources(
       if (!applies) continue;
       const key = `${item.sourceUnitId}:${item.spec.id}`;
       if (!item.isPermanent && arrayBonusActive.get(key) === false) continue;
+      if (item.spec.require_active_summon_id !== undefined) {
+        const count =
+          activeSummonCountsByUnit
+            .get(item.sourceUnitId)
+            ?.get(item.spec.require_active_summon_id) ?? 0;
+        if (count <= 0) continue;
+      }
       totalBonus += item.resolvedValue;
       breakdown.push({
         id: item.spec.id,
@@ -957,7 +999,6 @@ export function computeBattleResources(
   const ultRefundStates: UltEnergyRefundRuntimeState[] = [];
   const ultRefundByBearer = new Map<string, UltEnergyRefundRuntimeState>();
   const coreBreakRefundEntries: Array<{ unitId: string; spec: CoreBreakEnergyRefundSpec }> = [];
-  const resolvedReforgeByUnit = new Map<string, ResolvedUnitReforge>();
   const passiveRegenPauseWindowsByUnit = new Map<
     string,
     Array<{ startF: number; endF: number; actionId: string }>
@@ -965,14 +1006,6 @@ export function computeBattleResources(
 
   for (const entry of roster.entries) {
     const uid = entry.convict_id;
-    resolvedReforgeByUnit.set(
-      uid,
-      resolveUnitReforge(
-        timeline.dataset.convicts[uid],
-        entry,
-        timeline.dataset.reforgeExAnchors
-      )
-    );
     rosterById.set(uid, entry);
     unitOrder.push(uid);
     const convict = master.convicts[uid];
@@ -1724,6 +1757,16 @@ export function computeBattleResources(
       let handledSwapMoveIds: Set<string> | null = null;
       for (let evIdx = 0; evIdx < frameEvents.length; evIdx += 1) {
         const ev = frameEvents[evIdx]!;
+
+        if (ev.kind === 'ally_summon_spawn' || ev.kind === 'enemy_summon_spawn') {
+          incrementActiveSummon(ev.sourceUnitId, ev.summonId);
+          continue;
+        }
+
+        if (ev.kind === 'ally_summon_despawn' || ev.kind === 'enemy_summon_despawn') {
+          decrementActiveSummon(ev.sourceUnitId, ev.summonId);
+          continue;
+        }
 
         if (ev.kind === 'move_count_gain') {
           if (maxMoves !== null && remainingMoves !== null) {

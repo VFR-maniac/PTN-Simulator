@@ -1338,6 +1338,31 @@ export function buildBattleLogExportText(options: BattleLogExportOptions): strin
         break;
       }
 
+      case 'ally_summon_spawn': {
+        const srcName = resolveActorName(sim.dataset, ev.sourceUnitId, locale);
+        const summonName = resolveLocalizedText(ev.label, locale, undefined, ev.summonId);
+        const durStr = ev.expiresAtF !== null ? `${ev.durationF}F->${ev.expiresAtF}F` : 'perm';
+        lines.push(
+          `${ts(ev.abs_f, ev.sub_f)} [SUMMON] ${srcName} | ${translate(
+            locale,
+            'logExport.timeline.summonSpawn'
+          )}: ${summonName} (${ev.summonInstanceId}) | pos=(${ev.pos.x},${ev.pos.y}), dur=${durStr}`
+        );
+        break;
+      }
+
+      case 'ally_summon_despawn': {
+        const srcName = resolveActorName(sim.dataset, ev.sourceUnitId, locale);
+        const reasonStr = formatSummonDespawnReason(ev.reason, locale);
+        lines.push(
+          `${ts(ev.abs_f, ev.sub_f)} [SUMMON] ${srcName} | ${translate(
+            locale,
+            'logExport.timeline.summonDespawn'
+          )}: ${ev.summonId} (${ev.summonInstanceId}) | reason=${reasonStr}, pos=(${ev.pos.x},${ev.pos.y})`
+        );
+        break;
+      }
+
       case 'ground_drop_spawn': {
         const srcName = resolveActorName(sim.dataset, ev.sourceUnitId, locale);
         const dropName = resolveLocalizedText(ev.label, locale, undefined, ev.dropId);

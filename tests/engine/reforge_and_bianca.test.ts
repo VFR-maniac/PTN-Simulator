@@ -182,7 +182,7 @@ function buildBiancaScenario(opts: BiancaTestScenarioOptions = {}): {
 describe('Generic Reforge I/F, S-Rank Reticle Bianca, and Margaret x Bianca Weakspot Chains', () => {
   it('validates generic Reforge white-stat accumulation, cost caps/jump, safety_guard & lint rejection, and crimebrand_finder integration', () => {
     const ds = loadClonedDataset();
-    expect(Object.keys(ds.convicts)).toHaveLength(20);
+    expect(Object.keys(ds.convicts)).toHaveLength(21);
     const bianca = ds.convicts.bianca!;
     expect(bianca).toBeDefined();
     expect(formatConvictCode(bianca.code)).toBe('MBCC-S-301');

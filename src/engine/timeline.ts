@@ -30,6 +30,7 @@ import {
   type MobileTokenSpec,
   type ModifierSourceType,
   type ModifierSpec,
+  type MoveTriggeredSummonSpec,
   type PeriodicDotEvaluationMode,
   type PeriodicDotSpec,
   type PeriodicMarkConsumerSpec,
@@ -40,6 +41,7 @@ import {
   type Stage,
   type StateMarkerMassPromoteAction,
   type StateMarkerSpec,
+  type SummonCoCastSpec,
   type Timing,
 } from '../schema/index.ts';
 import {
@@ -55,6 +57,7 @@ import {
 } from './area.ts';
 export { getAreaTiles, resolveEffectiveArea };
 import {
+  getReforgeActionBuffDurationDeltaF,
   isActionLockedByReforge,
   resolvePatchedActionArea,
   resolveUnitReforge,
@@ -294,6 +297,8 @@ export type TimelineEvent =
       hitEnemyIds?: string[];
       /** buff 効果の実際の付与対象ユニット ID（味方バフは味方配列、敵デバフは生存対象可能敵配列） */
       resolvedBuffTargetIds?: string[];
+      /** 召喚物連動同時発動（summon_co_cast）で発生したヒットの召喚物インスタンス ID */
+      sourceSummonInstanceId?: string;
       effect: EffectAtom;
       // 局長権能（能力付与等）の発動時座標ロック＆着弾結果メタデータ
       lockedPos?: GridPos;
@@ -432,6 +437,29 @@ export type TimelineEvent =
       pos: GridPos;
       reason: 'expired' | 'replaced' | 'stack_zero';
       auraFieldInstanceId?: string;
+    })
+  | (EventOrderKey & {
+      id: string;
+      kind: 'ally_summon_spawn';
+      summonInstanceId: string;
+      summonId: string;
+      label: LocalizedText;
+      sourceUnitId: string;
+      commandId?: string;
+      actionId?: string;
+      triggerSpecId?: string;
+      pos: GridPos;
+      durationF: number;
+      expiresAtF: number | null;
+    })
+  | (EventOrderKey & {
+      id: string;
+      kind: 'ally_summon_despawn';
+      summonInstanceId: string;
+      summonId: string;
+      sourceUnitId: string;
+      pos: GridPos;
+      reason: 'expired' | 'replaced';
     })
   | (EventOrderKey & {
       id: string;
@@ -989,6 +1017,34 @@ function buildTimelineSinglePass(
     summonInstanceId: string;
     reason?: 'expired' | 'stack_zero';
   };
+  type InternalAllySummonSpawnItem = EventOrderKey & {
+    kind: '__ally_summon_spawn';
+    sourceUnitId: string;
+    summonId: string;
+    label: LocalizedText;
+    pos: GridPos;
+    durationF: number;
+    maxActive: number;
+    commandId?: string;
+    actionId?: string;
+    triggerSpecId?: string;
+  };
+  type InternalAllySummonExpireItem = EventOrderKey & {
+    kind: '__ally_summon_expire';
+    summonInstanceId: string;
+  };
+  type InternalSummonCoCastItem = EventOrderKey & {
+    kind: '__summon_co_cast';
+    actor: string;
+    command: ChartCommand;
+    action: ActionSpec;
+    effectiveActionId: string;
+    coCast: SummonCoCastSpec;
+    castBaseF: number;
+    firstBaseHitF: number;
+    casterPos: GridPos;
+    targetPos: GridPos;
+  };
   type InternalPeriodicMarkConsumeItem = EventOrderKey & {
     kind: '__periodic_mark_consume';
     consumerKey: string;
@@ -1014,6 +1070,9 @@ function buildTimelineSinglePass(
     | InternalStateMarkerMassPromoteItem
     | InternalStateMarkerMassClearItem
     | InternalEnemySummonExpireItem
+    | InternalAllySummonSpawnItem
+    | InternalAllySummonExpireItem
+    | InternalSummonCoCastItem
     | InternalPeriodicMarkConsumeItem
     | InternalFollowUpTriggerItem;
 
@@ -2315,8 +2374,11 @@ function buildTimelineSinglePass(
             ? dedupeAndSortTiles(locked, stage.grid)
             : resolveAreaTiles('tile', { anchor: targetPos, board: stage.grid });
       } else {
-        // front_3x4・self_attack_range・self は常に術者自身の座標を起点とする
-        const areaCenter = isAreaSpecSelfAnchored(effectiveStepArea) ? casterPos : targetPos;
+        // front_3x4・self_attack_range・self・area_anchor==='caster' は常に術者自身の座標を起点とする
+        const areaCenter =
+          step.area_anchor === 'caster' || isAreaSpecSelfAnchored(effectiveStepArea)
+            ? casterPos
+            : targetPos;
         const actorConvict = cmd.actor === 'chief' ? undefined : dataset.convicts[cmd.actor];
         affectedTiles = resolveAreaTiles(effectiveStepArea, {
           anchor: areaCenter,
@@ -2396,6 +2458,28 @@ function buildTimelineSinglePass(
           };
         }
 
+        // 再構築パッチ（buff_duration_delta_f）によるバフ持続時間延長を適用（元マスタ定義は変更せずシャローコピー）
+        if (effectiveEffect.type === 'buff' && actorReforge) {
+          const durationDeltaF = getReforgeActionBuffDurationDeltaF(
+            effectiveActionId,
+            effectiveEffect.modifier.id,
+            actorReforge
+          );
+          if (
+            durationDeltaF !== 0 &&
+            effectiveEffect.modifier.duration_f !== undefined &&
+            effectiveEffect.modifier.duration_f < PERMANENT_DURATION_F
+          ) {
+            effectiveEffect = {
+              ...effectiveEffect,
+              modifier: {
+                ...effectiveEffect.modifier,
+                duration_f: Math.max(1, effectiveEffect.modifier.duration_f + durationDeltaF),
+              },
+            };
+          }
+        }
+
         pendingQueue.push({
           id: allocId('hit'),
           kind: 'effect_hit',
@@ -2422,6 +2506,30 @@ function buildTimelineSinglePass(
           seqOrder: allocSeq(),
         });
       }
+    }
+
+    // 本体アクション実行時に生存中の味方召喚物から連動同時発動（summon_co_cast）を予約
+    if (
+      cmd.actor !== 'chief' &&
+      action.summon_co_cast &&
+      checkRequires(action.summon_co_cast.requires, rosterEntry).satisfied
+    ) {
+      pendingQueue.push({
+        kind: '__summon_co_cast',
+        actor: cmd.actor,
+        command: cmd,
+        action,
+        effectiveActionId,
+        coCast: action.summon_co_cast,
+        castBaseF,
+        firstBaseHitF,
+        casterPos: { ...casterPos },
+        targetPos: { ...targetPos },
+        abs_f: castBaseF,
+        sub_f: castBaseF === cmd.input_f ? cmd.sub_f : 0,
+        priority: 13,
+        seqOrder: allocSeq(),
+      });
     }
   }
 
@@ -2619,6 +2727,131 @@ function buildTimelineSinglePass(
     auraTiles?: GridPos[];
     auraModifiers?: ModifierSpec[];
   }
+  interface ActiveAllySummonRuntime {
+    instanceId: string;
+    summonId: string;
+    label: LocalizedText;
+    sourceUnitId: string;
+    pos: GridPos;
+    spawnedAtF: number;
+    expiresAtF: number | null;
+  }
+  interface RegisteredMoveTriggeredSummon {
+    key: string;
+    ownerUnitId: string;
+    spec: MoveTriggeredSummonSpec;
+  }
+  const activeAllySummons = new Map<string, ActiveAllySummonRuntime>();
+  let allySummonSeqCounter = 0;
+  const lastMoveSummonTriggerF = new Map<string, number>();
+  const registeredMoveTriggeredSummons: RegisteredMoveTriggeredSummon[] = [];
+  for (const entry of roster.entries) {
+    const conv = dataset.convicts[entry.convict_id];
+    if (!conv?.move_triggered_summons || conv.move_triggered_summons.length === 0) continue;
+    for (const ms of conv.move_triggered_summons) {
+      if (!checkRequires(ms.requires, entry).satisfied) continue;
+      registeredMoveTriggeredSummons.push({
+        key: `${entry.convict_id}:${ms.id}`,
+        ownerUnitId: entry.convict_id,
+        spec: ms,
+      });
+    }
+  }
+
+  const despawnAllySummon = (
+    summonInstanceId: string,
+    absF: number,
+    subF: number,
+    priority: number,
+    reason: 'expired' | 'replaced'
+  ): void => {
+    const rt = activeAllySummons.get(summonInstanceId);
+    if (!rt) return;
+    activeAllySummons.delete(summonInstanceId);
+    finalEvents.push({
+      id: allocId('ally_sum_despawn'),
+      kind: 'ally_summon_despawn',
+      summonInstanceId: rt.instanceId,
+      summonId: rt.summonId,
+      sourceUnitId: rt.sourceUnitId,
+      pos: { x: rt.pos.x, y: rt.pos.y },
+      reason,
+      abs_f: absF,
+      sub_f: subF,
+      priority,
+      seqOrder: allocSeq(),
+    });
+  };
+
+  const spawnAllySummon = (params: {
+    sourceUnitId: string;
+    summonId: string;
+    label: LocalizedText;
+    pos: GridPos;
+    durationF: number;
+    maxActive: number;
+    absF: number;
+    subF: number;
+    priority: number;
+    commandId?: string;
+    actionId?: string;
+    triggerSpecId?: string;
+  }): void => {
+    const existingSame = Array.from(activeAllySummons.values()).filter(
+      (s) => s.sourceUnitId === params.sourceUnitId && s.summonId === params.summonId
+    );
+    if (existingSame.length >= params.maxActive) {
+      const replaceCount = existingSame.length - params.maxActive + 1;
+      for (let i = 0; i < replaceCount; i += 1) {
+        const oldest = existingSame[i];
+        if (oldest) {
+          despawnAllySummon(oldest.instanceId, params.absF, params.subF, params.priority, 'replaced');
+        }
+      }
+    }
+    allySummonSeqCounter += 1;
+    const summonInstanceId = `ally_sum:${params.sourceUnitId}:${params.summonId}#${allySummonSeqCounter}`;
+    const expiresAtF =
+      params.durationF < PERMANENT_DURATION_F ? params.absF + params.durationF : null;
+    activeAllySummons.set(summonInstanceId, {
+      instanceId: summonInstanceId,
+      summonId: params.summonId,
+      label: params.label,
+      sourceUnitId: params.sourceUnitId,
+      pos: { x: params.pos.x, y: params.pos.y },
+      spawnedAtF: params.absF,
+      expiresAtF,
+    });
+    finalEvents.push({
+      id: allocId('ally_sum_spawn'),
+      kind: 'ally_summon_spawn',
+      summonInstanceId,
+      summonId: params.summonId,
+      label: params.label,
+      sourceUnitId: params.sourceUnitId,
+      commandId: params.commandId,
+      actionId: params.actionId,
+      triggerSpecId: params.triggerSpecId,
+      pos: { x: params.pos.x, y: params.pos.y },
+      durationF: params.durationF,
+      expiresAtF,
+      abs_f: params.absF,
+      sub_f: params.subF,
+      priority: params.priority,
+      seqOrder: allocSeq(),
+    });
+    if (expiresAtF !== null) {
+      insertSorted({
+        kind: '__ally_summon_expire',
+        summonInstanceId,
+        abs_f: expiresAtF,
+        sub_f: 0,
+        priority: 9,
+        seqOrder: allocSeq(),
+      });
+    }
+  };
+
   interface ActiveGroundDropRuntime {
     instanceId: string;
     dropId: string;
@@ -4505,6 +4738,159 @@ function buildTimelineSinglePass(
       continue;
     }
 
+    if (ev.kind === '__ally_summon_spawn') {
+      spawnAllySummon({
+        sourceUnitId: ev.sourceUnitId,
+        summonId: ev.summonId,
+        label: ev.label,
+        pos: ev.pos,
+        durationF: ev.durationF,
+        maxActive: ev.maxActive,
+        absF: ev.abs_f,
+        subF: ev.sub_f,
+        priority: ev.priority,
+        commandId: ev.commandId,
+        actionId: ev.actionId,
+        triggerSpecId: ev.triggerSpecId,
+      });
+      continue;
+    }
+
+    if (ev.kind === '__ally_summon_expire') {
+      despawnAllySummon(ev.summonInstanceId, ev.abs_f, ev.sub_f, ev.priority, 'expired');
+      continue;
+    }
+
+    if (ev.kind === '__summon_co_cast') {
+      const matchingSummons = Array.from(activeAllySummons.values()).filter(
+        (s) =>
+          s.sourceUnitId === ev.actor &&
+          s.summonId === ev.coCast.summon_id &&
+          (s.expiresAtF === null || ev.abs_f < s.expiresAtF)
+      );
+      if (matchingSummons.length === 0) {
+        continue;
+      }
+      const selectedSummons =
+        ev.coCast.max_summons !== undefined
+          ? matchingSummons.slice(0, ev.coCast.max_summons)
+          : matchingSummons;
+      const actorConvict = dataset.convicts[ev.actor];
+      const actorEntry = rosterMap.get(ev.actor);
+      const actorReforge = resolvedReforgeByUnit.get(ev.actor);
+      const coAction =
+        ev.coCast.co_cast_action_id && actorConvict
+          ? (actorConvict.actions.find((a) => a.id === ev.coCast.co_cast_action_id) ?? ev.action)
+          : ev.action;
+      const coActionId = coAction.id;
+      const coEligibleSteps = coAction.events
+        .filter((step) => ev.command.max_seq === undefined || step.seq <= ev.command.max_seq)
+        .sort((a, b) => a.seq - b.seq);
+
+      for (const summon of selectedSummons) {
+        for (const step of coEligibleSteps) {
+          if (!checkRequires(step.requires, actorEntry, locale).satisfied) continue;
+          const anchorPos =
+            ev.coCast.anchor_mode === 'inherit_target' ? ev.targetPos : summon.pos;
+          const rawStepHitF = resolveHitFrame(step.timing, ev.castBaseF, summon.pos, anchorPos);
+          const baseHitF =
+            ev.command.override_hit_f !== undefined
+              ? Math.max(0, ev.command.override_hit_f + (rawStepHitF - ev.firstBaseHitF))
+              : rawStepHitF;
+          const coHitF = baseHitF + ev.coCast.summon_delay_frames;
+          const coSubF = coHitF === ev.command.input_f ? ev.command.sub_f : 0;
+          const effectiveStepArea = resolvePatchedActionArea(
+            coActionId,
+            step.area,
+            step.area_shackle_overrides,
+            actorEntry?.shackle ?? 0,
+            actorReforge
+          );
+          const areaCenter =
+            ev.coCast.anchor_mode === 'summon_pos' ||
+            step.area_anchor === 'caster' ||
+            isAreaSpecSelfAnchored(effectiveStepArea)
+              ? summon.pos
+              : ev.targetPos;
+          const affectedTiles = resolveAreaTiles(effectiveStepArea, {
+            anchor: areaCenter,
+            board: stage.grid,
+            ...(effectiveStepArea === 'self_attack_range'
+              ? { selfAttackRange: buildSelfAttackRangeInput(ev.actor, coHitF) }
+              : {}),
+          });
+          const inheritedTargetUnit =
+            ev.coCast.anchor_mode === 'inherit_target' ? ev.command.target_unit : undefined;
+          let targetEnemyIds = resolveTargetEnemyIds(
+            waveResolution,
+            effectiveStepArea,
+            affectedTiles,
+            inheritedTargetUnit,
+            coHitF
+          );
+          targetEnemyIds = applyTargetSelectorToEnemyIds(
+            targetEnemyIds,
+            step.target_selector,
+            waveResolution,
+            inheritedTargetUnit
+          );
+          const sortedEffects = step.effects
+            .map((eff, idx) => ({ eff, idx }))
+            .sort((a, b) => (a.eff.pri !== b.eff.pri ? a.eff.pri - b.eff.pri : a.idx - b.idx));
+          for (const { eff } of sortedEffects) {
+            let effectiveEffect: EffectAtom = eff;
+            if (effectiveEffect.type === 'buff' && actorReforge) {
+              const durationDeltaF = getReforgeActionBuffDurationDeltaF(
+                coActionId,
+                effectiveEffect.modifier.id,
+                actorReforge
+              );
+              if (
+                durationDeltaF !== 0 &&
+                effectiveEffect.modifier.duration_f !== undefined &&
+                effectiveEffect.modifier.duration_f < PERMANENT_DURATION_F
+              ) {
+                effectiveEffect = {
+                  ...effectiveEffect,
+                  modifier: {
+                    ...effectiveEffect.modifier,
+                    duration_f: Math.max(1, effectiveEffect.modifier.duration_f + durationDeltaF),
+                  },
+                };
+              }
+            }
+            insertSorted({
+              id: allocId('co_hit'),
+              kind: 'effect_hit',
+              commandId: ev.command.id,
+              actor: ev.actor,
+              actionId: coActionId,
+              actionCategory: coAction.category,
+              castAbsF: ev.command.input_f,
+              castSubF: ev.command.sub_f,
+              seq: step.seq,
+              area: effectiveStepArea,
+              ...(step.target_selector !== undefined
+                ? { targetSelector: step.target_selector }
+                : {}),
+              casterPos: { x: summon.pos.x, y: summon.pos.y },
+              targetPos: { x: areaCenter.x, y: areaCenter.y },
+              targetUnit: inheritedTargetUnit,
+              affectedTiles,
+              targetEnemyIds,
+              sourceSummonInstanceId: summon.instanceId,
+              effect: effectiveEffect,
+              abs_f: coHitF,
+              sub_f: coSubF,
+              priority: eff.pri,
+              seqOrder: allocSeq(),
+            });
+          }
+        }
+      }
+      continue;
+    }
+
     if (ev.kind === '__periodic_mark_consume') {
       const pcRt = periodicMarkConsumers.get(ev.consumerKey);
       if (!pcRt || pcRt.sessionSeq !== ev.sessionSeq) continue;
@@ -4679,6 +5065,45 @@ function buildTimelineSinglePass(
     if (ev.kind === 'unit_move') {
       liveAllyPosMap.set(ev.actor, { x: ev.toPos.x, y: ev.toPos.y });
       finalEvents.push(ev);
+      // 移動トリガー自動召喚（不発移動はすでに blockedCommandIds で除外済み・実移動のみ発火）
+      if (
+        registeredMoveTriggeredSummons.length > 0 &&
+        (ev.fromPos.x !== ev.toPos.x || ev.fromPos.y !== ev.toPos.y)
+      ) {
+        for (const reg of registeredMoveTriggeredSummons) {
+          if (ev.isSkillMove && !reg.spec.trigger_on_skill_move) continue;
+          if (reg.spec.mover_scope === 'self' && reg.ownerUnitId !== ev.actor) continue;
+          const lastTrigF = lastMoveSummonTriggerF.get(reg.key);
+          if (lastTrigF !== undefined && ev.abs_f - lastTrigF < reg.spec.cooldown_frames) {
+            continue;
+          }
+          lastMoveSummonTriggerF.set(reg.key, ev.abs_f);
+          const spawnPos =
+            reg.spec.place_at === 'to_pos'
+              ? { x: ev.toPos.x, y: ev.toPos.y }
+              : { x: ev.fromPos.x, y: ev.fromPos.y };
+          const delayF = reg.spec.delay_frames ?? 0;
+          const spawnF = ev.abs_f + delayF;
+          const spawnSubF = delayF === 0 ? ev.sub_f : 0;
+          const durationF = reg.spec.duration_frames ?? PERMANENT_DURATION_F;
+          insertSorted({
+            kind: '__ally_summon_spawn',
+            sourceUnitId: reg.ownerUnitId,
+            summonId: reg.spec.summon_id,
+            label: reg.spec.label,
+            pos: spawnPos,
+            durationF,
+            maxActive: reg.spec.max_active,
+            commandId: ev.commandId,
+            actionId: 'move',
+            triggerSpecId: reg.spec.id,
+            abs_f: spawnF,
+            sub_f: spawnSubF,
+            priority: 12,
+            seqOrder: allocSeq(),
+          });
+        }
+      }
       // 地面ドロップオブジェクト（例: 【平和の羽】）の踏破回収トリガー
       collectGroundDropsAtTile(ev.actor, ev.toPos, ev.abs_f, ev.sub_f, ev.commandId);
       // 状態マーカー保持者の後方移動消去（例: newX < casterX へ移動したフレームで【雨滴】＆連動バフを消去）
@@ -5175,12 +5600,26 @@ function buildTimelineSinglePass(
           } else {
             targets = ev.targetUnit ? [ev.targetUnit] : [ev.actor];
           }
+          if (eff.exclude_self) {
+            targets = targets.filter((uid) => uid !== ev.actor);
+          }
         } else if (mod.scope === 'all_enemies') {
           targets = getAliveTargetableEnemyIdsAt(ev.abs_f);
         } else {
           targets = ev.targetEnemyIds.filter((eid) => {
             const rt = enemyRuntime.get(eid);
             return Boolean(rt && !rt.defeated && rt.targetable);
+          });
+        }
+        if (
+          eff.area_filter_allies &&
+          !isEnemyDebuff &&
+          (mod.scope === 'team' || mod.scope === 'other_allies')
+        ) {
+          const tileSet = new Set(ev.affectedTiles.map((t) => `${t.x},${t.y}`));
+          targets = targets.filter((uid) => {
+            const pos = liveAllyPosMap.get(uid);
+            return pos !== undefined && tileSet.has(`${pos.x},${pos.y}`);
           });
         }
         ev.resolvedBuffTargetIds = [...targets];
@@ -5283,6 +5722,20 @@ function buildTimelineSinglePass(
             seqOrder: allocSeq(),
           });
         }
+      } else if (eff.type === 'summon' && eff.faction === 'ally') {
+        spawnAllySummon({
+          sourceUnitId: ev.actor,
+          summonId: eff.summon_id,
+          label: eff.label,
+          pos: { x: ev.targetPos.x, y: ev.targetPos.y },
+          durationF: eff.duration_frames ?? eff.duration_f ?? PERMANENT_DURATION_F,
+          maxActive: eff.max_active ?? eff.max_instances ?? 1,
+          absF: ev.abs_f,
+          subF: ev.sub_f,
+          priority: ev.priority,
+          commandId: ev.commandId,
+          actionId: ev.actionId,
+        });
       } else if (eff.type === 'summon' && eff.faction === 'enemy_targetable') {
         // 味方占有マス不可チェック（cannot_summon_on_ally_tile）
         if (eff.cannot_summon_on_ally_tile) {

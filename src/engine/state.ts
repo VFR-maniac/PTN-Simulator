@@ -32,7 +32,7 @@ import {
   resolveUnitEffectiveAttackRange,
   type ResolvedUnitAttackRange,
 } from './area.ts';
-import { resolveUnitReforge } from './reforge.ts';
+import { applyReforgePassivePatches, resolveUnitReforge } from './reforge.ts';
 import { compareTimePoint } from './time.ts';
 import {
   checkRequires,
@@ -258,6 +258,17 @@ export interface EnemySnapshot {
   remainingF?: number | null;
 }
 
+export interface ActiveAllySummonSnapshot {
+  instanceId: string;
+  summonId: string;
+  label: string;
+  sourceUnitId: string;
+  pos: GridPos;
+  spawnedAtF: number;
+  expiresAtF: number | null;
+  remainingF: number | null;
+}
+
 export interface BattleSnapshot {
   absF: number;
   subF: number;
@@ -272,6 +283,8 @@ export interface BattleSnapshot {
   allies: Record<string, AllySnapshot>;
   enemies: Record<string, EnemySnapshot>;
   fields: ActiveFieldInstance[];
+  /** 盤面上に存在する味方側召喚物一覧（例: ガオ【七星】・チェルシー【シディー】等） */
+  allySummons: ActiveAllySummonSnapshot[];
   /** 盤面上に存在する地面ドロップオブジェクト一覧（例: 【平和の羽】） */
   groundDrops: ActiveGroundDropInstance[];
   activeEvents: TimelineEvent[];
@@ -522,13 +535,25 @@ export function getStateAt(
     const suppressedMods = suppressedModsByUnit.get(entry.convict_id);
 
     if (convict) {
-      const combinedPassives =
-        convict.reforge && entry.reforge && entry.reforge.stage > 0
-          ? [
-              ...convict.passives,
-              ...resolveUnitReforge(convict, entry, sim.dataset.reforgeExAnchors).modifiers,
-            ]
-          : convict.passives;
+      let combinedPassives: readonly ModifierSpec[] = convict.passives;
+      if (convict.reforge && entry.reforge && entry.reforge.stage > 0) {
+        const unitReforge = resolveUnitReforge(convict, entry, sim.dataset.reforgeExAnchors);
+        if ((unitReforge.passivePatches?.length ?? 0) > 0) {
+          const patchedPassives: ModifierSpec[] = [];
+          for (const passive of convict.passives) {
+            const patched = applyReforgePassivePatches(passive, unitReforge);
+            if (!patched.disabled) {
+              patchedPassives.push(patched.modifier);
+            }
+          }
+          combinedPassives =
+            unitReforge.modifiers.length > 0
+              ? [...patchedPassives, ...unitReforge.modifiers]
+              : patchedPassives;
+        } else if (unitReforge.modifiers.length > 0) {
+          combinedPassives = [...convict.passives, ...unitReforge.modifiers];
+        }
+      }
       for (const passive of combinedPassives) {
         if (suppressedMods?.has(passive.id)) {
           inactivePassives.push({
@@ -596,7 +621,31 @@ export function getStateAt(
     (enemy.resolved.defeatedF === null || evAbsF < enemy.resolved.defeatedF);
 
   const activeFields: ActiveFieldInstance[] = [];
+  const activeAllySummons: ActiveAllySummonSnapshot[] = [];
   const activeGroundDrops: ActiveGroundDropInstance[] = [];
+  const applyAllySummonSpawn = (
+    ev: Extract<TimelineEvent, { kind: 'ally_summon_spawn' }>
+  ): void => {
+    if (activeAllySummons.some((s) => s.instanceId === ev.summonInstanceId)) return;
+    activeAllySummons.push({
+      instanceId: ev.summonInstanceId,
+      summonId: ev.summonId,
+      label: resolveLocalizedText(ev.label, locale, undefined, ev.summonId),
+      sourceUnitId: ev.sourceUnitId,
+      pos: { x: ev.pos.x, y: ev.pos.y },
+      spawnedAtF: ev.abs_f,
+      expiresAtF: ev.expiresAtF,
+      remainingF: null,
+    });
+  };
+  const applyAllySummonDespawn = (
+    ev: Extract<TimelineEvent, { kind: 'ally_summon_despawn' }>
+  ): void => {
+    const idx = activeAllySummons.findIndex((s) => s.instanceId === ev.summonInstanceId);
+    if (idx >= 0) {
+      activeAllySummons.splice(idx, 1);
+    }
+  };
   const activeEvents: TimelineEvent[] = [];
   const expiredBuffs: ExpiredBuffRecord[] = [];
   const expiredBuffKeySet = new Set<string>();
@@ -933,6 +982,21 @@ export function getStateAt(
             ) {
               applyBuffEvent(follow);
               activeEvents.push(follow);
+            } else if (
+              follow.kind === 'ally_summon_spawn' &&
+              follow.sub_f === swapPartner.sub_f &&
+              follow.commandId === swapPartner.commandId &&
+              follow.priority <= maxPriority
+            ) {
+              applyAllySummonSpawn(follow);
+              activeEvents.push(follow);
+            } else if (
+              follow.kind === 'ally_summon_despawn' &&
+              follow.sub_f === swapPartner.sub_f &&
+              follow.priority <= maxPriority
+            ) {
+              applyAllySummonDespawn(follow);
+              activeEvents.push(follow);
             }
           }
         }
@@ -1108,6 +1172,16 @@ export function getStateAt(
             activeFields.splice(idx, 1);
           }
         }
+        break;
+      }
+
+      case 'ally_summon_spawn': {
+        applyAllySummonSpawn(ev);
+        break;
+      }
+
+      case 'ally_summon_despawn': {
+        applyAllySummonDespawn(ev);
         break;
       }
 
@@ -1310,7 +1384,29 @@ export function getStateAt(
             };
           }
 
-          if (mod.scope === 'self') {
+          if (
+            (eff.area_filter_allies || eff.exclude_self) &&
+            ev.resolvedBuffTargetIds !== undefined &&
+            mod.scope !== 'enemy' &&
+            mod.scope !== 'all_enemies' &&
+            mod.scope !== 'target'
+          ) {
+            for (const targetAllyId of ev.resolvedBuffTargetIds) {
+              const ally = allyStates.get(targetAllyId);
+              if (ally) {
+                upsertBuff(
+                  ally.buffs,
+                  ev.actor,
+                  sourceType,
+                  mod,
+                  ev.abs_f,
+                  expiresAtF,
+                  hitProv,
+                  transferMeta
+                );
+              }
+            }
+          } else if (mod.scope === 'self') {
             const ally = allyStates.get(ev.actor);
             if (ally) {
               upsertBuff(
@@ -1643,6 +1739,17 @@ export function getStateAt(
       remainingF: f.expiresAtF !== null ? Math.max(0, f.expiresAtF - absF) : null,
     }));
 
+  const allySummons: ActiveAllySummonSnapshot[] =
+    activeAllySummons.length > 0
+      ? activeAllySummons
+          .filter((s) => s.expiresAtF === null || s.expiresAtF > absF)
+          .map((s) => ({
+            ...s,
+            pos: { x: s.pos.x, y: s.pos.y },
+            remainingF: s.expiresAtF !== null ? Math.max(0, s.expiresAtF - absF) : null,
+          }))
+      : activeAllySummons;
+
   let overlimitBuff: OverlimitBuffSnapshot | null = null;
   for (const buff of chiefOverlimitBuffs.values()) {
     if (buff.expiresAtF !== null && buff.expiresAtF <= absF) {
@@ -1677,6 +1784,7 @@ export function getStateAt(
     allies,
     enemies,
     fields,
+    allySummons,
     groundDrops: activeGroundDrops.map((d) => ({ ...d, pos: { ...d.pos } })),
     activeEvents,
     lastMovedAllyId,

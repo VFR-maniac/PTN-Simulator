@@ -35,6 +35,7 @@ import {
   type RosterEntry,
   type RulesFile,
   SkillSlot,
+  type SpatialAuraSpec,
 } from '../schema/index.ts';
 import {
   DEFAULT_BOARD_HEIGHT,
@@ -42,6 +43,7 @@ import {
   formatAreaSpecLabel,
   isFootprintInArea,
   isFootprintInPresetArea,
+  isPosInArea,
   isPosInPresetArea,
   resolveUnitEffectiveAttackRange,
   type ResolvedUnitAttackRange,
@@ -58,7 +60,9 @@ import {
 import {
   getReforgeActionDmgBonus,
   getReforgeActionTargetMarkFilter,
+  resolveReforgeBuffMultiplier,
   resolveUnitReforge,
+  type ResolvedUnitReforge,
 } from './reforge.ts';
 import type { AllySnapshot, BattleSnapshot, EnemySnapshot } from './state.ts';
 import {
@@ -502,10 +506,110 @@ const STAT_CONTEXT_BUCKETS = new Set<string>([
   'mdf_flat',
 ]);
 
+const rulesBucketIdSetCache = new WeakMap<RulesFile, ReadonlySet<string>>();
+function getRulesBucketIdSet(rules: RulesFile): ReadonlySet<string> {
+  let set = rulesBucketIdSetCache.get(rules);
+  if (!set) {
+    const s = new Set<string>();
+    for (const b of rules.buckets) {
+      s.add(b.id);
+    }
+    set = s;
+    rulesBucketIdSetCache.set(rules, set);
+  }
+  return set;
+}
+
 const COMBAT_STATS_COLLECT_BUCKETS = new Set<string>([
   ...STAT_CONTEXT_BUCKETS,
+  'hp_pct',
   'crit_dmg',
 ]);
+
+/**
+ * 指定ユニットの summon_id 召喚物が現在のスナップショット上に生存しているか判定する純粋ヘルパ。
+ */
+export function hasActiveSummonInSnapshot(
+  state: BattleSnapshot,
+  sourceUnitId: string,
+  summonId: string
+): boolean {
+  for (const s of state.allySummons ?? []) {
+    if (s.sourceUnitId === sourceUnitId && s.summonId === summonId) {
+      return true;
+    }
+  }
+  for (const e of Object.values(state.enemies)) {
+    if (
+      e.isSummon &&
+      !e.defeated &&
+      e.appeared &&
+      e.summonSourceUnitId === sourceUnitId &&
+      e.summonId === summonId
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 常駐空間オーラ（spatial_aura）が対象味方へ何スタック重複適用されるかを純粋解決するヘルパ。
+ * 本体および条件を満たす生存召喚物それぞれの範囲判定を合算し、max_stacks で上限クランプする。
+ */
+export function resolveSpatialAuraStacks(
+  aura: SpatialAuraSpec,
+  sourceAllySnap: AllySnapshot | undefined,
+  targetAllySnap: AllySnapshot | undefined,
+  state: BattleSnapshot,
+  sourceRosterEntry: RosterEntry | undefined,
+  stageBoard: { cols: number; rows: number } | undefined
+): number {
+  if (!sourceAllySnap || !targetAllySnap) return 0;
+  let hitSources = 0;
+
+  if (aura.emit_from_self) {
+    if (
+      isPosInArea(targetAllySnap.pos, aura.area, {
+        anchor: sourceAllySnap.pos,
+        board: stageBoard,
+      })
+    ) {
+      hitSources += 1;
+    }
+  }
+
+  if (aura.emit_from_summons && aura.emit_from_summons.length > 0) {
+    for (const sSpec of aura.emit_from_summons) {
+      if (!checkRequires(sSpec.requires, sourceRosterEntry).satisfied) continue;
+      const sArea = sSpec.area ?? aura.area;
+      for (const s of state.allySummons ?? []) {
+        if (s.sourceUnitId !== sourceAllySnap.convictId || s.summonId !== sSpec.summon_id) {
+          continue;
+        }
+        if (isPosInArea(targetAllySnap.pos, sArea, { anchor: s.pos, board: stageBoard })) {
+          hitSources += 1;
+        }
+      }
+      for (const e of Object.values(state.enemies)) {
+        if (
+          !e.isSummon ||
+          e.defeated ||
+          !e.appeared ||
+          e.summonSourceUnitId !== sourceAllySnap.convictId ||
+          e.summonId !== sSpec.summon_id
+        ) {
+          continue;
+        }
+        if (isPosInArea(targetAllySnap.pos, sArea, { anchor: e.gridPos, board: stageBoard })) {
+          hitSources += 1;
+        }
+      }
+    }
+  }
+
+  return Math.min(aura.max_stacks, hitSources);
+}
 
 const PHYSICAL_ONLY_STAT_BUCKETS = new Set<string>([
   'def_down_pct',
@@ -650,18 +754,47 @@ export function resolveUnitCombatStats(
     battle: battleExprCtx ?? buildBattleExprContext(state),
   };
 
+  const stageBoard = dataset.stages[state.stageId]?.grid;
+  let reforgeCache: Map<string, ResolvedUnitReforge> | null = null;
+  const getStatReforge = (
+    uid: string | undefined,
+    srcConv: Convict | undefined,
+    srcEntry: RosterEntry | undefined
+  ): ResolvedUnitReforge | undefined => {
+    if (!uid || !srcConv?.reforge || !srcEntry?.reforge || srcEntry.reforge.stage === 0) {
+      return undefined;
+    }
+    if (reforgeCache) {
+      const cached = reforgeCache.get(uid);
+      if (cached) return cached;
+    } else {
+      reforgeCache = new Map<string, ResolvedUnitReforge>();
+    }
+    const res = resolveUnitReforge(srcConv, srcEntry, dataset.reforgeExAnchors);
+    reforgeCache.set(uid, res);
+    return res;
+  };
+
   const applyStatModifier = (
     mod: ModifierSpec,
     stacks: number,
     srcRoster: RosterEntry | undefined,
     srcConvict: Convict | undefined,
     transferTargetUnitId?: string,
-    snapshotWhiteStatSwapped?: WhiteStatSwapKind | null
+    snapshotWhiteStatSwapped?: WhiteStatSwapKind | null,
+    srcTypeOverride?: ModifierSourceType,
+    sourceActionId?: string
   ): void => {
     if (mod.is_state_flag_only) return;
     if (!COMBAT_STATS_COLLECT_BUCKETS.has(mod.bucket)) return;
     // crit_dmg_total 転送自身の再帰参照を物理遮断
     if (mod.bucket === 'crit_dmg' && mod.stat_transfer?.stat_basis === 'crit_dmg_total') return;
+    if (
+      mod.require_active_summon_id !== undefined &&
+      (!srcConvict || !hasActiveSummonInSnapshot(state, srcConvict.id, mod.require_active_summon_id))
+    ) {
+      return;
+    }
     if (mod.condition !== undefined) {
       const cRes = evaluateCondition(mod.condition, evalEnv);
       if (!cRes.ok || !cRes.value) return;
@@ -729,11 +862,26 @@ export function resolveUnitCombatStats(
         srcRoster
       );
     }
+    if (srcConvict?.reforge) {
+      const srcReforge = getStatReforge(srcConvict.id, srcConvict, srcRoster);
+      if (srcReforge && (srcReforge.buffMultipliers?.length ?? 0) > 0) {
+        val *= resolveReforgeBuffMultiplier(
+          srcReforge,
+          mod,
+          srcTypeOverride ?? mod.source_type ?? 'convict',
+          allySnap?.activeBuffs,
+          sourceActionId
+        );
+      }
+    }
     if (mod.value_cap !== undefined) {
       val = Math.min(val, mod.value_cap);
     }
 
     switch (mod.bucket) {
+      case 'hp_pct':
+        hpPctUp += val;
+        break;
       case 'atk_pct':
         if (val >= 0) atkPctUp += val;
         else atkPctDown += -val;
@@ -778,7 +926,37 @@ export function resolveUnitCombatStats(
         (!isSelf && passive.scope === 'other_allies') ||
         passive.scope === 'team';
       if (applies) {
-        applyStatModifier(passive, 1, srcRoster, srcConvict);
+        if (passive.spatial_aura) {
+          const auraStacks = resolveSpatialAuraStacks(
+            passive.spatial_aura,
+            ally,
+            allySnap,
+            state,
+            srcRoster,
+            stageBoard
+          );
+          if (auraStacks > 0) {
+            applyStatModifier(
+              passive,
+              auraStacks,
+              srcRoster,
+              srcConvict,
+              undefined,
+              undefined,
+              passive.source_type ?? 'convict'
+            );
+          }
+        } else {
+          applyStatModifier(
+            passive,
+            1,
+            srcRoster,
+            srcConvict,
+            undefined,
+            undefined,
+            passive.source_type ?? 'convict'
+          );
+        }
       }
     }
 
@@ -835,7 +1013,9 @@ export function resolveUnitCombatStats(
           bRoster,
           bConvict,
           buff.transferTargetUnitId,
-          buff.snapshotWhiteStatSwapped
+          buff.snapshotWhiteStatSwapped,
+          buff.sourceType,
+          buff.latestProvenance?.actionId ?? buff.firstProvenance?.actionId
         );
       }
     }
@@ -1271,6 +1451,7 @@ function collectCandidateModifiers(
   for (const ally of Object.values(state.allies)) {
     const isCaster = ally.convictId === casterId;
 
+    const rosterEntry = roster?.entries.find((e) => e.convict_id === ally.convictId);
     for (const passive of ally.activePassives) {
       const applies =
         (isCaster && passive.scope !== 'other_allies') ||
@@ -1279,13 +1460,44 @@ function collectCandidateModifiers(
         passive.scope === 'all_enemies' ||
         passive.scope === 'enemy';
       if (applies) {
-        candidates.push({
-          sourceUnitId: ally.convictId,
-          sourceType: passive.source_type ?? 'convict',
-          modifier: passive,
-          stacks: 1,
-          originKind: 'passive',
-        });
+        if (passive.spatial_aura) {
+          const auraStacks = resolveSpatialAuraStacks(
+            passive.spatial_aura,
+            ally,
+            casterSnap,
+            state,
+            rosterEntry,
+            stage?.grid
+          );
+          if (auraStacks > 0) {
+            candidates.push({
+              sourceUnitId: ally.convictId,
+              sourceType: passive.source_type ?? 'convict',
+              modifier: passive,
+              stacks: auraStacks,
+              originKind: 'passive',
+            });
+          } else {
+            candidates.push({
+              sourceUnitId: ally.convictId,
+              sourceType: passive.source_type ?? 'convict',
+              modifier: passive,
+              stacks: 1,
+              originKind: 'passive',
+              inactiveReason: translate(options.locale ?? DEFAULT_LOCALE, 'engine.bd.condFailed', {
+                cond: `spatial_aura(${formatAreaSpecLabel(passive.spatial_aura.area)})`,
+              }),
+            });
+          }
+        } else {
+          candidates.push({
+            sourceUnitId: ally.convictId,
+            sourceType: passive.source_type ?? 'convict',
+            modifier: passive,
+            stacks: 1,
+            originKind: 'passive',
+          });
+        }
       }
     }
 
@@ -1310,7 +1522,6 @@ function collectCandidateModifiers(
       }
     }
 
-    const rosterEntry = roster?.entries.find((e) => e.convict_id === ally.convictId);
     if (rosterEntry) {
       for (const cbId of rosterEntry.crimebrands) {
         const cb = dataset.crimebrands[cbId];
@@ -1727,22 +1938,25 @@ export function evaluateDamageBreakdown(
     }
   }
 
-  // 全候補モディファイアを評価し、バケットごとに振り分ける
+  // 全候補モディファイアを評価し、バケットごとに振り分ける（空バケット配列は遅延確保して高速経路を保全）
+  const rulesBucketIds = getRulesBucketIdSet(rules);
   const evaluatedByBucket = new Map<string, EvaluatedCandidate[]>();
-  for (const bucketRule of rules.buckets) {
-    evaluatedByBucket.set(bucketRule.id, []);
-  }
-  const hasCritRateBucketRule = evaluatedByBucket.has('crit_rate');
-  const hasCritDmgBucketRule = evaluatedByBucket.has('crit_dmg');
-  if (!hasCritRateBucketRule) {
-    evaluatedByBucket.set('crit_rate', []);
-  }
-  if (!hasCritDmgBucketRule) {
-    evaluatedByBucket.set('crit_dmg', []);
-  }
+  const hasCritRateBucketRule = rulesBucketIds.has('crit_rate');
+  const hasCritDmgBucketRule = rulesBucketIds.has('crit_dmg');
+  const hasBucket = (bucketId: string): boolean =>
+    rulesBucketIds.has(bucketId) || bucketId === 'crit_rate' || bucketId === 'crit_dmg';
+  const getOrCreateBucketList = (bucketId: string): EvaluatedCandidate[] | undefined => {
+    if (!hasBucket(bucketId)) return undefined;
+    let list = evaluatedByBucket.get(bucketId);
+    if (!list) {
+      list = [];
+      evaluatedByBucket.set(bucketId, list);
+    }
+    return list;
+  };
 
   // 単体対象ボーナス（定義されている場合のみ skill_scale 乗区へ記録。撃破退場済みの敵は場数から除外する）
-  if (dmgEffect?.single_target_bonus !== undefined && evaluatedByBucket.has('skill_scale')) {
+  if (dmgEffect?.single_target_bonus !== undefined && rulesBucketIds.has('skill_scale')) {
     const appearedCount = Object.values(state.enemies).filter(
       (e) => e.appeared && !e.defeated
     ).length;
@@ -1751,7 +1965,7 @@ export function evaluateDamageBreakdown(
     const singleLabel = translate(locale, 'engine.bd.singleTargetLabel', {
       action: resolvedActionName,
     });
-    evaluatedByBucket.get('skill_scale')?.push({
+    getOrCreateBucketList('skill_scale')?.push({
       bucketId: 'skill_scale',
       trace: {
         sourceUnitId: casterId,
@@ -1779,7 +1993,7 @@ export function evaluateDamageBreakdown(
   }
 
   // コアブレイク補正の組み込み枠（ブレイク時は ×1.5 相当を active、未ブレイク時は残コア数等の理由付きで inactive_condition）
-  if (evaluatedByBucket.has('core_break_mul')) {
+  if (rulesBucketIds.has('core_break_mul')) {
     const isBroken = enemySnap?.coreState === 'broken';
     const breakProv = enemySnap?.coreBreakProvenance ?? null;
     let breakReason: string;
@@ -1801,7 +2015,7 @@ export function evaluateDamageBreakdown(
       });
     }
 
-    evaluatedByBucket.get('core_break_mul')?.push({
+    getOrCreateBucketList('core_break_mul')?.push({
       bucketId: 'core_break_mul',
       trace: {
         sourceUnitId: targetEnemyId,
@@ -1874,7 +2088,7 @@ export function evaluateDamageBreakdown(
   });
 
   // 再構築（通常アンカー＋EX）action_patches の dmg_bonus（および任意の enable_target_mark_filter）を dmg_up バケットへ反映
-  if (caster?.reforge && rosterEntry?.reforge && rosterEntry.reforge.stage > 0 && evaluatedByBucket.has('dmg_up')) {
+  if (caster?.reforge && rosterEntry?.reforge && rosterEntry.reforge.stage > 0 && rulesBucketIds.has('dmg_up')) {
     const casterReforge = resolveUnitReforge(caster, rosterEntry, dataset.reforgeExAnchors);
     const reforgeActionDmgBonus = getReforgeActionDmgBonus(actionId, casterReforge);
     if (reforgeActionDmgBonus !== 0) {
@@ -1883,7 +2097,7 @@ export function evaluateDamageBreakdown(
       const patchLabel = translate(locale, 'engine.bd.reforgeActionPatchLabel', {
         action: resolveLocalizedText(action?.name, locale, undefined, actionId),
       });
-      evaluatedByBucket.get('dmg_up')?.push({
+      getOrCreateBucketList('dmg_up')?.push({
         bucketId: 'dmg_up',
         trace: {
           sourceUnitId: casterId,
@@ -1899,12 +2113,12 @@ export function evaluateDamageBreakdown(
       });
     }
   }
-  if (resolvedStats && resolvedStats.overflowBonusPct > 0 && evaluatedByBucket.has('atk_pct')) {
+  if (resolvedStats && resolvedStats.overflowBonusPct > 0 && rulesBucketIds.has('atk_pct')) {
     // 重要仕様：コンビクト充溢（眼目の鍵）は白値ではなく緑値（atk_pct 乗区）へ加算・希釈する
     const overflowLabel = translate(locale, 'engine.bd.overflowAtkLabel', {
       level: resolvedStats.overflowLevel,
     });
-    evaluatedByBucket.get('atk_pct')?.push({
+    getOrCreateBucketList('atk_pct')?.push({
       bucketId: 'atk_pct',
       trace: {
         sourceUnitId: casterId,
@@ -1937,7 +2151,7 @@ export function evaluateDamageBreakdown(
         defenseKind,
         action?.category
       );
-      const canApply = Boolean(targetBucket && evaluatedByBucket.has(targetBucket));
+      const canApply = Boolean(targetBucket && hasBucket(targetBucket));
       slotStatsBreakdown.push({
         crimebrandId: item.crimebrandId,
         slot: item.slot,
@@ -1956,7 +2170,7 @@ export function evaluateDamageBreakdown(
           slot: romanSlot,
           stat: item.stat,
         });
-        evaluatedByBucket.get(targetBucket)?.push({
+        getOrCreateBucketList(targetBucket)?.push({
           bucketId: targetBucket,
           trace: {
             sourceUnitId: casterId,
@@ -1991,6 +2205,24 @@ export function evaluateDamageBreakdown(
   const stageBoard = dataset.stages[state.stageId]?.grid;
   const stageWidth = stageBoard?.cols ?? DEFAULT_BOARD_WIDTH;
   const stageHeight = stageBoard?.rows ?? DEFAULT_BOARD_HEIGHT;
+  let unitReforgeCache: Map<string, ResolvedUnitReforge> | null = null;
+  const getSourceUnitReforge = (uid: string): ResolvedUnitReforge | undefined => {
+    const conv = dataset.convicts[uid];
+    const rEntry = rosterById.get(uid);
+    if (!conv?.reforge || !rEntry?.reforge || rEntry.reforge.stage === 0) {
+      return undefined;
+    }
+    if (unitReforgeCache) {
+      const cached = unitReforgeCache.get(uid);
+      if (cached) return cached;
+    } else {
+      unitReforgeCache = new Map<string, ResolvedUnitReforge>();
+    }
+    const resolved = resolveUnitReforge(conv, rEntry, dataset.reforgeExAnchors);
+    unitReforgeCache.set(uid, resolved);
+    return resolved;
+  };
+
   let unitAttackRangeCache: Map<string, ResolvedUnitAttackRange> | null = null;
   const getUnitAttackRange = (uid: string): ResolvedUnitAttackRange => {
     if (unitAttackRangeCache) {
@@ -2042,7 +2274,7 @@ export function evaluateDamageBreakdown(
     if (cand.modifier.is_state_flag_only) {
       continue;
     }
-    const bucketList = evaluatedByBucket.get(cand.modifier.bucket);
+    const bucketList = getOrCreateBucketList(cand.modifier.bucket);
     if (!bucketList) {
       continue;
     }
@@ -2271,6 +2503,18 @@ export function evaluateDamageBreakdown(
             sourceRosterEntry
           );
         }
+        if (sourceConvict?.reforge) {
+          const stReforge = getSourceUnitReforge(cand.sourceUnitId);
+          if (stReforge && (stReforge.buffMultipliers?.length ?? 0) > 0) {
+            transferred *= resolveReforgeBuffMultiplier(
+              stReforge,
+              cand.modifier,
+              cand.sourceType,
+              casterSnap?.activeBuffs,
+              cand.provenance?.actionId
+            );
+          }
+        }
         if (st.cap_ratio !== undefined && resolvedStats) {
           const capVal = resolvedStats.base.atk * st.cap_ratio;
           transferred = Math.min(transferred, capVal);
@@ -2296,6 +2540,18 @@ export function evaluateDamageBreakdown(
             casterSnap,
             sourceRosterEntry
           );
+        }
+        if (sourceConvict?.reforge) {
+          const fReforge = getSourceUnitReforge(cand.sourceUnitId);
+          if (fReforge && (fReforge.buffMultipliers?.length ?? 0) > 0) {
+            v *= resolveReforgeBuffMultiplier(
+              fReforge,
+              cand.modifier,
+              cand.sourceType,
+              casterSnap?.activeBuffs,
+              cand.provenance?.actionId
+            );
+          }
         }
         if (cand.modifier.value_cap !== undefined) {
           v = Math.min(v, cand.modifier.value_cap);
@@ -2346,6 +2602,18 @@ export function evaluateDamageBreakdown(
           casterSnap,
           sourceRosterEntry
         );
+      }
+      if (sourceConvict?.reforge) {
+        const modReforge = getSourceUnitReforge(cand.sourceUnitId);
+        if (modReforge && (modReforge.buffMultipliers?.length ?? 0) > 0) {
+          v *= resolveReforgeBuffMultiplier(
+            modReforge,
+            cand.modifier,
+            cand.sourceType,
+            casterSnap?.activeBuffs,
+            cand.provenance?.actionId
+          );
+        }
       }
       if (cand.modifier.value_cap !== undefined) {
         v = Math.min(v, cand.modifier.value_cap);
@@ -2586,6 +2854,14 @@ export function evaluateDamageBreakdown(
           cond: declarativeCondExpr,
         });
       }
+    } else if (
+      cand.modifier.require_active_summon_id !== undefined &&
+      !hasActiveSummonInSnapshot(state, cand.sourceUnitId, cand.modifier.require_active_summon_id)
+    ) {
+      declarativeCondExpr = `summon_active('${cand.modifier.require_active_summon_id}')`;
+      declarativeFailReason = translate(locale, 'engine.bd.condFailed', {
+        cond: declarativeCondExpr,
+      });
     }
     if (declarativeFailReason !== undefined) {
       bucketList.push({
@@ -2865,38 +3141,57 @@ export function evaluateDamageBreakdown(
   };
 
   for (const bucketRule of rules.buckets) {
-    const items = evaluatedByBucket.get(bucketRule.id) ?? [];
+    const items = evaluatedByBucket.get(bucketRule.id);
     const appliesToMultiplier = bucketRule.applies_to_multiplier !== false;
     const valueUnit = bucketRule.value_unit ?? 'pct';
 
+    // 空バケット高速経路：Map / filter 配列アロケーションを完全スキップ（出力は 100% 同一）
+    if (!items || items.length === 0) {
+      if (appliesToMultiplier) {
+        buckets.push({
+          bucketId: bucketRule.id,
+          label: resolveLocalizedText(bucketRule.label, locale, undefined, bucketRule.id),
+          combine: bucketRule.combine,
+          effectiveValue: 1.0,
+          appliesToMultiplier: true,
+          valueUnit,
+          entries: [],
+        });
+      }
+      continue;
+    }
+
     // 1. max_group（または combine_override: 'max'）単位での MAX 参照破棄
-    const groupMap = new Map<string, EvaluatedCandidate[]>();
+    let groupMap: Map<string, EvaluatedCandidate[]> | null = null;
     for (const item of items) {
       if (item.trace.status !== 'active') continue;
       const effectiveGroup =
         item.maxGroup ?? (item.combineOverride === 'max' ? '__override_max__' : undefined);
       if (effectiveGroup) {
+        if (!groupMap) groupMap = new Map<string, EvaluatedCandidate[]>();
         const list = groupMap.get(effectiveGroup) ?? [];
         list.push(item);
         groupMap.set(effectiveGroup, list);
       }
     }
-    for (const [groupName, groupItems] of groupMap.entries()) {
-      if (groupItems.length <= 1) continue;
-      let winner = groupItems[0];
-      for (const candidate of groupItems) {
-        if (winner && candidate.trace.rawValue > winner.trace.rawValue) {
-          winner = candidate;
+    if (groupMap) {
+      for (const [groupName, groupItems] of groupMap.entries()) {
+        if (groupItems.length <= 1) continue;
+        let winner = groupItems[0];
+        for (const candidate of groupItems) {
+          if (winner && candidate.trace.rawValue > winner.trace.rawValue) {
+            winner = candidate;
+          }
         }
-      }
-      for (const candidate of groupItems) {
-        if (candidate !== winner && winner) {
-          candidate.trace.status = 'discarded_by_max';
-          candidate.trace.reason = translate(locale, 'engine.bd.maxGroupDiscarded', {
-            group: groupName,
-            winner: winner.trace.label,
-            value: winner.trace.rawValue,
-          });
+        for (const candidate of groupItems) {
+          if (candidate !== winner && winner) {
+            candidate.trace.status = 'discarded_by_max';
+            candidate.trace.reason = translate(locale, 'engine.bd.maxGroupDiscarded', {
+              group: groupName,
+              winner: winner.trace.label,
+              value: winner.trace.rawValue,
+            });
+          }
         }
       }
     }

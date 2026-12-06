@@ -15,11 +15,15 @@ import {
   type AttackRangePatch,
   type Convict,
   type EffectArea,
+  type EnergyRecoveryBonusSpec,
   type MarkConsumeReactionSpec,
+  type ModifierSourceType,
   type ModifierSpec,
   type ReforgeActionPatch,
   type ReforgeAnchorSpec,
+  type ReforgeBuffMultiplierSpec,
   type ReforgeExAnchorSpec,
+  type ReforgePassivePatch,
   type ReforgeSpec,
   type ReforgeStageNumber,
   type ReforgeStageSpec,
@@ -123,6 +127,10 @@ export interface ResolvedUnitReforge {
   modifiers: ModifierSpec[];
   actionPatches: ReforgeActionPatch[];
   actionPatchesByActionId: ReadonlyMap<string, ReforgeActionPatch[]>;
+  passivePatches?: ReforgePassivePatch[];
+  passivePatchesByModifierId?: ReadonlyMap<string, ReforgePassivePatch[]>;
+  buffMultipliers?: ReforgeBuffMultiplierSpec[];
+  energyRecoveryBonuses?: EnergyRecoveryBonusSpec[];
   attackRangePatches?: AttackRangePatch[];
   onMarkReactions: MarkConsumeReactionSpec[];
   unlockedActionIds: ReadonlySet<string>;
@@ -142,6 +150,10 @@ const EMPTY_SET: ReadonlySet<string> = new Set<string>();
 const EMPTY_PATCH_MAP: ReadonlyMap<string, ReforgeActionPatch[]> = new Map<
   string,
   ReforgeActionPatch[]
+>();
+const EMPTY_PASSIVE_PATCH_MAP: ReadonlyMap<string, ReforgePassivePatch[]> = new Map<
+  string,
+  ReforgePassivePatch[]
 >();
 
 export const EMPTY_RESOLVED_REFORGE: Readonly<ResolvedUnitReforge> = {
@@ -166,6 +178,10 @@ export const EMPTY_RESOLVED_REFORGE: Readonly<ResolvedUnitReforge> = {
   modifiers: [],
   actionPatches: [],
   actionPatchesByActionId: EMPTY_PATCH_MAP,
+  passivePatches: [],
+  passivePatchesByModifierId: EMPTY_PASSIVE_PATCH_MAP,
+  buffMultipliers: [],
+  energyRecoveryBonuses: [],
   attackRangePatches: [],
   onMarkReactions: [],
   unlockedActionIds: EMPTY_SET,
@@ -663,6 +679,10 @@ export function resolveUnitReforge(
   const modifiers: ModifierSpec[] = [];
   const actionPatches: ReforgeActionPatch[] = [];
   const actionPatchesByActionId = new Map<string, ReforgeActionPatch[]>();
+  const passivePatches: ReforgePassivePatch[] = [];
+  const passivePatchesByModifierId = new Map<string, ReforgePassivePatch[]>();
+  const buffMultipliers: ReforgeBuffMultiplierSpec[] = [];
+  const energyRecoveryBonuses: EnergyRecoveryBonusSpec[] = [];
   const attackRangePatches: AttackRangePatch[] = [];
   const onMarkReactions: MarkConsumeReactionSpec[] = [];
   const unlockedActionIds = new Set<string>();
@@ -672,6 +692,9 @@ export function resolveUnitReforge(
       ReforgeAnchorSpec,
       | 'modifiers'
       | 'action_patches'
+      | 'passive_patches'
+      | 'buff_multipliers'
+      | 'energy_recovery_bonuses'
       | 'attack_range_patches'
       | 'on_mark_reactions'
       | 'unlock_action_ids'
@@ -685,6 +708,18 @@ export function resolveUnitReforge(
       const list = actionPatchesByActionId.get(patch.target_action_id) ?? [];
       list.push(patch);
       actionPatchesByActionId.set(patch.target_action_id, list);
+    }
+    for (const pPatch of item.passive_patches ?? []) {
+      passivePatches.push(pPatch);
+      const list = passivePatchesByModifierId.get(pPatch.target_modifier_id) ?? [];
+      list.push(pPatch);
+      passivePatchesByModifierId.set(pPatch.target_modifier_id, list);
+    }
+    for (const bm of item.buff_multipliers ?? []) {
+      buffMultipliers.push(bm);
+    }
+    for (const erb of item.energy_recovery_bonuses ?? []) {
+      energyRecoveryBonuses.push(erb);
     }
     for (const rangePatch of item.attack_range_patches ?? []) {
       attackRangePatches.push(rangePatch);
@@ -736,6 +771,10 @@ export function resolveUnitReforge(
     modifiers,
     actionPatches,
     actionPatchesByActionId,
+    passivePatches,
+    passivePatchesByModifierId,
+    buffMultipliers,
+    energyRecoveryBonuses,
     attackRangePatches,
     onMarkReactions,
     unlockedActionIds,
@@ -867,6 +906,143 @@ export function getReforgeActionTargetMarkFilter(
     }
   }
   return markTag;
+}
+
+/**
+ * 再構築パッチにより加算されるアクション由来バフ持続時間の増減フレーム（buff_duration_delta_f）を合算する純粋関数。
+ */
+export function getReforgeActionBuffDurationDeltaF(
+  actionId: string,
+  modifierId: string,
+  resolvedReforge: ResolvedUnitReforge | undefined
+): number {
+  const patches = resolvedReforge?.actionPatchesByActionId.get(actionId);
+  if (!patches || patches.length === 0) return 0;
+  let delta = 0;
+  for (const p of patches) {
+    if (p.buff_duration_delta_f === undefined || p.buff_duration_delta_f === 0) continue;
+    if (
+      p.target_modifier_ids &&
+      p.target_modifier_ids.length > 0 &&
+      !p.target_modifier_ids.includes(modifierId)
+    ) {
+      continue;
+    }
+    delta += p.buff_duration_delta_f;
+  }
+  return delta;
+}
+
+/**
+ * 再構築パッシブパッチ（無効化・空間オーラ範囲／スタック上限／対象フィルタ書換）をパッシブへ純粋適用する関数。
+ * 非対象パッシブはゼロアロケーションで元参照をそのまま返却する。
+ */
+export function applyReforgePassivePatches(
+  passive: ModifierSpec,
+  resolvedReforge: ResolvedUnitReforge | undefined
+): { disabled: boolean; modifier: ModifierSpec } {
+  const patches = resolvedReforge?.passivePatchesByModifierId?.get(passive.id);
+  if (!patches || patches.length === 0) {
+    return { disabled: false, modifier: passive };
+  }
+  for (const p of patches) {
+    if (p.disable === true) {
+      return { disabled: true, modifier: passive };
+    }
+  }
+  if (!passive.spatial_aura) {
+    return { disabled: false, modifier: passive };
+  }
+  let nextArea = passive.spatial_aura.area;
+  let nextMaxStacks = passive.spatial_aura.max_stacks;
+  let nextTargetFilter = passive.spatial_aura.target_filter;
+  let changed = false;
+  for (const p of patches) {
+    if (p.aura_area_override !== undefined) {
+      nextArea = p.aura_area_override;
+      changed = true;
+    }
+    if (p.aura_max_stacks_override !== undefined) {
+      nextMaxStacks = p.aura_max_stacks_override;
+      changed = true;
+    }
+    if (p.aura_target_filter_override !== undefined) {
+      nextTargetFilter = p.aura_target_filter_override;
+      changed = true;
+    }
+  }
+  if (!changed) {
+    return { disabled: false, modifier: passive };
+  }
+  return {
+    disabled: false,
+    modifier: {
+      ...passive,
+      spatial_aura: {
+        ...passive.spatial_aura,
+        area: nextArea,
+        max_stacks: nextMaxStacks,
+        target_filter: nextTargetFilter,
+      },
+    },
+  };
+}
+
+const DEFAULT_REFORGE_BUFF_MULTIPLIER_SOURCE_TYPES: readonly ModifierSourceType[] = [
+  'convict',
+  'ecb',
+];
+
+/**
+ * 発生源ユニットの再構築アンカー（buff_multipliers）による対象バフ／マーク由来バフの乗算スケールを解決する純粋関数。
+ * 非対象ユニットでは即時 1 を返却しゼロコストで通過する。
+ */
+export function resolveReforgeBuffMultiplier(
+  resolvedReforge: ResolvedUnitReforge | undefined,
+  modifier: ModifierSpec,
+  sourceType: ModifierSourceType,
+  targetActiveBuffs: readonly { modifier: ModifierSpec }[] | undefined,
+  sourceActionId?: string
+): number {
+  const rules = resolvedReforge?.buffMultipliers;
+  if (!rules || rules.length === 0) return 1;
+
+  const isEnemyScoped =
+    modifier.scope === 'enemy' || modifier.scope === 'all_enemies' || modifier.scope === 'target';
+  let factor = 1;
+
+  for (const rule of rules) {
+    if (rule.ally_buffs_only && isEnemyScoped) continue;
+    const allowedSources = rule.source_types ?? DEFAULT_REFORGE_BUFF_MULTIPLIER_SOURCE_TYPES;
+    if (!allowedSources.includes(sourceType)) continue;
+    if (rule.exclude_modifier_ids?.includes(modifier.id)) continue;
+    if (
+      rule.target_modifier_ids &&
+      rule.target_modifier_ids.length > 0 &&
+      !rule.target_modifier_ids.includes(modifier.id)
+    ) {
+      continue;
+    }
+    if (
+      rule.target_action_ids &&
+      rule.target_action_ids.length > 0 &&
+      (!sourceActionId || !rule.target_action_ids.includes(sourceActionId))
+    ) {
+      continue;
+    }
+    if (rule.require_target_has_buff_or_tag !== undefined) {
+      const reqTag = rule.require_target_has_buff_or_tag;
+      const hasTag = Boolean(
+        targetActiveBuffs?.some(
+          (b) => b.modifier.id === reqTag || b.modifier.state_tags?.includes(reqTag)
+        )
+      );
+      if (!hasTag) continue;
+    }
+    factor *= rule.multiplier;
+  }
+
+  return factor;
 }
 
 /**

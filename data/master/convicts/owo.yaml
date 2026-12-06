@@ -1,0 +1,516 @@
+id: owo
+name: { ja: "ガオ", en: "OwO" }
+code: "MBCC-S-168"
+rarity: S
+tendency: endura
+damage_type: physical
+combat_tags: [tank, buffer, crit, core_break, summon, physical, reforge]
+ult_resource: energy
+max_energy: 30
+max_charges: 1
+initial_energy: 0
+cost_shackle_modifiers:
+  - { min_shackle: 4, delta: -3 }
+profile:
+  height_cm: null
+  gender: female
+base_stats:
+  lv1: { hp: 1598, atk: 109, def: 162, mdf: 150 }
+  lv90: { hp: 6871, atk: 467, def: 696, mdf: 644 }
+  attack_speed: 0.67
+  block: 2
+base_stats_lv90:
+  hp: 6871
+  atk: 467
+  def: 696
+  mdf: 644
+  block: 2
+  max_energy: 30
+compliance_max_pct: 100
+compliance_bonuses:
+  - { pct: 10, hp: 80, def: 8 }
+  - { pct: 20, hp: 80, def: 8 }
+  - { pct: 30, hp: 80, def: 8 }
+  - { pct: 40, hp: 80, def: 8 }
+  - { pct: 50, hp: 80, def: 8 }
+frame_accuracy: provisional
+frame_notes:
+  ja: "基礎ステ Lv1/Lv90・服従度(HP+400/DEF+40)・枷4消費EG(30→27)・【七星】召喚CT 300F(20s)・必殺持続 150F(10s)・専属CT 75F(5s)・再構築段階Ⅰ〜Ⅳ全14アンカー（累計コスト上限21・深化HP+3600/DEF+80・『瑞気共鳴』×1.25＆『珠勢輝く』×1.25の乗算検算値）を収録。移動時召喚遅延F・本体と七星のバフ適用フレームズレ・着弾F・基本通常射程・高枷フレーム整合は pending_verifications へ登録済み。"
+  en: "Includes verified Lv1/Lv90 base stats, compliance (+400 HP / +40 DEF), S4 Ult cost (30->27), [Qixing] move-summon 300F (20s) CD, Ult 150F (10s) duration, ECB 75F (5s) CD, and all 14 Reforge Stage I-IV anchors (cap 21, +3600 HP/+80 DEF stat nodes, exact 1.25x resonance & pearl-radiance scaling). Move-summon delay, body/Qixing buff frame offset, hit frames, base attack range, and high-shackle timing are tracked in pending_verifications."
+description:
+  ja: "移動元のマスへ召喚物【七星】を配置し、本体と【七星】の同時発動で最大 2 コア破壊・広範囲クリ率＆ATK バフ・【宝珠】与ダメ強化を担う S 級エンデュア（極域再構築Ⅰ〜Ⅳ対応）。再構築では回能速度特化・持続延長 vs 効果 1.25 倍・戦場全体 P2 2 重化・【宝珠】所持者向け 1.25 倍乗算強化を獲得する。"
+  en: "S-rank Endura tank and crit/ATK/DMG buffer with Reforge Stage I-IV support. Summons [Qixing] on her previous tile upon moving and co-casts Ult and ECB with [Qixing] for up to 2 core breaks, AoE Crit Rate/ATK buffs, and 2-stack [Pearl] DMG amplification."
+notes:
+  ja: "特性：移動後に元のマスへ【七星】(ブロック2・制御無効・通常攻撃不可・6回被弾で消滅、CT 20s=300F)を召喚。狂瞳深化『吉事重来』：必殺発動時【七星】が同時発動。通常：単体物理 98%→177%。必殺『吉星高照』：消費30(4枷27)、周囲3×3敵全員へ1コアダメ(七星重なりで計2コア)＋範囲内味方クリ率+15%→+30%(150F・重複不可)。P1『獅魂宿身』：【七星】存在中自身DEF+12%→+24%(再構築『獅魂の加護』で回能速度+12%→+24%へ置換)。P2『招福獅子舞』：本体周囲3×3味方ATK+4%→+8%(1枷で七星も発揮・既定1重、再構築『奮い立つ獅子』で味方コンビクト限定・戦場全体・最大2重)。枷：1枷七星P2発揮 / 2・5枷DEF+5% / 3枷必殺範囲味方ATK+12%(150F・重複不可) / 4枷必殺消費-3。専属『獅子堂々』：CT 5s(75F)、自身以外の味方へ【宝珠】付与(七星存在時同時発動で計2層、1層あたり与ダメ+6%/+8%/+10%)。再構築Ⅰ〜Ⅳ累計 HP+3600 / DEF+80・全14アンカー。"
+  en: "Trait: Moving summons [Qixing] on the vacated tile (2 block, control immune, no basic attacks, vanishes after 6 hits, 20s=300F CD). Mania Intensify: [Qixing] co-casts Ult. Normal: 98%->177% physical. Ult 'Fortune Shines': 30 EG (27 at S4), 3x3 1 core DMG (2 core DMG where body & Qixing overlap) + 15%->30% Crit Rate for 150F (non-stacking). P1: +12%->+24% self DEF while [Qixing] is active (replaced by +12%->+24% Energy Recovery via Reforge 'Lion's Blessing'). P2: 3x3 ally ATK +4%->+8% (S1 extends to Qixing, max 1 stack; Reforge 'Rousing Lion' makes it board-wide for ally convicts up to 2 stacks). Shackles: S1 Qixing P2 aura; S2/S5 +5% DEF; S3 Ult grants +12% ATK (150F, non-stacking); S4 Ult cost -3. ECB 'Proud Lion': 5s (75F) CD, grants [Pearl] to another ally (2 stacks if Qixing is active; +6%/+8%/+10% DMG per stack). Reforge I-IV total +3600 HP, +80 DEF, 14 anchors."
+
+ecb:
+  name: { ja: "獅子堂々", en: "Proud Lion" }
+  uses_per_battle: 0
+  action_id: owo_ecb
+  effects_by_level:
+    1: { pearl_dmg_up_per_stack: 0.06 }
+    2: { pearl_dmg_up_per_stack: 0.08 }
+    3: { pearl_dmg_up_per_stack: 0.10 }
+
+move_triggered_summons:
+  - id: owo_trait_summon_qixing
+    summon_id: qixing
+    label: { ja: "七星", en: "Qixing" }
+    faction: ally
+    mover_scope: self
+    place_at: from_pos
+    cooldown_frames: 300
+    delay_frames: 0
+    max_active: 1
+    block: 2
+    hit_shield_count: 6
+    control_immune: true
+    cannot_normal_attack: true
+
+passives:
+  - id: owo_p1_def_up
+    label: { ja: "P1『獅魂宿身』（【七星】存在中DEF+12%→+24%）", en: "P1 'Lion Spirit' (Self DEF +12%->+24% while [Qixing] active)" }
+    source_type: convict
+    scope: self
+    bucket: def_pct
+    skill_slot: passive1
+    value: 0.24
+    values_by_level: [0.12, 0.1333, 0.1467, 0.16, 0.1733, 0.1867, 0.20, 0.2133, 0.2267, 0.24]
+    require_active_summon_id: qixing
+    description:
+      ja: "【七星】が戦場に存在する間、ガオ自身の DEF +12%→+24%（再構築段階Ⅰ『獅魂の加護』選択時はエネルギー回復速度アップへ置換）。"
+      en: "While [Qixing] is on the battlefield, increases OwO's DEF by +12% to +24% (replaced by Energy Recovery Rate via Reforge I 'Lion's Blessing')."
+
+  - id: owo_p2_atk_aura
+    label: { ja: "P2『招福獅子舞』（周囲3×3味方ATK+4%→+8%）", en: "P2 'Auspicious Lion Dance' (3x3 Ally ATK +4%->+8%)" }
+    source_type: convict
+    scope: team
+    bucket: atk_pct
+    skill_slot: passive2
+    value: 0.08
+    values_by_level: [0.04, 0.0444, 0.0489, 0.0533, 0.0578, 0.0622, 0.0667, 0.0711, 0.0756, 0.08]
+    spatial_aura:
+      area: grid_3x3
+      emit_from_self: true
+      emit_from_summons:
+        - summon_id: qixing
+          requires: { min_shackle: 1 }
+      max_stacks: 1
+      target_filter: all_allies
+    description:
+      ja: "本体周囲 3×3 の味方 ATK +4%→+8%。1 枷で【七星】周囲 3×3 からも発揮（既定最大 1 重）。再構築段階Ⅳ『奮い立つ獅子』で対象を味方コンビクト限定・戦場全体へ拡大し最大 2 重重複可能。"
+      en: "Grants +4% to +8% ATK to allies in 3x3 around OwO (S1 extends to 3x3 around [Qixing], max 1 stack). Reforge IV 'Rousing Lion' expands it to all_board for ally convicts up to 2 stacks."
+
+  - id: owo_s2_def_up
+    label: { ja: "2枷『枷共鳴Ⅰ』（DEF+5%）", en: "S2 'Shackle Sync I' (DEF +5%)" }
+    source_type: convict
+    scope: self
+    bucket: def_pct
+    value: 0.05
+    requires: { min_shackle: 2 }
+    description:
+      ja: "2 枷：DEF +5%。"
+      en: "S2: DEF +5%."
+
+  - id: owo_s5_def_up
+    label: { ja: "5枷『枷共鳴Ⅱ』（DEF+5%）", en: "S5 'Shackle Sync II' (DEF +5%)" }
+    source_type: convict
+    scope: self
+    bucket: def_pct
+    value: 0.05
+    requires: { min_shackle: 5 }
+    description:
+      ja: "5 枷：DEF +5%。"
+      en: "S5: DEF +5%."
+
+actions:
+  - id: owo_normal
+    name: { ja: "通常攻撃（物理）", en: "Normal Attack (Physical)" }
+    category: normal
+    can_crit: true
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    speed_scaling: atk_speed
+    energy_cost: 0
+    notes:
+      ja: "敵単体へ物理ダメージ Lv1 98% 〜 Lv10 177%（通常攻撃のため既定クリティカル可）。"
+      en: "Single-target physical DMG scaling from 98% to 177% ATK (normal attack, crittable by default)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: dmg
+            pri: 20
+            mult: 1.77
+            skill_slot: normal
+            level_multipliers: [0.98, 1.05, 1.12, 1.20, 1.28, 1.37, 1.46, 1.56, 1.66, 1.77]
+            defense_kind: physical
+            damage_tags: [normal, physical]
+            can_crit: true
+
+  - id: owo_ult
+    name: { ja: "必殺『吉星高照』（3×3 1コア破壊＆クリ率UP・【七星】同時発動）", en: "Ult (Fortune Shines — 3x3 1 Core DMG & Crit Rate Up, Qixing Co-Cast)" }
+    category: ult
+    input_lock_f: 3
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    energy_cost: 30
+    max_charges: 1
+    summon_co_cast:
+      summon_id: qixing
+      summon_delay_frames: 0
+      anchor_mode: summon_pos
+    notes:
+      ja: "消費 EG 30（4 枷で 27）。本体周囲 3×3 の敵全員へ 1 コアダメージを与え、範囲内味方のクリティカル率を Lv1 +15%〜Lv10 +30%（150F・重複不可）アップ。3 枷で範囲内味方 ATK +12%（150F・重複不可）を追加。【七星】存在時は七星周囲 3×3 からも同時発動し、重なった敵へ計 2 コアダメージを与える。"
+      en: "Costs 30 EG (27 at S4). Deals 1 core DMG to enemies in 3x3 and grants allies in 3x3 +15% to +30% Crit Rate for 150F (non-stacking); S3 adds +12% ATK (150F, non-stacking). Co-casts from [Qixing]'s 3x3 when active, dealing 2 total core DMG on overlapping tiles."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 3 }
+        area: grid_3x3
+        area_anchor: caster
+        confidence: assumed
+        effects:
+          - type: core
+            pri: 30
+            value: 1
+          - type: buff
+            pri: 40
+            area_filter_allies: true
+            modifier:
+              id: owo_ult_crit_rate
+              label: { ja: "必殺『吉星高照』（クリ率+15%→+30%・150F）", en: "Ult 'Fortune Shines' (Crit Rate +15%->+30%, 150F)" }
+              source_type: convict
+              scope: team
+              bucket: crit_rate
+              skill_slot: ult
+              value: 0.30
+              values_by_level: [0.15, 0.1667, 0.1833, 0.20, 0.2167, 0.2333, 0.25, 0.2667, 0.2833, 0.30]
+              duration_f: 150
+              stack: { max: 1, refresh_on_add: true }
+              description:
+                ja: "周囲 3×3 味方コンビクトのクリティカル率 +15%→+30%（150F・重複不可・後着更新）。"
+                en: "Grants ally convicts in 3x3 +15% to +30% Crit Rate for 150F (non-stacking, refreshes on reapply)."
+      - seq: 2
+        timing: { mode: fixed, offset_f: 3 }
+        area: grid_3x3
+        area_anchor: caster
+        requires: { min_shackle: 3 }
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            area_filter_allies: true
+            modifier:
+              id: owo_s3_atk_up
+              label: { ja: "3枷『激励』（必殺範囲味方ATK+12%・150F）", en: "S3 'Encouragement' (Ult 3x3 Ally ATK +12%, 150F)" }
+              source_type: convict
+              scope: team
+              bucket: atk_pct
+              value: 0.12
+              duration_f: 150
+              stack: { max: 1, refresh_on_add: true }
+              description:
+                ja: "3 枷：必殺発動時、範囲内味方コンビクトの ATK +12%（150F・重複不可・後着更新）。"
+                en: "S3: Ult grants ally convicts in 3x3 +12% ATK for 150F (non-stacking, refreshes on reapply)."
+
+  - id: owo_ecb
+    name: { ja: "専属『獅子堂々』（【宝珠】付与・CT 75F・【七星】同時発動で2層）", en: "ECB (Proud Lion — Grant [Pearl], 75F CD, 2 Stacks with Qixing)" }
+    category: ecb
+    input_lock_f: 2
+    cancel_guard_f: 2
+    cancel_mode: after_lock
+    energy_cost: 0
+    cost_resource: none
+    cooldown_f: 75
+    reset_on_enter: false
+    summon_co_cast:
+      summon_id: qixing
+      summon_delay_frames: 0
+      anchor_mode: inherit_target
+    notes:
+      ja: "CT 75F（5 秒）。自身以外の味方 1 名へ永続マーク【宝珠】（1 層あたり与ダメ Lv1 +6% / Lv2 +8% / Lv3 +10%、最大 2 層）を付与。【七星】存在時は同時発動で計 2 層（Lv3 +20%）を付与する。"
+      en: "75F (5s) CD. Grants permanent [Pearl] mark (+6%/+8%/+10% DMG per stack, max 2 stacks) to one other ally. Co-casts when [Qixing] is active to apply 2 stacks immediately (+20% at Lv3)."
+    events:
+      - seq: 1
+        timing: { mode: fixed, offset_f: 2 }
+        area: target_unit
+        confidence: assumed
+        effects:
+          - type: buff
+            pri: 40
+            exclude_self: true
+            modifier:
+              id: pearl_mark
+              label: { ja: "専属【宝珠】（与ダメUP・最大2層）", en: "ECB [Pearl] (DMG Up, max 2 stacks)" }
+              source_type: ecb
+              scope: ally
+              bucket: dmg_up
+              value: 0.10
+              values_by_ecb_level: [0.06, 0.08, 0.10]
+              state_tags: [pearl_mark]
+              duration_f: 9999
+              stack: { max: 2, refresh_on_add: false }
+              description:
+                ja: "【宝珠】1 層ごとに与ダメージ +6% / +8% / +10%（最大 2 層で +12% / +16% / +20%）。"
+                en: "Grants +6% / +8% / +10% DMG per [Pearl] stack (up to +12% / +16% / +20% at 2 stacks)."
+
+reforge:
+  jump_bonus_mode: cumulative
+  stages:
+    - stage: 1
+      base_cost_cap: 4
+      stat_node_id: stage_1_stat
+      stat_required_unlocked_nodes: 4
+      stat_bonuses: { hp: 900, def: 20 }
+    - stage: 2
+      base_cost_cap: 8
+      stat_node_id: stage_2_stat
+      stat_required_unlocked_nodes: 6
+      stat_bonuses: { hp: 900, def: 20 }
+    - stage: 3
+      base_cost_cap: 12
+      jump_cost_bonus: 2
+      jump_required_unlocked_nodes: 8
+      stat_node_id: stage_3_stat
+      stat_required_unlocked_nodes: 10
+      stat_bonuses: { hp: 900, def: 20 }
+    - stage: 4
+      base_cost_cap: 16
+      jump_cost_bonus: 3
+      jump_required_unlocked_nodes: 12
+      stat_node_id: stage_4_stat
+      stat_required_unlocked_nodes: 14
+      stat_bonuses: { hp: 900, def: 20 }
+  anchors:
+    # 段階Ⅰ（4 アンカー）
+    - id: owo_s1_def
+      name: { ja: "固守・再構築", en: "Fortify (Reforge)" }
+      summary: { ja: "DEF +7.5%", en: "DEF +7.5%" }
+      min_stage: 1
+      cost: 1
+      modifiers:
+        - id: owo_rf_s1_def
+          label: { ja: "再構築Ⅰ『固守』（DEF+7.5%）", en: "Reforge I 'Fortify' (DEF +7.5%)" }
+          source_type: convict
+          scope: self
+          bucket: def_pct
+          value: 0.075
+
+    - id: owo_s1_hp
+      name: { ja: "HP・再構築", en: "HP (Reforge)" }
+      summary: { ja: "HP +7.5%", en: "HP +7.5%" }
+      min_stage: 1
+      cost: 1
+      modifiers:
+        - id: owo_rf_s1_hp
+          label: { ja: "再構築Ⅰ『HP』（HP+7.5%）", en: "Reforge I 'HP' (HP +7.5%)" }
+          source_type: convict
+          scope: self
+          bucket: hp_pct
+          value: 0.075
+
+    - id: owo_s1_fortune_god
+      name: { ja: "福の神到来", en: "Arrival of Fortune" }
+      summary: { ja: "【七星】のダメージ無効回数 +2（6回→8回・耐久メタ）", en: "[Qixing] damage-immunity hit count +2 (6->8 hits, durability)" }
+      min_stage: 1
+      cost: 3
+
+    - id: owo_s1_lion_blessing
+      name: { ja: "獅魂の加護", en: "Lion's Blessing" }
+      summary: { ja: "P1『獅魂宿身』の DEF アップをエネルギー回復速度アップ（Lv10 +24%）へ置換", en: "Replaces P1 'Lion Spirit' DEF Up with Energy Recovery Rate (+24% at Lv10 while [Qixing] active)" }
+      min_stage: 1
+      cost: 3
+      passive_patches:
+        - target_modifier_id: owo_p1_def_up
+          disable: true
+      energy_recovery_bonuses:
+        - id: owo_rf_s1_lion_blessing_regen
+          label: { ja: "再構築Ⅰ『獅魂の加護』（【七星】存在中・自身回能速度+12%→+24%）", en: "Reforge I 'Lion's Blessing' (Self Energy Regen +12%->+24% while [Qixing] active)" }
+          scope: self
+          value: 0.24
+          skill_slot: passive1
+          values_by_level: [0.12, 0.1333, 0.1467, 0.16, 0.1733, 0.1867, 0.20, 0.2133, 0.2267, 0.24]
+          require_active_summon_id: qixing
+
+    # 段階Ⅱ（4 アンカー）
+    - id: owo_s2_iron_wall
+      name: { ja: "硬い壁・再構築", en: "Iron Wall (Reforge)" }
+      summary: { ja: "被ダメージ -15%", en: "DMG Taken -15%" }
+      min_stage: 2
+      cost: 2
+      modifiers:
+        - id: owo_rf_s2_iron_wall
+          label: { ja: "再構築Ⅱ『硬い壁』（被ダメージ-15%）", en: "Reforge II 'Iron Wall' (DMG Taken -15%)" }
+          source_type: convict
+          scope: self
+          bucket: dmg_reduction_pct
+          value: 0.15
+
+    - id: owo_s2_healing_received
+      name: { ja: "被回復アップ・再構築", en: "Healing Received (Reforge)" }
+      summary: { ja: "被治療効果 +15%", en: "Healing Received +15%" }
+      min_stage: 2
+      cost: 2
+      modifiers:
+        - id: owo_rf_s2_healing_received
+          label: { ja: "再構築Ⅱ『被回復アップ』（被治療効果+15%）", en: "Reforge II 'Healing Received' (+15%)" }
+          source_type: convict
+          scope: self
+          bucket: healing_received_pct
+          value: 0.15
+
+    - id: owo_s2_auspicious_arrival
+      name: { ja: "祥福招来・選択", en: "Auspicious Arrival (Choice)" }
+      summary: { ja: "必殺技および枷 3『激励』のバフ持続時間 +75F（+5秒→15秒、段階Ⅱ排他）", en: "Extends Ult & S3 buff duration by +75F (+5s to 15s, Stage II exclusive)" }
+      min_stage: 2
+      cost: 5
+      exclusive_group: stage2_choice
+      action_patches:
+        - target_action_id: owo_ult
+          buff_duration_delta_f: 75
+
+    - id: owo_s2_auspicious_resonance
+      name: { ja: "瑞気共鳴・選択", en: "Auspicious Resonance (Choice)" }
+      summary: { ja: "必殺技および枷 3『激励』のバフ効果を ×1.25 乗算強化（段階Ⅱ排他）", en: "Multiplies Ult & S3 buff effects by 1.25x (Stage II exclusive)" }
+      min_stage: 2
+      cost: 5
+      exclusive_group: stage2_choice
+      buff_multipliers:
+        - id: owo_rf_s2_resonance_scale
+          multiplier: 1.25
+          target_modifier_ids: [owo_ult_crit_rate, owo_s3_atk_up]
+
+    # 段階Ⅲ（3 アンカー）
+    - id: owo_s3_phys_def
+      name: { ja: "固守・再構築（物理）", en: "Fortify: Physical (Reforge)" }
+      summary: { ja: "被物理ダメージ -15%", en: "Physical DMG Taken -15%" }
+      min_stage: 3
+      cost: 2
+      modifiers:
+        - id: owo_rf_s3_phys_def
+          label: { ja: "再構築Ⅲ『固守（物理）』（被物理ダメージ-15%）", en: "Reforge III 'Fortify: Physical' (Physical DMG Taken -15%)" }
+          source_type: convict
+          scope: self
+          bucket: dmg_reduction_pct
+          value: 0.15
+
+    - id: owo_s3_energy
+      name: { ja: "エネルギー・再構築", en: "Energy (Reforge)" }
+      summary: { ja: "エネルギー回復速度 +15%", en: "Energy Recovery Rate +15%" }
+      min_stage: 3
+      cost: 2
+      energy_recovery_bonuses:
+        - id: owo_rf_s3_energy_regen
+          label: { ja: "再構築Ⅲ『エネルギー』（自身回能速度+15%）", en: "Reforge III 'Energy' (Self Energy Regen +15%)" }
+          scope: self
+          value: 0.15
+
+    - id: owo_s3_lion_might
+      name: { ja: "ガオ・獅子の威勢", en: "OwO: Lion's Might" }
+      summary: { ja: "ブロック数 +1、DEF +10%（コスト 0）", en: "Block +1, DEF +10% (cost 0)" }
+      min_stage: 3
+      cost: 0
+      modifiers:
+        - id: owo_rf_s3_lion_might_def
+          label: { ja: "再構築Ⅲ『ガオ・獅子の威勢』（DEF+10%・ブロック+1）", en: "Reforge III 'Lion's Might' (DEF +10%, Block +1)" }
+          source_type: convict
+          scope: self
+          bucket: def_pct
+          value: 0.10
+
+    # 段階Ⅳ（3 アンカー）
+    - id: owo_s4_pearl_radiance
+      name: { ja: "珠勢輝く", en: "Radiant Pearl" }
+      summary: { ja: "ガオおよび【七星】付与の全スキルバフ効果が【宝珠】所持者に対してさらに ×1.25 乗算強化", en: "Multiplies all skill buffs granted by OwO and [Qixing] by 1.25x on allies holding [Pearl]" }
+      min_stage: 4
+      cost: 5
+      buff_multipliers:
+        - id: owo_rf_s4_pearl_radiance_scale
+          multiplier: 1.25
+          source_types: [convict, ecb]
+          require_target_has_buff_or_tag: pearl_mark
+
+    - id: owo_s4_pearl_leap
+      name: { ja: "集珠飛躍", en: "Pearl Leap" }
+      summary: { ja: "【七星】が【宝珠】所持者の受けるダメージの 50% を分担（耐久メタ）", en: "[Qixing] shares 50% of damage taken by allies holding [Pearl] (durability)" }
+      min_stage: 4
+      cost: 3
+
+    - id: owo_s4_rousing_lion
+      name: { ja: "奮い立つ獅子", en: "Rousing Lion" }
+      summary: { ja: "P2『招福獅子舞』を味方コンビクト限定・戦場全体化し、本体＋【七星】で最大 2 スタック重複可能に変更", en: "Expands P2 'Auspicious Lion Dance' to all_board for ally convicts only and raises max stacks to 2 (body + [Qixing])" }
+      min_stage: 4
+      cost: 3
+      passive_patches:
+        - target_modifier_id: owo_p2_atk_aura
+          aura_area_override: all_board
+          aura_max_stacks_override: 2
+          aura_target_filter_override: ally_convicts
+
+pending_verifications:
+  - id: owo_move_summon_delay
+    field_path: move_triggered_summons[owo_trait_summon_qixing].delay_frames
+    status: assumed
+    category: frame_timing
+    current_value: "delay_frames: 0 (assumed; spawns on same frame as move completion)"
+    summary:
+      ja: "ガオ移動時の【七星】召喚発生フレームは移動完了と同 F（delay_frames: 0）として仮置きしています。"
+      en: "Spawn frame delay of [Qixing] after OwO moves is currently assumed as 0F (same frame as move completion)."
+    how_to_verify:
+      ja: "15fps 録画でガオの移動確定フレームから移動元マスに【七星】が出現し、P1 回能／P2 オーラが有効化されるまでのフレーム差を計測してください。"
+      en: "Record at 15fps and measure the frame delta from OwO's move completion until [Qixing] appears on the vacated tile and P1/P2 effects activate."
+    scope:
+      affects_timing: true
+      affects_resource: true
+
+  - id: owo_ult_ecb_timing_and_summon_offset
+    field_path: actions[owo_ult].summon_co_cast.summon_delay_frames & actions[owo_ult,owo_ecb].events[0].timing.offset_f
+    status: assumed
+    category: frame_timing
+    current_value: "ult offset_f: 3, ecb offset_f: 2, summon_delay_frames: 0 (assumed)"
+    summary:
+      ja: "ガオ本体と【七星】の必殺技バフ・コアダメ適用タイミングのフレームズレ（summon_delay_frames）および必殺『吉星高照』・専属『獅子堂々』の着弾フレームは未実測の仮置きです。"
+      en: "Frame offset between OwO and [Qixing] co-cast effects (summon_delay_frames) as well as hit offsets for Ult 'Fortune Shines' and ECB 'Proud Lion' are unmeasured placeholders."
+    how_to_verify:
+      ja: "15fps 録画で【七星】存在下に必殺技と専属必殺を発動し、本体側・七星側それぞれのコア破壊およびクリ率／ATK／【宝珠】アイコン点灯フレームの差を計測してください。"
+      en: "Record at 15fps casting Ult and ECB with [Qixing] active, and measure exact frames for body vs [Qixing] core hits and Crit Rate / ATK / [Pearl] buff icons."
+    scope:
+      skill_ids: [owo_ult, owo_ecb]
+      affects_timing: true
+      affects_damage: true
+
+  - id: owo_base_attack_range
+    field_path: attack_range
+    status: assumed
+    category: other
+    current_value: "attack_range: unset (Endura self + 1 tile forward unverified)"
+    summary:
+      ja: "ガオの通常攻撃射程（エンデュア標準の自己＋前方 1 マスか否か）は未実測のため推測ハードコードせず未設定としています。"
+      en: "OwO's base normal-attack range (whether standard Endura self + 1 forward tile) is unverified and intentionally left unset rather than guessed."
+    how_to_verify:
+      ja: "実機盤面でガオ配置時の通常攻撃可能マス（自身マスおよび隣接前方マス）を確認してください。"
+      en: "Inspect OwO's highlighted basic-attack tiles on the live battlefield grid."
+    scope:
+      skill_ids: [owo_normal]
+
+  - id: owo_high_shackle_frames
+    field_path: actions[owo_ult].events[1] & cost_shackle_modifiers
+    status: assumed
+    category: frame_timing
+    current_value: "S3 ATK +12% offset_f: 3 (150F), S4 cost 30->27 (timing assumed)"
+    summary:
+      ja: "高枷（3 枷『激励』の ATK バフ適用フレーム・本体/七星ズレ、4 枷『共感』の消費 EG 27 反映挙動）の実機 15fps フレーム整合は未実測です。"
+      en: "Exact 15fps timing alignment for high-shackle effects (S3 'Encouragement' ATK buff apply frame/co-cast offset and S4 'Empathy' 27 EG cost) is unmeasured."
+    how_to_verify:
+      ja: "3 枷・4 枷以上のガオで 15fps 録画し、必殺発動時の EG 27 消費と『激励』ATK バフ点灯フレーム（本体側／七星側）を確認してください。"
+      en: "Record at 15fps with S3+/S4+ OwO to verify 27 EG deduction and exact activation frames of the S3 ATK buff from both OwO and [Qixing]."
+    scope:
+      skill_ids: [owo_ult]
+      modifier_ids: [owo_s3_atk_up]
+      affects_timing: true
+      affects_damage: true
+      affects_resource: true

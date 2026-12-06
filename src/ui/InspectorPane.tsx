@@ -60,8 +60,10 @@ import type {
   EvalMomentMode,
   InspectorTab,
   LogRow,
+  ResolveSameFrameHitSelectionResult,
   ResolutionMode,
   RosterSubView,
+  SameFrameDamageHitOption,
   TimeDisplayMode,
   UiScale,
 } from './types.ts';
@@ -114,11 +116,15 @@ export interface InspectorPaneProps {
   enemyDamageSummary: EnemyDamageSummary | null;
   selectedEnemyId: string;
   onSelectEnemy: (enemyId: string) => void;
-  onJumpToHit: (absF: number, subF: number, enemyId: string) => void;
+  onJumpToHit: (absF: number, subF: number, enemyId: string, hitKey?: string) => void;
+  sameFrameHitSelection?: ResolveSameFrameHitSelectionResult;
+  onSelectSameFrameHit?: (hit: SameFrameDamageHitOption) => void;
+  onSelectDamageHitKey?: (hitKey: string) => void;
   availableActions: readonly DamageActionOption[];
   activeCasterId: string;
   activeActionId: string;
   activeCommandId?: string;
+  activeEventId?: string;
   activeSeq?: number;
   isManualAction: boolean;
   isAutoHit: boolean;
@@ -281,10 +287,14 @@ export function InspectorPane({
   selectedEnemyId,
   onSelectEnemy,
   onJumpToHit,
+  sameFrameHitSelection,
+  onSelectSameFrameHit,
+  onSelectDamageHitKey,
   availableActions,
   activeCasterId,
   activeActionId,
   activeCommandId,
+  activeEventId,
   activeSeq,
   isManualAction,
   isAutoHit,
@@ -1155,6 +1165,9 @@ export function InspectorPane({
                           if (row.commandId) {
                             onSelectCommand(row.commandId);
                           }
+                          if (row.isDamageHit && row.hitKey) {
+                            onSelectDamageHitKey?.(row.hitKey);
+                          }
                         }}
                         onKeyDown={(e) => {
                           if (
@@ -1165,6 +1178,9 @@ export function InspectorPane({
                             onSeek(row.abs_f, row.sub_f);
                             if (row.commandId) {
                               onSelectCommand(row.commandId);
+                            }
+                            if (row.isDamageHit && row.hitKey) {
+                              onSelectDamageHitKey?.(row.hitKey);
                             }
                           }
                         }}
@@ -1449,10 +1465,13 @@ export function InspectorPane({
             onSelectEnemy={onSelectEnemy}
             onJumpToHit={onJumpToHit}
             onSeek={onSeek}
+            sameFrameHitSelection={sameFrameHitSelection}
+            onSelectSameFrameHit={onSelectSameFrameHit}
             availableActions={availableActions}
             activeCasterId={activeCasterId}
             activeActionId={activeActionId}
             activeCommandId={activeCommandId}
+            activeEventId={activeEventId}
             activeSeq={activeSeq}
             isManualAction={isManualAction}
             isAutoHit={isAutoHit}

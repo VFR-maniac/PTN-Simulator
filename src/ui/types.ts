@@ -1,7 +1,19 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
-import type { PeriodicDotEvalContext, PotestasImpactOutcome, WaveAdvanceReason } from '../engine/index.ts';
-import type { ActionSpec, ChartCommand, DefenseKind, GridPos, Tendency } from '../schema/index.ts';
+import type {
+  DamageHitRecord,
+  PeriodicDotEvalContext,
+  PotestasImpactOutcome,
+  WaveAdvanceReason,
+} from '../engine/index.ts';
+import type {
+  ActionSpec,
+  ChartCommand,
+  DamageBreakdown,
+  DefenseKind,
+  GridPos,
+  Tendency,
+} from '../schema/index.ts';
 
 export type TimeDisplayMode = 'remaining' | 'elapsed' | 'frame';
 export type ResolutionMode = 1 | 2 | 3;
@@ -216,6 +228,7 @@ export interface LogRow {
   commandId?: string;
   detailBadge?: string;
   isDamageHit?: boolean;
+  hitKey?: string;
   effectiveMultiplier?: number;
   estimatedDamage?: number | null;
   damageHitCount?: number;
@@ -402,6 +415,7 @@ export interface TimelinePin {
   tooltip: string;
   commandId?: string;
   commandIds?: string[];
+  hitKey?: string;
   sourceUnitId?: string;
   targetEnemyId?: string;
   actionId?: string;
@@ -476,11 +490,63 @@ export interface FormulaTargetSelection {
   actionId: string;
   seq?: number;
   commandId?: string;
+  eventId?: string;
+  hitKey?: string;
   isAutoHit: boolean;
   baseMultiplierOverride?: number;
   damageTagsOverride?: readonly string[];
   defenseKindOverride?: DefenseKind;
   periodicDot?: Omit<PeriodicDotEvalContext, 'applySnapshot'>;
+}
+
+/** 同一フレーム（abs_f）に存在する個別ダメージヒットの切替候補（決定論的順序） */
+export interface SameFrameDamageHitOption {
+  /** DamageHitRecord.hitId (`${eventId}::${targetEnemyId}`) と一致する一意キー */
+  hitKey: string;
+  hitId: string;
+  eventId: string;
+  absF: number;
+  subF: number;
+  priority: number;
+  seqOrder: number;
+  commandId: string;
+  unitId: string;
+  unitName: string;
+  unitColor: string;
+  actionId: string;
+  actionName: string;
+  compactActionName: string;
+  seq: number;
+  instanceLabel?: string;
+  targetEnemyId: string;
+  targetEnemyName: string;
+  routedTargetEnemyId?: string;
+  routedTargetEnemyName?: string;
+  effectiveMultiplier: number;
+  estimatedDamage: number | null;
+  mode: DamageBreakdown['mode'];
+  isCoreBrokenAtHit: boolean;
+  isPeriodicDot: boolean;
+  dotTickIndex?: number;
+  excludedFromScore: boolean;
+  pendingVerificationCount: number;
+  /** 元の DamageHitRecord 参照 */
+  record: DamageHitRecord;
+}
+
+export interface ResolveSameFrameHitSelectionResult {
+  /** 当該 abs_f に存在する全ダメージヒット（決定論的順序） */
+  hits: readonly SameFrameDamageHitOption[];
+  /** 解決された選択中ヒット（該当なし時は null） */
+  selectedHit: SameFrameDamageHitOption | null;
+  /** 正規化済みの選択ヒットキー（未選択時は null） */
+  selectedHitKey: string | null;
+  /** 対象敵が複数混在しているか */
+  hasMultipleTargets: boolean;
+  /** 同一 abs_f 内に複数 sub_f が混在しているか */
+  hasMultipleSubFrames: boolean;
+  /** 切替ストリップを表示すべきか（2ヒット以上同時発生時のみ true） */
+  shouldShowSwitcher: boolean;
 }
 
 export interface FormulaHoverFocus {

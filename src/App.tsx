@@ -100,6 +100,7 @@ import type {
   PlaybackSpeed,
   ResolutionMode,
   RosterSubView,
+  SameFrameDamageHitOption,
   SkillPaletteMode,
   TimeDisplayMode,
   UiScale,
@@ -120,6 +121,7 @@ import {
   cycleUiScale,
   filterLogRows,
   getAvailableDamageActions,
+  listSameFrameDamageHits,
   loadDamageDisplayMode,
   loadPaneLayoutOrder,
   loadSkillPaletteMode,
@@ -128,6 +130,7 @@ import {
   resolveActorName,
   resolveAutoFormulaTarget,
   resolveBreakdownMaxPriority,
+  resolveSameFrameDamageHitSelection,
   saveDamageDisplayMode,
   savePaneLayoutOrder,
   saveSkillPaletteMode,
@@ -299,6 +302,8 @@ export function App() {
     casterId: string;
     actionId: string;
   } | null>(null);
+  const [selectedDamageHitKey, setSelectedDamageHitKey] = useState<string | null>(null);
+  const [lastSelectedHitUnitId, setLastSelectedHitUnitId] = useState<string | null>(null);
   const [evalMomentMode, setEvalMomentMode] = useState<EvalMomentMode>('auto');
   const [isDraggingOver, setIsDraggingOver] = useState<boolean>(false);
   const [showShortcutHelp, setShowShortcutHelp] = useState<boolean>(false);
@@ -834,6 +839,46 @@ export function App() {
     return resolveAutoFormulaTarget(boardSnapshot, formulaTargetEnemyId, availableDamageActions);
   }, [boardSnapshot, formulaTargetEnemyId, availableDamageActions]);
 
+  // 同一フレーム（abs_f）に存在する全ダメージヒット一覧と選択中ヒットの単一解決
+  const sameFrameDamageHits = useMemo(
+    () =>
+      sim && damageLedger
+        ? listSameFrameDamageHits(sim, damageLedger, timePoint.abs_f, causalIndex, locale)
+        : [],
+    [sim, damageLedger, timePoint.abs_f, causalIndex, locale]
+  );
+
+  const sameFrameHitSelection = useMemo(
+    () =>
+      resolveSameFrameDamageHitSelection({
+        hits: sameFrameDamageHits,
+        subF: timePoint.sub_f,
+        selectedHitKey: selectedDamageHitKey,
+        preferredEnemyId: selectedEnemyId ?? formulaTargetEnemyId,
+        preferredUnitId: lastSelectedHitUnitId,
+      }),
+    [
+      sameFrameDamageHits,
+      timePoint.sub_f,
+      selectedDamageHitKey,
+      selectedEnemyId,
+      formulaTargetEnemyId,
+      lastSelectedHitUnitId,
+    ]
+  );
+
+  const selectedFrameHit = sameFrameHitSelection.selectedHit;
+
+  // フレーム移動・チャート更新等で選択中ヒットキーが新フレームに存在しなくなった場合は自動で正規化し無効参照を残さない
+  useEffect(() => {
+    if (
+      selectedDamageHitKey !== null &&
+      !sameFrameDamageHits.some((h) => h.hitKey === selectedDamageHitKey)
+    ) {
+      setSelectedDamageHitKey(sameFrameHitSelection.selectedHitKey);
+    }
+  }, [selectedDamageHitKey, sameFrameDamageHits, sameFrameHitSelection.selectedHitKey]);
+
   const activeFormulaCasterId = useMemo(() => {
     if (
       manualFormulaAction &&
@@ -841,8 +886,8 @@ export function App() {
     ) {
       return manualFormulaAction.casterId;
     }
-    return autoFormulaTarget?.casterId ?? '';
-  }, [manualFormulaAction, boardSnapshot, autoFormulaTarget]);
+    return selectedFrameHit?.unitId ?? autoFormulaTarget?.casterId ?? '';
+  }, [manualFormulaAction, boardSnapshot, selectedFrameHit, autoFormulaTarget]);
   const activeFormulaActionId = useMemo(() => {
     if (
       manualFormulaAction &&
@@ -850,16 +895,27 @@ export function App() {
     ) {
       return manualFormulaAction.actionId;
     }
-    return autoFormulaTarget?.actionId ?? '';
-  }, [manualFormulaAction, boardSnapshot, autoFormulaTarget]);
+    return selectedFrameHit?.actionId ?? autoFormulaTarget?.actionId ?? '';
+  }, [manualFormulaAction, boardSnapshot, selectedFrameHit, autoFormulaTarget]);
 
-  const hasActiveDmgHit = Boolean(autoFormulaTarget?.isAutoHit);
+  const activeFormulaCommandId = manualFormulaAction
+    ? undefined
+    : (selectedFrameHit?.commandId ?? autoFormulaTarget?.commandId);
+  const activeFormulaEventId = manualFormulaAction
+    ? undefined
+    : (selectedFrameHit?.eventId ?? autoFormulaTarget?.eventId);
+  const activeFormulaSeq = manualFormulaAction
+    ? undefined
+    : (selectedFrameHit?.seq ?? autoFormulaTarget?.seq);
+
+  const hasActiveDmgHit = Boolean(selectedFrameHit ?? autoFormulaTarget?.isAutoHit);
+  const activeHitPriority = !manualFormulaAction ? selectedFrameHit?.priority : undefined;
   const evalMoment = useMemo(
-    () => resolveBreakdownMaxPriority(evalMomentMode, hasActiveDmgHit, locale),
-    [evalMomentMode, hasActiveDmgHit, locale]
+    () => resolveBreakdownMaxPriority(evalMomentMode, hasActiveDmgHit, locale, activeHitPriority),
+    [evalMomentMode, hasActiveDmgHit, locale, activeHitPriority]
   );
 
-  // 計算式評価用スナップショット（着弾Fでは pri≤20 相当で 92F未凍結→94F凍結＆ブレイク変化を観測可能にする）
+  // 計算式評価用スナップショット（着弾Fでは選択ヒット固有 priority 相当で 92F未凍結→94F凍結や同F連鎖追撃のバフ順序を厳密観測）
   const evalSnapshot = useMemo(() => {
     if (!sim) return null;
     const hpOverrides = damageLedger?.hpSimulation?.frameSnapshots.get(timePoint.abs_f);
@@ -874,12 +930,83 @@ export function App() {
     if (
       !sim ||
       !evalSnapshot ||
-      !formulaTargetEnemyId ||
       !activeFormulaCasterId ||
       !activeFormulaActionId
     ) {
       return null;
     }
+
+    // 自動モードかつ選択中実ヒットが存在する場合は、DamageLedger で厳密評価済みの breakdown をそのまま単一正本として返す
+    if (!manualFormulaAction && selectedFrameHit && evalMomentMode === 'auto') {
+      return selectedFrameHit.record.breakdown;
+    }
+
+    const effectiveTargetEnemyId =
+      (!manualFormulaAction && selectedFrameHit?.targetEnemyId) || formulaTargetEnemyId;
+    if (!effectiveTargetEnemyId) {
+      return null;
+    }
+
+    if (!manualFormulaAction && selectedFrameHit) {
+      const matchedEvent = sim.events.find(
+        (ev): ev is Extract<(typeof sim.events)[number], { kind: 'effect_hit' }> =>
+          ev.kind === 'effect_hit' &&
+          ev.effect.type === 'dmg' &&
+          ev.id === selectedFrameHit.eventId
+      );
+      const dmgEff = matchedEvent?.effect.type === 'dmg' ? matchedEvent.effect : undefined;
+      const dotApplySnap =
+        matchedEvent?.isPeriodicDot &&
+        matchedEvent.dotEvaluationMode === 'snapshot_on_apply' &&
+        matchedEvent.dotAppliedAtF !== undefined
+          ? getStateAt(sim, matchedEvent.dotAppliedAtF, 0, { locale })
+          : undefined;
+      const preHitOverflowAtk = damageLedger?.hpSimulation?.preHitOverflowAtkByHitKey.get(
+        selectedFrameHit.hitId
+      );
+      return evaluateDamageBreakdown(
+        evalSnapshot,
+        sim.dataset.rules,
+        sim.dataset,
+        selectedFrameHit.unitId,
+        selectedFrameHit.actionId,
+        effectiveTargetEnemyId,
+        {
+          seq: selectedFrameHit.seq,
+          ...(dmgEff
+            ? {
+                baseMultiplierOverride: dmgEff.mult,
+                damageTagsOverride: dmgEff.damage_tags,
+                defenseKindOverride: dmgEff.defense_kind,
+                ...(dmgEff.can_crit !== undefined ? { canCritOverride: dmgEff.can_crit } : {}),
+                ...(dmgEff.guaranteed_crit !== undefined
+                  ? { guaranteedCritOverride: dmgEff.guaranteed_crit }
+                  : {}),
+                critModeSpecOverride: dmgEff.crit_mode,
+              }
+            : {}),
+          ...(matchedEvent?.isPeriodicDot && matchedEvent.dotId && matchedEvent.dotSourceMark
+            ? {
+                periodicDot: {
+                  dotId: matchedEvent.dotId,
+                  sourceMark: matchedEvent.dotSourceMark,
+                  tickIndex: matchedEvent.dotTickIndex ?? matchedEvent.seq,
+                  stacksAtTick: matchedEvent.dotStacksAtTick ?? 1,
+                  appliedAtF: matchedEvent.dotAppliedAtF ?? matchedEvent.castAbsF,
+                  evaluationMode: matchedEvent.dotEvaluationMode ?? 'dynamic',
+                  multFormula: matchedEvent.dotMultFormula,
+                  verificationIds: matchedEvent.dotVerificationIds,
+                  ...(dotApplySnap ? { applySnapshot: dotApplySnap } : {}),
+                },
+              }
+            : {}),
+          ...(preHitOverflowAtk ? { overflowHealAtkOverrides: preHitOverflowAtk } : {}),
+          locale,
+          ...damageEvalOptions,
+        }
+      );
+    }
+
     const autoDot = !manualFormulaAction ? autoFormulaTarget?.periodicDot : undefined;
     const autoDotApplySnapshot =
       autoDot?.evaluationMode === 'snapshot_on_apply'
@@ -893,7 +1020,7 @@ export function App() {
               h.subF === timePoint.sub_f &&
               h.casterId === activeFormulaCasterId &&
               h.actionId === activeFormulaActionId &&
-              h.targetEnemyId === formulaTargetEnemyId &&
+              h.targetEnemyId === effectiveTargetEnemyId &&
               (autoFormulaTarget?.seq === undefined || h.seq === autoFormulaTarget.seq)
           )
         : undefined;
@@ -906,7 +1033,7 @@ export function App() {
       sim.dataset,
       activeFormulaCasterId,
       activeFormulaActionId,
-      formulaTargetEnemyId,
+      effectiveTargetEnemyId,
       !manualFormulaAction && autoFormulaTarget?.seq !== undefined
         ? {
             seq: autoFormulaTarget.seq,
@@ -943,6 +1070,8 @@ export function App() {
     timePoint.abs_f,
     timePoint.sub_f,
     evalSnapshot,
+    evalMomentMode,
+    selectedFrameHit,
     formulaTargetEnemyId,
     activeFormulaCasterId,
     activeFormulaActionId,
@@ -962,6 +1091,8 @@ export function App() {
       setSelectedEnemyId(null);
       setSelectedAllyId(null);
       setSelectedAllySummonId(null);
+      setSelectedDamageHitKey(null);
+      setLastSelectedHitUnitId(null);
       setHoveredSourceUnitId(null);
       setHoveredCommandId(null);
       setHoveredEasyReplayItem(null);
@@ -1063,21 +1194,98 @@ export function App() {
     setTimePoint((prev) => snapToAdjacentDamageFrame(prev, damageFrames, 'next'));
   }, [damageFrames, editor.clearAutoHoldMemory]);
 
+  const resolveStageEnemyIdForHit = useCallback(
+    (targetEnemyId?: string, routedTargetEnemyId?: string): string | null => {
+      if (!sim) return null;
+      if (targetEnemyId && sim.stage.enemies.some((e) => e.instance_id === targetEnemyId)) {
+        return targetEnemyId;
+      }
+      if (
+        routedTargetEnemyId &&
+        sim.stage.enemies.some((e) => e.instance_id === routedTargetEnemyId)
+      ) {
+        return routedTargetEnemyId;
+      }
+      return null;
+    },
+    [sim]
+  );
+
+  const handleSelectSameFrameHit = useCallback(
+    (hit: SameFrameDamageHitOption) => {
+      editor.clearAutoHoldMemory();
+      setPinnedEasyReplayId(null);
+      setIsPlaying(false);
+      setSelectedDamageHitKey(hit.hitKey);
+      setLastSelectedHitUnitId(hit.unitId);
+      setManualFormulaAction(null);
+      if (
+        hit.absF !== timePointRef.current.abs_f ||
+        hit.subF !== timePointRef.current.sub_f
+      ) {
+        setTimePoint({
+          abs_f: Math.max(0, Math.min(maxFrame, hit.absF)),
+          sub_f: Math.max(0, hit.subF),
+        });
+      }
+      const stageEnemyId = resolveStageEnemyIdForHit(
+        hit.targetEnemyId,
+        hit.routedTargetEnemyId
+      );
+      if (stageEnemyId) {
+        setSelectedEnemyId(stageEnemyId);
+        setSelectedAllyId(null);
+        setSelectedAllySummonId(null);
+      }
+    },
+    [maxFrame, editor.clearAutoHoldMemory, resolveStageEnemyIdForHit]
+  );
+
+  const handleSelectDamageHitKey = useCallback(
+    (hitKey: string) => {
+      setSelectedDamageHitKey(hitKey);
+      setManualFormulaAction(null);
+      const hit = damageLedger?.hits.find((h) => h.hitId === hitKey);
+      if (hit) {
+        setLastSelectedHitUnitId(hit.casterId);
+        const stageEnemyId = resolveStageEnemyIdForHit(
+          hit.targetEnemyId,
+          hit.routedTargetEnemyId
+        );
+        if (stageEnemyId) {
+          setSelectedEnemyId(stageEnemyId);
+          setSelectedAllyId(null);
+          setSelectedAllySummonId(null);
+        }
+      }
+    },
+    [damageLedger, resolveStageEnemyIdForHit]
+  );
+
   const handleClickDamagePin = useCallback(
-    (absF: number, subF: number, targetEnemyId?: string) => {
+    (absF: number, subF: number, targetEnemyId?: string, hitKey?: string) => {
       editor.clearAutoHoldMemory();
       setPinnedEasyReplayId(null);
       setIsPlaying(false);
       setTimePoint({ abs_f: Math.max(0, Math.min(maxFrame, absF)), sub_f: Math.max(0, subF) });
-      if (targetEnemyId) {
-        setSelectedEnemyId(targetEnemyId);
+      const matchedHit = hitKey ? damageLedger?.hits.find((h) => h.hitId === hitKey) : undefined;
+      setSelectedDamageHitKey(hitKey ?? null);
+      if (matchedHit) {
+        setLastSelectedHitUnitId(matchedHit.casterId);
+      }
+      const stageEnemyId = resolveStageEnemyIdForHit(
+        targetEnemyId ?? matchedHit?.targetEnemyId,
+        matchedHit?.routedTargetEnemyId
+      );
+      if (stageEnemyId) {
+        setSelectedEnemyId(stageEnemyId);
         setSelectedAllyId(null);
         setSelectedAllySummonId(null);
       }
       setManualFormulaAction(null);
       setActiveTab('formula');
     },
-    [maxFrame, editor.clearAutoHoldMemory]
+    [maxFrame, editor.clearAutoHoldMemory, damageLedger, resolveStageEnemyIdForHit]
   );
 
   const handleResetStart = useCallback(() => {
@@ -1590,6 +1798,7 @@ export function App() {
   const handleSelectEnemyFromBoard = useCallback((enemyId: string) => {
     setPinnedEasyReplayId(null);
     setSelectedEnemyId(enemyId);
+    setSelectedDamageHitKey(null);
     setSelectedAllyId(null);
     setSelectedAllySummonId(null);
     setActiveTab('formula');
@@ -1818,15 +2027,22 @@ export function App() {
             selectedEnemyId={formulaTargetEnemyId}
             onSelectEnemy={(enemyId) => {
               setSelectedEnemyId(enemyId);
+              setSelectedDamageHitKey(null);
               setSelectedAllyId(null);
               setSelectedAllySummonId(null);
             }}
-            onJumpToHit={(f, sf, enemyId) => handleClickDamagePin(f, sf, enemyId)}
+            onJumpToHit={(f, sf, enemyId, hitKey) =>
+              handleClickDamagePin(f, sf, enemyId, hitKey)
+            }
+            sameFrameHitSelection={sameFrameHitSelection}
+            onSelectSameFrameHit={handleSelectSameFrameHit}
+            onSelectDamageHitKey={handleSelectDamageHitKey}
             availableActions={availableDamageActions}
             activeCasterId={activeFormulaCasterId}
             activeActionId={activeFormulaActionId}
-            activeCommandId={manualFormulaAction ? undefined : autoFormulaTarget?.commandId}
-            activeSeq={manualFormulaAction ? undefined : autoFormulaTarget?.seq}
+            activeCommandId={activeFormulaCommandId}
+            activeEventId={activeFormulaEventId}
+            activeSeq={activeFormulaSeq}
             isManualAction={manualFormulaAction !== null}
             isAutoHit={hasActiveDmgHit}
             onSelectManualAction={(casterId, actionId) =>
@@ -1894,10 +2110,14 @@ export function App() {
             isActiveStageCustom={stageEditor.isActiveStageCustom}
             onSelectStage={(stageId) => {
               setSelectedEnemyId(null);
+              setSelectedDamageHitKey(null);
+              setLastSelectedHitUnitId(null);
               stageEditor.handleSelectStage(stageId);
             }}
             onCreateBlankStage={(opts) => {
               setSelectedEnemyId(null);
+              setSelectedDamageHitKey(null);
+              setLastSelectedHitUnitId(null);
               stageEditor.handleCreateBlankStage(opts);
             }}
             onUpdateStageMeta={stageEditor.handleUpdateStageMeta}
@@ -2125,8 +2345,8 @@ export function App() {
                   setIsMobileTimelineOpen(false);
                 }
               }}
-              onClickDamagePin={(f, sf, enemyId) => {
-                handleClickDamagePin(f, sf, enemyId);
+              onClickDamagePin={(f, sf, enemyId, hitKey) => {
+                handleClickDamagePin(f, sf, enemyId, hitKey);
                 if (isMobileViewport) {
                   setIsMobileTimelineOpen(false);
                 }

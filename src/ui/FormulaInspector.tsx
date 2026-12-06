@@ -18,6 +18,7 @@ import type {
 } from '../schema/index.ts';
 import { BreakdownCausalTimeline } from './BreakdownCausalTimeline.tsx';
 import { formatShortTime } from './playback.ts';
+import { SameFrameHitSwitcher } from './SameFrameHitSwitcher.tsx';
 import { useTooltip } from './TooltipLayer.tsx';
 import {
   copyVerificationReportTemplate,
@@ -41,6 +42,8 @@ import type {
   DamageDisplayMode,
   EvalMomentMode,
   FormulaHoverFocus,
+  ResolveSameFrameHitSelectionResult,
+  SameFrameDamageHitOption,
   TimeDisplayMode,
   UiScale,
 } from './types.ts';
@@ -83,12 +86,15 @@ export interface FormulaInspectorProps {
   uiScale: UiScale;
   selectedEnemyId: string;
   onSelectEnemy: (enemyId: string) => void;
-  onJumpToHit: (absF: number, subF: number, enemyId: string) => void;
+  onJumpToHit: (absF: number, subF: number, enemyId: string, hitKey?: string) => void;
   onSeek: (absF: number, subF: number) => void;
+  sameFrameHitSelection?: ResolveSameFrameHitSelectionResult;
+  onSelectSameFrameHit?: (hit: SameFrameDamageHitOption) => void;
   availableActions: readonly DamageActionOption[];
   activeCasterId: string;
   activeActionId: string;
   activeCommandId?: string;
+  activeEventId?: string;
   activeSeq?: number;
   isManualAction: boolean;
   isAutoHit: boolean;
@@ -139,10 +145,13 @@ export function FormulaInspector({
   onSelectEnemy,
   onJumpToHit,
   onSeek,
+  sameFrameHitSelection,
+  onSelectSameFrameHit,
   availableActions,
   activeCasterId,
   activeActionId,
   activeCommandId,
+  activeEventId,
   activeSeq,
   isManualAction,
   isAutoHit,
@@ -203,15 +212,31 @@ export function FormulaInspector({
 
   const causalTimeline = useMemo(() => {
     if (!breakdown) return null;
+    const resolvedEvalMaxPriority =
+      evalMomentMode === 'frame_end'
+        ? Number.MAX_SAFE_INTEGER
+        : (breakdown.evalMaxPriority ?? evalSnapshot.maxPriority);
     return buildBreakdownCausalTimeline(sim, sim.dataset.rules, sim.dataset, breakdown, {
+      eventId: isManualAction ? undefined : activeEventId,
       commandId: isManualAction ? undefined : activeCommandId,
       seq: isManualAction ? undefined : activeSeq,
-      evalMaxPriority: evalSnapshot.maxPriority,
+      evalMaxPriority: resolvedEvalMaxPriority,
       locale,
     });
-  }, [sim, breakdown, isManualAction, activeCommandId, activeSeq, evalSnapshot.maxPriority, locale]);
+  }, [
+    sim,
+    breakdown,
+    isManualAction,
+    activeEventId,
+    activeCommandId,
+    activeSeq,
+    evalMomentMode,
+    evalSnapshot.maxPriority,
+    locale,
+  ]);
 
-  const enemySnap = evalSnapshot.enemies[selectedEnemyId];
+  const breakdownEnemyId = breakdown?.targetEnemyId ?? selectedEnemyId;
+  const enemySnap = evalSnapshot.enemies[breakdownEnemyId] ?? evalSnapshot.enemies[selectedEnemyId];
   const currentActionKey = `${activeCasterId}::${activeActionId}`;
   const currentFrameHits = enemyDamageSummary?.hitsAtCurrentFrame ?? [];
   const currentFrameDelta = currentFrameHits.reduce((acc, h) => acc + h.effectiveMultiplier, 0);
@@ -396,6 +421,21 @@ export function FormulaInspector({
           </div>
           <span className="pane-subtitle">{evalMomentLabel}</span>
         </div>
+
+        {/* 同フレーム同時発生ダメージの 1 クリックヒット切替ストリップ（2 件以上時のみ表示） */}
+        {sameFrameHitSelection && onSelectSameFrameHit && (
+          <SameFrameHitSwitcher
+            sim={sim}
+            selection={sameFrameHitSelection}
+            isManualAction={isManualAction}
+            timeDisplayMode={timeDisplayMode}
+            damageDisplayMode={damageDisplayMode}
+            variant="formula"
+            onSelectHit={onSelectSameFrameHit}
+            onHoverSource={onHoverSource}
+            onHoverCommand={onHoverCommand}
+          />
+        )}
 
         {/* 仮想敵 DEF / MDF 試算バー ＆ 刻印部位ステ合算トグル */}
         {onChangeEnemyDefOverride && onChangeEnemyMdfOverride && (
@@ -909,22 +949,29 @@ export function FormulaInspector({
                   }
                   hitRowTooltipLines.push(t('formula.historyTipClick'));
 
+                  const isSelectedHit =
+                    !isManualAction &&
+                    sameFrameHitSelection?.selectedHitKey !== null &&
+                    sameFrameHitSelection?.selectedHitKey === hit.hitId;
+
                   return (
                     <div
                       key={hit.hitId}
                       role="button"
                       tabIndex={0}
                       className={`hit-history-row${isCurrent ? ' is-current' : ''}${
+                        isSelectedHit ? ' is-selected-hit' : ''
+                      }${
                         isFuture ? ' is-future' : ''
                       }${isCausalLinked ? ' is-causal-linked' : ''}`}
-                      onClick={() => onJumpToHit(hit.absF, hit.subF, hit.targetEnemyId)}
+                      onClick={() => onJumpToHit(hit.absF, hit.subF, hit.targetEnemyId, hit.hitId)}
                       onKeyDown={(e) => {
                         if (
                           e.target === e.currentTarget &&
                           (e.key === 'Enter' || e.key === ' ')
                         ) {
                           e.preventDefault();
-                          onJumpToHit(hit.absF, hit.subF, hit.targetEnemyId);
+                          onJumpToHit(hit.absF, hit.subF, hit.targetEnemyId, hit.hitId);
                         }
                       }}
                       onMouseEnter={() => {
@@ -1042,6 +1089,11 @@ export function FormulaInspector({
                               delayF,
                             })}
                           </button>
+                        )}
+                        {isSelectedHit && sameFrameHitSelection?.shouldShowSwitcher && (
+                          <span className="badge badge-selected-hit">
+                            {t('formula.historySelectedBadge')}
+                          </span>
                         )}
                         {hit.isCoreBrokenAtHit && (
                           <span className="badge badge-info">BREAK</span>
@@ -1410,6 +1462,10 @@ export function FormulaInspector({
               hoveredCommandId={hoveredCommandId}
               hoveredFormulaFocus={hoveredFormulaFocus}
               verificationSummary={breakdown.verification}
+              sameFrameHitSelection={sameFrameHitSelection}
+              isManualAction={isManualAction}
+              damageDisplayMode={damageDisplayMode}
+              onSelectSameFrameHit={onSelectSameFrameHit}
               onOpenVerificationModal={onOpenVerificationModal}
               onSeek={onSeek}
               onHoverSource={onHoverSource}

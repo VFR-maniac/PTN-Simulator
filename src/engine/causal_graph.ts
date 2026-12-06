@@ -155,6 +155,7 @@ export interface BreakdownCausalTimeline {
 }
 
 export interface BuildCausalTimelineOptions {
+  eventId?: string;
   commandId?: string;
   castAbsF?: number;
   castSubF?: number;
@@ -609,6 +610,11 @@ function findPrimaryHitEvent(
       ev.actor === breakdown.casterId &&
       ev.actionId === breakdown.actionId
   );
+
+  if (options.eventId) {
+    const byEventId = dmgHitsAtTime.find((ev) => ev.id === options.eventId);
+    if (byEventId) return byEventId;
+  }
 
   if (options.commandId) {
     const byCmd = dmgHitsAtTime.find(

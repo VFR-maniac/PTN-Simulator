@@ -1,13 +1,22 @@
 // Copyright (c) 2026 Yusuke Nakamura. Licensed under the ISC License.
 
 import { describe, expect, it } from 'vitest';
-import { buildDamageLedger, buildTimeline, getStateAt } from '../../src/engine/index.ts';
+import {
+  buildBreakdownCausalTimeline,
+  buildDamageLedger,
+  buildTimeline,
+  getStateAt,
+} from '../../src/engine/index.ts';
+import type { ChartFile, RosterEntry, Stage } from '../../src/schema/index.ts';
 import {
   buildCommandCausalIndex,
   buildLogRows,
   buildTimelineLanes,
   formatCompactCausalTime,
   getBoardActorActivitiesAt,
+  listSameFrameDamageHits,
+  resolveBreakdownMaxPriority,
+  resolveSameFrameDamageHitSelection,
 } from '../../src/ui/view_helpers.ts';
 import { loadClonedSampleDataset } from '../engine/fixtures.ts';
 
@@ -192,11 +201,374 @@ describe('Causal link index and board cast/hit separation (src/ui/view_helpers.t
     expect(sum101?.commandId).toBe('cmd_5');
     expect(sum101?.commandIds).toContain('cmd_5');
 
-    // ログ行にも発動元時刻・遅延・通し番号が付与されていること
+    // ログ行にも発動元時刻・遅延・通し番号・hitKey が付与されていること
     const rows = buildLogRows(sim, ledger, index);
     const dmg101 = rows.find((r) => r.isDamageHit && r.commandId === 'cmd_5');
     expect(dmg101?.instanceLabel).toBe('#2');
     expect(dmg101?.castAbsF).toBe(77);
     expect(dmg101?.delayF).toBe(24);
+    expect(dmg101?.hitKey).toBeTruthy();
+    expect(hit2Pin?.hitKey).toBe(dmg101?.hitKey);
+  });
+});
+
+describe('Same-frame simultaneous damage hit switching and causal graph sync', () => {
+  function buildMargaretBiancaChainFixture() {
+    const ds = loadClonedSampleDataset();
+    const stageId = 'test_same_frame_chain_stage';
+    const rosterId = 'test_same_frame_chain_roster';
+    const chartId = 'test_same_frame_chain_chart';
+
+    const stage: Stage = {
+      id: stageId,
+      name: { ja: '同時着弾検証盤面', en: 'Same-Frame Chain Stage' },
+      grid: {
+        cols: 8,
+        rows: 5,
+        chief_pos: { x: 0, y: 2 },
+        spawn_tiles: [{ x: 7, y: 2 }],
+        blocked_tiles: [],
+        ally_blocked_tiles: [],
+      },
+      time_limit_f: 900,
+      chief_enabled: true,
+      stage_modifiers: [],
+      enemies: [
+        {
+          instance_id: 'boss_main',
+          name: { ja: 'メインボス', en: 'Main Boss' },
+          classification: 'boss',
+          size: '1x1',
+          allow_ally_overlap: false,
+          stat_grades: {},
+          stats: { hp: 200000, def: 200, mdf: 200 },
+          spawn: { pos: { x: 4, y: 2 }, appear_f: 0, targetable_f: 0 },
+          core_spec: {
+            has_core: true,
+            initial_state: 'exposed',
+            initial_cores: 2,
+            break_duration_f: 150,
+            expose_events: [],
+          },
+          path: [],
+        },
+        {
+          instance_id: 'far_elite',
+          name: { ja: '遠隔エリート', en: 'Far Elite' },
+          classification: 'elite',
+          size: '1x1',
+          allow_ally_overlap: false,
+          stat_grades: {},
+          stats: { hp: 50000, def: 150, mdf: 150 },
+          spawn: { pos: { x: 7, y: 0 }, appear_f: 0, targetable_f: 0 },
+          core_spec: {
+            has_core: false,
+            initial_state: 'none',
+            initial_cores: 0,
+            break_duration_f: 150,
+            expose_events: [],
+          },
+          path: [],
+        },
+      ],
+    };
+
+    const entries: RosterEntry[] = [
+      {
+        convict_id: 'margaret',
+        level: 90,
+        shackle: 5,
+        compliance_pct: 100,
+        ecb_level: 1,
+        skills: [10, 10, 10, 10],
+        reconstructions: [],
+        crimebrands: [],
+      },
+      {
+        convict_id: 'bianca',
+        level: 90,
+        shackle: 4,
+        compliance_pct: 100,
+        ecb_level: 3,
+        skills: [10, 10, 10, 10],
+        reconstructions: [],
+        crimebrands: [],
+      },
+      {
+        convict_id: 'owo',
+        level: 90,
+        shackle: 5,
+        compliance_pct: 100,
+        ecb_level: 3,
+        skills: [10, 10, 10, 10],
+        reconstructions: [],
+        crimebrands: [],
+      },
+    ];
+
+    const chart: ChartFile = {
+      id: chartId,
+      name: { ja: '同F連鎖検証チャート', en: 'Same-Frame Chain Chart' },
+      stage_id: stageId,
+      roster_id: rosterId,
+      duration_f: 450,
+      initial_positions: {
+        margaret: { x: 2, y: 2 },
+        bianca: { x: 3, y: 2 },
+        owo: { x: 2, y: 1 },
+      },
+      commands: [
+        // 60F: ガオ必殺（味方へクリ率バフ＋範囲バフ）
+        {
+          id: 'cmd_owo_ult',
+          input_f: 60,
+          sub_f: 0,
+          actor: 'owo',
+          action_id: 'owo_ult',
+          purpose: 'action',
+          target_pos: { x: 3, y: 2 },
+          depends_on: [],
+          tier: 'core',
+        },
+        // 150F: マルガリータ必殺『最後通牒』(+5F=155F 彫像召喚＋破綻付与＋初回護衛行動)
+        {
+          id: 'cmd_marg_ult',
+          input_f: 150,
+          sub_f: 0,
+          actor: 'margaret',
+          action_id: 'margaret_ult',
+          purpose: 'action',
+          target_pos: { x: 4, y: 2 },
+          depends_on: [],
+          tier: 'core',
+        },
+        // 160F: ビアンカ必殺『焦点』 -> 周期的に破綻消去→マルガリータ【護衛行動】→ビアンカ【特殊フォーカス】が同F連鎖
+        {
+          id: 'cmd_bianca_ult',
+          input_f: 160,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_ult',
+          purpose: 'action',
+          depends_on: ['cmd_marg_ult'],
+          tier: 'core',
+        },
+      ],
+      enemy_defeats: {},
+      enemy_defeat_killers: {},
+      wave_clears: {},
+      selected_buffs: [],
+      selected_modules: [],
+      lint_config: {
+        min_global_input_gap_f: 1,
+      },
+    };
+
+    ds.stages[stageId] = stage;
+    ds.rosters[rosterId] = {
+      id: rosterId,
+      name: { ja: '同F連鎖検証編成', en: 'Same-Frame Chain Roster' },
+      entries,
+    };
+    ds.charts[chartId] = chart;
+
+    const sim = buildTimeline(ds, chartId, 'ja', { skipResourceFizzle: true });
+    const ledger = buildDamageLedger(sim, ds.rules, ds, 'ja');
+    const causalIndex = buildCommandCausalIndex(sim, ledger, 'ja');
+    return { ds, sim, ledger, causalIndex };
+  }
+
+  it('lists all simultaneous hits on a Margaret -> Bianca chain frame and switches breakdown & causal graph cleanly', () => {
+    const { ds, sim, ledger, causalIndex } = buildMargaretBiancaChainFixture();
+
+    // マルガリータとビアンカの両方が同一フレームでダメージヒットを出しているフレームを特定
+    const framesByAbsF = new Map<number, Set<string>>();
+    for (const h of ledger.hits) {
+      const set = framesByAbsF.get(h.absF) ?? new Set<string>();
+      set.add(h.casterId);
+      framesByAbsF.set(h.absF, set);
+    }
+    const chainFrame = Array.from(framesByAbsF.entries()).find(
+      ([, casters]) => casters.has('margaret') && casters.has('bianca')
+    )?.[0];
+    expect(chainFrame).toBeDefined();
+
+    const sameFrameHits = listSameFrameDamageHits(sim, ledger, chainFrame!, causalIndex, 'ja');
+    expect(sameFrameHits.length).toBeGreaterThanOrEqual(2);
+
+    // 決定論的ソート順 (subF, priority, seqOrder, hitId) の不変条件検証
+    for (let i = 1; i < sameFrameHits.length; i += 1) {
+      const prev = sameFrameHits[i - 1]!;
+      const curr = sameFrameHits[i]!;
+      const ordered =
+        prev.subF < curr.subF ||
+        (prev.subF === curr.subF &&
+          (prev.priority < curr.priority ||
+            (prev.priority === curr.priority &&
+              (prev.seqOrder < curr.seqOrder ||
+                (prev.seqOrder === curr.seqOrder &&
+                  prev.hitId.localeCompare(curr.hitId) <= 0)))));
+      expect(ordered).toBe(true);
+    }
+
+    const margHit = sameFrameHits.find(
+      (h) => h.unitId === 'margaret' && h.targetEnemyId === 'boss_main'
+    );
+    const biancaHit = sameFrameHits.find(
+      (h) => h.unitId === 'bianca' && h.targetEnemyId === 'boss_main'
+    );
+    expect(margHit).toBeDefined();
+    expect(biancaHit).toBeDefined();
+    expect(margHit!.hitKey).not.toBe(biancaHit!.hitKey);
+
+    // 初期自動解決では切替ストリップが有効になり、複数敵/召喚物があれば hasMultipleTargets も真になる
+    const initialSel = resolveSameFrameDamageHitSelection({
+      hits: sameFrameHits,
+      subF: 0,
+      selectedHitKey: null,
+      preferredEnemyId: 'boss_main',
+    });
+    expect(initialSel.shouldShowSwitcher).toBe(true);
+    expect(initialSel.selectedHit).not.toBeNull();
+    expect(initialSel.hasMultipleTargets).toBe(
+      new Set(sameFrameHits.map((h) => h.targetEnemyId)).size > 1
+    );
+
+    // selectedHitKey をマルガリータ → ビアンカへ切り替えると、breakdown と causal_graph が別キャラへ即座に同期する
+    const margSel = resolveSameFrameDamageHitSelection({
+      hits: sameFrameHits,
+      subF: 0,
+      selectedHitKey: margHit!.hitKey,
+      preferredEnemyId: 'boss_main',
+    });
+    const biancaSel = resolveSameFrameDamageHitSelection({
+      hits: sameFrameHits,
+      subF: 0,
+      selectedHitKey: biancaHit!.hitKey,
+      preferredEnemyId: 'boss_main',
+    });
+    expect(margSel.selectedHit?.unitId).toBe('margaret');
+    expect(biancaSel.selectedHit?.unitId).toBe('bianca');
+    expect(margSel.selectedHit?.record.breakdown.casterId).toBe('margaret');
+    expect(biancaSel.selectedHit?.record.breakdown.casterId).toBe('bianca');
+
+    // 連鎖追撃ヒット固有の priority が自動評価時点として反映されること（pri<=20 固定落ちの防止）
+    const biancaEvalMoment = resolveBreakdownMaxPriority(
+      'auto',
+      true,
+      'ja',
+      biancaSel.selectedHit!.priority
+    );
+    expect(biancaEvalMoment.maxPriority).toBe(biancaSel.selectedHit!.priority);
+
+    const margCausal = buildBreakdownCausalTimeline(
+      sim,
+      ds.rules,
+      ds,
+      margSel.selectedHit!.record.breakdown,
+      {
+        eventId: margSel.selectedHit!.eventId,
+        commandId: margSel.selectedHit!.commandId,
+        seq: margSel.selectedHit!.seq,
+        evalMaxPriority: margSel.selectedHit!.priority,
+        locale: 'ja',
+      }
+    );
+    const biancaCausal = buildBreakdownCausalTimeline(
+      sim,
+      ds.rules,
+      ds,
+      biancaSel.selectedHit!.record.breakdown,
+      {
+        eventId: biancaSel.selectedHit!.eventId,
+        commandId: biancaSel.selectedHit!.commandId,
+        seq: biancaSel.selectedHit!.seq,
+        evalMaxPriority: biancaSel.selectedHit!.priority,
+        locale: 'ja',
+      }
+    );
+
+    expect(margCausal.primaryAttack.casterId).toBe('margaret');
+    expect(margCausal.primaryAttack.actionId).toBe(margHit!.actionId);
+    expect(biancaCausal.primaryAttack.casterId).toBe('bianca');
+    expect(biancaCausal.primaryAttack.actionId).toBe(biancaHit!.actionId);
+    // ビアンカの連鎖ヒット側では起点バフ／デバフ（マルガリータ由来デバフまたはガオ由来バフ等）が動的依存として追跡できること
+    const biancaDepSources = new Set(biancaCausal.activeDependencies.map((d) => d.sourceUnitId));
+    expect(biancaDepSources.has('margaret') || biancaDepSources.has('owo')).toBe(true);
+  });
+
+  it('falls back cleanly across frame transitions, respects preferredUnitId/preferredEnemyId, and stays clean on 0/1-hit frames', () => {
+    const dataset = loadClonedSampleDataset();
+    const sim = buildTimeline(dataset, 'yakuzo_sample', 'ja', { skipResourceFizzle: true });
+    const ledger = buildDamageLedger(sim, dataset.rules, dataset, 'ja');
+    const causalIndex = buildCommandCausalIndex(sim, ledger, 'ja');
+
+    // 0 ヒットフレーム（0F）: 空・切替UI非表示・無効参照なし
+    const hits0 = listSameFrameDamageHits(sim, ledger, 0, causalIndex, 'ja');
+    expect(hits0).toHaveLength(0);
+    const sel0 = resolveSameFrameDamageHitSelection({
+      hits: hits0,
+      subF: 0,
+      selectedHitKey: 'stale_hit_key',
+    });
+    expect(sel0.shouldShowSwitcher).toBe(false);
+    expect(sel0.selectedHit).toBeNull();
+    expect(sel0.selectedHitKey).toBeNull();
+
+    // 1 ヒットのみのフレームを特定: 余計な切替ストリップを出さず既存と同等の挙動
+    const hitCountByFrame = new Map<number, number>();
+    for (const h of ledger.hits) {
+      hitCountByFrame.set(h.absF, (hitCountByFrame.get(h.absF) ?? 0) + 1);
+    }
+    const singleHitFrame = Array.from(hitCountByFrame.entries()).find(
+      ([, count]) => count === 1
+    )?.[0];
+    expect(singleHitFrame).toBeDefined();
+
+    const hitsSingle = listSameFrameDamageHits(sim, ledger, singleHitFrame!, causalIndex, 'ja');
+    expect(hitsSingle).toHaveLength(1);
+    const selSingle = resolveSameFrameDamageHitSelection({
+      hits: hitsSingle,
+      subF: hitsSingle[0]!.subF,
+      selectedHitKey: 'non_existent_key_from_previous_frame',
+    });
+    expect(selSingle.shouldShowSwitcher).toBe(false);
+    expect(selSingle.selectedHit?.hitKey).toBe(hitsSingle[0]!.hitKey);
+    expect(selSingle.selectedHitKey).toBe(hitsSingle[0]!.hitKey);
+
+    // 同一フレーム複数ヒット時に、無効な selectedHitKey から preferredUnitId / preferredEnemyId へ自然にフォールバックする
+    const { sim: chainSim, ledger: chainLedger, causalIndex: chainIdx } =
+      buildMargaretBiancaChainFixture();
+    const multiFrames = Array.from(new Set(chainLedger.hits.map((h) => h.absF))).filter((f) => {
+      const hs = listSameFrameDamageHits(chainSim, chainLedger, f, chainIdx, 'ja');
+      return hs.some((h) => h.unitId === 'margaret') && hs.some((h) => h.unitId === 'bianca');
+    });
+    expect(multiFrames.length).toBeGreaterThanOrEqual(1);
+    const f0 = multiFrames[0]!;
+    const frameHits = listSameFrameDamageHits(chainSim, chainLedger, f0, chainIdx, 'ja');
+
+    // 前のフレームの無効キー + preferredUnitId='bianca' -> ビアンカのヒットを優先選択
+    const fallbackBianca = resolveSameFrameDamageHitSelection({
+      hits: frameHits,
+      subF: 0,
+      selectedHitKey: 'previous_frame_hit_key',
+      preferredEnemyId: 'boss_main',
+      preferredUnitId: 'bianca',
+    });
+    expect(fallbackBianca.shouldShowSwitcher).toBe(true);
+    expect(fallbackBianca.selectedHit?.unitId).toBe('bianca');
+    expect(fallbackBianca.selectedHit?.targetEnemyId).toBe('boss_main');
+
+    // 複数敵ターゲット切替: 別ターゲット（彫像または遠隔エリート）を preferredEnemyId に指定した場合
+    const altTargetHit = frameHits.find((h) => h.targetEnemyId !== 'boss_main');
+    if (altTargetHit) {
+      const fallbackAltTarget = resolveSameFrameDamageHitSelection({
+        hits: frameHits,
+        subF: 0,
+        selectedHitKey: null,
+        preferredEnemyId: altTargetHit.targetEnemyId,
+      });
+      expect(fallbackAltTarget.selectedHit?.targetEnemyId).toBe(altTargetHit.targetEnemyId);
+    }
   });
 });

@@ -52,7 +52,7 @@ export interface TimelinePaneProps {
   onHoverSource: (unitId: string | null) => void;
   onHoverCommand: (commandId: string | null) => void;
   onClickLintMarker: (absF: number, subF: number) => void;
-  onClickDamagePin: (absF: number, subF: number, targetEnemyId?: string) => void;
+  onClickDamagePin: (absF: number, subF: number, targetEnemyId?: string, hitKey?: string) => void;
   // GUI 編集モード・1F ドラッグ編集
   isEditMode: boolean;
   onToggleEditMode: () => void;
@@ -1185,7 +1185,7 @@ export function TimelinePane({
                             return;
                           }
                           if (isDmgPin) {
-                            onClickDamagePin(pin.abs_f, pin.sub_f, pin.targetEnemyId);
+                            onClickDamagePin(pin.abs_f, pin.sub_f, pin.targetEnemyId, pin.hitKey);
                           } else {
                             onSeek(pin.abs_f, pin.sub_f);
                             if (isEditMode && pin.commandId) {

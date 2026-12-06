@@ -13,6 +13,7 @@ import type { Locale, MessageKey } from '../i18n/index.ts';
 import { translate } from '../i18n/index.ts';
 import { useLocale } from '../i18n/LocaleContext.tsx';
 import type { DamageVerificationSummary } from '../schema/index.ts';
+import { SameFrameHitSwitcher } from './SameFrameHitSwitcher.tsx';
 import { useTooltip } from './TooltipLayer.tsx';
 import {
   formatVerificationCompactMark,
@@ -22,7 +23,10 @@ import {
 import type {
   CausalNodeHoverFocus,
   CommandCausalIndex,
+  DamageDisplayMode,
   FormulaHoverFocus,
+  ResolveSameFrameHitSelectionResult,
+  SameFrameDamageHitOption,
   TimeDisplayMode,
   TooltipAccent,
   TooltipContent,
@@ -50,6 +54,10 @@ export interface BreakdownCausalTimelineProps {
   hoveredCommandId: string | null;
   hoveredFormulaFocus: FormulaHoverFocus | null;
   verificationSummary?: DamageVerificationSummary;
+  sameFrameHitSelection?: ResolveSameFrameHitSelectionResult;
+  isManualAction?: boolean;
+  damageDisplayMode?: DamageDisplayMode;
+  onSelectSameFrameHit?: (hit: SameFrameDamageHitOption) => void;
   onOpenVerificationModal?: (options?: VerificationModalOpenOptions) => void;
   onSeek: (absF: number, subF: number) => void;
   onHoverSource: (unitId: string | null) => void;
@@ -166,6 +174,10 @@ export function BreakdownCausalTimeline({
   hoveredCommandId,
   hoveredFormulaFocus,
   verificationSummary,
+  sameFrameHitSelection,
+  isManualAction = false,
+  damageDisplayMode = 'multiplier',
+  onSelectSameFrameHit,
   onOpenVerificationModal,
   onSeek,
   onHoverSource,
@@ -466,6 +478,20 @@ export function BreakdownCausalTimeline({
           )}
         </div>
       </div>
+
+      {sameFrameHitSelection && onSelectSameFrameHit && (
+        <SameFrameHitSwitcher
+          sim={sim}
+          selection={sameFrameHitSelection}
+          isManualAction={isManualAction}
+          timeDisplayMode={timeDisplayMode}
+          damageDisplayMode={damageDisplayMode}
+          variant="causal"
+          onSelectHit={onSelectSameFrameHit}
+          onHoverSource={onHoverSource}
+          onHoverCommand={onHoverCommand}
+        />
+      )}
 
       {isOpen && (
         <div className="causal-mini-body">

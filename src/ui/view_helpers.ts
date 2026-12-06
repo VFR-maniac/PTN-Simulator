@@ -71,7 +71,9 @@ import type {
   PhaseFlowMilestone,
   PositionedBoardPopup,
   PositionedTimelinePin,
+  ResolveSameFrameHitSelectionResult,
   ResolutionMode,
+  SameFrameDamageHitOption,
   SkillPaletteMode,
   TimeDisplayMode,
   TimelineBand,
@@ -1039,6 +1041,7 @@ export function buildLogRows(
       let detail = '';
       let badge = '';
       let isDamageHit = false;
+      let hitKey: string | undefined;
       let effectiveMultiplier: number | undefined;
       let estimatedDamage: number | null | undefined;
       let damageHitCount: number | undefined;
@@ -1050,6 +1053,7 @@ export function buildLogRows(
         const eventHits = hitsByEventId.get(ev.id) ?? [];
         const primary = pickPrimaryHit(sim, eventHits);
         if (primary) {
+          hitKey = primary.hitId;
           effectiveMultiplier = primary.effectiveMultiplier;
           estimatedDamage = primary.estimatedDamage;
           targetEnemyId = primary.targetEnemyId;
@@ -1195,6 +1199,7 @@ export function buildLogRows(
         commandId: ev.commandId,
         detailBadge: badge,
         isDamageHit,
+        ...(hitKey !== undefined ? { hitKey } : {}),
         effectiveMultiplier,
         estimatedDamage,
         damageHitCount,
@@ -3093,6 +3098,7 @@ export function buildTimelineLanes(
                 : shortBase,
             tooltip: dmgTipLines.join('\n'),
             commandId: ev.commandId,
+            ...(primary?.hitId ? { hitKey: primary.hitId } : {}),
             sourceUnitId: entry.convict_id,
             targetEnemyId: primary?.targetEnemyId ?? ev.targetEnemyIds[0],
             actionId: ev.actionId,
@@ -4056,6 +4062,7 @@ export function resolveAutoFormulaTarget(
       actionId: hitEv.actionId,
       seq: hitEv.seq,
       commandId: hitEv.commandId,
+      eventId: hitEv.id,
       isAutoHit: true,
       ...(dmgEff
         ? {
@@ -4113,11 +4120,180 @@ export function resolveAutoFormulaTarget(
   };
 }
 
-// 計算式評価に用いる maxPriority を解決する（着弾フレームでの pri 20 観測と F終了時切替を両立）
+// 指定フレーム (abs_f) に存在する全ダメージヒットを決定論的順序 (subF, priority, seqOrder, hitId) で列挙する
+export function listSameFrameDamageHits(
+  sim: SimulationTimeline,
+  ledger: DamageLedger,
+  absF: number,
+  causalIndex?: CommandCausalIndex,
+  locale: Locale = DEFAULT_LOCALE
+): SameFrameDamageHitOption[] {
+  const frameHits = ledger.hits.filter((hit) => hit.absF === absF);
+  if (frameHits.length === 0) {
+    return [];
+  }
+
+  const sorted = [...frameHits].sort((a, b) => {
+    if (a.subF !== b.subF) return a.subF - b.subF;
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    if (a.seqOrder !== b.seqOrder) return a.seqOrder - b.seqOrder;
+    return a.hitId.localeCompare(b.hitId);
+  });
+
+  const enemyNameById = new Map<string, string>();
+  for (const enemy of sim.stage.enemies) {
+    enemyNameById.set(
+      enemy.instance_id,
+      resolveLocalizedText(enemy.name, locale, undefined, enemy.instance_id)
+    );
+  }
+  for (const ev of sim.events) {
+    if (ev.kind === 'enemy_summon_spawn' && !enemyNameById.has(ev.summonInstanceId)) {
+      enemyNameById.set(
+        ev.summonInstanceId,
+        resolveLocalizedText(ev.label, locale, undefined, ev.summonInstanceId)
+      );
+    }
+  }
+
+  return sorted.map((hit) => {
+    const unitName = resolveActorName(sim.dataset, hit.casterId, locale);
+    const unitColor =
+      hit.casterId === 'chief'
+        ? '#eab308'
+        : getTendencyColor(sim.dataset.convicts[hit.casterId]?.tendency);
+    const actionName = resolveActionLabel(sim.dataset, hit.casterId, hit.actionId, locale);
+    const compactActionName = makeCompactActionName(actionName);
+    const causal = causalIndex?.byCommandId.get(hit.commandId);
+    const targetEnemyName = enemyNameById.get(hit.targetEnemyId) ?? hit.targetEnemyId;
+    const routedTargetEnemyName = hit.routedTargetEnemyId
+      ? (enemyNameById.get(hit.routedTargetEnemyId) ?? hit.routedTargetEnemyId)
+      : undefined;
+    const pendingVerificationCount =
+      hit.verification?.totalPendingCount ?? hit.breakdown.verification?.totalPendingCount ?? 0;
+
+    return {
+      hitKey: hit.hitId,
+      hitId: hit.hitId,
+      eventId: hit.eventId,
+      absF: hit.absF,
+      subF: hit.subF,
+      priority: hit.priority,
+      seqOrder: hit.seqOrder,
+      commandId: hit.commandId,
+      unitId: hit.casterId,
+      unitName,
+      unitColor,
+      actionId: hit.actionId,
+      actionName,
+      compactActionName,
+      seq: hit.seq,
+      ...(causal?.instanceLabel ? { instanceLabel: causal.instanceLabel } : {}),
+      targetEnemyId: hit.targetEnemyId,
+      targetEnemyName,
+      ...(hit.routedTargetEnemyId
+        ? {
+            routedTargetEnemyId: hit.routedTargetEnemyId,
+            routedTargetEnemyName,
+          }
+        : {}),
+      effectiveMultiplier: hit.effectiveMultiplier,
+      estimatedDamage: hit.estimatedDamage,
+      mode: hit.mode,
+      isCoreBrokenAtHit: hit.isCoreBrokenAtHit,
+      isPeriodicDot: Boolean(hit.isPeriodicDot),
+      ...(hit.dotTickIndex !== undefined ? { dotTickIndex: hit.dotTickIndex } : {}),
+      excludedFromScore: Boolean(hit.excludedFromScore),
+      pendingVerificationCount,
+      record: hit,
+    };
+  });
+}
+
+// 同一フレームのダメージヒット一覧から現在の選択中ヒットを決定論的に解決する。
+// 無効な selectedHitKey は自動的に破棄し、対象敵・直前選択ユニット・非DoT優先の自然な既定選択へフォールバックする。
+export function resolveSameFrameDamageHitSelection(params: {
+  hits: readonly SameFrameDamageHitOption[];
+  subF: number;
+  selectedHitKey: string | null;
+  preferredEnemyId?: string | null;
+  preferredUnitId?: string | null;
+}): ResolveSameFrameHitSelectionResult {
+  const { hits, subF, selectedHitKey, preferredEnemyId, preferredUnitId } = params;
+  if (hits.length === 0) {
+    return {
+      hits,
+      selectedHit: null,
+      selectedHitKey: null,
+      hasMultipleTargets: false,
+      hasMultipleSubFrames: false,
+      shouldShowSwitcher: false,
+    };
+  }
+
+  const hasMultipleTargets = new Set(hits.map((h) => h.targetEnemyId)).size > 1;
+  const hasMultipleSubFrames = new Set(hits.map((h) => h.subF)).size > 1;
+  const shouldShowSwitcher = hits.length >= 2;
+
+  // 1. 現在 (absF, subF) に一致する明示選択ヒットキーが存在する場合は最優先で維持
+  if (selectedHitKey) {
+    const exact = hits.find((h) => h.hitKey === selectedHitKey && h.subF === subF);
+    if (exact) {
+      return {
+        hits,
+        selectedHit: exact,
+        selectedHitKey: exact.hitKey,
+        hasMultipleTargets,
+        hasMultipleSubFrames,
+        shouldShowSwitcher,
+      };
+    }
+  }
+
+  // 2. 現在 sub_f に該当するヒット群からフォールバック決定
+  const subHits = hits.filter((h) => h.subF === subF);
+  if (subHits.length === 0) {
+    return {
+      hits,
+      selectedHit: null,
+      selectedHitKey: null,
+      hasMultipleTargets,
+      hasMultipleSubFrames,
+      shouldShowSwitcher,
+    };
+  }
+
+  const enemyFiltered = preferredEnemyId
+    ? subHits.filter(
+        (h) => h.targetEnemyId === preferredEnemyId || h.routedTargetEnemyId === preferredEnemyId
+      )
+    : [];
+  const enemyPool = enemyFiltered.length > 0 ? enemyFiltered : subHits;
+  const nonDotPool = enemyPool.filter((h) => !h.isPeriodicDot);
+  const primaryPool = nonDotPool.length > 0 ? nonDotPool : enemyPool;
+
+  const preferredUnitHit = preferredUnitId
+    ? (primaryPool.find((h) => h.unitId === preferredUnitId) ??
+        enemyPool.find((h) => h.unitId === preferredUnitId))
+    : undefined;
+  const fallbackHit = preferredUnitHit ?? primaryPool[0] ?? enemyPool[0] ?? null;
+
+  return {
+    hits,
+    selectedHit: fallbackHit,
+    selectedHitKey: fallbackHit?.hitKey ?? null,
+    hasMultipleTargets,
+    hasMultipleSubFrames,
+    shouldShowSwitcher,
+  };
+}
+
+// 計算式評価に用いる maxPriority を解決する（着弾フレームでのヒット固有 priority 観測と F終了時切替を両立）
 export function resolveBreakdownMaxPriority(
   mode: EvalMomentMode,
   hasActiveDmgHit: boolean,
-  locale: Locale = DEFAULT_LOCALE
+  locale: Locale = DEFAULT_LOCALE,
+  activeHitPriority?: number
 ): { maxPriority: number | undefined; label: string } {
   if (mode === 'hit_pri20') {
     return { maxPriority: 20, label: translate(locale, 'formula.evalLabelHit') };
@@ -4125,8 +4301,15 @@ export function resolveBreakdownMaxPriority(
   if (mode === 'frame_end') {
     return { maxPriority: undefined, label: translate(locale, 'formula.evalLabelEnd') };
   }
-  // auto: ダメージ着弾フレームでは pri 20（破核・マーク付与前）を自動適用し、非着弾フレームは F終了時を参照
+  // auto: ダメージ着弾フレームでは選択ヒット固有 priority（既定 20、連鎖追撃は自身の pri）を自動適用し、非着弾フレームは F終了時を参照
   if (hasActiveDmgHit) {
+    const resolvedPri = activeHitPriority ?? 20;
+    if (resolvedPri !== 20) {
+      return {
+        maxPriority: resolvedPri,
+        label: translate(locale, 'formula.evalLabelAutoHitPri', { pri: resolvedPri }),
+      };
+    }
     return { maxPriority: 20, label: translate(locale, 'formula.evalLabelAutoHit') };
   }
   return { maxPriority: undefined, label: translate(locale, 'formula.evalLabelAutoEnd') };

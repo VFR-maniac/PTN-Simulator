@@ -1,0 +1,24 @@
+# 汎用 EX（限突鋲地点）カタログマスタ
+# 再構築（Reforge）実装済みかつ段階Ⅰ以上のコンビクトのみ装備可能（特化制限 allowed_tendencies 指定時は一致特化のみ選択可）。
+# 実機確認済みの EX 鋲地点データをここへ追記すると、編成画面の EX セクションおよび計算エンジンへ自動反映されます。
+#
+# 記述例（コメントアウト）:
+# ex_anchors:
+#   - id: sample_ex_anchor
+#     name: { ja: "サンプル EX 鋲地点", en: "Sample EX Anchor" }
+#     summary: { ja: "エンデュア／カタリシス限定・効果概要", en: "Endura/Catalyst only — summary" }
+#     source_convict_id: sample_convict
+#     cost: 3
+#     min_stage: 1
+#     allowed_tendencies: [endura, catalyst]
+#     modifiers:
+#       - id: sample_ex_mod
+#         label: { ja: "サンプル EX 効果", en: "Sample EX Effect" }
+#         source_type: convict
+#         scope: self
+#         bucket: dmg_up
+#         value: 0.10
+#     action_patches: []
+#     unlock_action_ids: []
+
+ex_anchors: []

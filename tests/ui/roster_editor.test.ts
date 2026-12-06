@@ -33,6 +33,7 @@ import {
   formatCrimebrandSlotStats,
   getConflictingCrimebrandIds,
   getOtherAlliesEquippingCrimebrand,
+  getReforgeExAnchorOptions,
   getUnitCrimebrandSlots,
   resolveSelectedComplianceOptionValue,
   MAX_ROSTER_UNITS,
@@ -47,7 +48,12 @@ import {
   serializeRosterToYaml,
   setAllSkillLevels,
   setRosterChiefPotestas,
+  setRosterReforgeExAnchor,
   setRosterUnitAssist,
+  setRosterUnitReforgeStage,
+  shouldShowLegacyReforgeAtkInput,
+  toggleRosterReforgeJumpStage,
+  toggleRosterReforgeStatNode,
   transferCrimebrand,
   undoRosterAndChartEdit,
   undoRosterEdit,
@@ -1232,5 +1238,104 @@ describe('Pure roster editor controller, crimebrand picker, and live engine sync
     expect(state.draftRoster.entries.find((e) => e.convict_id === 'hella')?.compliance_pct).toBe(
       125
     );
+  });
+
+  it('hides legacy Reforge ATK input for structured reforge convicts and supports individual stat/jump toggle + EX selector round-trip', () => {
+    const dataset = loadClonedSampleDataset();
+    expect(shouldShowLegacyReforgeAtkInput(dataset.convicts.bianca)).toBe(false);
+    expect(shouldShowLegacyReforgeAtkInput(dataset.convicts.requiem)).toBe(true);
+
+    const baseRoster = structuredClone(dataset.rosters.yakuzo_requiem6_roster!);
+    const replaced = replaceConvictInRoster(
+      baseRoster,
+      dataset.charts.yakuzo_requiem6_sample!,
+      'requiem',
+      'bianca',
+      dataset.convicts
+    );
+    expect(replaced.changed).toBe(true);
+
+    let r = setRosterUnitReforgeStage(replaced.roster, 'bianca', 4, dataset.convicts);
+    // 既定全解放時は disabled_* / selected_ex_anchor_ids の空配列を出力しない
+    const yamlAllUnlocked = serializeRosterToYaml(r, dataset.convicts);
+    expect(yamlAllUnlocked).not.toContain('disabled_stat_node_ids');
+    expect(yamlAllUnlocked).not.toContain('disabled_jump_stages');
+    expect(yamlAllUnlocked).not.toContain('selected_ex_anchor_ids');
+
+    // 個別未開放と EX 選択（テスト用フィクスチャ）
+    const exMap = {
+      test_ex_reticle: {
+        id: 'test_ex_reticle',
+        name: { ja: 'テストレチクルEX', en: 'Test Reticle EX' },
+        cost: 2,
+        min_stage: 1 as const,
+        allowed_tendencies: ['reticle' as const],
+        modifiers: [],
+        action_patches: [],
+        unlock_action_ids: [],
+      },
+      test_ex_endura: {
+        id: 'test_ex_endura',
+        name: { ja: 'テストエンデュアEX', en: 'Test Endura EX' },
+        cost: 2,
+        min_stage: 1 as const,
+        allowed_tendencies: ['endura' as const],
+        modifiers: [],
+        action_patches: [],
+        unlock_action_ids: [],
+      },
+    };
+    r = toggleRosterReforgeStatNode(r, 'bianca', 'stage_4_stat', false, dataset.convicts, exMap);
+    r = toggleRosterReforgeJumpStage(r, 'bianca', 3, false, dataset.convicts, exMap);
+    const exPickOk = setRosterReforgeExAnchor(r, 'bianca', 'test_ex_reticle', dataset.convicts, exMap);
+    expect(exPickOk.changed).toBe(true);
+    const exPickDeny = setRosterReforgeExAnchor(
+      exPickOk.roster,
+      'bianca',
+      'test_ex_endura',
+      dataset.convicts,
+      exMap
+    );
+    expect(exPickDeny.changed).toBe(false);
+    expect(exPickDeny.reason).toBe('tendency_mismatch');
+
+    const biancaEntry = exPickOk.roster.entries.find((e) => e.convict_id === 'bianca')!;
+    expect(biancaEntry.reforge?.disabled_stat_node_ids).toEqual(['stage_4_stat']);
+    expect(biancaEntry.reforge?.disabled_jump_stages).toEqual([3]);
+    expect(biancaEntry.reforge?.selected_ex_anchor_ids).toEqual(['test_ex_reticle']);
+
+    const optsNonReforge = getReforgeExAnchorOptions(
+      dataset.convicts.margaret,
+      {
+        supported: false,
+        stage: 0,
+        jumpUnlocked: false,
+        baseCostCap: 0,
+        jumpCostBonus: 0,
+        maxCost: 0,
+        hasJumpOption: false,
+        usedCost: 0,
+        remainingCost: 0,
+        statBonuses: { hp: 0, atk: 0, def: 0, mdf: 0 },
+        statNodes: [],
+        jumpNodes: [],
+        disabledNodeCount: 0,
+        selectedAnchors: [],
+        selectedAnchorIdSet: new Set(),
+        selectedExAnchors: [],
+        selectedExAnchorIdSet: new Set(),
+        maxExAnchors: 1,
+        modifiers: [],
+        actionPatches: [],
+        actionPatchesByActionId: new Map(),
+        onMarkReactions: [],
+        unlockedActionIds: new Set(),
+        allUnlockableActionIds: new Set(),
+        lockedActionIds: new Set(),
+        issues: [],
+      },
+      exMap
+    );
+    expect(optsNonReforge).toEqual([]);
   });
 });

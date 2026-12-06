@@ -4229,7 +4229,12 @@ export function getActorActionOptions(
   const visibleActions = roster
     ? convict.actions.filter((action) => {
         if (keepActionId && action.id === keepActionId) return true;
-        return !isActionLockedByReforge(convict, rosterEntry, action.id).locked;
+        return !isActionLockedByReforge(
+          convict,
+          rosterEntry,
+          action.id,
+          dataset.reforgeExAnchors
+        ).locked;
       })
     : convict.actions;
   const options: ActorActionOption[] = visibleActions.map((action) => ({

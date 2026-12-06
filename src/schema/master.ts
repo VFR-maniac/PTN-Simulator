@@ -10,6 +10,7 @@ import {
   RaritySchema,
   RequiresSchema,
 } from './common.ts';
+import { ReforgeExAnchorSpecSchema } from './convict.ts';
 
 // 汎用刻印マスタ（data/master/crimebrands.yaml）
 export const CrimebrandScopeSchema = z.enum(['self', 'team', 'other_allies']);
@@ -173,6 +174,11 @@ export const ModulesFileSchema = z.object({
   modules: z.array(ModuleSpecSchema).default([]),
 });
 
+// 汎用 EX（限突鋲地点）カタログマスタ（data/master/reforge_ex.yaml）
+export const ReforgeExAnchorsFileSchema = z.object({
+  ex_anchors: z.array(ReforgeExAnchorSpecSchema).default([]),
+});
+
 export type CrimebrandScope = z.infer<typeof CrimebrandScopeSchema>;
 export type CrimebrandTrigger = z.infer<typeof CrimebrandTriggerSchema>;
 export type CrimebrandTriggerEvent = z.infer<typeof CrimebrandTriggerEventSchema>;
@@ -191,6 +197,7 @@ export type ChiefPotestas = z.infer<typeof ChiefPotestasSchema>;
 export type ChiefPotestasFile = z.infer<typeof ChiefPotestasFileSchema>;
 export type ModuleSpec = z.infer<typeof ModuleSpecSchema>;
 export type ModulesFile = z.infer<typeof ModulesFileSchema>;
+export type ReforgeExAnchorsFile = z.infer<typeof ReforgeExAnchorsFileSchema>;
 
 export function isStructuredCrimebrandTrigger(
   entry: CrimebrandTriggerEntry

@@ -32,8 +32,8 @@ compliance_bonuses:
   - { pct: 50, atk: 7 }
 frame_accuracy: provisional
 frame_notes:
-  ja: "必殺『焦点』持続 180F(12s)・P1 1.5s(22.5F端数繰越)自動【破綻】消去・P2【ズーム】150F(1枷永続)・専属『裁決の眼』1秒(15F)最大3回レート制限・再構築段階Ⅰ〜Ⅳ全14アンカーを収録。専属Lv2/Lv3倍率・必殺中攻撃間隔・基本射程形状・ジャンプ合算方式・レート窓方式・【ズーム】乗区帰属は pending_verifications へ登録済み。"
-  en: "Includes Ult 'Focus' 180F (12s), P1 1.5s (22.5F carry-over) auto [Weakspot] consume, P2 [Zoom] 150F (permanent at S1), ECB 'Eye of Judgment' max 3/sec (15F) rate limit, and all 14 Reforge Stage I-IV anchors. ECB Lv2/Lv3 ratios, Ult Focus attack cadence, base range grid, jump cost mode, rate-limit window mode, and [Zoom] bucket placement are tracked in pending_verifications."
+  ja: "必殺『焦点』持続 180F(12s)・P1 1.5s(22.5F端数繰越)自動【破綻】消去・P2【ズーム】150F(1枷永続)・専属『裁決の眼』1秒(15F)最大3回レート制限・再構築段階Ⅰ〜Ⅳ全14アンカー（累計ジャンプ上限21・深化1〜4/ジャンプ1〜2解放条件確定済み）を収録。専属Lv2/Lv3倍率・必殺中攻撃間隔・基本射程形状・レート窓方式・【ズーム】乗区帰属は pending_verifications へ登録済み。"
+  en: "Includes Ult 'Focus' 180F (12s), P1 1.5s (22.5F carry-over) auto [Weakspot] consume, P2 [Zoom] 150F (permanent at S1), ECB 'Eye of Judgment' max 3/sec (15F) rate limit, and all 14 Reforge Stage I-IV anchors (verified cumulative jump cap 21 and stat/jump unlock thresholds). ECB Lv2/Lv3 ratios, Ult Focus attack cadence, base range grid, rate-limit window mode, and [Zoom] bucket placement are tracked in pending_verifications."
 description:
   ja: "【破綻】付与／消去連鎖で戦場全体を殲滅する S 級レチクル主砲（再構築Ⅰ〜Ⅳ対応）。必殺『焦点』(180F・自然EG回復停止)で通常攻撃が範囲物理【フォーカス】(通常扱い・クリ可)へ変化し、P1 が 1.5 秒ごとに【破綻】を自動消去して追加【フォーカス】を発動。専属『裁決の眼』は味方全体の【破綻】付与・消去に連動して戦場全体特殊【フォーカス】(1秒最大3回)を連打する。"
   en: "S-rank Reticle main carry for [Weakspot] apply/consume chains with full Reforge Stage I-IV support. Ult 'Focus' (180F, pauses passive EG regen) transforms Normal Attack into AoE physical [Focus] (normal attack, crittable) while P1 auto-consumes [Weakspot] every 1.5s for extra [Focus]. ECB 'Eye of Judgment' fires battlefield-wide Special [Focus] (up to 3/sec) whenever any ally applies or consumes [Weakspot]."
@@ -419,21 +419,31 @@ actions:
                 en: "For 225F (15s), all [Focus] hits (Ult-transformed, P1 extra, ECB Special) deal 1.25x independent DMG to the target enemy."
 
 reforge:
-  jump_bonus_mode: stage_only
+  jump_bonus_mode: cumulative
   stages:
     - stage: 1
       base_cost_cap: 4
+      stat_node_id: stage_1_stat
+      stat_required_unlocked_nodes: 4
       stat_bonuses: { hp: 250, atk: 25 }
     - stage: 2
       base_cost_cap: 8
+      stat_node_id: stage_2_stat
+      stat_required_unlocked_nodes: 6
       stat_bonuses: { hp: 250, atk: 25 }
     - stage: 3
       base_cost_cap: 12
       jump_cost_bonus: 2
+      jump_required_unlocked_nodes: 8
+      stat_node_id: stage_3_stat
+      stat_required_unlocked_nodes: 10
       stat_bonuses: { hp: 250, atk: 25 }
     - stage: 4
       base_cost_cap: 16
       jump_cost_bonus: 3
+      jump_required_unlocked_nodes: 12
+      stat_node_id: stage_4_stat
+      stat_required_unlocked_nodes: 14
       stat_bonuses: { hp: 250, atk: 25 }
   anchors:
     # 段階Ⅰ
@@ -688,20 +698,6 @@ pending_verifications:
     scope:
       skill_ids: [bianca_normal, bianca_focus]
       affects_damage: true
-
-  - id: bianca_reforge_jump_cost_mode
-    field_path: reforge.jump_bonus_mode
-    status: assumed
-    category: other
-    current_value: "stage_only (Stage III +2 -> 14, Stage IV +3 -> 19; cumulative vs final-stage-only unverified)"
-    summary:
-      ja: "再構築ジャンプ解放時のコスト上限加算が段階Ⅲ(+2)・段階Ⅳ(+3)の累計か最終到達段階単体か（現行 stage_only: 段階Ⅳで 16+3=19）は未実測の仮置きです。"
-      en: "Whether Reforge jump cost cap bonuses stack cumulatively across Stage III (+2) & Stage IV (+3) or apply only for the reached stage (currently stage_only: 16+3=19 at Stage IV) is unverified."
-    how_to_verify:
-      ja: "実機でビアンカの再構築段階Ⅲ・Ⅳのジャンプ解放済みコスト上限表示を確認してください。"
-      en: "Check Bianca's in-game Reforge Stage III and Stage IV cost cap with jump unlocked."
-    scope:
-      affects_damage: false
 
   - id: bianca_ecb_rate_limit_window
     field_path: on_mark_consumed[bianca_ecb_eye_of_judgment].max_triggers_per_sec

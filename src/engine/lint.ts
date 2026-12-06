@@ -2,6 +2,7 @@
 
 import {
   DEFAULT_LOCALE,
+  getTendencyLabel,
   resolveLocalizedText,
   translate,
   type Locale,
@@ -61,6 +62,7 @@ export type LintCode =
   | 'CAST_CANCELLED_BY_MOVE'
   | 'SUMMON_ON_ALLY_TILE'
   | 'REFORGE_CONFIG_INVALID'
+  | 'REFORGE_EX_TENDENCY_MISMATCH'
   | 'REFORGE_COST_EXCEEDED'
   | 'REFORGE_ACTION_LOCKED';
 
@@ -625,7 +627,10 @@ export function lintTimeline(
     if (ev.actionCategory === 'ecb' && cmd.actor !== 'chief') {
       const rosterEntry = sim.roster.entries.find((e) => e.convict_id === cmd.actor);
       const actorConvict = sim.dataset.convicts[cmd.actor];
-      const isReforgeUnlockable = getAllReforgeUnlockableActionIds(actorConvict).has(cmd.action_id);
+      const isReforgeUnlockable = getAllReforgeUnlockableActionIds(
+        actorConvict,
+        sim.dataset.reforgeExAnchors
+      ).has(cmd.action_id);
       if (rosterEntry && rosterEntry.ecb_level <= 0 && !isReforgeUnlockable) {
         diagnostics.push({
           abs_f: cmd.input_f,
@@ -1297,11 +1302,11 @@ export function lintTimeline(
     });
   }
 
-  // 7. 汎用再構築（Reforge）設定の整合性・コスト上限・未解放アクション使用チェック
+  // 7. 汎用再構築（Reforge）＆汎用 EX 設定の整合性・特化制限・コスト上限・未解放アクション使用チェック
   for (const rEntry of sim.roster.entries) {
     const convict = sim.dataset.convicts[rEntry.convict_id];
     const actorLabel = resolveActorLabel(rEntry.convict_id);
-    const rIssues = validateUnitReforge(convict, rEntry);
+    const rIssues = validateUnitReforge(convict, rEntry, sim.dataset.reforgeExAnchors);
     for (const rIssue of rIssues) {
       if (rIssue.code === 'REFORGE_COST_EXCEEDED') {
         diagnostics.push({
@@ -1317,13 +1322,37 @@ export function lintTimeline(
             maxCost: rIssue.maxCost ?? 0,
           }),
         });
+      } else if (rIssue.code === 'REFORGE_EX_TENDENCY_MISMATCH') {
+        diagnostics.push({
+          abs_f: 0,
+          sub_f: 0,
+          severity: 'error',
+          code: 'REFORGE_EX_TENDENCY_MISMATCH',
+          commandId: `roster:${rEntry.convict_id}:reforge`,
+          actor: rEntry.convict_id,
+          targetId: rIssue.exAnchorId,
+          message: translate(locale, 'engine.lint.reforgeExTendencyMismatch', {
+            actor: actorLabel,
+            exAnchorId: rIssue.exAnchorId ?? '',
+            tendency: rIssue.convictTendency
+              ? getTendencyLabel(rIssue.convictTendency, locale)
+              : '',
+            allowed: (rIssue.allowedTendencies ?? [])
+              .map((td) => getTendencyLabel(td, locale))
+              .join(' / '),
+          }),
+        });
       } else {
         let msgKey:
           | 'engine.lint.reforgeUnsupported'
           | 'engine.lint.reforgeUnknownAnchor'
           | 'engine.lint.reforgeDuplicateAnchor'
           | 'engine.lint.reforgeAnchorStageLocked'
-          | 'engine.lint.reforgeExclusiveConflict';
+          | 'engine.lint.reforgeExclusiveConflict'
+          | 'engine.lint.reforgeUnknownExAnchor'
+          | 'engine.lint.reforgeDuplicateExAnchor'
+          | 'engine.lint.reforgeExStageLocked'
+          | 'engine.lint.reforgeExLimitExceeded';
         switch (rIssue.code) {
           case 'REFORGE_UNSUPPORTED':
             msgKey = 'engine.lint.reforgeUnsupported';
@@ -1340,6 +1369,18 @@ export function lintTimeline(
           case 'REFORGE_EXCLUSIVE_GROUP_CONFLICT':
             msgKey = 'engine.lint.reforgeExclusiveConflict';
             break;
+          case 'REFORGE_UNKNOWN_EX_ANCHOR':
+            msgKey = 'engine.lint.reforgeUnknownExAnchor';
+            break;
+          case 'REFORGE_DUPLICATE_EX_ANCHOR':
+            msgKey = 'engine.lint.reforgeDuplicateExAnchor';
+            break;
+          case 'REFORGE_EX_STAGE_LOCKED':
+            msgKey = 'engine.lint.reforgeExStageLocked';
+            break;
+          case 'REFORGE_EX_LIMIT_EXCEEDED':
+            msgKey = 'engine.lint.reforgeExLimitExceeded';
+            break;
         }
         diagnostics.push({
           abs_f: 0,
@@ -1348,13 +1389,15 @@ export function lintTimeline(
           code: 'REFORGE_CONFIG_INVALID',
           commandId: `roster:${rEntry.convict_id}:reforge`,
           actor: rEntry.convict_id,
-          targetId: rIssue.anchorId,
+          targetId: rIssue.exAnchorId ?? rIssue.anchorId,
           message: translate(locale, msgKey, {
             actor: actorLabel,
             anchorId: rIssue.anchorId ?? '',
+            exAnchorId: rIssue.exAnchorId ?? '',
             requiredStage: rIssue.requiredStage ?? 1,
             currentStage: rIssue.currentStage ?? 0,
             group: rIssue.exclusiveGroup ?? '',
+            max: rIssue.maxExAnchors ?? 1,
           }),
         });
       }
@@ -1365,7 +1408,12 @@ export function lintTimeline(
     if (cmd.actor === 'chief' || cmd.action_id === 'move') continue;
     const convict = sim.dataset.convicts[cmd.actor];
     const rEntry = sim.roster.entries.find((e) => e.convict_id === cmd.actor);
-    const lockInfo = isActionLockedByReforge(convict, rEntry, cmd.action_id);
+    const lockInfo = isActionLockedByReforge(
+      convict,
+      rEntry,
+      cmd.action_id,
+      sim.dataset.reforgeExAnchors
+    );
     if (lockInfo.locked) {
       diagnostics.push({
         abs_f: cmd.input_f,

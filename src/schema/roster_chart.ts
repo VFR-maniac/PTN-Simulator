@@ -19,11 +19,15 @@ export const RosterReforgeJumpStageSchema = z.union([
 ]);
 
 // 編成側・汎用再構築（Reforge）設定（stage: 0 または未指定時は再構築 OFF・既存 YAML 100% 互換）
+// 到達段階までの深化・ジャンプは既定で全開放とし、未開放のノードのみ disabled_* 配列で個別除外する。
 export const RosterReforgeConfigSchema = z.object({
   stage: RosterReforgeStageSchema.default(0),
   jump_unlocked: z.boolean().optional(),
   jump_stages: z.array(RosterReforgeJumpStageSchema).optional(),
+  disabled_stat_node_ids: z.array(z.string().min(1)).optional(),
+  disabled_jump_stages: z.array(RosterReforgeJumpStageSchema).optional(),
   selected_anchor_ids: z.array(z.string().min(1)).default([]),
+  selected_ex_anchor_ids: z.array(z.string().min(1)).optional(),
 });
 
 export const RosterEntrySchema = z.object({

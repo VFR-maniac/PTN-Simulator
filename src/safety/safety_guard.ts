@@ -2,7 +2,7 @@
 
 import yaml from 'js-yaml';
 import type { z } from 'zod';
-import { translate, type Locale } from '../i18n/index.ts';
+import { getTendencyLabel, translate, type Locale } from '../i18n/index.ts';
 import {
   isActionLockedByReforge,
   validateUnitReforge,
@@ -39,6 +39,10 @@ export type SafetyIssueCode =
   | 'REFORGE_UNKNOWN_ANCHOR'
   | 'REFORGE_ANCHOR_STAGE_LOCKED'
   | 'REFORGE_EXCLUSIVE_GROUP_CONFLICT'
+  | 'REFORGE_UNKNOWN_EX_ANCHOR'
+  | 'REFORGE_EX_STAGE_LOCKED'
+  | 'REFORGE_EX_TENDENCY_MISMATCH'
+  | 'REFORGE_EX_LIMIT_EXCEEDED'
   | 'REFORGE_COST_EXCEEDED'
   | 'REFORGE_ACTION_LOCKED';
 
@@ -65,6 +69,7 @@ export interface DatasetSourceMap {
   crimebrands?: string;
   chiefPotestas?: string;
   modules?: string;
+  reforgeExAnchors?: string;
   stages?: Record<string, string>;
   rosters?: Record<string, string>;
   charts?: Record<string, string>;
@@ -681,6 +686,29 @@ export function validateDatasetIntegrity(
     });
   }
 
+  const reforgeExSource = sources.reforgeExAnchors ?? 'data/master/reforge_ex.yaml';
+  for (const exAnchor of Object.values(dataset.reforgeExAnchors ?? {})) {
+    exAnchor.modifiers.forEach((mod, mIdx) => {
+      validateModifierBucket(mod, reforgeExSource, `ex_anchors[${exAnchor.id}].modifiers[${mIdx}]`);
+    });
+    (exAnchor.on_mark_reactions ?? []).forEach((rx, rxIdx) => {
+      (rx.on_consume_buffs ?? []).forEach((entry, bIdx) => {
+        validateModifierBucket(
+          entry.modifier,
+          reforgeExSource,
+          `ex_anchors[${exAnchor.id}].on_mark_reactions[${rxIdx}].on_consume_buffs[${bIdx}].modifier`
+        );
+      });
+      (rx.follow_up?.post_debuffs ?? []).forEach((pd, pdIdx) => {
+        validateModifierBucket(
+          pd.modifier,
+          reforgeExSource,
+          `ex_anchors[${exAnchor.id}].on_mark_reactions[${rxIdx}].follow_up.post_debuffs[${pdIdx}].modifier`
+        );
+      });
+    });
+  }
+
   // 4. Stages 盤面範囲・コア仕様・重複IDチェック
   for (const [stageId, stage] of Object.entries(dataset.stages)) {
     const source = sources.stages?.[stageId] ?? `stage:${stageId}`;
@@ -963,8 +991,8 @@ export function validateDatasetIntegrity(
         }
       });
 
-      // 汎用再構築（Reforge）の段階・アンカー・排他グループ・コスト上限検証
-      const reforgeIssues = validateUnitReforge(convict, entry);
+      // 汎用再構築（Reforge）の段階・アンカー・排他グループ・汎用 EX・コスト上限検証
+      const reforgeIssues = validateUnitReforge(convict, entry, dataset.reforgeExAnchors);
       for (const rIssue of reforgeIssues) {
         switch (rIssue.code) {
           case 'REFORGE_UNSUPPORTED':
@@ -1021,6 +1049,70 @@ export function validateDatasetIntegrity(
                 convictId: entry.convict_id,
                 anchorId: rIssue.anchorId ?? '',
                 group: rIssue.exclusiveGroup ?? '',
+              }),
+            });
+            break;
+          case 'REFORGE_UNKNOWN_EX_ANCHOR':
+            issues.push({
+              code: 'REFORGE_UNKNOWN_EX_ANCHOR',
+              source,
+              path: `entries[${idx}].reforge.selected_ex_anchor_ids`,
+              message: translate(locale, 'safety.reforgeUnknownExAnchor', {
+                convictId: entry.convict_id,
+                exAnchorId: rIssue.exAnchorId ?? '',
+              }),
+            });
+            break;
+          case 'REFORGE_DUPLICATE_EX_ANCHOR':
+            issues.push({
+              code: 'DUPLICATE_ID',
+              source,
+              path: `entries[${idx}].reforge.selected_ex_anchor_ids`,
+              message: translate(locale, 'safety.reforgeDuplicateExAnchor', {
+                convictId: entry.convict_id,
+                exAnchorId: rIssue.exAnchorId ?? '',
+              }),
+            });
+            break;
+          case 'REFORGE_EX_STAGE_LOCKED':
+            issues.push({
+              code: 'REFORGE_EX_STAGE_LOCKED',
+              source,
+              path: `entries[${idx}].reforge.selected_ex_anchor_ids`,
+              message: translate(locale, 'safety.reforgeExStageLocked', {
+                convictId: entry.convict_id,
+                exAnchorId: rIssue.exAnchorId ?? '',
+                requiredStage: rIssue.requiredStage ?? 1,
+                currentStage: rIssue.currentStage ?? 0,
+              }),
+            });
+            break;
+          case 'REFORGE_EX_TENDENCY_MISMATCH':
+            issues.push({
+              code: 'REFORGE_EX_TENDENCY_MISMATCH',
+              source,
+              path: `entries[${idx}].reforge.selected_ex_anchor_ids`,
+              message: translate(locale, 'safety.reforgeExTendencyMismatch', {
+                convictId: entry.convict_id,
+                exAnchorId: rIssue.exAnchorId ?? '',
+                tendency: rIssue.convictTendency
+                  ? getTendencyLabel(rIssue.convictTendency, locale)
+                  : '',
+                allowed: (rIssue.allowedTendencies ?? [])
+                  .map((td) => getTendencyLabel(td, locale))
+                  .join(' / '),
+              }),
+            });
+            break;
+          case 'REFORGE_EX_LIMIT_EXCEEDED':
+            issues.push({
+              code: 'REFORGE_EX_LIMIT_EXCEEDED',
+              source,
+              path: `entries[${idx}].reforge.selected_ex_anchor_ids`,
+              message: translate(locale, 'safety.reforgeExLimitExceeded', {
+                convictId: entry.convict_id,
+                exAnchorId: rIssue.exAnchorId ?? '',
+                max: rIssue.maxExAnchors ?? 1,
               }),
             });
             break;
@@ -1303,7 +1395,12 @@ export function validateDatasetIntegrity(
               });
             } else if (roster) {
               const rEntry = roster.entries.find((e) => e.convict_id === cmd.actor);
-              const lockInfo = isActionLockedByReforge(convict, rEntry, cmd.action_id);
+              const lockInfo = isActionLockedByReforge(
+                convict,
+                rEntry,
+                cmd.action_id,
+                dataset.reforgeExAnchors
+              );
               if (lockInfo.locked) {
                 issues.push({
                   code: 'REFORGE_ACTION_LOCKED',

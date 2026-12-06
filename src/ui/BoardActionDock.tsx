@@ -82,9 +82,14 @@ export function BoardActionDock({
     return activeConvict.actions.filter(
       (action) =>
         action.category !== 'move' &&
-        !isActionLockedByReforge(activeConvict, activeRosterEntry, action.id).locked
+        !isActionLockedByReforge(
+          activeConvict,
+          activeRosterEntry,
+          action.id,
+          sim.dataset.reforgeExAnchors
+        ).locked
     );
-  }, [activeConvict, activeRosterEntry]);
+  }, [activeConvict, activeRosterEntry, sim.dataset.reforgeExAnchors]);
 
   const activeActorName = activeEditorActorId
     ? resolveActorName(sim.dataset, activeEditorActorId, locale)

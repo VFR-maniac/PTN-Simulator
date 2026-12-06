@@ -21,25 +21,37 @@ import {
   formatConvictCode,
   RosterFileSchema,
   type ChartFile,
+  type Convict,
   type GameDataset,
+  type ReforgeExAnchorSpec,
   type RosterEntry,
   type RosterFile,
   type Stage,
 } from '../../src/schema/index.ts';
 import {
+  getReforgeExAnchorOptions,
   serializeRosterToYaml,
+  setRosterReforgeExAnchor,
   setRosterUnitReforgeStage,
+  shouldShowLegacyReforgeAtkInput,
+  toggleRosterReforgeJumpStage,
+  toggleRosterReforgeStatNode,
   toggleRosterUnitReforgeAnchor,
   toggleRosterUnitReforgeJump,
 } from '../../src/ui/roster_editor.ts';
 import { getActorActionOptions } from '../../src/ui/view_helpers.ts';
 
+let cachedBundledDataset: GameDataset | null = null;
+
 function loadClonedDataset(): GameDataset {
-  const loaded = loadBundledDataset();
-  if (!loaded.ok) {
-    throw new Error(`Bundled dataset failed: ${JSON.stringify(loaded.issues)}`);
+  if (!cachedBundledDataset) {
+    const loaded = loadBundledDataset();
+    if (!loaded.ok) {
+      throw new Error(`Bundled dataset failed: ${JSON.stringify(loaded.issues)}`);
+    }
+    cachedBundledDataset = loaded.data;
   }
-  return structuredClone(loaded.data);
+  return structuredClone(cachedBundledDataset);
 }
 
 interface BiancaTestScenarioOptions {
@@ -179,7 +191,13 @@ describe('Generic Reforge I/F, S-Rank Reticle Bianca, and Margaret x Bianca Weak
     expect(bianca.damage_type).toBe('physical');
     expect(bianca.reforge?.stages).toHaveLength(4);
     expect(bianca.reforge?.anchors).toHaveLength(14);
-    expect((bianca.pending_verifications ?? []).length).toBeGreaterThanOrEqual(6);
+    expect(bianca.reforge?.jump_bonus_mode).toBe('cumulative');
+    expect((bianca.pending_verifications ?? []).length).toBeGreaterThanOrEqual(5);
+    expect(
+      (bianca.pending_verifications ?? []).some((pv) => pv.id === 'bianca_reforge_jump_cost_mode')
+    ).toBe(false);
+    // 本番 EX カタログは捏造なしの空マスタとして正常ロードされる
+    expect(Object.keys(ds.reforgeExAnchors ?? {})).toHaveLength(0);
 
     // 段階 0 -> 1 -> 2 -> 3 -> 4 の白値累積加算（HP +250/段階, ATK +25/段階 -> 段階Ⅳ +1000 HP, +100 ATK）
     const baseEntry: RosterEntry = {
@@ -214,21 +232,110 @@ describe('Generic Reforge I/F, S-Rank Reticle Bianca, and Margaret x Bianca Weak
     expect(statsStage4.reforgeStage).toBe(4);
     expect(statsStage4.reforgeBonus).toEqual({ hp: 1000, atk: 100, def: 0, mdf: 0 });
 
-    // コスト上限とジャンプ解放（段階Ⅲ: 12 -> 14、段階Ⅳ: 16 -> 19）
-    expect(resolveUnitReforge(bianca, { ...baseEntry, reforge: { stage: 3, selected_anchor_ids: [] } }).maxCost).toBe(12);
+    // 実機確定：累計加算コスト上限（最大 21）＆ 深化 1〜4 / ジャンプ 1〜2 の実機解放条件メタデータ・個別未開放テスト
+    const resolvedStage3Default = resolveUnitReforge(bianca, {
+      ...baseEntry,
+      reforge: { stage: 3, selected_anchor_ids: [] },
+    });
+    expect(resolvedStage3Default.maxCost).toBe(14); // 12 + 2（デフォルト全開放）
+    expect(resolvedStage3Default.baseCostCap).toBe(12);
+    expect(resolvedStage3Default.jumpCostBonus).toBe(2);
+
+    const resolvedStage4Default = resolveUnitReforge(bianca, {
+      ...baseEntry,
+      reforge: { stage: 4, selected_anchor_ids: [] },
+    });
+    expect(resolvedStage4Default.maxCost).toBe(21); // 16 + 2 + 3 = 21
+    expect(resolvedStage4Default.baseCostCap).toBe(16);
+    expect(resolvedStage4Default.jumpCostBonus).toBe(5);
+    expect(resolvedStage4Default.statBonuses).toEqual({ hp: 1000, atk: 100, def: 0, mdf: 0 });
+    expect(resolvedStage4Default.disabledNodeCount).toBe(0);
+    // 深化 1〜4（累計 4 / 6 / 10 / 14 鋲）＆ ジャンプ 1〜2（累計 8 / 12 鋲）解放条件メタデータ検証
+    expect(resolvedStage4Default.statNodes.map((n) => ({
+      id: n.id,
+      stage: n.stage,
+      req: n.requiredUnlockedNodes,
+      enabled: n.enabled,
+    }))).toEqual([
+      { id: 'stage_1_stat', stage: 1, req: 4, enabled: true },
+      { id: 'stage_2_stat', stage: 2, req: 6, enabled: true },
+      { id: 'stage_3_stat', stage: 3, req: 10, enabled: true },
+      { id: 'stage_4_stat', stage: 4, req: 14, enabled: true },
+    ]);
+    expect(resolvedStage4Default.jumpNodes.map((n) => ({
+      stage: n.stage,
+      idx: n.jumpIndex,
+      bonus: n.costBonus,
+      req: n.requiredUnlockedNodes,
+      enabled: n.enabled,
+    }))).toEqual([
+      { stage: 3, idx: 1, bonus: 2, req: 8, enabled: true },
+      { stage: 4, idx: 2, bonus: 3, req: 12, enabled: true },
+    ]);
+
+    // ジャンプ個別未開放 ＆ 旧 jump_unlocked: false 後方互換検証
     expect(
       resolveUnitReforge(bianca, {
         ...baseEntry,
-        reforge: { stage: 3, jump_unlocked: true, selected_anchor_ids: [] },
+        reforge: { stage: 4, disabled_jump_stages: [3], selected_anchor_ids: [] },
       }).maxCost
-    ).toBe(14);
-    expect(resolveUnitReforge(bianca, { ...baseEntry, reforge: { stage: 4, selected_anchor_ids: [] } }).maxCost).toBe(16);
+    ).toBe(19); // 16 + 3
     expect(
       resolveUnitReforge(bianca, {
         ...baseEntry,
-        reforge: { stage: 4, jump_unlocked: true, selected_anchor_ids: [] },
+        reforge: { stage: 4, disabled_jump_stages: [4], selected_anchor_ids: [] },
       }).maxCost
-    ).toBe(19);
+    ).toBe(18); // 16 + 2
+    expect(
+      resolveUnitReforge(bianca, {
+        ...baseEntry,
+        reforge: { stage: 4, disabled_jump_stages: [3, 4], selected_anchor_ids: [] },
+      }).maxCost
+    ).toBe(16);
+    expect(
+      resolveUnitReforge(bianca, {
+        ...baseEntry,
+        reforge: { stage: 4, jump_unlocked: false, selected_anchor_ids: [] },
+      }).maxCost
+    ).toBe(16);
+
+    // 深化 4 のみ未開放で白値加算が HP +750 / ATK +75 へ減少し evaluateDamageBreakdown へ正確反映
+    const statsMinusStage4 = resolveConvictEffectiveBaseStats(bianca, {
+      ...baseEntry,
+      reforge: { stage: 4, disabled_stat_node_ids: ['stage_4_stat'], selected_anchor_ids: [] },
+    })!;
+    expect(statsMinusStage4.reforgeBonus).toEqual({ hp: 750, atk: 75, def: 0, mdf: 0 });
+    expect(statsMinusStage4.base.hp).toBe(3963 + 750);
+    expect(statsMinusStage4.base.atk).toBe(728 + 75);
+
+    const bdFullStatScen = buildBiancaScenario({
+      biancaReforge: { stage: 4, selected_anchor_ids: [] },
+      commands: [],
+    });
+    const bdMinus4StatScen = buildBiancaScenario({
+      biancaReforge: { stage: 4, disabled_stat_node_ids: ['stage_4_stat'], selected_anchor_ids: [] },
+      commands: [],
+    });
+    const bdFullStat = evaluateDamageBreakdown(
+      getStateAt(buildTimeline(bdFullStatScen.dataset, bdFullStatScen.chartId, 'ja'), 10),
+      bdFullStatScen.dataset.rules,
+      bdFullStatScen.dataset,
+      'bianca',
+      'bianca_normal',
+      'boss_1'
+    );
+    const bdMinus4Stat = evaluateDamageBreakdown(
+      getStateAt(buildTimeline(bdMinus4StatScen.dataset, bdMinus4StatScen.chartId, 'ja'), 10),
+      bdMinus4StatScen.dataset.rules,
+      bdMinus4StatScen.dataset,
+      'bianca',
+      'bianca_normal',
+      'boss_1'
+    );
+    expect(bdFullStat.statContext?.baseAtk).toBe(728 + 100);
+    expect(bdMinus4Stat.statContext?.baseAtk).toBe(728 + 75);
+    expect(bdMinus4Stat.statContext?.reforgeStatBonus).toEqual({ hp: 750, atk: 75, def: 0, mdf: 0 });
+    expect(bdFullStat.estimatedDamage!).toBeGreaterThan(bdMinus4Stat.estimatedDamage!);
 
     // 違反検出（未対応キャラ・未知アンカー・min_stage違反・排他グループ重複・コスト超過・未解放アクション使用）
     const unsupportedIssues = validateUnitReforge(ds.convicts.requiem, {
@@ -962,33 +1069,390 @@ describe('Generic Reforge I/F, S-Rank Reticle Bianca, and Margaret x Bianca Weak
     const actionsOn = getActorActionOptions(dataset, 'bianca', 'ja', roster);
     expect(actionsOn.some((a) => a.id === 'bianca_reforge_hot_topic')).toBe(true);
 
-    // コスト上限（16）超過防止検証：現在 5 + 5 = 10、+3(世論の場) = 13、+3(沈黙) = 16 -> さらに +3(クローズアップ) は拒否
+    // コスト上限（段階Ⅳデフォルト全開放 = 21）超過防止検証：
+    // 現在 5(連続追及) + 5(ホットトピック) = 10、+3(世論の場) = 13、+3(沈黙) = 16、+3(クローズアップ) = 19、+2(ATK) = 21 -> さらに +2(攻速) は拒否
     roster = toggleRosterUnitReforgeAnchor(roster, 'bianca', 'bianca_s4_public_opinion', dataset.convicts).roster;
     roster = toggleRosterUnitReforgeAnchor(roster, 'bianca', 'bianca_s1_spiral_of_silence', dataset.convicts).roster;
-    const overPick = toggleRosterUnitReforgeAnchor(roster, 'bianca', 'bianca_s1_closeup_reforge', dataset.convicts);
+    roster = toggleRosterUnitReforgeAnchor(roster, 'bianca', 'bianca_s1_closeup_reforge', dataset.convicts).roster;
+    roster = toggleRosterUnitReforgeAnchor(roster, 'bianca', 'bianca_s2_atk', dataset.convicts).roster;
+    expect(resolveUnitReforge(dataset.convicts.bianca, roster.entries[0]).usedCost).toBe(21);
+    const overPick = toggleRosterUnitReforgeAnchor(roster, 'bianca', 'bianca_s2_atk_spd', dataset.convicts);
     expect(overPick.changed).toBe(false);
     expect(overPick.reason).toBe('cost_exceeded');
 
-    // ジャンプ解放 ON -> 上限 19 へ拡大し +3(クローズアップ) が選択可能に
-    roster = toggleRosterUnitReforgeJump(roster, 'bianca', true, dataset.convicts);
-    const afterJumpPick = toggleRosterUnitReforgeAnchor(roster, 'bianca', 'bianca_s1_closeup_reforge', dataset.convicts);
-    expect(afterJumpPick.changed).toBe(true);
-    roster = afterJumpPick.roster;
+    // ジャンプ1(段階Ⅲ)のみ未開放にすると上限 19 へ縮小し超過アンカーが安全剪定される
+    roster = toggleRosterReforgeJumpStage(roster, 'bianca', 3, false, dataset.convicts);
+    expect(roster.entries[0]!.reforge?.disabled_jump_stages).toEqual([3]);
+    expect(resolveUnitReforge(dataset.convicts.bianca, roster.entries[0]).maxCost).toBe(19);
+    expect(resolveUnitReforge(dataset.convicts.bianca, roster.entries[0]).usedCost).toBeLessThanOrEqual(19);
 
-    // Roster YAML エクスポート／インポート 100% ラウンドトリップ
-    const yamlText = serializeRosterToYaml(roster, dataset.convicts);
-    const parsed = parseAndValidateYaml(yamlText, RosterFileSchema, { source: 'test_bianca_roster.yaml' });
-    expect(parsed.ok).toBe(true);
-    if (parsed.ok) {
-      expect(parsed.data.entries[0]!.reforge).toEqual(roster.entries[0]!.reforge);
+    // 深化4のみ未開放 -> クリーンな YAML ラウンドトリップ（全解放へ戻すと不要な空配列を出さない）
+    roster = toggleRosterReforgeStatNode(roster, 'bianca', 'stage_4_stat', false, dataset.convicts);
+    const yamlPartial = serializeRosterToYaml(roster, dataset.convicts);
+    expect(yamlPartial).toContain('disabled_stat_node_ids');
+    expect(yamlPartial).toContain('disabled_jump_stages');
+    const parsedPartial = parseAndValidateYaml(yamlPartial, RosterFileSchema, {
+      source: 'test_bianca_partial_roster.yaml',
+    });
+    expect(parsedPartial.ok).toBe(true);
+    if (parsedPartial.ok) {
+      expect(parsedPartial.data.entries[0]!.reforge).toEqual(roster.entries[0]!.reforge);
     }
 
-    // 段階を 4 -> 1 へ引き下げると min_stage > 1 のアンカーとジャンプが安全剪定される
+    // 個別未開放をすべて全解放へ戻すと disabled_* が省略されクリーンな YAML になる
+    roster = toggleRosterReforgeStatNode(roster, 'bianca', 'stage_4_stat', true, dataset.convicts);
+    roster = toggleRosterReforgeJumpStage(roster, 'bianca', 3, true, dataset.convicts);
+    expect(roster.entries[0]!.reforge?.disabled_stat_node_ids).toBeUndefined();
+    expect(roster.entries[0]!.reforge?.disabled_jump_stages).toBeUndefined();
+    const yamlClean = serializeRosterToYaml(roster, dataset.convicts);
+    expect(yamlClean).not.toContain('disabled_stat_node_ids');
+    expect(yamlClean).not.toContain('disabled_jump_stages');
+    expect(yamlClean).not.toContain('selected_ex_anchor_ids');
+
+    // 後方互換ヘルパ toggleRosterUnitReforgeJump(false) で全ジャンプ未開放 (16) に切替可能
+    roster = toggleRosterUnitReforgeJump(roster, 'bianca', false, dataset.convicts);
+    expect(resolveUnitReforge(dataset.convicts.bianca, roster.entries[0]).maxCost).toBe(16);
+
+    // 段階を 4 -> 1 へ引き下げると範囲外のアンカーおよび未開放ジャンプ／深化設定が自動掃除される
+    roster = toggleRosterReforgeStatNode(roster, 'bianca', 'stage_4_stat', false, dataset.convicts);
     roster = setRosterUnitReforgeStage(roster, 'bianca', 1, dataset.convicts);
     expect(roster.entries[0]!.reforge?.stage).toBe(1);
-    expect(roster.entries[0]!.reforge?.jump_unlocked).toBeUndefined();
+    expect(roster.entries[0]!.reforge?.disabled_stat_node_ids).toBeUndefined();
+    expect(roster.entries[0]!.reforge?.disabled_jump_stages).toBeUndefined();
     const resolvedAfterPrune = resolveUnitReforge(dataset.convicts.bianca, roster.entries[0]);
     expect(resolvedAfterPrune.usedCost).toBeLessThanOrEqual(4);
     expect(resolvedAfterPrune.issues).toHaveLength(0);
+
+    // 構造化 reforge 対応キャラ（ビアンカ）では旧「再構築ATK」手動入力欄が非表示、非対応キャラ（マルガリータ等）は表示
+    expect(shouldShowLegacyReforgeAtkInput(dataset.convicts.bianca)).toBe(false);
+    expect(shouldShowLegacyReforgeAtkInput(dataset.convicts.margaret)).toBe(true);
+  });
+
+  it('validates generic Reforge EX catalog across all 3 eligibility patterns, cost cap overflow, crimebrand_finder integration, and YAML round-trip', () => {
+    const exEnduraCatalyst: ReforgeExAnchorSpec = {
+      id: 'ex_fixture_endura_catalyst',
+      name: { ja: 'テストEX（エンデュア/カタリシス限定）', en: 'Fixture EX (Endura/Catalyst)' },
+      summary: { ja: '与ダメ +20%（コスト 3）', en: '+20% DMG (Cost 3)' },
+      source_convict_id: 'dummy_source',
+      cost: 3,
+      min_stage: 1,
+      allowed_tendencies: ['endura', 'catalyst'],
+      modifiers: [
+        {
+          id: 'mod_ex_endura_catalyst_dmg',
+          label: { ja: 'EX効果（与ダメ+20%）', en: 'EX Effect (+20% DMG)' },
+          source_type: 'convict',
+          scope: 'self',
+          bucket: 'dmg_up',
+          value: 0.2,
+          action_ids: [],
+        },
+      ],
+      action_patches: [],
+      unlock_action_ids: [],
+    };
+    const exUniversalReticle: ReforgeExAnchorSpec = {
+      id: 'ex_fixture_all_tendencies',
+      name: { ja: 'テストEX（全特化対応）', en: 'Fixture EX (All Tendencies)' },
+      summary: { ja: 'ATK +15%（コスト 3）', en: '+15% ATK (Cost 3)' },
+      cost: 3,
+      min_stage: 1,
+      modifiers: [
+        {
+          id: 'mod_ex_all_atk',
+          label: { ja: 'EX効果（ATK+15%）', en: 'EX Effect (+15% ATK)' },
+          source_type: 'convict',
+          scope: 'self',
+          bucket: 'atk_pct',
+          value: 0.15,
+          action_ids: [],
+        },
+      ],
+      action_patches: [],
+      unlock_action_ids: [],
+    };
+    const exCatalog: Record<string, ReforgeExAnchorSpec> = {
+      [exEnduraCatalyst.id]: exEnduraCatalyst,
+      [exUniversalReticle.id]: exUniversalReticle,
+    };
+
+    // Pattern 1-A: 再構築実装済み＋特化一致（ダミー再構築カタリシスへ endura/catalyst 限定 EX を装備）
+    const catScen = buildBiancaScenario({
+      includeMargaret: true,
+      commands: [
+        {
+          id: 'cmd_cat_normal',
+          input_f: 30,
+          sub_f: 0,
+          actor: 'margaret',
+          action_id: 'margaret_normal',
+          purpose: 'action',
+          target_unit: 'boss_1',
+          depends_on: [],
+          tier: 'core',
+        },
+      ],
+    });
+    catScen.dataset.reforgeExAnchors = exCatalog;
+    // テスト用ダミー再構築カタリシス（マルガリータを複製して reforge を付与）
+    const dummyCatalystReforge: Convict = structuredClone(catScen.dataset.convicts.margaret!);
+    dummyCatalystReforge.reforge = {
+      jump_bonus_mode: 'cumulative',
+      stages: [
+        { stage: 1, base_cost_cap: 4, stat_bonuses: { hp: 250, atk: 25 } },
+        { stage: 2, base_cost_cap: 8, stat_bonuses: { hp: 250, atk: 25 } },
+        { stage: 3, base_cost_cap: 12, jump_cost_bonus: 2, stat_bonuses: { hp: 250, atk: 25 } },
+        { stage: 4, base_cost_cap: 16, jump_cost_bonus: 3, stat_bonuses: { hp: 250, atk: 25 } },
+      ],
+      anchors: [],
+    };
+    catScen.dataset.convicts.margaret = dummyCatalystReforge;
+
+    const catEntryBase = catScen.dataset.rosters[catScen.rosterId]!.entries.find(
+      (e) => e.convict_id === 'margaret'
+    )!;
+    catEntryBase.reforge = { stage: 2, selected_anchor_ids: [] };
+    const simCatNoEx = buildTimeline(catScen.dataset, catScen.chartId, 'ja');
+    const bdCatNoEx = evaluateDamageBreakdown(
+      getStateAt(simCatNoEx, 35),
+      catScen.dataset.rules,
+      catScen.dataset,
+      'margaret',
+      'margaret_normal',
+      'boss_1'
+    );
+
+    const equipCatRes = setRosterReforgeExAnchor(
+      catScen.dataset.rosters[catScen.rosterId]!,
+      'margaret',
+      exEnduraCatalyst.id,
+      catScen.dataset.convicts,
+      exCatalog
+    );
+    expect(equipCatRes.changed).toBe(true);
+    expect(equipCatRes.reason).toBe('selected');
+    catScen.dataset.rosters[catScen.rosterId] = equipCatRes.roster;
+    const catEntryWithEx = equipCatRes.roster.entries.find((e) => e.convict_id === 'margaret')!;
+    const resolvedCatEx = resolveUnitReforge(dummyCatalystReforge, catEntryWithEx, exCatalog);
+    expect(resolvedCatEx.issues).toHaveLength(0);
+    expect(resolvedCatEx.usedCost).toBe(3);
+    expect(resolvedCatEx.selectedExAnchors.map((a) => a.id)).toEqual([exEnduraCatalyst.id]);
+    expect(validateDatasetIntegrity(catScen.dataset, {}, 'ja')).toHaveLength(0);
+
+    const simCatWithEx = buildTimeline(catScen.dataset, catScen.chartId, 'ja');
+    const bdCatWithEx = evaluateDamageBreakdown(
+      getStateAt(simCatWithEx, 35),
+      catScen.dataset.rules,
+      catScen.dataset,
+      'margaret',
+      'margaret_normal',
+      'boss_1'
+    );
+    expect(bdCatWithEx.estimatedDamage!).toBeGreaterThan(bdCatNoEx.estimatedDamage!);
+    expect(
+      bdCatWithEx.buckets
+        .find((b) => b.bucketId === 'dmg_up')
+        ?.entries.find((e) => e.modifierId === 'mod_ex_endura_catalyst_dmg')?.status
+    ).toBe('active');
+
+    // Pattern 1-B: 全特化 EX をビアンカへ装備 -> コスト合算・モディファイア・crimebrand_finder 評価反映
+    const biancaExScen = buildBiancaScenario({
+      biancaShackle: 4,
+      biancaEcb: 1,
+      biancaReforge: { stage: 4, selected_anchor_ids: [] },
+      commands: [
+        {
+          id: 'cmd_b_n1',
+          input_f: 30,
+          sub_f: 0,
+          actor: 'bianca',
+          action_id: 'bianca_normal',
+          purpose: 'action',
+          target_unit: 'boss_1',
+          depends_on: [],
+          tier: 'core',
+        },
+      ],
+    });
+    biancaExScen.dataset.reforgeExAnchors = exCatalog;
+    const finderNoEx = findOptimalCrimebrands({
+      dataset: biancaExScen.dataset,
+      roster: biancaExScen.dataset.rosters[biancaExScen.rosterId]!,
+      chart: biancaExScen.dataset.charts[biancaExScen.chartId]!,
+      unitId: 'bianca',
+      mode: 'chart_total',
+      evaluationScope: 'self',
+      scoreMetric: 'estimated_damage',
+      critMode: 'expected',
+      topN: 3,
+    });
+    const equipBiancaEx = setRosterReforgeExAnchor(
+      biancaExScen.dataset.rosters[biancaExScen.rosterId]!,
+      'bianca',
+      exUniversalReticle.id,
+      biancaExScen.dataset.convicts,
+      exCatalog
+    );
+    expect(equipBiancaEx.changed).toBe(true);
+    biancaExScen.dataset.rosters[biancaExScen.rosterId] = equipBiancaEx.roster;
+    const finderWithEx = findOptimalCrimebrands({
+      dataset: biancaExScen.dataset,
+      roster: equipBiancaEx.roster,
+      chart: biancaExScen.dataset.charts[biancaExScen.chartId]!,
+      unitId: 'bianca',
+      mode: 'chart_total',
+      evaluationScope: 'self',
+      scoreMetric: 'estimated_damage',
+      critMode: 'expected',
+      topN: 3,
+    });
+    expect(finderWithEx.baseline.score).toBeGreaterThan(finderNoEx.baseline.score);
+
+    // YAML ラウンドトリップ確認
+    const exYaml = serializeRosterToYaml(equipBiancaEx.roster, biancaExScen.dataset.convicts);
+    expect(exYaml).toContain('selected_ex_anchor_ids');
+    expect(exYaml).toContain(exUniversalReticle.id);
+    const parsedExYaml = parseAndValidateYaml(exYaml, RosterFileSchema, {
+      source: 'test_bianca_ex_roundtrip.yaml',
+    });
+    expect(parsedExYaml.ok).toBe(true);
+    if (parsedExYaml.ok) {
+      expect(parsedExYaml.data.entries[0]!.reforge?.selected_ex_anchor_ids).toEqual([
+        exUniversalReticle.id,
+      ]);
+    }
+
+    // Pattern 2: 再構築実装済み＋特化不一致（endura/catalyst 限定 EX をレチクル bianca へ装備）
+    const mismatchScen = buildBiancaScenario({
+      biancaReforge: {
+        stage: 4,
+        selected_anchor_ids: [],
+        selected_ex_anchor_ids: [exEnduraCatalyst.id],
+      },
+    });
+    mismatchScen.dataset.reforgeExAnchors = exCatalog;
+    const mismatchSafetyCodes = validateDatasetIntegrity(mismatchScen.dataset, {}, 'ja').map(
+      (i) => i.code
+    );
+    expect(mismatchSafetyCodes).toContain('REFORGE_EX_TENDENCY_MISMATCH');
+    const mismatchSim = buildTimeline(mismatchScen.dataset, mismatchScen.chartId, 'ja');
+    const mismatchLintCodes = lintTimeline(mismatchSim, 'ja').map((d) => d.code);
+    expect(mismatchLintCodes).toContain('REFORGE_EX_TENDENCY_MISMATCH');
+    const resolvedMismatch = resolveUnitReforge(
+      mismatchScen.dataset.convicts.bianca,
+      mismatchScen.dataset.rosters[mismatchScen.rosterId]!.entries[0],
+      exCatalog
+    );
+    expect(resolvedMismatch.modifiers).toHaveLength(0);
+
+    // UI フィルタ＆純粋ヘルパでも特化不一致 EX は選択不可判定
+    const uiOptionsBianca = getReforgeExAnchorOptions(
+      biancaExScen.dataset.convicts.bianca,
+      resolveUnitReforge(
+        biancaExScen.dataset.convicts.bianca,
+        biancaExScen.dataset.rosters[biancaExScen.rosterId]!.entries[0],
+        exCatalog
+      ),
+      exCatalog
+    );
+    const optMismatch = uiOptionsBianca.find((o) => o.anchor.id === exEnduraCatalyst.id)!;
+    expect(optMismatch.eligible).toBe(false);
+    expect(optMismatch.disabled).toBe(true);
+    expect(optMismatch.ineligibleReason).toBe('tendency_mismatch');
+    const rejectUiMismatch = setRosterReforgeExAnchor(
+      biancaExScen.dataset.rosters[biancaExScen.rosterId]!,
+      'bianca',
+      exEnduraCatalyst.id,
+      biancaExScen.dataset.convicts,
+      exCatalog
+    );
+    expect(rejectUiMismatch.changed).toBe(false);
+    expect(rejectUiMismatch.reason).toBe('tendency_mismatch');
+
+    // Pattern 3: 再構築未実装＋特化一致（特化 catalyst 一致だが再構築未実装の margaret へ EX を指定 -> 厳格拒否）
+    const unsupportedExScen = buildBiancaScenario({
+      includeMargaret: true,
+    });
+    unsupportedExScen.dataset.reforgeExAnchors = exCatalog;
+    const realMargEntry = unsupportedExScen.dataset.rosters[unsupportedExScen.rosterId]!.entries.find(
+      (e) => e.convict_id === 'margaret'
+    )!;
+    realMargEntry.reforge = {
+      stage: 1,
+      selected_anchor_ids: [],
+      selected_ex_anchor_ids: [exEnduraCatalyst.id],
+    };
+    const unsupportedResolved = resolveUnitReforge(
+      unsupportedExScen.dataset.convicts.margaret,
+      realMargEntry,
+      exCatalog
+    );
+    expect(unsupportedResolved.supported).toBe(false);
+    expect(unsupportedResolved.modifiers).toHaveLength(0);
+    expect(unsupportedResolved.selectedExAnchors).toHaveLength(0);
+    expect(unsupportedResolved.issues.map((i) => i.code)).toContain('REFORGE_UNSUPPORTED');
+
+    const unsupportedSafetyCodes = validateDatasetIntegrity(
+      unsupportedExScen.dataset,
+      {},
+      'ja'
+    ).map((i) => i.code);
+    expect(unsupportedSafetyCodes).toContain('REFORGE_UNSUPPORTED');
+    const unsupportedLintCodes = lintTimeline(
+      buildTimeline(unsupportedExScen.dataset, unsupportedExScen.chartId, 'ja'),
+      'ja'
+    ).map((d) => d.code);
+    expect(unsupportedLintCodes).toContain('REFORGE_CONFIG_INVALID');
+    expect(
+      setRosterReforgeExAnchor(
+        unsupportedExScen.dataset.rosters[unsupportedExScen.rosterId]!,
+        'margaret',
+        exEnduraCatalyst.id,
+        unsupportedExScen.dataset.convicts,
+        exCatalog
+      ).reason
+    ).toBe('unsupported');
+
+    // stage: 0 での EX 指定も拒否（効果ゼロ）
+    const stage0ExScen = buildBiancaScenario({
+      biancaReforge: {
+        stage: 0,
+        selected_anchor_ids: [],
+        selected_ex_anchor_ids: [exUniversalReticle.id],
+      },
+    });
+    stage0ExScen.dataset.reforgeExAnchors = exCatalog;
+    const stage0Resolved = resolveUnitReforge(
+      stage0ExScen.dataset.convicts.bianca,
+      stage0ExScen.dataset.rosters[stage0ExScen.rosterId]!.entries[0],
+      exCatalog
+    );
+    expect(stage0Resolved.modifiers).toHaveLength(0);
+    expect(stage0Resolved.issues.map((i) => i.code)).toContain('REFORGE_EX_STAGE_LOCKED');
+
+    // EX コスト込みで上限 21 を超過した場合の REFORGE_COST_EXCEEDED 検出
+    const exOverCapScen = buildBiancaScenario({
+      biancaReforge: {
+        stage: 4,
+        selected_anchor_ids: [
+          'bianca_s1_closeup_reforge', // 3
+          'bianca_s1_spiral_of_silence', // 3
+          'bianca_s2_relentless_pursuit', // 5
+          'bianca_s4_hot_topic', // 5
+          'bianca_s4_public_opinion', // 3
+          'bianca_s2_atk', // 2 -> normal sum = 21
+        ],
+        selected_ex_anchor_ids: [exUniversalReticle.id], // +3 -> total 24 > 21
+      },
+    });
+    exOverCapScen.dataset.reforgeExAnchors = exCatalog;
+    expect(
+      validateDatasetIntegrity(exOverCapScen.dataset, {}, 'ja').map((i) => i.code)
+    ).toContain('REFORGE_COST_EXCEEDED');
+    expect(
+      lintTimeline(buildTimeline(exOverCapScen.dataset, exOverCapScen.chartId, 'ja'), 'ja').map(
+        (d) => d.code
+      )
+    ).toContain('REFORGE_COST_EXCEEDED');
   });
 });

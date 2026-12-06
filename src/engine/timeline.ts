@@ -560,7 +560,12 @@ export function checkRequires(
   if (requires.reforge_anchor_id !== undefined) {
     const currentStage = rosterEntry.reforge?.stage ?? 0;
     const selected = rosterEntry.reforge?.selected_anchor_ids ?? [];
-    if (currentStage <= 0 || !selected.includes(requires.reforge_anchor_id)) {
+    const selectedEx = rosterEntry.reforge?.selected_ex_anchor_ids ?? [];
+    if (
+      currentStage <= 0 ||
+      (!selected.includes(requires.reforge_anchor_id) &&
+        !selectedEx.includes(requires.reforge_anchor_id))
+    ) {
       return {
         satisfied: false,
         reason: translate(locale, 'engine.req.reforgeAnchor', {
@@ -1618,7 +1623,11 @@ function buildTimelineSinglePass(
   for (const rEntry of roster.entries) {
     resolvedReforgeByUnit.set(
       rEntry.convict_id,
-      resolveUnitReforge(dataset.convicts[rEntry.convict_id], rEntry)
+      resolveUnitReforge(
+        dataset.convicts[rEntry.convict_id],
+        rEntry,
+        dataset.reforgeExAnchors
+      )
     );
   }
   const normalAttackReplaceWindows = new Map<
@@ -1725,7 +1734,12 @@ function buildTimelineSinglePass(
 
     const reforgeLock =
       cmd.actor !== 'chief'
-        ? isActionLockedByReforge(actorConvict, rosterEntry, effectiveActionId)
+        ? isActionLockedByReforge(
+            actorConvict,
+            rosterEntry,
+            effectiveActionId,
+            dataset.reforgeExAnchors
+          )
         : { locked: false, requiredAnchorIds: [] };
     const isReforgeUnlockableAction = Boolean(
       actorReforge?.allUnlockableActionIds.has(effectiveActionId)

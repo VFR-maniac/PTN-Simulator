@@ -369,13 +369,35 @@ export const MarkConsumeReactionSpecSchema = z.object({
   requires: RequiresSchema,
 });
 
-// 汎用再構築（Reforge）マスタ定義スキーマ（段階 Ⅰ〜Ⅳ・コスト上限・白値加算・排他アンカー・宣言的アクションパッチ）
+// 汎用再構築（Reforge）マスタ定義スキーマ（段階 Ⅰ〜Ⅳ・コスト上限・白値加算・排他アンカー・宣言的アクションパッチ・EX 限突鋲地点）
 export const ReforgeStageNumberSchema = z.union([
   z.literal(1),
   z.literal(2),
   z.literal(3),
   z.literal(4),
 ]);
+
+// 実機標準の深化 1〜4 解放条件（到達段階＋累計鋲地点解放数）
+export const DEFAULT_REFORGE_STAT_REQUIRED_NODES: Readonly<
+  Record<1 | 2 | 3 | 4, number>
+> = {
+  1: 4,
+  2: 6,
+  3: 10,
+  4: 14,
+};
+
+// 実機標準のジャンプ 1〜2 解放条件（到達段階＋累計鋲地点解放数）
+export const DEFAULT_REFORGE_JUMP_REQUIRED_NODES: Readonly<
+  Partial<Record<1 | 2 | 3 | 4, number>>
+> = {
+  3: 8,
+  4: 12,
+};
+
+export function getDefaultReforgeStatNodeId(stage: 1 | 2 | 3 | 4): string {
+  return `stage_${stage}_stat`;
+}
 
 export const ReforgeStatBonusesSchema = z.object({
   hp: z.number().min(0).optional(),
@@ -384,11 +406,29 @@ export const ReforgeStatBonusesSchema = z.object({
   mdf: z.number().min(0).optional(),
 });
 
+export const ReforgeStatNodeSpecSchema = z.object({
+  id: z.string().min(1),
+  stage: ReforgeStageNumberSchema,
+  stat_bonuses: ReforgeStatBonusesSchema,
+  required_unlocked_nodes: z.number().int().min(0).optional(),
+});
+
+export const ReforgeJumpNodeSpecSchema = z.object({
+  stage: ReforgeStageNumberSchema,
+  cost_bonus: z.number().int().min(1),
+  required_unlocked_nodes: z.number().int().min(0).optional(),
+});
+
 export const ReforgeStageSpecSchema = z.object({
   stage: ReforgeStageNumberSchema,
   base_cost_cap: z.number().int().min(0),
   jump_cost_bonus: z.number().int().min(0).optional(),
+  jump_required_unlocked_nodes: z.number().int().min(0).optional(),
+  stat_node_id: z.string().min(1).optional(),
+  stat_required_unlocked_nodes: z.number().int().min(0).optional(),
   stat_bonuses: ReforgeStatBonusesSchema.default({}),
+  stat_node: ReforgeStatNodeSpecSchema.optional(),
+  jump_node: ReforgeJumpNodeSpecSchema.optional(),
 });
 
 export const ReforgeActionPatchSchema = z.object({
@@ -412,11 +452,27 @@ export const ReforgeAnchorSpecSchema = z.object({
   on_mark_reactions: z.array(MarkConsumeReactionSpecSchema).optional(),
 });
 
+// 汎用 EX（限突鋲地点）定義スキーマ（通常アンカーと効果構造を共通化し、特化制限 allowed_tendencies を保持）
+export const ReforgeExAnchorSpecSchema = z.object({
+  id: z.string().min(1),
+  name: LocalizedTextSchema,
+  summary: LocalizedTextSchema.optional(),
+  source_convict_id: z.string().min(1).optional(),
+  cost: z.number().int().min(0),
+  min_stage: ReforgeStageNumberSchema.default(1),
+  allowed_tendencies: z.array(TendencySchema).optional(),
+  modifiers: z.array(ModifierSpecSchema).default([]),
+  action_patches: z.array(ReforgeActionPatchSchema).default([]),
+  unlock_action_ids: z.array(z.string().min(1)).default([]),
+  on_mark_reactions: z.array(MarkConsumeReactionSpecSchema).optional(),
+  pending_verifications: PendingVerificationListSchema.optional(),
+});
+
 export const ReforgeSpecSchema = z
   .object({
     stages: z.array(ReforgeStageSpecSchema).min(1).max(4),
-    // ジャンプ解放時のコスト加算方式（既定 stage_only: 到達段階の jump_cost_bonus を加算 / cumulative: 到達段階まで累計加算）
-    jump_bonus_mode: z.enum(['stage_only', 'cumulative']).default('stage_only'),
+    // ジャンプ解放時のコスト加算方式（実機確定の既定 cumulative: 到達段階まで累計加算 / stage_only: 到達段階単体加算）
+    jump_bonus_mode: z.enum(['stage_only', 'cumulative']).default('cumulative'),
     anchors: z.array(ReforgeAnchorSpecSchema).default([]),
   })
   .superRefine((reforge, ctx) => {
@@ -658,9 +714,12 @@ export type MarkConsumeFollowUpAttackSpec = z.infer<typeof MarkConsumeFollowUpAt
 export type MarkConsumeReactionSpec = z.infer<typeof MarkConsumeReactionSpecSchema>;
 export type ReforgeStageNumber = z.infer<typeof ReforgeStageNumberSchema>;
 export type ReforgeStatBonuses = z.infer<typeof ReforgeStatBonusesSchema>;
+export type ReforgeStatNodeSpec = z.infer<typeof ReforgeStatNodeSpecSchema>;
+export type ReforgeJumpNodeSpec = z.infer<typeof ReforgeJumpNodeSpecSchema>;
 export type ReforgeStageSpec = z.infer<typeof ReforgeStageSpecSchema>;
 export type ReforgeActionPatch = z.infer<typeof ReforgeActionPatchSchema>;
 export type ReforgeAnchorSpec = z.infer<typeof ReforgeAnchorSpecSchema>;
+export type ReforgeExAnchorSpec = z.infer<typeof ReforgeExAnchorSpecSchema>;
 export type ReforgeSpec = z.infer<typeof ReforgeSpecSchema>;
 export type OpeningSummonGuardSpec = z.infer<typeof OpeningSummonGuardSpecSchema>;
 export type UltEnergyRefundTriggerAction = z.infer<typeof UltEnergyRefundTriggerActionSchema>;

@@ -7,6 +7,7 @@ import {
   ConvictSchema,
   CrimebrandsFileSchema,
   ModulesFileSchema,
+  ReforgeExAnchorsFileSchema,
   RosterFileSchema,
   RulesFileSchema,
   StageSchema,
@@ -16,6 +17,7 @@ import {
   type Crimebrand,
   type GameDataset,
   type ModuleSpec,
+  type ReforgeExAnchorSpec,
   type RosterFile,
   type RulesFile,
   type Stage,
@@ -48,6 +50,7 @@ export function loadDatasetFromRawFiles(
   const crimebrands: Record<string, Crimebrand> = {};
   const chiefPotestas: Record<string, ChiefPotestas> = {};
   const modules: Record<string, ModuleSpec> = {};
+  const reforgeExAnchors: Record<string, ReforgeExAnchorSpec> = {};
   const stages: Record<string, Stage> = {};
   const rosters: Record<string, RosterFile> = {};
   const charts: Record<string, ChartFile> = {};
@@ -181,6 +184,32 @@ export function loadDatasetFromRawFiles(
       continue;
     }
 
+    if (path === 'data/master/reforge_ex.yaml') {
+      sources.reforgeExAnchors = path;
+      const res = parseAndValidateYaml(rawYaml, ReforgeExAnchorsFileSchema, {
+        source: path,
+        maxBytes: options.maxBytes,
+        locale: options.locale,
+      });
+      if (!res.ok) {
+        issues.push(...res.issues);
+      } else {
+        for (const ex of res.data.ex_anchors) {
+          if (reforgeExAnchors[ex.id]) {
+            issues.push({
+              code: 'DUPLICATE_ID',
+              source: path,
+              path: `ex_anchors[${ex.id}].id`,
+              message: `Duplicate reforge EX anchor id '${ex.id}'.`,
+            });
+          } else {
+            reforgeExAnchors[ex.id] = ex;
+          }
+        }
+      }
+      continue;
+    }
+
     if (path.startsWith('data/stages/') && path.endsWith('.yaml')) {
       const res = parseAndValidateYaml(rawYaml, StageSchema, {
         source: path,
@@ -273,6 +302,7 @@ export function loadDatasetFromRawFiles(
     crimebrands,
     chiefPotestas,
     modules,
+    reforgeExAnchors,
     stages,
     rosters,
     charts,

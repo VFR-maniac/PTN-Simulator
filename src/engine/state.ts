@@ -490,7 +490,10 @@ export function getStateAt(
     if (convict) {
       const combinedPassives =
         convict.reforge && entry.reforge && entry.reforge.stage > 0
-          ? [...convict.passives, ...resolveUnitReforge(convict, entry).modifiers]
+          ? [
+              ...convict.passives,
+              ...resolveUnitReforge(convict, entry, sim.dataset.reforgeExAnchors).modifiers,
+            ]
           : convict.passives;
       for (const passive of combinedPassives) {
         if (suppressedMods?.has(passive.id)) {

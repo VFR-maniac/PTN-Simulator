@@ -91,6 +91,9 @@ function inferVirtualDataPath(
     if ('modules' in topLevel) {
       return { virtualPath: 'data/master/modules.yaml', category: 'modules' };
     }
+    if ('ex_anchors' in topLevel) {
+      return { virtualPath: 'data/master/reforge_ex.yaml', category: 'reforge_ex' };
+    }
     if ('commands' in topLevel || 'stage_id' in topLevel || 'roster_id' in topLevel) {
       return { virtualPath: `data/charts/${safeName}`, category: 'chart', parsedId };
     }

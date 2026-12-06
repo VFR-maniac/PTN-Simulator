@@ -3,8 +3,13 @@
 import yaml from 'js-yaml';
 import { resolveLocalizedText, translate, type Locale } from '../i18n/index.ts';
 import {
+  canConvictEquipReforgeExAnchor,
   resolveReforgeCostCap,
+  resolveReforgeJumpNodes,
+  resolveReforgeStatNodes,
   resolveUnitReforge,
+  type ReforgeExAnchorCatalog,
+  type ResolvedUnitReforge,
 } from '../engine/reforge.ts';
 import type { StatQuad } from '../engine/stats.ts';
 import { getFootprintTiles } from '../safety/safety_guard.ts';
@@ -21,6 +26,8 @@ import {
   type GridPos,
   type LocalizedText,
   type Rarity,
+  type ReforgeExAnchorSpec,
+  type ReforgeStageNumber,
   type RosterEntry,
   type RosterFile,
   type RosterReforgeConfig,
@@ -145,6 +152,32 @@ export interface ToggleReforgeAnchorResult {
     | 'stage_locked'
     | 'cost_exceeded';
   replacedAnchorId?: string;
+}
+
+export interface SetReforgeExAnchorResult {
+  roster: RosterFile;
+  changed: boolean;
+  reason:
+    | 'selected'
+    | 'cleared'
+    | 'unsupported'
+    | 'unknown_unit'
+    | 'unknown_ex'
+    | 'stage_locked'
+    | 'tendency_mismatch'
+    | 'cost_exceeded';
+}
+
+export interface ReforgeExAnchorOption {
+  anchor: ReforgeExAnchorSpec;
+  selected: boolean;
+  eligible: boolean;
+  disabled: boolean;
+  ineligibleReason?: 'reforge_unsupported' | 'stage_locked' | 'tendency_mismatch';
+  wouldExceedCost: boolean;
+  effectiveAddedCost: number;
+  requiredStage?: ReforgeStageNumber;
+  allowedTendencies?: Tendency[];
 }
 
 export interface ComplianceSelectOption {
@@ -371,21 +404,8 @@ function cleanEntry(entry: RosterEntry): RosterEntry {
     cleaned.reforge_atk_bonus = Math.min(300, Math.max(0, Math.round(entry.reforge_atk_bonus * 100) / 100));
   }
   if (entry.reforge) {
-    const rawStage = clampInt(entry.reforge.stage, 0, 4, 0) as RosterReforgeStage;
-    const rawAnchors = Array.from(
-      new Set(entry.reforge.selected_anchor_ids.filter((id) => id.trim().length > 0))
-    );
-    if (rawStage > 0 || rawAnchors.length > 0) {
-      const cleanedReforge: RosterReforgeConfig = {
-        stage: rawStage,
-        selected_anchor_ids: rawAnchors,
-      };
-      if (entry.reforge.jump_unlocked) {
-        cleanedReforge.jump_unlocked = true;
-      }
-      if (entry.reforge.jump_stages && entry.reforge.jump_stages.length > 0) {
-        cleanedReforge.jump_stages = [...entry.reforge.jump_stages];
-      }
+    const cleanedReforge = cleanRosterReforgeConfig(entry.reforge);
+    if (cleanedReforge) {
       cleaned.reforge = cleanedReforge;
     }
   }
@@ -679,21 +699,15 @@ export function updateRosterUnitParams(
     }
   }
   if (patch.reforge !== undefined) {
-    if (patch.reforge === null || (patch.reforge.stage === 0 && patch.reforge.selected_anchor_ids.length === 0)) {
+    if (patch.reforge === null) {
       delete entry.reforge;
     } else {
-      const nextStage = clampInt(patch.reforge.stage, 0, 4, 0) as RosterReforgeStage;
-      const nextAnchors = Array.from(
-        new Set(patch.reforge.selected_anchor_ids.filter((id) => id.trim().length > 0))
-      );
-      entry.reforge = {
-        stage: nextStage,
-        ...(patch.reforge.jump_unlocked ? { jump_unlocked: true } : {}),
-        ...(patch.reforge.jump_stages && patch.reforge.jump_stages.length > 0
-          ? { jump_stages: [...patch.reforge.jump_stages] }
-          : {}),
-        selected_anchor_ids: nextAnchors,
-      };
+      const cleanedReforge = cleanRosterReforgeConfig(patch.reforge);
+      if (!cleanedReforge) {
+        delete entry.reforge;
+      } else {
+        entry.reforge = cleanedReforge;
+      }
     }
   }
   if (patch.shackle !== undefined) {
@@ -1824,17 +1838,120 @@ export function replaceConvictInRoster(
 
 // ---- 2.5. 汎用再構築（Reforge）純粋編集ヘルパ ----
 
-function pruneAnchorsToCap(
+function cleanRosterReforgeConfig(
+  raw: RosterReforgeConfig
+): RosterReforgeConfig | undefined {
+  const rawStage = clampInt(raw.stage, 0, 4, 0) as RosterReforgeStage;
+  const rawAnchors = Array.from(
+    new Set(raw.selected_anchor_ids.filter((id) => id.trim().length > 0))
+  );
+  const rawExAnchors = Array.from(
+    new Set((raw.selected_ex_anchor_ids ?? []).filter((id) => id.trim().length > 0))
+  );
+  const rawDisabledStats = Array.from(
+    new Set((raw.disabled_stat_node_ids ?? []).filter((id) => id.trim().length > 0))
+  );
+  const rawDisabledJumps = Array.from(
+    new Set(
+      (raw.disabled_jump_stages ?? []).filter(
+        (s): s is ReforgeStageNumber => s === 1 || s === 2 || s === 3 || s === 4
+      )
+    )
+  ).sort((a, b) => a - b);
+
+  if (rawStage === 0 && rawAnchors.length === 0 && rawExAnchors.length === 0) {
+    return undefined;
+  }
+
+  const cleanedReforge: RosterReforgeConfig = {
+    stage: rawStage,
+    selected_anchor_ids: rawAnchors,
+  };
+  if (raw.jump_unlocked === false) {
+    cleanedReforge.jump_unlocked = false;
+  } else if (raw.jump_unlocked === true) {
+    cleanedReforge.jump_unlocked = true;
+  }
+  if (raw.jump_stages && raw.jump_stages.length > 0) {
+    cleanedReforge.jump_stages = [...raw.jump_stages];
+  }
+  if (rawDisabledStats.length > 0) {
+    cleanedReforge.disabled_stat_node_ids = rawDisabledStats;
+  }
+  if (rawDisabledJumps.length > 0) {
+    cleanedReforge.disabled_jump_stages = rawDisabledJumps;
+  }
+  if (rawExAnchors.length > 0) {
+    cleanedReforge.selected_ex_anchor_ids = rawExAnchors;
+  }
+  return cleanedReforge;
+}
+
+/**
+ * 旧「再構築ATK」手動数値入力欄を表示すべきかを判定する純粋ヘルパ。
+ * 構造化 reforge を持つコンビクトでは非表示とし、非構造化キャラの後方互換入力のみ維持する。
+ */
+export function shouldShowLegacyReforgeAtkInput(
+  convict: Pick<Convict, 'reforge'> | undefined
+): boolean {
+  return !convict?.reforge;
+}
+
+/**
+ * 編成 UI の EX（限突鋲地点）セクション向け選択肢一覧を構築する純粋ヘルパ。
+ * 再構築未実装キャラに対しては空配列を返し、特化不一致・段階未達・コスト超過を明示判定する。
+ */
+export function getReforgeExAnchorOptions(
+  convict: Convict | undefined,
+  resolvedReforge: ResolvedUnitReforge,
+  reforgeExAnchors?: ReforgeExAnchorCatalog
+): ReforgeExAnchorOption[] {
+  if (!convict?.reforge || !reforgeExAnchors) {
+    return [];
+  }
+  const exList = Object.values(reforgeExAnchors).sort((a, b) => a.id.localeCompare(b.id));
+  if (exList.length === 0) {
+    return [];
+  }
+  const currentEquippedExCost = resolvedReforge.selectedExAnchors.reduce(
+    (sum, ex) => sum + ex.cost,
+    0
+  );
+
+  return exList.map((anchor) => {
+    const selected = resolvedReforge.selectedExAnchorIdSet.has(anchor.id);
+    const check = canConvictEquipReforgeExAnchor(convict, anchor, resolvedReforge.stage);
+    const effectiveAddedCost = selected ? 0 : anchor.cost - currentEquippedExCost;
+    const wouldExceedCost =
+      !selected &&
+      check.eligible &&
+      resolvedReforge.usedCost + effectiveAddedCost > resolvedReforge.maxCost;
+    return {
+      anchor,
+      selected,
+      eligible: check.eligible,
+      disabled: !check.eligible || wouldExceedCost,
+      ineligibleReason: check.reason,
+      wouldExceedCost,
+      effectiveAddedCost,
+      requiredStage: check.requiredStage,
+      allowedTendencies: check.allowedTendencies,
+    };
+  });
+}
+
+function pruneSelectionToCap(
   convict: Convict,
   stage: RosterReforgeStage,
-  jumpUnlocked: boolean,
-  anchorIds: readonly string[]
-): string[] {
+  maxCost: number,
+  anchorIds: readonly string[],
+  exAnchorIds: readonly string[],
+  reforgeExAnchors?: ReforgeExAnchorCatalog
+): { anchorIds: string[]; exAnchorIds: string[] } {
   const reforge = convict.reforge;
-  if (!reforge || stage === 0) return [];
-  const cap = resolveReforgeCostCap(reforge, stage, jumpUnlocked).maxCost;
+  if (!reforge || stage === 0) return { anchorIds: [], exAnchorIds: [] };
   const anchorById = new Map(reforge.anchors.map((a) => [a.id, a]));
-  const kept: string[] = [];
+  const keptAnchors: string[] = [];
   const usedGroups = new Set<string>();
   let usedCost = 0;
 
@@ -1846,18 +1963,106 @@ function pruneAnchorsToCap(
       if (usedGroups.has(anchor.exclusive_group)) continue;
       usedGroups.add(anchor.exclusive_group);
     }
-    if (usedCost + anchor.cost > cap) continue;
+    if (usedCost + anchor.cost > maxCost) continue;
     usedCost += anchor.cost;
-    kept.push(id);
+    keptAnchors.push(id);
   }
-  return kept;
+
+  const keptEx: string[] = [];
+  if (reforgeExAnchors && exAnchorIds.length > 0) {
+    for (const exId of exAnchorIds) {
+      if (keptEx.length >= 1) break;
+      const ex = reforgeExAnchors[exId];
+      if (!ex) continue;
+      if (!canConvictEquipReforgeExAnchor(convict, ex, stage).eligible) continue;
+      if (usedCost + ex.cost > maxCost) continue;
+      usedCost += ex.cost;
+      keptEx.push(exId);
+    }
+  } else if (!reforgeExAnchors && exAnchorIds.length > 0) {
+    // カタログ未渡し時でも既存指定を不用意に破壊しない（段階0時は上で既に空返却済み）
+    keptEx.push(...exAnchorIds.slice(0, 1));
+  }
+
+  return { anchorIds: keptAnchors, exAnchorIds: keptEx };
+}
+
+function buildNormalizedReforgeConfig(
+  convict: Convict,
+  stage: RosterReforgeStage,
+  opts: {
+    jumpUnlocked?: boolean;
+    disabledStatNodeIds?: readonly string[];
+    disabledJumpStages?: readonly ReforgeStageNumber[];
+    selectedAnchorIds: readonly string[];
+    selectedExAnchorIds?: readonly string[];
+  },
+  reforgeExAnchors?: ReforgeExAnchorCatalog
+): RosterReforgeConfig | null {
+  const reforge = convict.reforge;
+  if (!reforge || stage === 0) {
+    return null;
+  }
+
+  const validStatNodeIds = new Set(
+    resolveReforgeStatNodes(reforge, stage).map((n) => n.id)
+  );
+  const prunedDisabledStats = Array.from(
+    new Set((opts.disabledStatNodeIds ?? []).filter((id) => validStatNodeIds.has(id)))
+  );
+
+  const validJumpStages = new Set(
+    resolveReforgeJumpNodes(reforge, stage).map((n) => n.stage)
+  );
+  const prunedDisabledJumps = Array.from(
+    new Set((opts.disabledJumpStages ?? []).filter((s) => validJumpStages.has(s)))
+  ).sort((a, b) => a - b);
+
+  const preserveLegacyJumpFalse =
+    opts.jumpUnlocked === false && validJumpStages.size > 0;
+  const effectiveJumpUnlocked = !preserveLegacyJumpFalse;
+
+  const capInfo = resolveReforgeCostCap(
+    reforge,
+    stage,
+    effectiveJumpUnlocked,
+    undefined,
+    prunedDisabledJumps
+  );
+  const pruned = pruneSelectionToCap(
+    convict,
+    stage,
+    capInfo.maxCost,
+    opts.selectedAnchorIds,
+    opts.selectedExAnchorIds ?? [],
+    reforgeExAnchors
+  );
+
+  const nextConfig: RosterReforgeConfig = {
+    stage,
+    selected_anchor_ids: pruned.anchorIds,
+  };
+  if (preserveLegacyJumpFalse) {
+    nextConfig.jump_unlocked = false;
+  }
+  if (prunedDisabledStats.length > 0) {
+    nextConfig.disabled_stat_node_ids = prunedDisabledStats;
+  }
+  if (!preserveLegacyJumpFalse && prunedDisabledJumps.length > 0) {
+    nextConfig.disabled_jump_stages = prunedDisabledJumps;
+  }
+  if (pruned.exAnchorIds.length > 0) {
+    nextConfig.selected_ex_anchor_ids = pruned.exAnchorIds;
+  }
+  return nextConfig;
 }
 
 export function setRosterUnitReforgeStage(
   roster: RosterFile,
   unitId: string,
   stage: RosterReforgeStage,
-  convictMaster: Readonly<Record<string, Convict>>
+  convictMaster: Readonly<Record<string, Convict>>,
+  reforgeExAnchors?: ReforgeExAnchorCatalog
 ): RosterFile {
   const convict = convictMaster[unitId];
   const entry = roster.entries.find((e) => e.convict_id === unitId);
@@ -1867,68 +2072,233 @@ export function setRosterUnitReforgeStage(
   if (stage === 0) {
     return updateRosterUnitParams(roster, unitId, { reforge: null }, convictMaster);
   }
-  const curJump = Boolean(entry.reforge?.jump_unlocked);
-  const capInfo = resolveReforgeCostCap(convict.reforge, stage, curJump);
-  const nextJump = capInfo.hasJumpOption ? curJump : false;
-  const prunedAnchors = pruneAnchorsToCap(
+  const cur = entry.reforge;
+  const nextReforge = buildNormalizedReforgeConfig(
     convict,
     stage,
-    nextJump,
-    entry.reforge?.selected_anchor_ids ?? []
-  );
-  return updateRosterUnitParams(
-    roster,
-    unitId,
     {
-      reforge: {
-        stage,
-        ...(nextJump ? { jump_unlocked: true } : {}),
-        selected_anchor_ids: prunedAnchors,
-      },
+      jumpUnlocked: cur?.jump_unlocked === false ? false : undefined,
+      disabledStatNodeIds: cur?.disabled_stat_node_ids,
+      disabledJumpStages: cur?.disabled_jump_stages,
+      selectedAnchorIds: cur?.selected_anchor_ids ?? [],
+      selectedExAnchorIds: cur?.selected_ex_anchor_ids,
     },
-    convictMaster
+    reforgeExAnchors
   );
+  return updateRosterUnitParams(roster, unitId, { reforge: nextReforge }, convictMaster);
 }
 
+/**
+ * 特定の深化ノード（stage_1_stat〜stage_4_stat）を個別に解放（enabled=true）／未開放（enabled=false）へ切り替える純粋ヘルパ。
+ * 全解放時は disabled_stat_node_ids を省略し、クリーンな Roster YAML を維持する。
+ */
+export function toggleRosterReforgeStatNode(
+  roster: RosterFile,
+  unitId: string,
+  statNodeId: string,
+  enabled: boolean,
+  convictMaster: Readonly<Record<string, Convict>>,
+  reforgeExAnchors?: ReforgeExAnchorCatalog
+): RosterFile {
+  const convict = convictMaster[unitId];
+  const entry = roster.entries.find((e) => e.convict_id === unitId);
+  if (!convict?.reforge || !entry?.reforge || entry.reforge.stage === 0) {
+    return cloneRoster(roster);
+  }
+  const stage = entry.reforge.stage;
+  const curDisabled = new Set(entry.reforge.disabled_stat_node_ids ?? []);
+  if (enabled) {
+    curDisabled.delete(statNodeId);
+  } else {
+    curDisabled.add(statNodeId);
+  }
+  const nextReforge = buildNormalizedReforgeConfig(
+    convict,
+    stage,
+    {
+      jumpUnlocked: entry.reforge.jump_unlocked === false ? false : undefined,
+      disabledStatNodeIds: Array.from(curDisabled),
+      disabledJumpStages: entry.reforge.disabled_jump_stages,
+      selectedAnchorIds: entry.reforge.selected_anchor_ids,
+      selectedExAnchorIds: entry.reforge.selected_ex_anchor_ids,
+    },
+    reforgeExAnchors
+  );
+  return updateRosterUnitParams(roster, unitId, { reforge: nextReforge }, convictMaster);
+}
+
+/**
+ * 特定のジャンプ段階（3 / 4）を個別に解放（enabled=true）／未開放（enabled=false）へ切り替える純粋ヘルパ。
+ * 上限縮小時は超過する通常アンカー・EX を安全に剪定し、全解放時は disabled_jump_stages を省略する。
+ */
+export function toggleRosterReforgeJumpStage(
+  roster: RosterFile,
+  unitId: string,
+  jumpStage: ReforgeStageNumber,
+  enabled: boolean,
+  convictMaster: Readonly<Record<string, Convict>>,
+  reforgeExAnchors?: ReforgeExAnchorCatalog
+): RosterFile {
+  const convict = convictMaster[unitId];
+  const entry = roster.entries.find((e) => e.convict_id === unitId);
+  if (!convict?.reforge || !entry?.reforge || entry.reforge.stage === 0) {
+    return cloneRoster(roster);
+  }
+  const stage = entry.reforge.stage;
+  const currentNodes = resolveReforgeJumpNodes(convict.reforge, stage, entry.reforge);
+  if (!currentNodes.some((n) => n.stage === jumpStage)) {
+    return cloneRoster(roster);
+  }
+
+  const nextDisabled = new Set<ReforgeStageNumber>(
+    currentNodes.filter((n) => !n.enabled).map((n) => n.stage)
+  );
+  if (enabled) {
+    nextDisabled.delete(jumpStage);
+  } else {
+    nextDisabled.add(jumpStage);
+  }
+
+  const nextReforge = buildNormalizedReforgeConfig(
+    convict,
+    stage,
+    {
+      disabledStatNodeIds: entry.reforge.disabled_stat_node_ids,
+      disabledJumpStages: Array.from(nextDisabled),
+      selectedAnchorIds: entry.reforge.selected_anchor_ids,
+      selectedExAnchorIds: entry.reforge.selected_ex_anchor_ids,
+    },
+    reforgeExAnchors
+  );
+  return updateRosterUnitParams(roster, unitId, { reforge: nextReforge }, convictMaster);
+}
+
+/**
+ * 後方互換ヘルパ：到達段階以下の全ジャンプを一括で解放／未開放へ切り替える。
+ */
 export function toggleRosterUnitReforgeJump(
   roster: RosterFile,
   unitId: string,
   jumpUnlocked: boolean,
-  convictMaster: Readonly<Record<string, Convict>>
+  convictMaster: Readonly<Record<string, Convict>>,
+  reforgeExAnchors?: ReforgeExAnchorCatalog
 ): RosterFile {
   const convict = convictMaster[unitId];
   const entry = roster.entries.find((e) => e.convict_id === unitId);
-  if (!convict?.reforge || !entry || !entry.reforge || entry.reforge.stage === 0) {
+  if (!convict?.reforge || !entry?.reforge || entry.reforge.stage === 0) {
     return cloneRoster(roster);
   }
   const stage = entry.reforge.stage;
-  const capInfo = resolveReforgeCostCap(convict.reforge, stage, jumpUnlocked);
-  const effectiveJump = capInfo.hasJumpOption ? jumpUnlocked : false;
-  const prunedAnchors = pruneAnchorsToCap(
+  const allJumpStages = resolveReforgeJumpNodes(convict.reforge, stage).map((n) => n.stage);
+  const nextReforge = buildNormalizedReforgeConfig(
     convict,
     stage,
-    effectiveJump,
-    entry.reforge.selected_anchor_ids
-  );
-  return updateRosterUnitParams(
-    roster,
-    unitId,
     {
-      reforge: {
-        stage,
-        ...(effectiveJump ? { jump_unlocked: true } : {}),
-        selected_anchor_ids: prunedAnchors,
-      },
+      disabledStatNodeIds: entry.reforge.disabled_stat_node_ids,
+      disabledJumpStages: jumpUnlocked ? [] : allJumpStages,
+      selectedAnchorIds: entry.reforge.selected_anchor_ids,
+      selectedExAnchorIds: entry.reforge.selected_ex_anchor_ids,
     },
-    convictMaster
+    reforgeExAnchors
   );
+  return updateRosterUnitParams(roster, unitId, { reforge: nextReforge }, convictMaster);
+}
+
+/**
+ * 汎用 EX（限突鋲地点）の装備・解除を行う純粋ヘルパ（最大 1 枠・再構築実装済み＆特化一致＆コスト上限を厳格検証）。
+ */
+export function setRosterReforgeExAnchor(
+  roster: RosterFile,
+  unitId: string,
+  exAnchorId: string | null,
+  convictMaster: Readonly<Record<string, Convict>>,
+  reforgeExAnchors?: ReforgeExAnchorCatalog
+): SetReforgeExAnchorResult {
+  const entry = roster.entries.find((e) => e.convict_id === unitId);
+  if (!entry) {
+    return { roster: cloneRoster(roster), changed: false, reason: 'unknown_unit' };
+  }
+  const convict = convictMaster[unitId];
+  if (!convict?.reforge) {
+    return { roster: cloneRoster(roster), changed: false, reason: 'unsupported' };
+  }
+  const cur = entry.reforge;
+  const stage = cur?.stage ?? 0;
+  if (exAnchorId === null) {
+    if (!cur || !cur.selected_ex_anchor_ids || cur.selected_ex_anchor_ids.length === 0) {
+      return { roster: cloneRoster(roster), changed: false, reason: 'cleared' };
+    }
+    const nextReforge = buildNormalizedReforgeConfig(
+      convict,
+      stage,
+      {
+        jumpUnlocked: cur.jump_unlocked === false ? false : undefined,
+        disabledStatNodeIds: cur.disabled_stat_node_ids,
+        disabledJumpStages: cur.disabled_jump_stages,
+        selectedAnchorIds: cur.selected_anchor_ids,
+        selectedExAnchorIds: [],
+      },
+      reforgeExAnchors
+    );
+    return {
+      roster: updateRosterUnitParams(roster, unitId, { reforge: nextReforge }, convictMaster),
+      changed: true,
+      reason: 'cleared',
+    };
+  }
+
+  const exAnchor = reforgeExAnchors?.[exAnchorId];
+  if (!exAnchor) {
+    return { roster: cloneRoster(roster), changed: false, reason: 'unknown_ex' };
+  }
+  if (stage === 0 || exAnchor.min_stage > stage) {
+    return { roster: cloneRoster(roster), changed: false, reason: 'stage_locked' };
+  }
+  const eligibility = canConvictEquipReforgeExAnchor(convict, exAnchor, stage);
+  if (!eligibility.eligible) {
+    return {
+      roster: cloneRoster(roster),
+      changed: false,
+      reason:
+        eligibility.reason === 'tendency_mismatch'
+          ? 'tendency_mismatch'
+          : eligibility.reason === 'stage_locked'
+            ? 'stage_locked'
+            : 'unsupported',
+    };
+  }
+
+  const resolved = resolveUnitReforge(convict, entry, reforgeExAnchors);
+  const normalUsedCost = resolved.selectedAnchors.reduce((sum, a) => sum + a.cost, 0);
+  if (normalUsedCost + exAnchor.cost > resolved.maxCost) {
+    return { roster: cloneRoster(roster), changed: false, reason: 'cost_exceeded' };
+  }
+
+  const nextReforge = buildNormalizedReforgeConfig(
+    convict,
+    stage,
+    {
+      jumpUnlocked: cur?.jump_unlocked === false ? false : undefined,
+      disabledStatNodeIds: cur?.disabled_stat_node_ids,
+      disabledJumpStages: cur?.disabled_jump_stages,
+      selectedAnchorIds: cur?.selected_anchor_ids ?? [],
+      selectedExAnchorIds: [exAnchorId],
+    },
+    reforgeExAnchors
+  );
+  return {
+    roster: updateRosterUnitParams(roster, unitId, { reforge: nextReforge }, convictMaster),
+    changed: true,
+    reason: 'selected',
+  };
 }
 
 export function toggleRosterUnitReforgeAnchor(
   roster: RosterFile,
   unitId: string,
   anchorId: string,
-  convictMaster: Readonly<Record<string, Convict>>
+  convictMaster: Readonly<Record<string, Convict>>,
+  reforgeExAnchors?: ReforgeExAnchorCatalog
 ): ToggleReforgeAnchorResult {
   const entry = roster.entries.find((e) => e.convict_id === unitId);
   if (!entry) {
@@ -1943,24 +2313,31 @@ export function toggleRosterUnitReforgeAnchor(
     return { roster: cloneRoster(roster), changed: false, reason: 'unknown_anchor' };
   }
 
-  const resolved = resolveUnitReforge(convict, entry);
+  const resolved = resolveUnitReforge(convict, entry, reforgeExAnchors);
   if (resolved.stage === 0 || targetAnchor.min_stage > resolved.stage) {
     return { roster: cloneRoster(roster), changed: false, reason: 'stage_locked' };
   }
 
-  const currentIds = [...(entry.reforge?.selected_anchor_ids ?? [])];
+  const cur = entry.reforge;
+  const currentIds = [...(cur?.selected_anchor_ids ?? [])];
   if (currentIds.includes(anchorId)) {
     const nextIds = currentIds.filter((id) => id !== anchorId);
+    const nextReforge = buildNormalizedReforgeConfig(
+      convict,
+      resolved.stage,
+      {
+        jumpUnlocked: cur?.jump_unlocked === false ? false : undefined,
+        disabledStatNodeIds: cur?.disabled_stat_node_ids,
+        disabledJumpStages: cur?.disabled_jump_stages,
+        selectedAnchorIds: nextIds,
+        selectedExAnchorIds: cur?.selected_ex_anchor_ids,
+      },
+      reforgeExAnchors
+    );
     const nextRoster = updateRosterUnitParams(
       roster,
       unitId,
-      {
-        reforge: {
-          stage: resolved.stage,
-          ...(resolved.jumpUnlocked ? { jump_unlocked: true } : {}),
-          selected_anchor_ids: nextIds,
-        },
-      },
+      { reforge: nextReforge },
       convictMaster
     );
     return { roster: nextRoster, changed: true, reason: 'deselected' };
@@ -1979,7 +2356,8 @@ export function toggleRosterUnitReforgeAnchor(
     }
   }
 
-  let nextUsedCost = targetAnchor.cost;
+  const exUsedCost = resolved.selectedExAnchors.reduce((sum, ex) => sum + ex.cost, 0);
+  let nextUsedCost = targetAnchor.cost + exUsedCost;
   for (const id of filteredIds) {
     nextUsedCost += anchorById.get(id)?.cost ?? 0;
   }
@@ -1988,16 +2366,22 @@ export function toggleRosterUnitReforgeAnchor(
   }
 
   const nextIds = [...filteredIds, anchorId];
+  const nextReforge = buildNormalizedReforgeConfig(
+    convict,
+    resolved.stage,
+    {
+      jumpUnlocked: cur?.jump_unlocked === false ? false : undefined,
+      disabledStatNodeIds: cur?.disabled_stat_node_ids,
+      disabledJumpStages: cur?.disabled_jump_stages,
+      selectedAnchorIds: nextIds,
+      selectedExAnchorIds: cur?.selected_ex_anchor_ids,
+    },
+    reforgeExAnchors
+  );
   const nextRoster = updateRosterUnitParams(
     roster,
     unitId,
-    {
-      reforge: {
-        stage: resolved.stage,
-        ...(resolved.jumpUnlocked ? { jump_unlocked: true } : {}),
-        selected_anchor_ids: nextIds,
-      },
-    },
+    { reforge: nextReforge },
     convictMaster
   );
   return {
@@ -2061,17 +2445,42 @@ export function serializeRosterToYaml(
     if (entry.reconstructions.length > 0) {
       row.reconstructions = [...entry.reconstructions];
     }
-    if (entry.reforge && (entry.reforge.stage > 0 || entry.reforge.selected_anchor_ids.length > 0)) {
+    if (
+      entry.reforge &&
+      (entry.reforge.stage > 0 ||
+        entry.reforge.selected_anchor_ids.length > 0 ||
+        (entry.reforge.selected_ex_anchor_ids?.length ?? 0) > 0)
+    ) {
       const rfRow: Record<string, unknown> = {
         stage: entry.reforge.stage,
       };
-      if (entry.reforge.jump_unlocked) {
+      if (entry.reforge.jump_unlocked === false) {
+        rfRow.jump_unlocked = false;
+      } else if (entry.reforge.jump_unlocked === true) {
         rfRow.jump_unlocked = true;
       }
       if (entry.reforge.jump_stages && entry.reforge.jump_stages.length > 0) {
         rfRow.jump_stages = [...entry.reforge.jump_stages];
       }
+      if (
+        entry.reforge.disabled_stat_node_ids &&
+        entry.reforge.disabled_stat_node_ids.length > 0
+      ) {
+        rfRow.disabled_stat_node_ids = [...entry.reforge.disabled_stat_node_ids];
+      }
+      if (
+        entry.reforge.disabled_jump_stages &&
+        entry.reforge.disabled_jump_stages.length > 0
+      ) {
+        rfRow.disabled_jump_stages = [...entry.reforge.disabled_jump_stages];
+      }
       rfRow.selected_anchor_ids = [...entry.reforge.selected_anchor_ids];
+      if (
+        entry.reforge.selected_ex_anchor_ids &&
+        entry.reforge.selected_ex_anchor_ids.length > 0
+      ) {
+        rfRow.selected_ex_anchor_ids = [...entry.reforge.selected_ex_anchor_ids];
+      }
       row.reforge = rfRow;
     }
     if (entry.crimebrands.length > 0) {

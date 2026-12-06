@@ -1862,6 +1862,16 @@ export const jaMessages = {
     "コンビクト '{convictId}' の再構築アンカー '{anchorId}' は段階 {requiredStage} 以上が必要ですが現在段階 {currentStage} です。",
   'safety.reforgeExclusiveConflict':
     "コンビクト '{convictId}' の再構築アンカー '{anchorId}' は排他グループ '{group}' 内で重複選択されています。",
+  'safety.reforgeUnknownExAnchor':
+    "コンビクト '{convictId}' に未定義の汎用 EX（限突鋲地点） '{exAnchorId}' が指定されています。",
+  'safety.reforgeDuplicateExAnchor':
+    "コンビクト '{convictId}' の汎用 EX（限突鋲地点） '{exAnchorId}' が重複指定されています。",
+  'safety.reforgeExStageLocked':
+    "コンビクト '{convictId}' の汎用 EX '{exAnchorId}' は段階 {requiredStage} 以上が必要ですが現在段階 {currentStage} です。",
+  'safety.reforgeExTendencyMismatch':
+    "コンビクト '{convictId}'（{tendency}）は特化制限（{allowed}限定）のため汎用 EX '{exAnchorId}' を装備できません。",
+  'safety.reforgeExLimitExceeded':
+    "コンビクト '{convictId}' の汎用 EX '{exAnchorId}' は同時装備枠上限（最大 {max} 枠）を超過しています。",
   'safety.reforgeCostExceeded':
     "コンビクト '{convictId}' の再構築選択コスト合計 ({usedCost}) が有効コスト上限 ({maxCost}) を超過しています。",
   'safety.reforgeActionLocked':
@@ -1873,6 +1883,16 @@ export const jaMessages = {
     "{actor} の再構築アンカー '{anchorId}' は段階 {requiredStage} 以上が必要ですが現在段階 {currentStage} です。",
   'engine.lint.reforgeExclusiveConflict':
     "{actor} の再構築アンカー '{anchorId}' は排他グループ '{group}' 内で重複選択されています。",
+  'engine.lint.reforgeUnknownExAnchor':
+    "{actor} に存在しない汎用 EX（限突鋲地点） '{exAnchorId}' が指定されています。",
+  'engine.lint.reforgeDuplicateExAnchor':
+    "{actor} の汎用 EX（限突鋲地点） '{exAnchorId}' が重複しています。",
+  'engine.lint.reforgeExStageLocked':
+    "{actor} の汎用 EX '{exAnchorId}' は段階 {requiredStage} 以上が必要ですが現在段階 {currentStage} です。",
+  'engine.lint.reforgeExTendencyMismatch':
+    "{actor}（{tendency}）は特化制限（{allowed}限定）に一致しないため汎用 EX '{exAnchorId}' を装備できません。",
+  'engine.lint.reforgeExLimitExceeded':
+    "{actor} の汎用 EX '{exAnchorId}' は同時装備上限（最大 {max} 枠）を超過しています。",
   'engine.lint.reforgeCostExceeded':
     '{actor} の再構築選択コスト合計（{usedCost}）が上限（{maxCost}）を超過しています。',
   'engine.lint.reforgeActionLocked':
@@ -1888,8 +1908,26 @@ export const jaMessages = {
   'roster.reforgeJumpTipTitle': '再構築ジャンプ解放（コスト上限加算）',
   'roster.reforgeJumpTipLine': 'ON にすると到達段階に応じたジャンプ分のコスト上限ボーナスを加算します。',
   'roster.reforgeCostBadge': 'コスト {used} / {max}',
+  'roster.reforgeCostBreakdown': '基本 {base} + ジャンプ +{jump}',
   'roster.reforgeCostRemaining': '残 {rem}',
-  'roster.reforgeWhiteStatsSummary': '深化白値: HP +{hp} / ATK +{atk}',
+  'roster.reforgeWhiteStatsSummary': '深化加算: HP +{hp} / ATK +{atk}',
+  'roster.reforgeWhiteStatsPrefix': '深化加算: ',
+  'roster.reforgeUnlockSettingsTitle': '深化・ジャンプ解放設定',
+  'roster.reforgeUnlockAllBadge': '全解放',
+  'roster.reforgeUnlockDisabledBadge': '未開放 {count}件',
+  'roster.reforgeUnlockSettingsTipTitle': '深化・ジャンプの個別解放設定',
+  'roster.reforgeUnlockSettingsTipLine':
+    '到達段階までの全深化・全ジャンプが既定で解放されています。未開放のノードのみ個別に OFF へ切り替えられます。',
+  'roster.reforgeStatNodeLabel': '深化{stage} (段階{roman}・累計{nodes}鋲): {stats}',
+  'roster.reforgeJumpNodeLabel': 'ジャンプ{index} (段階{roman}・累計{nodes}鋲): コスト上限+{bonus}',
+  'roster.reforgeNodeTipRequired': '実機解放条件: 段階 {roman} 解放 ＋ 累計 {nodes} 鋲地点解放',
+  'roster.reforgeExSectionTitle': 'EX（限突鋲地点）',
+  'roster.reforgeExEmptyNotice': 'EX（限突鋲地点）: 未登録（YAML 追加で自動対応）',
+  'roster.reforgeExNoneOption': 'なし',
+  'roster.reforgeExTendencyRestriction': '{tendencies}限定',
+  'roster.reforgeExTendencyMismatchHint': '特化制限により選択不可（{tendencies}限定）',
+  'roster.reforgeExTipTendencies': '装備可能特化: {tendencies}',
+  'roster.reforgeExTipAllTendencies': '装備可能特化: 全特化',
   'roster.reforgeExclusiveBadge': '排他',
   'roster.reforgeAnchorLockedHint': '段階 {stage} で解放',
   'roster.reforgeAnchorCostOverHint': 'コスト不足（必要 {cost} / 残 {rem}）',

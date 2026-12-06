@@ -1862,9 +1862,9 @@ export function evaluateDamageBreakdown(
     swapWhiteStats: casterSwapKind,
   });
 
-  // 再構築 action_patches の dmg_bonus（および任意の enable_target_mark_filter）を dmg_up バケットへ反映
+  // 再構築（通常アンカー＋EX）action_patches の dmg_bonus（および任意の enable_target_mark_filter）を dmg_up バケットへ反映
   if (caster?.reforge && rosterEntry?.reforge && rosterEntry.reforge.stage > 0 && evaluatedByBucket.has('dmg_up')) {
-    const casterReforge = resolveUnitReforge(caster, rosterEntry);
+    const casterReforge = resolveUnitReforge(caster, rosterEntry, dataset.reforgeExAnchors);
     const reforgeActionDmgBonus = getReforgeActionDmgBonus(actionId, casterReforge);
     if (reforgeActionDmgBonus !== 0) {
       const reqMark = getReforgeActionTargetMarkFilter(actionId, casterReforge);

@@ -37,12 +37,16 @@ import {
   formatCrimebrandSlotStats,
   getConflictingCrimebrandIds,
   getOtherAlliesEquippingCrimebrand,
+  getReforgeExAnchorOptions,
   getUnitCrimebrandSlots,
   MAX_ROSTER_UNITS,
   resolveSelectedComplianceOptionValue,
+  setRosterReforgeExAnchor,
   setRosterUnitReforgeStage,
+  shouldShowLegacyReforgeAtkInput,
+  toggleRosterReforgeJumpStage,
+  toggleRosterReforgeStatNode,
   toggleRosterUnitReforgeAnchor,
-  toggleRosterUnitReforgeJump,
   type ConvictProfessionFilter,
   type CrimebrandCategoryTag,
   type CrimebrandRarityFilter,
@@ -212,6 +216,9 @@ export function RosterEditorPane({
   const [expandedUnitId, setExpandedUnitId] = useState<string | null>(
     () => draftRoster.entries[0]?.convict_id ?? null
   );
+  const [reforgeUnlockOpenByUnit, setReforgeUnlockOpenByUnit] = useState<
+    Record<string, boolean>
+  >({});
   const [pickerOpenUnitId, setPickerOpenUnitId] = useState<string | null>(null);
   const [memberPickerMode, setMemberPickerMode] = useState<
     { kind: 'add' } | { kind: 'replace'; targetUnitId: string } | null
@@ -792,7 +799,13 @@ export function RosterEditorPane({
                 </div>
 
                 <div className="roster-field">
-                  <div className="roster-white-bonus-grid">
+                  <div
+                    className={
+                      shouldShowLegacyReforgeAtkInput(convict)
+                        ? 'roster-white-bonus-grid'
+                        : 'roster-white-bonus-grid is-single-col'
+                    }
+                  >
                     <div
                       className="roster-white-bonus-cell roster-compliance-cell"
                       {...tooltip.bind(
@@ -834,36 +847,38 @@ export function RosterEditorPane({
                       </div>
                     </div>
 
-                    <div
-                      className="roster-white-bonus-cell"
-                      {...tooltip.bind(
-                        {
-                          title: t('roster.reforgeAtkTipTitle'),
-                          lines: [t('roster.reforgeAtkTipLine')],
-                          accent: 'cyan',
-                        },
-                        { includeFocus: false }
-                      )}
-                    >
-                      <span className="editor-label">{t('roster.reforgeAtkLabel')}</span>
-                      <div className="roster-bonus-input-row">
-                        <input
-                          type="number"
-                          className="ui-input roster-bonus-input"
-                          aria-label={t('roster.reforgeAtkLabel')}
-                          min={0}
-                          max={300}
-                          step={1}
-                          value={currentReforgeAtk}
-                          onChange={(e) => {
-                            const val = Number.parseFloat(e.target.value);
-                            onUpdateUnitParams(entry.convict_id, {
-                              reforge_atk_bonus: Number.isFinite(val) ? val : 0,
-                            });
-                          }}
-                        />
+                    {shouldShowLegacyReforgeAtkInput(convict) && (
+                      <div
+                        className="roster-white-bonus-cell"
+                        {...tooltip.bind(
+                          {
+                            title: t('roster.reforgeAtkTipTitle'),
+                            lines: [t('roster.reforgeAtkTipLine')],
+                            accent: 'cyan',
+                          },
+                          { includeFocus: false }
+                        )}
+                      >
+                        <span className="editor-label">{t('roster.reforgeAtkLabel')}</span>
+                        <div className="roster-bonus-input-row">
+                          <input
+                            type="number"
+                            className="ui-input roster-bonus-input"
+                            aria-label={t('roster.reforgeAtkLabel')}
+                            min={0}
+                            max={300}
+                            step={1}
+                            value={currentReforgeAtk}
+                            onChange={(e) => {
+                              const val = Number.parseFloat(e.target.value);
+                              onUpdateUnitParams(entry.convict_id, {
+                                reforge_atk_bonus: Number.isFinite(val) ? val : 0,
+                              });
+                            }}
+                          />
+                        </div>
                       </div>
-                    </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -912,7 +927,8 @@ export function RosterEditorPane({
             {/* 2.5. 汎用再構築（Reforge）パネル（再構築対応コンビクトのみ表示） */}
             {convict?.reforge && (() => {
               const reforgeSpec = convict.reforge;
-              const resolvedReforge = resolveUnitReforge(convict, entry);
+              const reforgeExAnchors = sim.dataset.reforgeExAnchors;
+              const resolvedReforge = resolveUnitReforge(convict, entry, reforgeExAnchors);
               const stageLabels: Record<RosterReforgeStage, string> = {
                 0: t('roster.reforgeStageOff'),
                 1: t('roster.reforgeStageRoman1'),
@@ -922,6 +938,74 @@ export function RosterEditorPane({
               };
               const stageNumbers = [1, 2, 3, 4] as const;
               const anchorById = new Map(reforgeSpec.anchors.map((a) => [a.id, a]));
+              const isUnlockSettingsOpen = Boolean(reforgeUnlockOpenByUnit[entry.convict_id]);
+
+              const formatStatQuadShort = (q: {
+                hp: number;
+                atk: number;
+                def: number;
+                mdf: number;
+              }): string => {
+                const parts: string[] = [];
+                if (q.hp > 0) parts.push(`HP+${q.hp}`);
+                if (q.atk > 0) parts.push(`ATK+${q.atk}`);
+                if (q.def > 0) parts.push(`DEF+${q.def}`);
+                if (q.mdf > 0) parts.push(`MDF+${q.mdf}`);
+                return parts.length > 0 ? parts.join(', ') : 'HP+0, ATK+0';
+              };
+
+              const whiteSummaryParts: string[] = [];
+              if (resolvedReforge.statBonuses.hp > 0 || resolvedReforge.statBonuses.atk > 0) {
+                whiteSummaryParts.push(`HP +${resolvedReforge.statBonuses.hp}`);
+                whiteSummaryParts.push(`ATK +${resolvedReforge.statBonuses.atk}`);
+              } else {
+                whiteSummaryParts.push('HP +0', 'ATK +0');
+              }
+              if (resolvedReforge.statBonuses.def > 0) {
+                whiteSummaryParts.push(`DEF +${resolvedReforge.statBonuses.def}`);
+              }
+              if (resolvedReforge.statBonuses.mdf > 0) {
+                whiteSummaryParts.push(`MDF +${resolvedReforge.statBonuses.mdf}`);
+              }
+              const whiteStatsSummaryText = `${t('roster.reforgeWhiteStatsPrefix')}${whiteSummaryParts.join(' / ')}`;
+
+              type UnlockOptionItem =
+                | {
+                    kind: 'stat';
+                    sortOrder: number;
+                    stage: 1 | 2 | 3 | 4;
+                    node: (typeof resolvedReforge.statNodes)[number];
+                  }
+                | {
+                    kind: 'jump';
+                    sortOrder: number;
+                    stage: 1 | 2 | 3 | 4;
+                    node: (typeof resolvedReforge.jumpNodes)[number];
+                  };
+
+              const unlockOptionItems: UnlockOptionItem[] = [
+                ...resolvedReforge.statNodes.map((node) => ({
+                  kind: 'stat' as const,
+                  sortOrder: node.requiredUnlockedNodes,
+                  stage: node.stage,
+                  node,
+                })),
+                ...resolvedReforge.jumpNodes.map((node) => ({
+                  kind: 'jump' as const,
+                  sortOrder: node.requiredUnlockedNodes,
+                  stage: node.stage,
+                  node,
+                })),
+              ].sort((a, b) => {
+                if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+                if (a.stage !== b.stage) return a.stage - b.stage;
+                return a.kind === b.kind ? 0 : a.kind === 'jump' ? -1 : 1;
+              });
+
+              const exOptions =
+                resolvedReforge.stage > 0
+                  ? getReforgeExAnchorOptions(convict, resolvedReforge, reforgeExAnchors)
+                  : [];
 
               return (
                 <div className="roster-reforge-panel">
@@ -945,11 +1029,16 @@ export function RosterEditorPane({
                             })}
                             {')'}
                           </span>
+                          {resolvedReforge.jumpCostBonus > 0 && (
+                            <span className="roster-reforge-cost-breakdown">
+                              {t('roster.reforgeCostBreakdown', {
+                                base: resolvedReforge.baseCostCap,
+                                jump: resolvedReforge.jumpCostBonus,
+                              })}
+                            </span>
+                          )}
                           <span className="roster-reforge-white-meta">
-                            {t('roster.reforgeWhiteStatsSummary', {
-                              hp: resolvedReforge.statBonuses.hp,
-                              atk: resolvedReforge.statBonuses.atk,
-                            })}
+                            {whiteStatsSummaryText}
                           </span>
                         </>
                       )}
@@ -975,7 +1064,8 @@ export function RosterEditorPane({
                                   draftRoster,
                                   entry.convict_id,
                                   st,
-                                  sim.dataset.convicts
+                                  sim.dataset.convicts,
+                                  reforgeExAnchors
                                 );
                                 const nextEntry = nextRoster.entries.find(
                                   (e) => e.convict_id === entry.convict_id
@@ -992,40 +1082,159 @@ export function RosterEditorPane({
                       </div>
                     </div>
 
-                    {resolvedReforge.stage > 0 && resolvedReforge.hasJumpOption && (
-                      <label
-                        className="roster-reforge-jump-toggle"
+                    {resolvedReforge.stage > 0 && unlockOptionItems.length > 0 && (
+                      <button
+                        type="button"
+                        className={`btn btn-sm roster-reforge-unlock-toggle${
+                          isUnlockSettingsOpen ? ' is-open' : ''
+                        }`}
+                        aria-expanded={isUnlockSettingsOpen}
+                        onClick={() => {
+                          setReforgeUnlockOpenByUnit((prev) => ({
+                            ...prev,
+                            [entry.convict_id]: !prev[entry.convict_id],
+                          }));
+                        }}
                         {...tooltip.bind(
                           {
-                            title: t('roster.reforgeJumpTipTitle'),
-                            lines: [t('roster.reforgeJumpTipLine')],
+                            title: t('roster.reforgeUnlockSettingsTipTitle'),
+                            lines: [t('roster.reforgeUnlockSettingsTipLine')],
                             accent: 'cyan',
                           },
                           { includeFocus: false }
                         )}
                       >
-                        <input
-                          type="checkbox"
-                          checked={resolvedReforge.jumpUnlocked}
-                          onChange={(e) => {
-                            const nextRoster = toggleRosterUnitReforgeJump(
-                              draftRoster,
-                              entry.convict_id,
-                              e.target.checked,
-                              sim.dataset.convicts
-                            );
-                            const nextEntry = nextRoster.entries.find(
-                              (item) => item.convict_id === entry.convict_id
-                            );
-                            onUpdateUnitParams(entry.convict_id, {
-                              reforge: nextEntry?.reforge ?? null,
-                            });
-                          }}
-                        />
-                        <span>{t('roster.reforgeJumpLabel')}</span>
-                      </label>
+                        <span>{t('roster.reforgeUnlockSettingsTitle')}</span>
+                        <span
+                          className={`roster-reforge-unlock-badge${
+                            resolvedReforge.disabledNodeCount > 0 ? ' is-partial' : ''
+                          }`}
+                        >
+                          {resolvedReforge.disabledNodeCount === 0
+                            ? t('roster.reforgeUnlockAllBadge')
+                            : t('roster.reforgeUnlockDisabledBadge', {
+                                count: resolvedReforge.disabledNodeCount,
+                              })}
+                        </span>
+                        <span className="roster-reforge-caret" aria-hidden="true">
+                          {isUnlockSettingsOpen ? '▲' : '▼'}
+                        </span>
+                      </button>
                     )}
                   </div>
+
+                  {resolvedReforge.stage > 0 &&
+                    isUnlockSettingsOpen &&
+                    unlockOptionItems.length > 0 && (
+                      <div className="roster-reforge-unlock-panel">
+                        {unlockOptionItems.map((item) => {
+                          const roman = stageLabels[item.stage];
+                          if (item.kind === 'stat') {
+                            const { node } = item;
+                            const labelText = t('roster.reforgeStatNodeLabel', {
+                              stage: node.stage,
+                              roman,
+                              nodes: node.requiredUnlockedNodes,
+                              stats: formatStatQuadShort(node.statBonuses),
+                            });
+                            return (
+                              <label
+                                key={`stat:${node.id}`}
+                                className={`roster-reforge-unlock-chip${
+                                  node.enabled ? ' is-enabled' : ' is-off'
+                                }`}
+                                {...tooltip.bind(
+                                  {
+                                    title: labelText,
+                                    lines: [
+                                      t('roster.reforgeNodeTipRequired', {
+                                        roman,
+                                        nodes: node.requiredUnlockedNodes,
+                                      }),
+                                    ],
+                                    accent: node.enabled ? 'emerald' : 'amber',
+                                  },
+                                  { includeFocus: false }
+                                )}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={node.enabled}
+                                  onChange={(e) => {
+                                    const nextRoster = toggleRosterReforgeStatNode(
+                                      draftRoster,
+                                      entry.convict_id,
+                                      node.id,
+                                      e.target.checked,
+                                      sim.dataset.convicts,
+                                      reforgeExAnchors
+                                    );
+                                    const nextEntry = nextRoster.entries.find(
+                                      (u) => u.convict_id === entry.convict_id
+                                    );
+                                    onUpdateUnitParams(entry.convict_id, {
+                                      reforge: nextEntry?.reforge ?? null,
+                                    });
+                                  }}
+                                />
+                                <span>{labelText}</span>
+                              </label>
+                            );
+                          }
+
+                          const { node } = item;
+                          const labelText = t('roster.reforgeJumpNodeLabel', {
+                            index: node.jumpIndex,
+                            roman,
+                            nodes: node.requiredUnlockedNodes,
+                            bonus: node.costBonus,
+                          });
+                          return (
+                            <label
+                              key={`jump:${node.stage}`}
+                              className={`roster-reforge-unlock-chip is-jump${
+                                node.enabled ? ' is-enabled' : ' is-off'
+                              }`}
+                              {...tooltip.bind(
+                                {
+                                  title: labelText,
+                                  lines: [
+                                    t('roster.reforgeNodeTipRequired', {
+                                      roman,
+                                      nodes: node.requiredUnlockedNodes,
+                                    }),
+                                  ],
+                                  accent: node.enabled ? 'cyan' : 'amber',
+                                },
+                                { includeFocus: false }
+                              )}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={node.enabled}
+                                onChange={(e) => {
+                                  const nextRoster = toggleRosterReforgeJumpStage(
+                                    draftRoster,
+                                    entry.convict_id,
+                                    node.stage,
+                                    e.target.checked,
+                                    sim.dataset.convicts,
+                                    reforgeExAnchors
+                                  );
+                                  const nextEntry = nextRoster.entries.find(
+                                    (u) => u.convict_id === entry.convict_id
+                                  );
+                                  onUpdateUnitParams(entry.convict_id, {
+                                    reforge: nextEntry?.reforge ?? null,
+                                  });
+                                }}
+                              />
+                              <span>{labelText}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
 
                   {resolvedReforge.stage > 0 && (
                     <div className="roster-reforge-stages-list">
@@ -1131,7 +1340,8 @@ export function RosterEditorPane({
                                         draftRoster,
                                         entry.convict_id,
                                         anchor.id,
-                                        sim.dataset.convicts
+                                        sim.dataset.convicts,
+                                        reforgeExAnchors
                                       );
                                       if (!res.changed) return;
                                       const nextEntry = res.roster.entries.find(
@@ -1168,6 +1378,156 @@ export function RosterEditorPane({
                           </div>
                         );
                       })}
+
+                      {/* EX（限突鋲地点）セクション（再構築実装済みかつ段階Ⅰ以上のみ表示） */}
+                      {exOptions.length === 0 ? (
+                        <div className="roster-reforge-ex-empty">
+                          {t('roster.reforgeExEmptyNotice')}
+                        </div>
+                      ) : (
+                        <div className="roster-reforge-ex-section">
+                          <div className="roster-reforge-stage-heading">
+                            {t('roster.reforgeExSectionTitle')}
+                          </div>
+                          <div className="roster-reforge-anchor-grid">
+                            <button
+                              type="button"
+                              aria-pressed={resolvedReforge.selectedExAnchors.length === 0}
+                              className={`roster-reforge-anchor-btn roster-reforge-ex-none-btn${
+                                resolvedReforge.selectedExAnchors.length === 0 ? ' is-selected' : ''
+                              }`}
+                              onClick={() => {
+                                const res = setRosterReforgeExAnchor(
+                                  draftRoster,
+                                  entry.convict_id,
+                                  null,
+                                  sim.dataset.convicts,
+                                  reforgeExAnchors
+                                );
+                                if (!res.changed) return;
+                                const nextEntry = res.roster.entries.find(
+                                  (item) => item.convict_id === entry.convict_id
+                                );
+                                onUpdateUnitParams(entry.convict_id, {
+                                  reforge: nextEntry?.reforge ?? null,
+                                });
+                              }}
+                            >
+                              <span className="roster-reforge-anchor-name">
+                                {t('roster.reforgeExNoneOption')}
+                              </span>
+                            </button>
+
+                            {exOptions.map((opt) => {
+                              const ex = opt.anchor;
+                              const exName = resolveText(ex.name, ex.id);
+                              const allowedTendencyText =
+                                ex.allowed_tendencies && ex.allowed_tendencies.length > 0
+                                  ? ex.allowed_tendencies
+                                      .map((td) => getTendencyDisplayName(td, locale))
+                                      .join(' / ')
+                                  : '';
+                              const tipLines: string[] = [];
+                              if (ex.summary) {
+                                tipLines.push(resolveText(ex.summary));
+                              }
+                              tipLines.push(
+                                t('roster.reforgeAnchorTipCost', {
+                                  cost: ex.cost,
+                                  stage: stageLabels[ex.min_stage],
+                                })
+                              );
+                              tipLines.push(
+                                allowedTendencyText
+                                  ? t('roster.reforgeExTipTendencies', {
+                                      tendencies: allowedTendencyText,
+                                    })
+                                  : t('roster.reforgeExTipAllTendencies')
+                              );
+                              if (opt.ineligibleReason === 'tendency_mismatch') {
+                                tipLines.push(
+                                  t('roster.reforgeExTendencyMismatchHint', {
+                                    tendencies: allowedTendencyText,
+                                  })
+                                );
+                              } else if (opt.ineligibleReason === 'stage_locked') {
+                                tipLines.push(
+                                  t('roster.reforgeAnchorLockedHint', {
+                                    stage: stageLabels[ex.min_stage],
+                                  })
+                                );
+                              } else if (opt.wouldExceedCost) {
+                                const currentExCost = resolvedReforge.selectedExAnchors.reduce(
+                                  (sum, curEx) => sum + curEx.cost,
+                                  0
+                                );
+                                tipLines.push(
+                                  t('roster.reforgeAnchorCostOverHint', {
+                                    cost: ex.cost,
+                                    rem: resolvedReforge.remainingCost + currentExCost,
+                                  })
+                                );
+                              }
+
+                              return (
+                                <button
+                                  key={ex.id}
+                                  type="button"
+                                  disabled={opt.disabled}
+                                  aria-pressed={opt.selected}
+                                  className={`roster-reforge-anchor-btn roster-reforge-ex-btn${
+                                    opt.selected ? ' is-selected' : ''
+                                  }${opt.disabled ? ' is-disabled' : ''}`}
+                                  onClick={() => {
+                                    const res = setRosterReforgeExAnchor(
+                                      draftRoster,
+                                      entry.convict_id,
+                                      opt.selected ? null : ex.id,
+                                      sim.dataset.convicts,
+                                      reforgeExAnchors
+                                    );
+                                    if (!res.changed) return;
+                                    const nextEntry = res.roster.entries.find(
+                                      (item) => item.convict_id === entry.convict_id
+                                    );
+                                    onUpdateUnitParams(entry.convict_id, {
+                                      reforge: nextEntry?.reforge ?? null,
+                                    });
+                                  }}
+                                  {...tooltip.bind(
+                                    {
+                                      title: exName,
+                                      lines: tipLines,
+                                      accent: opt.selected
+                                        ? 'emerald'
+                                        : opt.ineligibleReason === 'tendency_mismatch'
+                                          ? 'amber'
+                                          : 'cyan',
+                                    },
+                                    { includeFocus: false }
+                                  )}
+                                >
+                                  <span className="roster-reforge-anchor-cost">{ex.cost}</span>
+                                  <span className="roster-reforge-anchor-name">{exName}</span>
+                                  {allowedTendencyText && (
+                                    <span
+                                      className={`roster-reforge-tendency-tag${
+                                        opt.ineligibleReason === 'tendency_mismatch'
+                                          ? ' is-mismatch'
+                                          : ''
+                                      }`}
+                                    >
+                                      {t('roster.reforgeExTendencyRestriction', {
+                                        tendencies: allowedTendencyText,
+                                      })}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

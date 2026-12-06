@@ -1865,6 +1865,16 @@ export const enMessages: Record<MessageKey, string> = {
     "Reforge anchor '{anchorId}' on '{convictId}' requires Stage {requiredStage} (current: Stage {currentStage}).",
   'safety.reforgeExclusiveConflict':
     "Reforge anchor '{anchorId}' on '{convictId}' conflicts within exclusive group '{group}'.",
+  'safety.reforgeUnknownExAnchor':
+    "Convict '{convictId}' references unknown Reforge EX anchor '{exAnchorId}'.",
+  'safety.reforgeDuplicateExAnchor':
+    "Convict '{convictId}' has duplicate Reforge EX anchor '{exAnchorId}'.",
+  'safety.reforgeExStageLocked':
+    "Reforge EX anchor '{exAnchorId}' on '{convictId}' requires Stage {requiredStage} (current: Stage {currentStage}).",
+  'safety.reforgeExTendencyMismatch':
+    "Convict '{convictId}' ({tendency}) cannot equip Reforge EX anchor '{exAnchorId}' (restricted to {allowed}).",
+  'safety.reforgeExLimitExceeded':
+    "Reforge EX anchor '{exAnchorId}' on '{convictId}' exceeds the simultaneous slot limit (max {max}).",
   'safety.reforgeCostExceeded':
     "Reforge total cost ({usedCost}) on '{convictId}' exceeds effective cap ({maxCost}).",
   'safety.reforgeActionLocked':
@@ -1876,6 +1886,16 @@ export const enMessages: Record<MessageKey, string> = {
     "{actor}'s Reforge anchor '{anchorId}' requires Stage {requiredStage} (current: Stage {currentStage}).",
   'engine.lint.reforgeExclusiveConflict':
     "{actor}'s Reforge anchor '{anchorId}' conflicts inside exclusive group '{group}'.",
+  'engine.lint.reforgeUnknownExAnchor':
+    "{actor} references an unknown Reforge EX anchor '{exAnchorId}'.",
+  'engine.lint.reforgeDuplicateExAnchor':
+    "{actor} has a duplicate Reforge EX anchor '{exAnchorId}'.",
+  'engine.lint.reforgeExStageLocked':
+    "{actor}'s Reforge EX anchor '{exAnchorId}' requires Stage {requiredStage} (current: Stage {currentStage}).",
+  'engine.lint.reforgeExTendencyMismatch':
+    "{actor} ({tendency}) cannot equip Reforge EX anchor '{exAnchorId}' (restricted to {allowed}).",
+  'engine.lint.reforgeExLimitExceeded':
+    "{actor}'s Reforge EX anchor '{exAnchorId}' exceeds the simultaneous slot limit (max {max}).",
   'engine.lint.reforgeCostExceeded':
     "{actor}'s Reforge cost ({usedCost}) exceeds the cap ({maxCost}).",
   'engine.lint.reforgeActionLocked':
@@ -1891,8 +1911,26 @@ export const enMessages: Record<MessageKey, string> = {
   'roster.reforgeJumpTipTitle': 'Reforge Jump Cost Bonus',
   'roster.reforgeJumpTipLine': 'Adds the jump cost cap bonus available at the reached Reforge stage.',
   'roster.reforgeCostBadge': 'Cost {used} / {max}',
+  'roster.reforgeCostBreakdown': 'Base {base} + Jump +{jump}',
   'roster.reforgeCostRemaining': 'Left {rem}',
-  'roster.reforgeWhiteStatsSummary': 'Reforge Base: HP +{hp} / ATK +{atk}',
+  'roster.reforgeWhiteStatsSummary': 'Deepen Bonus: HP +{hp} / ATK +{atk}',
+  'roster.reforgeWhiteStatsPrefix': 'Deepen Bonus: ',
+  'roster.reforgeUnlockSettingsTitle': 'Deepen & Jump Unlocks',
+  'roster.reforgeUnlockAllBadge': 'All Unlocked',
+  'roster.reforgeUnlockDisabledBadge': '{count} Locked',
+  'roster.reforgeUnlockSettingsTipTitle': 'Individual Deepen & Jump Unlocks',
+  'roster.reforgeUnlockSettingsTipLine':
+    'All reached Deepen and Jump nodes are unlocked by default. Uncheck specific nodes to simulate partial unlocks.',
+  'roster.reforgeStatNodeLabel': 'Deepen {stage} (Stage {roman}, {nodes} nodes): {stats}',
+  'roster.reforgeJumpNodeLabel': 'Jump {index} (Stage {roman}, {nodes} nodes): Cost Cap +{bonus}',
+  'roster.reforgeNodeTipRequired': 'Unlock req: Stage {roman} + {nodes} cumulative nodes',
+  'roster.reforgeExSectionTitle': 'EX (Limit Anchor)',
+  'roster.reforgeExEmptyNotice': 'EX (Limit Anchor): None registered (auto-loaded via YAML)',
+  'roster.reforgeExNoneOption': 'None',
+  'roster.reforgeExTendencyRestriction': '{tendencies} only',
+  'roster.reforgeExTendencyMismatchHint': 'Restricted to {tendencies}',
+  'roster.reforgeExTipTendencies': 'Allowed tendencies: {tendencies}',
+  'roster.reforgeExTipAllTendencies': 'Allowed tendencies: All',
   'roster.reforgeExclusiveBadge': 'Choice',
   'roster.reforgeAnchorLockedHint': 'Unlocks at Stage {stage}',
   'roster.reforgeAnchorCostOverHint': 'Cost exceeded (needs {cost} / left {rem})',

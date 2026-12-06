@@ -372,8 +372,12 @@ function matchesEntryRequires(
   }
   if (requires.reforge_anchor_id !== undefined) {
     const hasAnchor = resolvedReforge
-      ? resolvedReforge.selectedAnchorIdSet.has(requires.reforge_anchor_id)
-      : Boolean(entry.reforge?.selected_anchor_ids?.includes(requires.reforge_anchor_id));
+      ? resolvedReforge.selectedAnchorIdSet.has(requires.reforge_anchor_id) ||
+        resolvedReforge.selectedExAnchorIdSet.has(requires.reforge_anchor_id)
+      : Boolean(
+          entry.reforge?.selected_anchor_ids?.includes(requires.reforge_anchor_id) ||
+            entry.reforge?.selected_ex_anchor_ids?.includes(requires.reforge_anchor_id)
+        );
     if (!hasAnchor) {
       return false;
     }
@@ -841,7 +845,14 @@ export function computeBattleResources(
 
   for (const entry of roster.entries) {
     const uid = entry.convict_id;
-    resolvedReforgeByUnit.set(uid, resolveUnitReforge(timeline.dataset.convicts[uid], entry));
+    resolvedReforgeByUnit.set(
+      uid,
+      resolveUnitReforge(
+        timeline.dataset.convicts[uid],
+        entry,
+        timeline.dataset.reforgeExAnchors
+      )
+    );
     rosterById.set(uid, entry);
     unitOrder.push(uid);
     const convict = master.convicts[uid];

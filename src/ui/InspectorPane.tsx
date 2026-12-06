@@ -799,12 +799,14 @@ export function InspectorPane({
                         const elapStr = formatElapsedTime(item.absF, sim.fps);
                         const subSuffix = item.subF > 0 ? `.${item.subF}` : '';
                         const frameStr = `${item.absF}F${subSuffix}`;
-                        const primaryTime =
-                          timeDisplayMode === 'elapsed'
-                            ? elapStr
-                            : timeDisplayMode === 'frame'
-                              ? frameStr
-                              : remStr;
+                        const primaryTime = formatShortTime(
+                          item.absF,
+                          item.subF,
+                          sim.timeLimitF,
+                          sim.fps,
+                          timeDisplayMode,
+                          locale
+                        );
                         const secondaryTime =
                           timeDisplayMode === 'frame' ? remStr : frameStr;
 
@@ -829,8 +831,10 @@ export function InspectorPane({
                           targetChipText = `→ ${coordPart}${coordPart && labelPart ? ' ' : ''}${labelPart}`;
                         }
 
+                        const isMoveOrSwap = item.kind === 'move' || item.kind === 'swap';
+                        const inlineTargetInActionLine = isMoveOrSwap && Boolean(targetChipText);
                         const hasMetaRow = Boolean(
-                          targetChipText ||
+                          (!inlineTargetInActionLine && targetChipText) ||
                             item.potestasOutcome === 'missed' ||
                             item.potestasOutcome === 'retargeted' ||
                             (item.totalDamageMultiplier !== null &&
@@ -991,21 +995,39 @@ export function InspectorPane({
                                 onHoverCommand(null);
                               }}
                             >
-                              <div className="easy-replay-main">
-                                <div className="easy-replay-time-col">
+                              {/* 第 1 カラム：時刻列（固定幅・上揃え） */}
+                              <div className="easy-replay-time-col">
+                                <span className="easy-replay-time">{primaryTime}</span>
+                                <span className="easy-replay-time-sub">
                                   <span className="easy-replay-seq">#{item.index}</span>
-                                  <span className="easy-replay-time">{primaryTime}</span>
                                   <span className="easy-replay-frame">{secondaryTime}</span>
-                                </div>
+                                </span>
+                              </div>
 
-                                <div className="easy-replay-core">
-                                  <span className="easy-replay-actor">{item.actorLabel}</span>
+                              {/* 第 2 カラム：アクター名列（固定幅・上揃え） */}
+                              <div className="easy-replay-actor-col">
+                                <span className="easy-replay-actor-dot" aria-hidden="true" />
+                                <span className="easy-replay-actor">{item.actorLabel}</span>
+                              </div>
+
+                              {/* 第 3 カラム：アクション本文列（行動・対象・結果・メモをすべて右カラム内で完結） */}
+                              <div className="easy-replay-body">
+                                <div className="easy-replay-action-line">
                                   <span className={`easy-replay-kind kind-${item.kind}`}>
                                     {kindLabel}
                                   </span>
                                   {displayActionName && (
                                     <span className="easy-replay-action-name">
                                       {displayActionName}
+                                    </span>
+                                  )}
+                                  {inlineTargetInActionLine && (
+                                    <span
+                                      className={`easy-replay-target${
+                                        item.kind === 'swap' ? ' is-swap' : ''
+                                      }${item.kind === 'move' ? ' is-move' : ''}`}
+                                    >
+                                      {targetChipText}
                                     </span>
                                   )}
                                   {item.instanceLabel && (
@@ -1017,59 +1039,59 @@ export function InspectorPane({
                                     </span>
                                   )}
                                 </div>
-                              </div>
 
-                              {hasMetaRow && (
-                                <div className="easy-replay-meta">
-                                  {targetChipText && (
-                                    <span
-                                      className={`easy-replay-target${
-                                        item.kind === 'swap' ? ' is-swap' : ''
-                                      }${item.kind === 'move' ? ' is-move' : ''}`}
-                                    >
-                                      {targetChipText}
-                                    </span>
-                                  )}
-                                  {item.potestasOutcome === 'missed' && (
-                                    <span className="badge badge-error easy-replay-mini-badge">
-                                      {t('easyReplay.badgeMiss')}
-                                    </span>
-                                  )}
-                                  {item.potestasOutcome === 'retargeted' && (
-                                    <span className="badge badge-warning easy-replay-mini-badge">
-                                      {t('easyReplay.badgeRetargeted')}
-                                    </span>
-                                  )}
-                                  {item.totalDamageMultiplier !== null &&
-                                    item.totalDamageMultiplier !== undefined && (
-                                      <span className="badge badge-dmg-mult easy-replay-mini-badge">
-                                        {damageDisplayMode === 'estimated_damage' &&
-                                        item.totalEstimatedDamage !== null &&
-                                        item.totalEstimatedDamage !== undefined
-                                          ? formatEstimatedDamage(item.totalEstimatedDamage, true)
-                                          : `×${item.totalDamageMultiplier.toFixed(2)}`}
+                                {hasMetaRow && (
+                                  <div className="easy-replay-meta">
+                                    {!inlineTargetInActionLine && targetChipText && (
+                                      <span
+                                        className={`easy-replay-target${
+                                          item.kind === 'swap' ? ' is-swap' : ''
+                                        }${item.kind === 'move' ? ' is-move' : ''}`}
+                                      >
+                                        {targetChipText}
                                       </span>
                                     )}
-                                  {item.coreBreakCount !== undefined &&
-                                    item.coreBreakCount > 0 && (
+                                    {item.potestasOutcome === 'missed' && (
+                                      <span className="badge badge-error easy-replay-mini-badge">
+                                        {t('easyReplay.badgeMiss')}
+                                      </span>
+                                    )}
+                                    {item.potestasOutcome === 'retargeted' && (
                                       <span className="badge badge-warning easy-replay-mini-badge">
-                                        ◆{item.coreBreakCount}
+                                        {t('easyReplay.badgeRetargeted')}
                                       </span>
                                     )}
-                                  {item.impactDelayF !== undefined && item.impactDelayF > 0 && (
-                                    <span className="easy-replay-delay">+{item.impactDelayF}F</span>
-                                  )}
-                                  {isPinned && (
-                                    <span className="badge badge-info easy-replay-mini-badge">
-                                      {t('easyReplay.badgePinned')}
-                                    </span>
-                                  )}
-                                </div>
-                              )}
+                                    {item.totalDamageMultiplier !== null &&
+                                      item.totalDamageMultiplier !== undefined && (
+                                        <span className="badge badge-dmg-mult easy-replay-mini-badge">
+                                          {damageDisplayMode === 'estimated_damage' &&
+                                          item.totalEstimatedDamage !== null &&
+                                          item.totalEstimatedDamage !== undefined
+                                            ? formatEstimatedDamage(item.totalEstimatedDamage, true)
+                                            : `×${item.totalDamageMultiplier.toFixed(2)}`}
+                                        </span>
+                                      )}
+                                    {item.coreBreakCount !== undefined &&
+                                      item.coreBreakCount > 0 && (
+                                        <span className="badge badge-warning easy-replay-mini-badge">
+                                          ◆{item.coreBreakCount}
+                                        </span>
+                                      )}
+                                    {item.impactDelayF !== undefined && item.impactDelayF > 0 && (
+                                      <span className="easy-replay-delay">+{item.impactDelayF}F</span>
+                                    )}
+                                    {isPinned && (
+                                      <span className="badge badge-info easy-replay-mini-badge">
+                                        {t('easyReplay.badgePinned')}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
 
-                              {item.note && (
-                                <div className="easy-replay-note">{item.note}</div>
-                              )}
+                                {item.note && (
+                                  <div className="easy-replay-note">{item.note}</div>
+                                )}
+                              </div>
                             </div>
                           </div>
                         );

@@ -859,7 +859,7 @@ input {
   word-break: break-word;
 }
 
-/* インタラクティブ「かんたんリプレイ」アクションフィード（詳細ログ以上の文字サイズ・高コントラスト・2段カード構成） */
+/* インタラクティブ「かんたんリプレイ」アクションフィード（詳細ログ準拠の固定幅 3 カラム縦スキャン構成） */
 .easy-replay-container {
   display: flex;
   flex-direction: column;
@@ -1056,22 +1056,23 @@ input {
   max-width: 85%;
 }
 
-/* かんたんリプレイ行カード：詳細ログ (.log-row: 1rem) 以上の基本文字サイズと 2 段の自然な視線フローを保証 */
+/* かんたんリプレイ行：詳細ログ (.log-row) 準拠の固定幅 3 カラムグリッド（時刻｜アクター｜本文）で縦スキャン視認性を保証 */
 .easy-replay-row {
   --er-accent: var(--accent-cyan);
-  display: flex;
-  flex-direction: column;
-  gap: 0.34rem;
-  padding: 0.56rem 0.76rem 0.56rem 0.72rem;
+  display: grid;
+  grid-template-columns: 8.6rem 7.4rem minmax(0, 1fr);
+  column-gap: 0.68rem;
+  align-items: start;
+  padding: 0.56rem 0.76rem 0.56rem 0.7rem;
   border-radius: 7px;
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
-  border-left: 4px solid var(--er-accent);
+  border-left: 3px solid var(--er-accent);
   cursor: pointer;
   width: 100%;
   min-width: 0;
-  font-size: 1.04rem;
-  line-height: 1.48;
+  font-size: 1.02rem;
+  line-height: 1.46;
   color: #f1f5fd;
   text-align: left;
   transition: border-color 0.12s, background-color 0.12s, box-shadow 0.12s;
@@ -1117,61 +1118,91 @@ input {
   background: rgba(250, 204, 21, 0.15);
 }
 
-.easy-replay-main {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.34rem 0.58rem;
-  min-width: 0;
-  width: 100%;
-  line-height: 1.42;
-}
-
+/* 第 1 カラム：固定幅・上揃えの時刻列（真下に行動・対象を回り込ませず縦一直線に整列） */
 .easy-replay-time-col {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.38rem;
-  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.14rem;
+  min-width: 0;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+.easy-replay-time {
+  font-size: 0.98rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #56ccf2;
+  white-space: nowrap;
+}
+
+.easy-replay-time-sub {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.42rem;
   white-space: nowrap;
 }
 
 .easy-replay-seq {
   font-family: var(--font-mono);
-  font-size: 0.92rem;
-  font-weight: 700;
-  color: #b9cbe6;
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #9cb2d4;
   flex-shrink: 0;
 }
 
-.easy-replay-time {
-  font-size: 1rem;
-  font-weight: 700;
-  color: #56ccf2;
-}
-
 .easy-replay-frame {
-  font-size: 0.92rem;
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
   font-weight: 600;
-  color: #c7d6ee;
+  line-height: 1.25;
+  color: #b7c9e6;
 }
 
-.easy-replay-core {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.32rem 0.44rem;
+/* 第 2 カラム：固定幅・上揃えのアクター名列（特化カラードット＋高コントラスト名称） */
+.easy-replay-actor-col {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.36rem;
   min-width: 0;
-  flex: 1 1 12rem;
+}
+
+.easy-replay-actor-dot {
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 50%;
+  background: var(--er-accent);
+  margin-top: 0.5rem;
+  flex-shrink: 0;
 }
 
 .easy-replay-actor {
-  font-size: 1.08rem;
+  font-size: 1.04rem;
   font-weight: 700;
+  line-height: 1.38;
   color: #f8fafc;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   word-break: break-word;
+  min-width: 0;
+}
+
+/* 第 3 カラム：種別・行動名・対象・効果・メモをすべて右カラム内側だけで完結 */
+.easy-replay-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.easy-replay-action-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.46rem;
+  min-width: 0;
+  line-height: 1.4;
 }
 
 .easy-replay-kind {
@@ -1247,12 +1278,12 @@ input {
   flex-shrink: 0;
 }
 
-/* 下段：対象・座標・ダメージ・破核・遅延を左寄せでまとめて配置し、左右間延びの視線移動を解消する */
+/* 第 3 カラム内 2 行目：対象・座標・ダメージ・破核・遅延を左寄せでまとめて配置 */
 .easy-replay-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.34rem 0.48rem;
+  gap: 0.28rem 0.46rem;
   min-width: 0;
   max-width: 100%;
 }
@@ -9693,22 +9724,36 @@ input {
 }
 
 .app-shell.is-mobile-viewport .easy-replay-row {
+  grid-template-columns: 7.8rem minmax(0, 1fr);
+  row-gap: 0.36rem;
+  column-gap: 0.5rem;
   max-width: 100%;
   min-width: 0;
-  padding: 0.48rem 0.56rem;
+  padding: 0.48rem 0.54rem;
 }
 
-.app-shell.is-mobile-viewport .easy-replay-main {
+.app-shell.is-mobile-viewport .easy-replay-time {
+  font-size: 0.94rem;
+}
+
+.app-shell.is-mobile-viewport .easy-replay-actor-col {
+  padding-top: 0.02rem;
+}
+
+.app-shell.is-mobile-viewport .easy-replay-body {
+  grid-column: 1 / -1;
+  padding-left: 0.65rem;
+  padding-top: 0.28rem;
+  border-top: 1px solid rgba(55, 72, 105, 0.45);
+  border-left: 2px solid rgba(148, 163, 184, 0.3);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.app-shell.is-mobile-viewport .easy-replay-action-line {
   flex-wrap: wrap;
-  align-items: center;
   row-gap: 0.24rem;
-  column-gap: 0.38rem;
-}
-
-.app-shell.is-mobile-viewport .easy-replay-core {
-  flex: 1 1 10rem;
-  flex-wrap: wrap;
-  overflow: visible;
+  column-gap: 0.36rem;
   min-width: 0;
   max-width: 100%;
 }

@@ -337,7 +337,7 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
     expect(formatEasyReplayActionName('必殺', 'ult', '必殺')).toBeNull();
   });
 
-  it('locks Easy Replay typography, contrast, and 2-tier card layout >= Detailed Log in CSS and TSX', async () => {
+  it('locks Easy Replay fixed 3-column grid layout, typography >= Detailed Log, contrast, and mobile containment in CSS and TSX', async () => {
     const fsModuleId = 'node:fs';
     const fs = (await import(/* @vite-ignore */ fsModuleId)) as {
       readFileSync: (path: URL, encoding: 'utf8') => string;
@@ -394,6 +394,24 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
     expect(readRemFontSize(erDelayRule)).toBeGreaterThanOrEqual(0.9);
     expect(readRemFontSize(erPhaseRule)).toBeGreaterThanOrEqual(0.92);
 
+    // PC デスクトップ行は詳細ログ準拠の固定幅 3 カラムグリッド（時刻列｜アクター名列｜本文列、上揃え）であること
+    expect(erRowRule).toContain('display: grid');
+    expect(erRowRule).toMatch(/grid-template-columns:\s*[0-9.]+rem\s+[0-9.]+rem\s+minmax\(0,\s*1fr\)/);
+    expect(erRowRule).toContain('align-items: start');
+    expect(erRowRule).toContain('column-gap:');
+
+    // 第 1〜3 カラム定義が CSS と TSX で 1:1 整合し、行動・対象・メモが左 2 列へ回り込まないこと
+    const erTimeColRule = readRule(/^\.easy-replay-time-col\s*\{[^}]*\}/m);
+    const erActorColRule = readRule(/^\.easy-replay-actor-col\s*\{[^}]*\}/m);
+    const erBodyRule = readRule(/^\.easy-replay-body\s*\{[^}]*\}/m);
+    const erActionLineRule = readRule(/^\.easy-replay-action-line\s*\{[^}]*\}/m);
+    expect(erTimeColRule).toContain('font-variant-numeric: tabular-nums');
+    expect(erActorColRule).toContain('min-width: 0');
+    expect(erBodyRule).toContain('display: flex');
+    expect(erBodyRule).toContain('flex-direction: column');
+    expect(erBodyRule).toContain('min-width: 0');
+    expect(erActionLineRule).toContain('flex-wrap: wrap');
+
     // 0F 初期表示を含む未到達行で opacity を下げてコントラストを破壊しないこと
     const erFutureRule = readRule(/^\.easy-replay-row\.is-future\s*\{[^}]*\}/m);
     expect(erFutureRule).toContain('opacity: 1');
@@ -404,14 +422,41 @@ describe('High-density Easy Replay action feed (src/ui/easy_replay_feed.ts)', ()
     expect(erTargetRule).toContain('white-space: normal');
     expect(erTargetRule).toContain('overflow-wrap: anywhere');
 
-    // 左右間延び (.easy-replay-right + margin-left: auto) を廃し、2段左寄せ構成 (.easy-replay-meta) で TSX と 1:1 整合すること
+    // 旧フル幅 2 段レイアウト (.easy-replay-main / .easy-replay-core) や左右間延び (.easy-replay-right) を廃止し、3 カラム TSX 構造をロック
     expect(stylesCss).not.toContain('.easy-replay-right');
+    expect(stylesCss).not.toContain('.easy-replay-main');
+    expect(stylesCss).not.toContain('.easy-replay-core');
     const erMetaRule = readRule(/^\.easy-replay-meta\s*\{[^}]*\}/m);
     expect(erMetaRule).toContain('flex-wrap: wrap');
+
+    // モバイル 360px 向け 2 カラムヘッダ＋本文インデント折り返し・横オーバーフロー防止ルールが定義されていること
+    const mobileErRowRule = readRule(/^\.app-shell\.is-mobile-viewport\s+\.easy-replay-row\s*\{[^}]*\}/m);
+    const mobileErBodyRule = readRule(/^\.app-shell\.is-mobile-viewport\s+\.easy-replay-body\s*\{[^}]*\}/m);
+    expect(mobileErRowRule).toMatch(/grid-template-columns:\s*[0-9.]+rem\s+minmax\(0,\s*1fr\)/);
+    expect(mobileErRowRule).toContain('max-width: 100%');
+    expect(mobileErRowRule).toContain('min-width: 0');
+    expect(mobileErBodyRule).toContain('grid-column: 1 / -1');
+    expect(mobileErBodyRule).toContain('max-width: 100%');
+    expect(mobileErBodyRule).toContain('min-width: 0');
     expect(stylesCss).toContain('.app-shell.is-mobile-viewport .easy-replay-meta');
+
+    expect(inspectorTsx).toContain('className="easy-replay-time-col"');
+    expect(inspectorTsx).toContain('className="easy-replay-actor-col"');
+    expect(inspectorTsx).toContain('className="easy-replay-body"');
+    expect(inspectorTsx).toContain('className="easy-replay-action-line"');
     expect(inspectorTsx).toContain('className="easy-replay-meta"');
     expect(inspectorTsx).not.toContain('className="easy-replay-right"');
+    expect(inspectorTsx).not.toContain('className="easy-replay-main"');
+    expect(inspectorTsx).not.toContain('className="easy-replay-core"');
     expect(inspectorTsx).toContain('formatEasyReplayActionName(');
+
+    // easy-replay-meta と easy-replay-note が easy-replay-body の内側に閉じていること
+    const bodyIdx = inspectorTsx.indexOf('className="easy-replay-body"');
+    const metaIdx = inspectorTsx.indexOf('className="easy-replay-meta"');
+    const noteIdx = inspectorTsx.indexOf('className="easy-replay-note"');
+    expect(bodyIdx).toBeGreaterThan(-1);
+    expect(metaIdx).toBeGreaterThan(bodyIdx);
+    expect(noteIdx).toBeGreaterThan(metaIdx);
   });
 });
 

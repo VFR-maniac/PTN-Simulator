@@ -4,6 +4,20 @@
 
 ---
 
+## v0.49.0 — かんたんリプレイのメモ第 4 カラム横配置（縦圧縮）＆ コマンドメモ GUI 編集対応
+
+- **かんたんリプレイ行の PC 4 カラム横配置＆縦圧縮（`src/ui/InspectorPane.tsx`, `src/ui/styles.css`）**：
+  - デスクトップの `.easy-replay-row` を **4 カラムグリッド（`grid-template-columns: 8.6rem 7.4rem minmax(0, 1.15fr) minmax(9rem, 0.85fr)`：時刻｜アクター｜行動・対象・結果｜メモ）** へ拡張し、従来第 3 カラム下段にあったメモを控えめな左区切り線付きの第 4 カラム（`.easy-replay-note-col`）へ横配置するとともに、詳細ログ同等以上の文字サイズ・高コントラストを維持したまま行上下パディング・行間を引き締めて縦幅を圧縮。
+  - 閲覧モードでメモが空の行は `.no-note-col` により `.easy-replay-body` を第 3〜4 列へ貫通展開（`grid-column: 3 / -1`）して長いスキル名の不要折り返しを抑止。狭幅デスクトップや UI 倍率 130% 環境向けに `@container easy-replay-list (max-width: 34rem)` の安全な 3 列折り返しフォールバックを備え、モバイル（`360px` 縦・横）では 2 カラムヘッダ直下へ本文列・メモ列（ともに `grid-column: 1 / -1`）を縦積みして横オーバーフローゼロ・PC 3 ペイン＆固定高 Row 3 の 0px レイアウト不変・ネイティブ `title` 不使用を維持。
+- **純粋コマンドメモ編集ヘルパ ＆ GUI 双方向メモ編集（`src/ui/chart_editor.ts`, `src/ui/useChartEditor.ts`, `src/ui/CommandEditorPane.tsx`, `src/ui/InspectorPane.tsx`, `src/ui/shortcuts.ts`, `src/App.tsx`, `src/i18n/locales/{ja,en}.ts`）**：
+  - 純粋関数 `updateCommandMemo` およびフック `handleUpdateCommandMemo` を新設し、前後空白トリム・空文字による `memo` プロパティ削除（YAML 出力からの clean 省略）・無変化時の同一参照返却（不要な Undo 履歴抑止）・方式 A `LocalizedText` マップ保持・2 人スワップ統合行における副コマンド（`secondaryCommandId`）の幽霊メモ防止同期を実現。Undo/Redo・Chart YAML コピー＆保存・構造化ログ出力へ自動反映。
+  - 編集モード（`isEditMode === true`）のかんたんリプレイ第 4 カラムから既存メモクリックまたは控えめな `+ メモ` ボタンでインライン編集を開き、`Enter`／フォーカス外れ確定・`Escape` キャンセル・空文字削除が可能（閲覧モード時は表示専用、編集操作は `stopPropagation()` ＆ IME `isComposing` 保護で親行シーク・グローバルショートカット・`Escape` 誤爆を防止）。
+  - `[編集]` タブ（`CommandEditorPane.tsx`）のメモ入力欄をローカル下書きバッファ方式＋`[消去]` ボタンへ刷新し、従来のキー入力ごとトリムによるスペース入力消失および 1 文字単位 Undo 肥大化を解消。あわせて `shortcuts.ts` / `App.tsx` へ IME `isComposing` 保護を統合し、日英 i18n キーを 1:1 同期。
+- **単体テスト補強 ＆ バージョン・仕様書同期（`tests/ui/{chart_editor,easy_replay_feed,mobile_layout,playback_and_filters,shortcuts}.test.ts`, `package.json`, `package-lock.json`, `README.md`, `SPEC.md`, `docs/specs/engine_and_ui.md`）**：
+  - `updateCommandMemo`（設定・変更・トリム・空削除・無変化・Undo/Redo・多言語マップ・2 人スワップ副コマンド同期・YAML ラウンドトリップ・構造化ログ連携）、PC 4 カラムグリッド＆メモなし連結展開＆モバイル 360px 封じ込め＆IME/伝播保護 CSS/TSX ロック、`shortcuts.ts` IME 抑止、および `APP_VERSION === '0.49.0'` を単体テストで物理ロックし、型チェック 0 エラー・本番ビルド警告ゼロ・全 46 テストファイル / 347 テスト合格を確認して `v0.49.0` へ更新。
+
+---
+
 ## v0.48.4 — バフ帯・15fps詳細ログ時刻列へのフレーム数併記 ＆ 解像度モード名の先頭番号削除
 
 - **`[ログ]` タブ（バフ帯・15fps詳細）時刻列への整数フレーム数サブ行追加（`src/ui/view_helpers.ts`, `src/ui/InspectorPane.tsx`, `src/ui/styles.css`）**：

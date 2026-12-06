@@ -104,6 +104,8 @@ export const ChartLintConfigSchema = z.object({
   min_global_input_gap_f: z.number().int().min(0).default(2),
 });
 
+export const AutoAttackModeSchema = z.enum(['off', 'on']);
+
 export const ChartFileSchema = z.object({
   id: z.string().min(1),
   name: LocalizedTextSchema,
@@ -112,6 +114,8 @@ export const ChartFileSchema = z.object({
   roster_id: z.string().min(1),
   // 任意：1 ファイル完全再現用のインライン編成スナップショット（未指定時は dataset.rosters[roster_id] を参照）
   roster: RosterFileSchema.optional(),
+  // 任意：15fps 自動通常攻撃・モーションサイクル・移動キャンセル（AC）エンジンのオプトイン切替（既定 'off' で既存完全非破壊）
+  auto_attack_mode: AutoAttackModeSchema.optional(),
   selected_buffs: z.array(z.string().min(1)).default([]),
   selected_modules: z.array(z.string().min(1)).default([]),
   initial_positions: z.record(z.string(), GridPosSchema),
@@ -132,6 +136,7 @@ export type RosterEntry = z.infer<typeof RosterEntrySchema>;
 export type RosterFile = z.infer<typeof RosterFileSchema>;
 export type ChartCommand = z.infer<typeof ChartCommandSchema>;
 export type ChartLintConfig = z.infer<typeof ChartLintConfigSchema>;
+export type AutoAttackMode = z.infer<typeof AutoAttackModeSchema>;
 export type ChartFile = z.infer<typeof ChartFileSchema>;
 
 export const SELF_ROSTER_OWNER_ID = 'self';

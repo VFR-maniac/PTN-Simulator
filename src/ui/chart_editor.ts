@@ -1946,6 +1946,10 @@ export function serializeChartToYaml(
     };
   }
 
+  if (chart.auto_attack_mode === 'on') {
+    doc.auto_attack_mode = 'on';
+  }
+
   if (chart.duration_f !== undefined) {
     doc.duration_f = chart.duration_f;
   }

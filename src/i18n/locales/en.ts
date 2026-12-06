@@ -2299,6 +2299,11 @@ export const enMessages: Record<MessageKey, string> = {
     'Rem {clock} ({frame}F): Move fizzled — summon [{summon}] is not movable',
   'logExport.timeline.rejectedSummonNotActive': 'move fizzled (summon not active on battlefield)',
   'logExport.timeline.rejectedSummonNotMovable': 'move fizzled (summon not movable)',
+  'logExport.meta.autoAttackMode': 'Auto Attack Mode',
+  'logExport.timeline.aaPrefix': 'Auto AA',
+  'logExport.timeline.aaAcCancel': 'backswing AC cancel',
+  'logExport.timeline.aaEarlyCancel': 'early cancel before guarantee (missed, cycle held)',
+  'logExport.timeline.castLockCancel': 'cast-lock AC cancel',
   'board.allySummonTipMovableHint':
     'Movable (drag to move/swap in Edit Mode; costs 1 move & obeys stage move restriction)',
   'editor.targetInstantSelf': 'Instant Cast (No Tile Required)',

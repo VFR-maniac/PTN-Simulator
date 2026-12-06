@@ -6,6 +6,7 @@ export * from './expr.ts';
 export * from './reforge.ts';
 export * from './waves.ts';
 export * from './timeline.ts';
+export * from './auto_attack.ts';
 export * from './hp_tracker.ts';
 export * from './state.ts';
 export * from './resources.ts';

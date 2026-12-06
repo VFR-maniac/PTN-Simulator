@@ -302,12 +302,16 @@ interface ExportTimelineEntry {
     | 'resource_gain'
     | 'rejected_command'
     | 'opening_summon_cancel'
-    | 'summon_tile_blocked';
+    | 'summon_tile_blocked'
+    | 'auto_attack_diag'
+    | 'cast_lock_cancel';
   event?: TimelineEvent;
   resourceGain?: ResourceGainEvent;
   rejected?: RejectedCommandRecord;
   openingSummonCancel?: SimulationTimeline['cancelledOpeningSummons'][number];
   summonTileBlocked?: SimulationTimeline['summonOnAllyTileWarnings'][number];
+  autoAttackSpan?: SimulationTimeline['autoAttackSpans'][number];
+  castCancelSpan?: SimulationTimeline['castCancelSpans'][number];
 }
 
 function shouldIncludeInFilteredMode(
@@ -508,6 +512,16 @@ export function buildBattleLogExportText(options: BattleLogExportOptions): strin
     );
   }
   lines.push(`${translate(locale, 'logExport.meta.totalScore')}: ${totalScoreLine}`);
+  if (sim.chart.auto_attack_mode === 'on') {
+    const acCount = sim.autoAttackSpans.filter((s) => s.status === 'ac_canceled').length;
+    const earlyCount = sim.autoAttackSpans.filter((s) => s.status === 'early_canceled').length;
+    const savedTotal =
+      sim.autoAttackSpans.reduce((acc, s) => acc + s.savedFrames, 0) +
+      sim.castCancelSpans.reduce((acc, s) => acc + s.savedFrames, 0);
+    lines.push(
+      `${translate(locale, 'logExport.meta.autoAttackMode')}: on (spans=${sim.autoAttackSpans.length}, ac=${acCount}, earlyCancel=${earlyCount}, castAc=${sim.castCancelSpans.length}, saved=${savedTotal}F)`
+    );
+  }
   if (sim.rejectedCommands.length > 0) {
     lines.push(
       `${translate(locale, 'logExport.meta.rejectedCount')}: ${sim.rejectedCommands.length}`
@@ -758,6 +772,33 @@ export function buildBattleLogExportText(options: BattleLogExportOptions): strin
     });
   }
 
+  for (const span of sim.autoAttackSpans) {
+    if (span.status !== 'ac_canceled' && span.status !== 'early_canceled') {
+      continue;
+    }
+    combined.push({
+      abs_f: span.actualEndF,
+      sub_f: 0,
+      priority: 12,
+      seqOrder: 9800 + tieCounter,
+      sortTieBreak: tieCounter++,
+      kind: 'auto_attack_diag',
+      autoAttackSpan: span,
+    });
+  }
+
+  for (const cc of sim.castCancelSpans) {
+    combined.push({
+      abs_f: cc.cancelF,
+      sub_f: 0,
+      priority: 12,
+      seqOrder: 9850 + tieCounter,
+      sortTieBreak: tieCounter++,
+      kind: 'cast_lock_cancel',
+      castCancelSpan: cc,
+    });
+  }
+
   combined.sort((a, b) => {
     const base = compareEventOrder(a, b);
     return base !== 0 ? base : a.sortTieBreak - b.sortTieBreak;
@@ -873,6 +914,41 @@ export function buildBattleLogExportText(options: BattleLogExportOptions): strin
           locale,
           'logExport.timeline.summonBlocked'
         )} @(${w.pos.x},${w.pos.y}) occupiedBy=${occupantName}(${w.occupantAllyId})`
+      );
+      continue;
+    }
+
+    if (entry.kind === 'auto_attack_diag' && entry.autoAttackSpan) {
+      const sp = entry.autoAttackSpan;
+      const actorName = resolveActorName(sim.dataset, sp.unitId, locale);
+      const actionLabel = resolveActionLabel(sim.dataset, sp.unitId, sp.actionId, locale);
+      if (sp.status === 'ac_canceled') {
+        lines.push(
+          `${ts(sp.actualEndF, 0)} [AA] ${actorName} | ${actionLabel} [${sp.motionId}] | ${translate(
+            locale,
+            'logExport.timeline.aaAcCancel'
+          )} (-${sp.savedFrames}F, start=${sp.startF}F, guar=${sp.guaranteeF}F, end=${sp.actualEndF}/${sp.plannedEndF}F, cmd=${sp.cancelCommandId ?? ''})`
+        );
+      } else {
+        lines.push(
+          `${ts(sp.actualEndF, 0)} [AA] ${actorName} | ${actionLabel} [${sp.motionId}] | ${translate(
+            locale,
+            'logExport.timeline.aaEarlyCancel'
+          )} (cancel=${sp.actualEndF}F < guar=${sp.guaranteeF}F, motionIdx=${sp.motionIndex}, cmd=${sp.cancelCommandId ?? ''})`
+        );
+      }
+      continue;
+    }
+
+    if (entry.kind === 'cast_lock_cancel' && entry.castCancelSpan) {
+      const cc = entry.castCancelSpan;
+      const actorName = resolveActorName(sim.dataset, cc.unitId, locale);
+      const actionLabel = resolveActionLabel(sim.dataset, cc.unitId, cc.actionId, locale);
+      lines.push(
+        `${ts(cc.cancelF, 0)} [AA] ${actorName} | ${actionLabel} | ${translate(
+          locale,
+          'logExport.timeline.castLockCancel'
+        )} (-${cc.savedFrames}F, lock=${cc.castStartF}..${cc.plannedLockEndF}F, cmd=${cc.cancelCommandId})`
       );
       continue;
     }
@@ -1027,7 +1103,9 @@ export function buildBattleLogExportText(options: BattleLogExportOptions): strin
           const matchedHits = hitsByEventId.get(ev.id) ?? [];
           const dotPrefix = ev.isPeriodicDot
             ? `[${translate(locale, 'logExport.timeline.periodicDot')}${ev.dotTickIndex ? `#${ev.dotTickIndex}` : ''}] `
-            : '';
+            : ev.isAutoAttack
+              ? `[${translate(locale, 'logExport.timeline.aaPrefix')}:${ev.autoAttackMotionId ?? `m${(ev.autoAttackMotionIndex ?? 0) + 1}`}] `
+              : '';
 
           if (matchedHits.length === 0) {
             lines.push(

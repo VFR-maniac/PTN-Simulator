@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import {
   ActionCategorySchema,
+  ActionEventStepSchema,
   ActionSpecSchema,
   AreaShackleOverrideSchema,
   AreaSpecSchema,
@@ -626,6 +627,95 @@ export const UltEnergyRefundSpecSchema = z.object({
   retroactive_verification_id: z.string().min(1).optional(),
 });
 
+// 15fps 自動通常攻撃（AA）モーションサイクル・待機索敵遅延・移動ロック・変身差し替え定義スキーマ
+export const AutoAttackMotionSchema = z
+  .object({
+    id: z.string().min(1),
+    // 攻速バフ 0% 時の総フレーム長（例: ビアンカ通常 16F / 強化通常 23F）
+    duration_f: z.number().int().min(1),
+    // ダメージ発生保証＝移動キャンセル（AC）可能境界フレーム（着弾 offset_f と独立定義可能）
+    guarantee_f: z.number().int().min(1),
+    // 当該モーションが保証通過した際に発火するアクションステップ群（ダメージ・マーク・バフ等）
+    steps: z.array(ActionEventStepSchema).default([]),
+    // モーション単位の通常攻撃 EG 回復量上書き（省略時は convict.energy_gain_on_normal_attack を継承）
+    energy_gain: z.number().min(0).optional(),
+  })
+  .superRefine((motion, ctx) => {
+    if (motion.guarantee_f > motion.duration_f) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['guarantee_f'],
+        message: `guarantee_f (${motion.guarantee_f}) cannot exceed duration_f (${motion.duration_f})`,
+      });
+    }
+  });
+
+export const AutoAttackOverrideSpecSchema = z
+  .object({
+    id: z.string().min(1),
+    // この自己バフが対象ユニット上で有効な間、通常攻撃サイクルを差し替える
+    required_self_buff_id: z.string().min(1),
+    // ログ・ダメージ内訳・バフ条件照合で用いるアクション ID（省略時はベース通常攻撃 ID）
+    action_id: z.string().min(1).optional(),
+    motions: z.array(AutoAttackMotionSchema).min(1),
+    // 変身開始／終了時に motionIndex を 0 へリセットするか（既定 true）
+    reset_cycle_on_enter: z.boolean().default(true),
+    reset_cycle_on_exit: z.boolean().default(true),
+    // auto_attack_mode: 'on' 時に旧来の手動・仮周期通常攻撃との二重発火を抑止するアクション ID 群
+    suppress_legacy_action_ids: z.array(z.string().min(1)).optional(),
+  })
+  .superRefine((override, ctx) => {
+    const seenMotionIds = new Set<string>();
+    override.motions.forEach((m, idx) => {
+      if (seenMotionIds.has(m.id)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['motions', idx, 'id'],
+          message: `Duplicate auto_attack override motion id '${m.id}'`,
+        });
+      }
+      seenMotionIds.add(m.id);
+    });
+  });
+
+export const AutoAttackSpecSchema = z
+  .object({
+    // 待機（Idle）状態から射程内の敵を検知して AA を開始するまでの遅延フレーム（開幕 0F・戦闘途中侵入の双方に適用、既定 1）
+    acquire_delay_f: z.number().int().min(0).default(1),
+    // 有効な移動完了後に次の AA を開始するまでの固定ロックフレーム（既定 0、攻速バフ非対象）
+    move_lock_f: z.number().int().min(0).default(0),
+    // ベース通常攻撃のアクション ID（省略時は actions 内の先頭 category === 'normal' を採用）
+    action_id: z.string().min(1).optional(),
+    // 通常攻撃の多段モーションサイクル配列（1 段以上）
+    motions: z.array(AutoAttackMotionSchema).min(1),
+    // 特定自己バフ有効中の強化通常攻撃差し替え定義
+    overrides: z.array(AutoAttackOverrideSpecSchema).optional(),
+  })
+  .superRefine((aa, ctx) => {
+    const seenMotionIds = new Set<string>();
+    aa.motions.forEach((m, idx) => {
+      if (seenMotionIds.has(m.id)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['motions', idx, 'id'],
+          message: `Duplicate auto_attack motion id '${m.id}'`,
+        });
+      }
+      seenMotionIds.add(m.id);
+    });
+    const seenOverrideIds = new Set<string>();
+    (aa.overrides ?? []).forEach((ov, idx) => {
+      if (seenOverrideIds.has(ov.id)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['overrides', idx, 'id'],
+          message: `Duplicate auto_attack override id '${ov.id}'`,
+        });
+      }
+      seenOverrideIds.add(ov.id);
+    });
+  });
+
 export const ConvictSchema = z.object({
   id: z.string().min(1),
   name: LocalizedTextSchema,
@@ -676,6 +766,8 @@ export const ConvictSchema = z.object({
   opening_summon_guard: OpeningSummonGuardSpecSchema.optional(),
   passives: z.array(ModifierSpecSchema).default([]),
   actions: z.array(ActionSpecSchema).default([]),
+  // 15fps 自動通常攻撃モーションサイクル・待機索敵遅延・移動ロック・変身差し替え定義（任意）
+  auto_attack: AutoAttackSpecSchema.optional(),
   periodic_dots: z.array(PeriodicDotSpecSchema).default([]),
   listeners: z.array(ListenerSpecSchema).default([]),
   reconstructions: z.array(ReconstructionPatchSchema).default([]),
@@ -890,6 +982,9 @@ export type UltEnergyRefundTriggerAction = z.infer<typeof UltEnergyRefundTrigger
 export type UltEnergyRefundActivationRegen = z.infer<typeof UltEnergyRefundActivationRegenSchema>;
 export type UltEnergyRefundSpec = z.infer<typeof UltEnergyRefundSpecSchema>;
 export type CoreBreakEnergyRefundSpec = z.infer<typeof CoreBreakEnergyRefundSpecSchema>;
+export type AutoAttackMotion = z.infer<typeof AutoAttackMotionSchema>;
+export type AutoAttackOverrideSpec = z.infer<typeof AutoAttackOverrideSpecSchema>;
+export type AutoAttackSpec = z.infer<typeof AutoAttackSpecSchema>;
 export type Convict = z.infer<typeof ConvictSchema>;
 
 export interface ConvictResourceShackleContext {

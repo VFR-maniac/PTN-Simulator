@@ -2550,13 +2550,16 @@ export function computeBattleResources(
           ) {
             const actorMeta = unitMeta[ev.actor];
             const hitIds = ev.hitEnemyIds ?? ev.targetEnemyIds;
+            const gainAmount =
+              ev.autoAttackEnergyGain !== undefined
+                ? Math.max(0, ev.autoAttackEnergyGain)
+                : (actorMeta?.energyGainOnNormalAttack ?? 0);
             if (
               actorMeta &&
               actorMeta.usesStandardEg &&
-              actorMeta.energyGainOnNormalAttack > 0 &&
+              gainAmount > 0 &&
               hitIds.length > 0
             ) {
-              const gainAmount = actorMeta.energyGainOnNormalAttack;
               const applied = addStandardEnergy(ev.actor, gainAmount, {
                 frame: f,
                 collectOverflow: true,

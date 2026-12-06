@@ -321,6 +321,43 @@ function collectConvictModifiers(convict: Convict): Array<{ path: string; mod: M
       });
     });
   });
+  if (convict.auto_attack) {
+    const collectMotionSteps = (
+      basePath: string,
+      motions: NonNullable<Convict['auto_attack']>['motions']
+    ) => {
+      motions.forEach((motion, mIdx) => {
+        motion.steps.forEach((step, sIdx) => {
+          step.effects.forEach((eff, eIdx) => {
+            if (eff.type === 'buff') {
+              collected.push({
+                path: `${basePath}[${mIdx}].steps[${sIdx}].effects[${eIdx}].modifier`,
+                mod: eff.modifier,
+              });
+            } else if (eff.type === 'field') {
+              eff.modifiers.forEach((mod, fIdx) => {
+                collected.push({
+                  path: `${basePath}[${mIdx}].steps[${sIdx}].effects[${eIdx}].modifiers[${fIdx}]`,
+                  mod,
+                });
+              });
+            } else if (eff.type === 'summon' && eff.aura_modifiers) {
+              eff.aura_modifiers.forEach((mod, aIdx) => {
+                collected.push({
+                  path: `${basePath}[${mIdx}].steps[${sIdx}].effects[${eIdx}].aura_modifiers[${aIdx}]`,
+                  mod,
+                });
+              });
+            }
+          });
+        });
+      });
+    };
+    collectMotionSteps('auto_attack.motions', convict.auto_attack.motions);
+    (convict.auto_attack.overrides ?? []).forEach((ov, oIdx) => {
+      collectMotionSteps(`auto_attack.overrides[${oIdx}].motions`, ov.motions);
+    });
+  }
   convict.listeners.forEach((listener, lIdx) => {
     if (listener.emit.modifier) {
       collected.push({ path: `listeners[${lIdx}].emit.modifier`, mod: listener.emit.modifier });

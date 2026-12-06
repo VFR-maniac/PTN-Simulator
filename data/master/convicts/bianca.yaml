@@ -33,8 +33,8 @@ compliance_bonuses:
   - { pct: 50, atk: 7 }
 frame_accuracy: provisional
 frame_notes:
-  ja: "必殺『焦点』持続 180F(12s)・P1 1.5s(22.5F端数繰越)自動【破綻】消去・P2【ズーム】150F(1枷永続)・専属『裁決の眼』1秒(15F)最大3回レート制限・再構築段階Ⅰ〜Ⅳ全14アンカー（累計ジャンプ上限21・深化1〜4/ジャンプ1〜2解放条件確定済み）を収録。専属Lv2/Lv3倍率・必殺中攻撃間隔・基本射程形状・レート窓方式・【ズーム】乗区帰属は pending_verifications へ登録済み。"
-  en: "Includes Ult 'Focus' 180F (12s), P1 1.5s (22.5F carry-over) auto [Weakspot] consume, P2 [Zoom] 150F (permanent at S1), ECB 'Eye of Judgment' max 3/sec (15F) rate limit, and all 14 Reforge Stage I-IV anchors (verified cumulative jump cap 21 and stat/jump unlock thresholds). ECB Lv2/Lv3 ratios, Ult Focus attack cadence, base range grid, rate-limit window mode, and [Zoom] bucket placement are tracked in pending_verifications."
+  ja: "通常攻撃『露光』2段サイクル（攻速0%実測：総16F・保証/着弾 9F/10F、待機索敵遅延1F・移動ロック0F暫定正本）および必殺『焦点』（硬直20F・+7Fモーキャン実測済み・持続180F）中の強化通常【フォーカス】（総23F・保証/着弾18F）、P1 1.5s(22.5F端数繰越)自動【破綻】消去、P2【ズーム】150F(1枷永続)、専属『裁決の眼』1秒(15F)最大3回レート制限、再構築段階Ⅰ〜Ⅳ全14アンカーを収録。候補A/B切り分け・移動距離依存・必殺最速キャンセル境界(1F〜7F)・攻速バフ時guarantee_f丸め・専属Lv2/Lv3倍率・基本射程形状・レート窓方式・【ズーム】乗区帰属は pending_verifications へ登録済み。"
+  en: "Includes live-measured 15fps 0%-ASPD Normal 'Exposure' 2-step cycle (16F total, 9F/10F guarantee/hit; provisional Candidate A: acquire_delay_f=1, move_lock_f=0), Ult 'Focus' (20F cast_lock_f, +7F cancel verified, 180F duration), empowered [Focus] (23F total, 18F guarantee/hit), P1 1.5s (22.5F carry-over) auto [Weakspot] consume, P2 [Zoom] 150F (permanent at S1), ECB 'Eye of Judgment' max 3/sec (15F), and all 14 Reforge Stage I-IV anchors. Candidate A vs B split, move-distance dependency, exact Ult cancelable_from_f (1F-7F), ASPD guarantee rounding, ECB Lv2/Lv3 ratios, base range grid, rate-limit window mode, and [Zoom] bucket placement are tracked in pending_verifications."
 description:
   ja: "【破綻】付与／消去連鎖で戦場全体を殲滅する S 級レチクル主砲（再構築Ⅰ〜Ⅳ対応）。必殺『焦点』(180F・自然EG回復停止)で通常攻撃が範囲物理【フォーカス】(通常扱い・クリ可)へ変化し、P1 が 1.5 秒ごとに【破綻】を自動消去して追加【フォーカス】を発動。専属『裁決の眼』は味方全体の【破綻】付与・消去に連動して戦場全体特殊【フォーカス】(1秒最大3回)を連打する。"
   en: "S-rank Reticle main carry for [Weakspot] apply/consume chains with full Reforge Stage I-IV support. Ult 'Focus' (180F, pauses passive EG regen) transforms Normal Attack into AoE physical [Focus] (normal attack, crittable) while P1 auto-consumes [Weakspot] every 1.5s for extra [Focus]. ECB 'Eye of Judgment' fires battlefield-wide Special [Focus] (up to 3/sec) whenever any ally applies or consumes [Weakspot]."
@@ -325,6 +325,8 @@ actions:
   - id: bianca_ult
     name: { ja: "必殺『焦点』（180F変身・自然EG停止）", en: "Ult (Focus — 180F Transform, Pauses Passive EG)" }
     category: ult
+    cast_lock_f: 20
+    cancelable_from_f: 1
     input_lock_f: 3
     cancel_guard_f: 2
     cancel_mode: after_lock
@@ -419,6 +421,94 @@ actions:
               description:
                 ja: "225F（15 秒）間、対象敵に対する全【フォーカス】（通常変身・P1追加・専属特殊）の与ダメージが独立乗算 1.25 倍となる。"
                 en: "For 225F (15s), all [Focus] hits (Ult-transformed, P1 extra, ECB Special) deal 1.25x independent DMG to the target enemy."
+
+auto_attack:
+  # 15fps 実機検証の暫定正本（候補 A: acquire_delay_f=1, move_lock_f=0）。候補 B との未分離境界は pending_verifications および docs/AUTO_ATTACK_VERIFICATION.md 参照。
+  acquire_delay_f: 1
+  move_lock_f: 0
+  action_id: bianca_normal
+  motions:
+    - id: aa_1
+      duration_f: 16
+      guarantee_f: 9
+      steps:
+        - seq: 1
+          timing: { mode: fixed, offset_f: 9 }
+          area: target_unit
+          confidence: measured
+          effects:
+            - type: dmg
+              pri: 20
+              mult: 1.80
+              skill_slot: normal
+              level_multipliers: [0.90, 1.00, 1.10, 1.20, 1.30, 1.40, 1.50, 1.60, 1.70, 1.80]
+              defense_kind: physical
+              damage_tags: [normal, physical]
+              can_crit: true
+    - id: aa_2
+      duration_f: 16
+      guarantee_f: 10
+      steps:
+        - seq: 1
+          timing: { mode: fixed, offset_f: 10 }
+          area: target_unit
+          confidence: measured
+          effects:
+            - type: dmg
+              pri: 20
+              mult: 1.80
+              skill_slot: normal
+              level_multipliers: [0.90, 1.00, 1.10, 1.20, 1.30, 1.40, 1.50, 1.60, 1.70, 1.80]
+              defense_kind: physical
+              damage_tags: [normal, physical]
+              can_crit: true
+  overrides:
+    - id: bianca_ult_focus_aa
+      required_self_buff_id: bianca_ult_focus_state
+      action_id: bianca_focus
+      reset_cycle_on_enter: true
+      reset_cycle_on_exit: true
+      suppress_legacy_action_ids: [bianca_focus]
+      motions:
+        - id: focus_1
+          duration_f: 23
+          guarantee_f: 18
+          steps:
+            - seq: 1
+              timing: { mode: fixed, offset_f: 18 }
+              area: self_attack_range
+              confidence: measured
+              effects:
+                - type: dmg
+                  pri: 20
+                  mult: 3.00
+                  skill_slot: ult
+                  level_multipliers: [1.50, 1.667, 1.833, 2.00, 2.167, 2.333, 2.50, 2.667, 2.833, 3.00]
+                  defense_kind: physical
+                  damage_tags: [normal, physical]
+                  can_crit: true
+                - type: buff
+                  pri: 25
+                  modifier:
+                    id: bianca_p2_zoom
+                    label: { ja: "P2【ズーム】（露光・フォーカス被ダメUP）", en: "P2 [Zoom] (Exposure/Focus DMG Taken Up)" }
+                    source_type: convict
+                    scope: enemy
+                    bucket: dmg_taken_up
+                    skill_slot: passive2
+                    value: 0.09
+                    values_by_level: [0.045, 0.05, 0.055, 0.06, 0.065, 0.07, 0.075, 0.08, 0.085, 0.09]
+                    action_ids: [bianca_normal, bianca_focus, bianca_ecb_special_focus]
+                    duration_f: 150
+                    permanent_min_shackle: 1
+                    stack:
+                      max: 10
+                      max_shackle_modifiers:
+                        - { min_shackle: 1, delta: 5 }
+                      refresh_on_add: true
+                    description:
+                      ja: "【フォーカス】命中敵へ付与（150F・最大10層、1枷で15層＆永続化）。1層ごとに『露光』・【フォーカス】被ダメ +4.5%→+9%。"
+                      en: "Applied on [Focus] hit (150F, max 10 stacks; 15 stacks & permanent at S1). +4.5% to +9% DMG taken from Exposure/[Focus] per stack."
 
 reforge:
   jump_bonus_mode: cumulative
@@ -671,19 +761,64 @@ pending_verifications:
       modifier_ids: [bianca_ecb_focus_dmg_up]
       affects_damage: true
 
-  - id: bianca_focus_attack_interval
-    field_path: actions[bianca_focus].events[0].timing.offset_f
+  - id: bianca_aa_acquire_vs_move_lock
+    field_path: auto_attack.acquire_delay_f & auto_attack.move_lock_f
+    status: estimated
+    category: frame_timing
+    current_value: "Candidate A: acquire_delay_f=1, move_lock_f=0 (M1 9F/7F, M2 10F/6F, Focus 18F/5F, Ult cast_lock_f=20F) vs Candidate B: acquire_delay_f=2, move_lock_f=1 (M1 8F/8F, M2 9F/7F, Focus 17F/6F, Ult cast_lock_f=21F)"
+    summary:
+      ja: "攻速 0% 下では候補 A（acquire_delay_f=1, move_lock_f=0）と候補 B（acquire_delay_f=2, move_lock_f=1）が全ケース 0F 誤差で完全一致するため、現行は候補 A を暫定採用しています。攻速バフ下でのモーキャン間隔実測による最終切り分けが必要です。"
+      en: "At 0% ATK Speed, Candidate A (acquire_delay_f=1, move_lock_f=0) and Candidate B (acquire_delay_f=2, move_lock_f=1) match with 0F error across all tests; Candidate A is adopted provisionally until ATK-speed-buffed move-cancel intervals separate them."
+    how_to_verify:
+      ja: "ビアンカへ攻速バフ（例：+50%）を付与した状態で 15fps 録画し、連続モーキャン着弾間隔が 6F/7F（候補 A）か 7F/7F（候補 B）かを計測してください（詳細は docs/AUTO_ATTACK_VERIFICATION.md 参照）。"
+      en: "Record Bianca at 15fps with an ATK Speed buff (e.g., +50%) and check whether consecutive move-cancel hit intervals are 6F/7F (Candidate A) or 7F/7F (Candidate B). See docs/AUTO_ATTACK_VERIFICATION.md."
+    scope:
+      skill_ids: [bianca_normal, bianca_focus, bianca_ult]
+      affects_timing: true
+
+  - id: bianca_aa_move_distance_dependency
+    field_path: auto_attack.move_lock_f
     status: assumed
     category: frame_timing
-    current_value: "offset_f: 3, input_lock_f: 2 (assumed)"
+    current_value: "Distance-independent move_lock_f=0 (assumed)"
     summary:
-      ja: "必殺『焦点』継続中の【フォーカス】通常攻撃モーション・攻撃間隔フレームは未実測の仮置きです。"
-      en: "Attack interval and hit offset frames of Ult-transformed [Focus] normal attacks are unmeasured assumptions."
+      ja: "移動キャンセル時のフレーム加算（move_lock_f）が移動距離（1マス移動 vs 3〜4マス移動）に依存しない定数であることは未実測の前提です。"
+      en: "Assuming move_lock_f is constant regardless of move distance (1 tile vs 3-4 tiles) is currently unverified."
     how_to_verify:
-      ja: "15fps 録画で必殺発動中の【フォーカス】連続攻撃間隔と着弾フレームを計測してください。"
-      en: "Record at 15fps during Ult 'Focus' and measure frame intervals between consecutive [Focus] hits."
+      ja: "15fps 録画で 15F（02:29.00）に 1 マス移動した場合と 3〜4 マス移動した場合で、次弾 M2 の着弾（25F / +10F）が変化するか比較してください。"
+      en: "Record at 15fps and compare whether moving 1 tile vs 3-4 tiles at 15F (02:29.00) changes the next M2 hit frame (25F / +10F)."
     scope:
-      skill_ids: [bianca_focus, bianca_ult]
+      skill_ids: [bianca_normal, bianca_focus]
+      affects_timing: true
+
+  - id: bianca_ult_cancelable_from_f
+    field_path: actions[bianca_ult].cancelable_from_f
+    status: estimated
+    category: frame_timing
+    current_value: "cancelable_from_f: 1 (verified at +7F / 02:28.53; exact lower bound within 1F..7F unverified)"
+    summary:
+      ja: "必殺『焦点』の硬直モーキャンは発動後 +7F（02:28.53）での成功を実測済みですが、+1F〜+7F のどこが厳密な最速キャンセル可能境界かは未特定です。"
+      en: "Ult 'Focus' cast-lock move-cancel is verified at +7F (02:28.53), while the exact earliest cancelable_from_f boundary within 1F-7F is not yet pinpointed."
+    how_to_verify:
+      ja: "15fps 録画で必殺『焦点』発動から +1F〜+6F の各フレームで移動入力し、硬直解除と初回【フォーカス】着弾（移動+18F）が成立する最速フレームを特定してください。"
+      en: "Test move inputs at +1F through +6F after Ult 'Focus' in 15fps capture to pinpoint the earliest frame where cast-lock cancel succeeds and first [Focus] lands at move + 18F."
+    scope:
+      skill_ids: [bianca_ult, bianca_focus]
+      affects_timing: true
+
+  - id: bianca_aa_atk_speed_guarantee_rounding
+    field_path: auto_attack.motions[*].guarantee_f
+    status: assumed
+    category: frame_timing
+    current_value: "ceil(guarantee_f / (1 + atk_speed)) clamped to [1, scaledDuration] (assumed)"
+    summary:
+      ja: "攻撃速度バフ付与時の guarantee_f（保証・着弾フレーム）のスケーリング端数処理は現在 15fps 切り上げ（ceil）として仮実装しています（切り捨て・四捨五入・固定比率との差異要検証）。"
+      en: "Rounding of guarantee_f under ATK Speed buffs is provisionally modeled with 15fps ceiling (ceil); live floor/round/proportional behavior requires verification."
+    how_to_verify:
+      ja: "攻速バフ（+15% 再構築ノードや味方攻速バフ等）付与状態で 15fps 録画し、通常 M1/M2 および強化通常【フォーカス】の保証境界と連続着弾間隔を計測してください。"
+      en: "Record at 15fps under ATK Speed buffs (e.g., Reforge +15% or ally buffs) and measure exact guarantee/cancel boundaries and hit intervals for M1/M2 and [Focus]."
+    scope:
+      skill_ids: [bianca_normal, bianca_focus]
       affects_timing: true
 
   - id: bianca_base_range_grid

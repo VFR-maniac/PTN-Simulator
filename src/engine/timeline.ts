@@ -65,6 +65,12 @@ import {
   type ResolvedUnitReforge,
 } from './reforge.ts';
 import {
+  collectSuppressedLegacyNormalActionIds,
+  simulateAutoAttacks,
+  type AutoAttackSpan,
+  type CastCancelSpan,
+} from './auto_attack.ts';
+import {
   hasHpTrackerMechanics,
   simulateBattleHpAndOverflow,
   type HpSimulationResult,
@@ -320,6 +326,13 @@ export type TimelineEvent =
       dotEvaluationMode?: PeriodicDotEvaluationMode;
       dotMultFormula?: string;
       dotVerificationIds?: string[];
+      // 自動通常攻撃（auto_attack_mode: 'on'）自動生成イベント識別メタデータ
+      isAutoAttack?: boolean;
+      autoAttackMotionId?: string;
+      autoAttackMotionIndex?: number;
+      autoAttackSpanId?: string;
+      /** モーション単位の通常攻撃 EG 回復上書き（未指定時は convict.energy_gain_on_normal_attack を継承） */
+      autoAttackEnergyGain?: number;
     })
   | (EventOrderKey & {
       id: string;
@@ -559,6 +572,10 @@ export interface SimulationTimeline {
   summonOnAllyTileWarnings: SummonOnAllyTileWarning[];
   /** リソース不足により不発（非消費・効果ゼロ）となったコマンド一覧 */
   rejectedCommands: RejectedCommandRecord[];
+  /** 自動通常攻撃（auto_attack_mode: 'on'）の試行・AC 短縮・早すぎキャンセル診断スパン一覧 */
+  autoAttackSpans: AutoAttackSpan[];
+  /** 必殺技／スキル詠唱硬直（cast_lock_f）の移動キャンセル診断スパン一覧 */
+  castCancelSpans: CastCancelSpan[];
   /** buildTimeline 内で収束解決済みのリソース解析キャッシュ */
   resourceAnalysis?: ResourceAnalysisResult;
   /** HP 自傷・吸血・溢れ回復トラッカー稼働編成の 15fps シミュレーション結果（非対象編成は undefined） */
@@ -947,6 +964,62 @@ export function buildTimeline(
   return sim;
 }
 
+const MAX_AUTO_ATTACK_CONVERGENCE_PASSES = 3;
+
+function buildAutoAttackSpanSignature(
+  spans: readonly AutoAttackSpan[],
+  castCancels: readonly CastCancelSpan[]
+): string {
+  const s = spans
+    .map(
+      (sp) =>
+        `${sp.unitId}:${sp.actionId}:${sp.motionId}:${sp.startF}:${sp.guaranteeF}:${sp.actualEndF}:${sp.status}`
+    )
+    .join(';');
+  const c = castCancels
+    .map((cc) => `${cc.unitId}:${cc.commandId}:${cc.cancelF}:${cc.savedFrames}`)
+    .join(';');
+  return `${s}|${c}`;
+}
+
+function collectDynamicAutoAttackRelevantBuffKeys(
+  sim: SimulationTimeline,
+  overrideBuffIdsByUnit: ReadonlyMap<string, ReadonlySet<string>>
+): Set<string> {
+  const keys = new Set<string>();
+  for (const ev of sim.events) {
+    if (ev.kind === 'buff_apply') {
+      const isAtkSpeed = ev.modifier.bucket === 'atk_speed';
+      const hasRangePatch = ev.modifier.attack_range_patch !== undefined;
+      let isOverrideBuff = false;
+      for (const uid of ev.targetUnitIds) {
+        if (overrideBuffIdsByUnit.get(uid)?.has(ev.modifier.id)) {
+          isOverrideBuff = true;
+          break;
+        }
+      }
+      if (isAtkSpeed || hasRangePatch || isOverrideBuff) {
+        keys.add(`ba:${ev.abs_f}:${ev.sourceUnitId}:${ev.modifier.id}:${ev.targetUnitIds.join(',')}`);
+      }
+    } else if (ev.kind === 'effect_hit' && ev.effect.type === 'buff') {
+      const mod = ev.effect.modifier;
+      const isAtkSpeed = mod.bucket === 'atk_speed';
+      const hasRangePatch = mod.attack_range_patch !== undefined;
+      let isOverrideBuff = false;
+      for (const ids of overrideBuffIdsByUnit.values()) {
+        if (ids.has(mod.id)) {
+          isOverrideBuff = true;
+          break;
+        }
+      }
+      if (isAtkSpeed || hasRangePatch || isOverrideBuff) {
+        keys.add(`eb:${ev.abs_f}:${ev.actor}:${mod.id}:${(ev.resolvedBuffTargetIds ?? []).join(',')}`);
+      }
+    }
+  }
+  return keys;
+}
+
 function buildTimelineSinglePass(
   dataset: GameDataset,
   chart: ChartFile,
@@ -954,6 +1027,119 @@ function buildTimelineSinglePass(
   roster: RosterFile,
   locale: Locale,
   blockedCommandIds: ReadonlySet<string>
+): SimulationTimeline {
+  if (chart.auto_attack_mode !== 'on') {
+    return buildTimelineSinglePassCore(
+      dataset,
+      chart,
+      stage,
+      roster,
+      locale,
+      blockedCommandIds,
+      undefined,
+      false
+    );
+  }
+
+  // auto_attack_mode: 'on' 時は、まずベースイベント列（有効移動・必殺・バフ・敵生存等）を解決し、
+  // 純粋 AA 状態機械（simulateAutoAttacks）が生成した自動 AA イベントをメインイベントループへ統合する。
+  // これにより AA 経由のバフ（例: ビアンカ P2【ズーム】）・マーク・on_normal_attack 刻印・HP トラッカーが完全連動する。
+  const baseSim = buildTimelineSinglePassCore(
+    dataset,
+    chart,
+    stage,
+    roster,
+    locale,
+    blockedCommandIds,
+    undefined,
+    true
+  );
+
+  const overrideBuffIdsByUnit = new Map<string, Set<string>>();
+  for (const entry of roster.entries) {
+    const conv = dataset.convicts[entry.convict_id];
+    const ids = new Set<string>();
+    for (const ov of conv?.auto_attack?.overrides ?? []) {
+      ids.add(ov.required_self_buff_id);
+    }
+    if (ids.size > 0) {
+      overrideBuffIdsByUnit.set(entry.convict_id, ids);
+    }
+  }
+
+  let aaRes = simulateAutoAttacks(baseSim, { locale });
+  let prevSig = buildAutoAttackSpanSignature(aaRes.autoAttackSpans, aaRes.castCancelSpans);
+  const baseRelevantBuffs = collectDynamicAutoAttackRelevantBuffKeys(
+    baseSim,
+    overrideBuffIdsByUnit
+  );
+
+  let finalSim = buildTimelineSinglePassCore(
+    dataset,
+    chart,
+    stage,
+    roster,
+    locale,
+    blockedCommandIds,
+    aaRes.generatedEvents,
+    true
+  );
+
+  // on_normal_attack 刻印等で新たに atk_speed / attack_range_patch / override バフが追加された場合のみ追加収束
+  for (let pass = 1; pass < MAX_AUTO_ATTACK_CONVERGENCE_PASSES; pass += 1) {
+    const nextRelevantBuffs = collectDynamicAutoAttackRelevantBuffKeys(
+      finalSim,
+      overrideBuffIdsByUnit
+    );
+    if (areStringSetsEqual(baseRelevantBuffs, nextRelevantBuffs)) {
+      break;
+    }
+    const nextAaRes = simulateAutoAttacks(finalSim, { locale });
+    const nextSig = buildAutoAttackSpanSignature(
+      nextAaRes.autoAttackSpans,
+      nextAaRes.castCancelSpans
+    );
+    if (nextSig === prevSig) {
+      aaRes = nextAaRes;
+      break;
+    }
+    aaRes = nextAaRes;
+    prevSig = nextSig;
+    finalSim = buildTimelineSinglePassCore(
+      dataset,
+      chart,
+      stage,
+      roster,
+      locale,
+      blockedCommandIds,
+      aaRes.generatedEvents,
+      true
+    );
+  }
+
+  finalSim.autoAttackSpans = aaRes.autoAttackSpans;
+  finalSim.castCancelSpans = aaRes.castCancelSpans;
+
+  if (hasHpTrackerMechanics(dataset, roster)) {
+    const hpSim = simulateBattleHpAndOverflow(finalSim, { locale });
+    if (hpSim.generatedEvents.length > 0) {
+      finalSim.events = [...finalSim.events, ...hpSim.generatedEvents].sort(compareEventOrder);
+    }
+    finalSim.hpSimulation = hpSim;
+  }
+
+  return finalSim;
+}
+
+function buildTimelineSinglePassCore(
+  dataset: GameDataset,
+  chart: ChartFile,
+  stage: Stage,
+  roster: RosterFile,
+  locale: Locale,
+  blockedCommandIds: ReadonlySet<string>,
+  injectedAutoAttackEvents?: readonly TimelineEvent[],
+  skipHpTracker = false
 ): SimulationTimeline {
 
   const rosterMap = new Map<string, RosterEntry>();
@@ -1919,6 +2105,17 @@ function buildTimelineSinglePass(
     };
   })();
 
+  const suppressedLegacyActionIdsByUnit = new Map<string, ReadonlySet<string>>();
+  if (chart.auto_attack_mode === 'on') {
+    for (const entry of roster.entries) {
+      const conv = dataset.convicts[entry.convict_id];
+      const suppressed = collectSuppressedLegacyNormalActionIds(conv, dataset.rules.fps);
+      if (suppressed.size > 0) {
+        suppressedLegacyActionIdsByUnit.set(entry.convict_id, suppressed);
+      }
+    }
+  }
+
   for (let cmdIdx = 0; cmdIdx < sortedCommands.length; cmdIdx += 1) {
     const cmd = sortedCommands[cmdIdx]!;
     if (cmd.action_id === 'move') {
@@ -1997,6 +2194,14 @@ function buildTimelineSinglePass(
             effectiveActionId = replaced.id;
           }
         }
+      }
+    }
+
+    // auto_attack_mode: 'on' 時は自動通常攻撃エンジン側と重複する旧来の手動／仮周期通常攻撃を抑止する
+    if (chart.auto_attack_mode === 'on' && cmd.actor !== 'chief') {
+      const suppressed = suppressedLegacyActionIdsByUnit.get(cmd.actor);
+      if (suppressed && (suppressed.has(cmd.action_id) || suppressed.has(effectiveActionId))) {
+        continue;
       }
     }
 
@@ -2559,6 +2764,16 @@ function buildTimelineSinglePass(
         abs_f: castBaseF,
         sub_f: castBaseF === cmd.input_f ? cmd.sub_f : 0,
         priority: 13,
+        seqOrder: allocSeq(),
+      });
+    }
+  }
+
+  // 自動通常攻撃（auto_attack_mode: 'on'）の生成イベントをメインイベントループへ合流させる
+  if (injectedAutoAttackEvents && injectedAutoAttackEvents.length > 0) {
+    for (const aaEv of injectedAutoAttackEvents) {
+      pendingQueue.push({
+        ...aaEv,
         seqOrder: allocSeq(),
       });
     }
@@ -5508,7 +5723,8 @@ function buildTimelineSinglePass(
 
     if (ev.kind === 'effect_hit') {
       // 'self_attack_range' は着弾フレーム時点の術者位置・再構築・アクティブバフを合成して動的解決する
-      if (ev.area === 'self_attack_range' && ev.actor !== 'chief') {
+      // ただし自動 AA（isAutoAttack）は保証到達時の術者位置・射程で確定済みのため同フレーム移動 AC による上書きを防ぐ
+      if (ev.area === 'self_attack_range' && ev.actor !== 'chief' && !ev.isAutoAttack) {
         const liveCasterPos = liveAllyPosMap.get(ev.actor) ?? ev.casterPos;
         ev.affectedTiles = resolveAreaTiles('self_attack_range', {
           anchor: liveCasterPos,
@@ -6268,10 +6484,12 @@ function buildTimelineSinglePass(
     cancelledCasts,
     summonOnAllyTileWarnings,
     rejectedCommands: [],
+    autoAttackSpans: [],
+    castCancelSpans: [],
   };
 
   // HP 自傷・吸血・溢れ回復トラッカー稼働編成のみ 15fps 決定論的シミュレーションを実行（非対象編成はゼロコスト通過）
-  if (hasHpTrackerMechanics(dataset, roster)) {
+  if (!skipHpTracker && hasHpTrackerMechanics(dataset, roster)) {
     const hpSim = simulateBattleHpAndOverflow(sim, { locale });
     if (hpSim.generatedEvents.length > 0) {
       sim.events = [...sim.events, ...hpSim.generatedEvents].sort(compareEventOrder);

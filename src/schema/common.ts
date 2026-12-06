@@ -728,6 +728,9 @@ export const ActionSpecSchema = z.object({
   // 入力から実効果発火までの詠唱遅延フレームおよび詠唱中の同一ユニット移動によるキャンセル
   cast_delay_frames: z.number().int().min(0).optional(),
   cancel_on_move_during_cast: z.boolean().optional(),
+  // 自動通常攻撃（auto_attack_mode: 'on'）向け：スキル発動後の通常攻撃ロック総硬直フレームおよび移動キャンセル解禁境界フレーム
+  cast_lock_f: z.number().int().min(0).optional(),
+  cancelable_from_f: z.number().int().min(0).optional(),
   input_lock_f: z.number().int().min(0).default(0),
   cancel_guard_f: z.number().int().min(0).default(0),
   cancel_mode: z

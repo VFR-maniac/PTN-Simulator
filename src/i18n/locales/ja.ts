@@ -2296,6 +2296,11 @@ export const jaMessages = {
     '残 {clock} ({frame}F): 召喚物【{summon}】は移動不可のため移動不発',
   'logExport.timeline.rejectedSummonNotActive': '対象召喚物が戦場に未存在のため移動不発',
   'logExport.timeline.rejectedSummonNotMovable': '対象召喚物が移動不可のため移動不発',
+  'logExport.meta.autoAttackMode': '自動通常攻撃',
+  'logExport.timeline.aaPrefix': '自動AA',
+  'logExport.timeline.aaAcCancel': '後隙モーキャン（AC）',
+  'logExport.timeline.aaEarlyCancel': '保証前早すぎキャンセル（不発・段維持）',
+  'logExport.timeline.castLockCancel': '詠唱硬直モーキャン（AC）',
   'board.allySummonTipMovableHint':
     '移動可能（編集モード時はドラッグ移動・味方スワップ可／移動回数 1 消費・移動制限適用）',
   'editor.targetInstantSelf': '即時発動（マス指定不要）',
